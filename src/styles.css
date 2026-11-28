@@ -693,9 +693,10 @@ code.command {
   scroll-padding-top: 6.5rem;
 }
 
+/* No cap on the width: the folder list and the cards follow the window, so a wide window shows
+   more columns of cards and longer names. Running text keeps its own measure (.banner-body). */
 .column {
   width: 100%;
-  max-width: 760px;
   margin: 0 auto;
   padding: var(--space-3) var(--space-4) 40px;
 }

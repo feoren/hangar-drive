@@ -104,3 +104,10 @@ describe("token contrast", () => {
     expect(contrast(light.get("warn") ?? "", light.get("panel") ?? "")).toBeGreaterThanOrEqual(4.5);
   });
 });
+
+describe("main window layout", () => {
+  it("lets the folder list and the cards use the whole width of the window", () => {
+    const start = css.indexOf(".column {");
+    const block = css.slice(start, css.indexOf("\n}", start));
+    expect(block).not.toMatch(/max-width/);
+  });
