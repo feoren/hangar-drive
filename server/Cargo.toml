@@ -1,6 +1,6 @@
 [package]
 name = "hangar-drive-server"
-version = "0.1.0"
+version = "0.2.0"
 description = "Sync server of Hangar Drive: distributes changes to every client and keeps versions"
 edition.workspace = true
 rust-version.workspace = true

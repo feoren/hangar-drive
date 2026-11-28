@@ -229,7 +229,7 @@ describe("status", () => {
     await renderWith(silent);
     const version = document.querySelector(".topbar .brand-version");
     expect(document.querySelector(".topbar .brand-name")?.textContent).toBe("Hangar Drive");
-    expect(version?.textContent).toMatch(/^0\.1\.0(-\d+)?beta$/);
+    expect(version?.textContent).toMatch(/^\d+\.\d+\.\d+(-\d+)?beta$/);
     expect(version?.querySelector(".beta-badge")?.textContent).toBe("beta");
     expect(version?.getAttribute("aria-hidden")).toBeNull();
   });

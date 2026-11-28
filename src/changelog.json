@@ -1,7 +1,12 @@
 [
   {
-    "version": "0.1.0",
+    "version": "0.2.0",
     "date": null,
+    "items": []
+  },
+  {
+    "version": "0.1.0",
+    "date": "2026-11-28",
     "items": [
       {
         "de": "Die erste Version von Hangar Drive: Deine Ordner bleiben auf allen deinen Geräten gleich und liegen Ende-zu-Ende-verschlüsselt auf deinem eigenen Server.",
