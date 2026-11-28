@@ -227,6 +227,8 @@ describe("folder row memo", () => {
     index: 0,
     tabIndex: 0 as const,
     onItemFocus,
+    markedCount: 0,
+    selection: null,
   });
 
   // Every snapshot brings new folder objects; a row draws again only when its folder changed.
@@ -249,6 +251,13 @@ describe("folder row memo", () => {
       sameRowProps(props({ kind: "upToDate" }), {
         ...props({ kind: "upToDate" }),
         hasGroups: true,
+      }),
+    ).toBe(false);
+    // A mark and the number of marks (the menu names it) draw the row again.
+    expect(
+      sameRowProps(props({ kind: "upToDate" }), {
+        ...props({ kind: "upToDate" }),
+        markedCount: 2,
       }),
     ).toBe(false);
   });

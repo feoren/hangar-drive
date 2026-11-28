@@ -13,10 +13,12 @@ import {
   MAX_GROUP_NAME,
   MAX_GROUPS,
   moveFolder,
+  moveFolders,
   newGroupId,
   pruneGroups,
   renameGroup,
   searchKey,
+  sharedGroup,
   shownTab,
   visibleFolders,
 } from "./groupRules";
@@ -108,6 +110,20 @@ describe("folder groups", () => {
     expect(groupOf(moved, "f2")?.id).toBe("g2");
     expect(moved[0]?.folders).toEqual(["f3"]);
     expect(groupOf(moveFolder(moved, "f2", null), "f2")).toBeNull();
+  });
+
+  it("moves several folders at once to the group's end, keeping members in place", () => {
+    const moved = moveFolders(GROUPS, ["f1", "f2", "f1"], "g1");
+    expect(moved[0]?.folders).toEqual(["f2", "f3", "f1"]);
+    expect(moved[1]?.folders).toEqual([]);
+    const out = moveFolders(moved, ["f1", "f3"], null);
+    expect(out.map((group) => group.folders)).toEqual([["f2"], []]);
+  });
+
+  it("names the group several folders share, none, or that they are spread", () => {
+    expect(sharedGroup(GROUPS, ["f2", "f3"])).toBe("g1");
+    expect(sharedGroup(moveFolder(GROUPS, "f1", null), ["f1"])).toBeNull();
+    expect(sharedGroup(GROUPS, ["f1", "f2"])).toBeUndefined();
   });
 
   it("drops folders that no longer exist and leaves sound groups untouched", () => {

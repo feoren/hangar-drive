@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 
-import { afterEach, describe, expect, it } from "vitest";
+import { act } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { MockBackend } from "../backend/mock/mockBackend";
 import { revealScroll, wheelScroll } from "./FolderGroups";
@@ -22,6 +23,7 @@ import {
 afterEach(() => {
   cleanup();
   window.localStorage.clear();
+  vi.restoreAllMocks();
 });
 
 function tabs(): HTMLElement[] {
@@ -302,3 +304,199 @@ describe("a tab bar wider than the window", () => {
     expect(turn.defaultPrevented).toBe(true);
   });
 });
+
+/** The row's main button of a folder. */
+function row(name: string): HTMLElement {
+  const found = all(".folder-row .row-main").find(
+    (entry) => entry.querySelector(".row-name")?.textContent === name,
+  );
+  if (!found) throw new Error(`no row ${name}`);
+  return found;
+}
+
+function marked(): string[] {
+  return all(".folder-row.is-marked .row-name").map((name) => name.textContent);
+}
+
+/** A mouse click as a person makes it (`detail` 1), optionally with Ctrl or Shift. */
+async function mouseClick(target: HTMLElement, init: MouseEventInit = {}): Promise<void> {
+  await act(async () => {
+    target.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1, ...init }),
+    );
+    await Promise.resolve();
+  });
+}
+
+async function pointer(
+  target: EventTarget,
+  kind: "pointerdown" | "pointermove" | "pointerup",
+  x: number,
+  y: number,
+): Promise<void> {
+  await act(async () => {
+    target.dispatchEvent(
+      new PointerEvent(kind, {
+        bubbles: true,
+        button: 0,
+        pointerType: "mouse",
+        clientX: x,
+        clientY: y,
+      }),
+    );
+    await Promise.resolve();
+  });
+}
+
+function tab(name: string): HTMLElement {
+  const found = tabs().find((entry) => entry.textContent === name);
+  if (!found) throw new Error(`no tab ${name}`);
+  return found;
+}
+
+describe("several folders at once", () => {
+  it("marks with a click, adds with Ctrl+click and clears with Escape", async () => {
+    const { mock } = await renderApp();
+    await newGroup("Arbeit");
+    await click(button(/^Alle$/));
+    await mouseClick(row("Hangar Drive"));
+    expect(marked()).toEqual(["Hangar Drive"]);
+    await mouseClick(row("Fotos"), { ctrlKey: true });
+    expect(marked()).toEqual(["Hangar Drive", "Fotos"]);
+    expect(document.querySelector(".section-count")?.textContent).toBe("2 · 2 ausgewählt");
+    expect(row("Fotos").getAttribute("aria-label")).toContain("ausgewählt");
+    // A plain click opens nothing: only Enter and a double click open a folder.
+    expect(mock.calls.filter((call) => call.startsWith("openFolder"))).toEqual([]);
+    await key(row("Fotos"), "Escape");
+    expect(marked()).toEqual([]);
+  });
+
+  it("marks and unmarks the focused folder with Space", async () => {
+    await renderApp();
+    await key(row("Fotos"), " ");
+    expect(marked()).toEqual(["Fotos"]);
+    await key(row("Fotos"), " ");
+    expect(marked()).toEqual([]);
+  });
+
+  it("moves every marked folder through the row menu of one of them", async () => {
+    await renderApp();
+    await newGroup("Arbeit");
+    await click(button(/^Alle$/));
+    await mouseClick(row("Hangar Drive"));
+    await mouseClick(row("Fotos"), { shiftKey: true });
+    await click(`Aktionen für „Fotos“`);
+    await click("2 Ordner in Gruppe verschieben …");
+    expect(dialogTitle()).toBe("2 Ordner verschieben");
+    await click(button(/^Arbeit$/));
+    await click(button(/^Arbeit$/));
+    expect(shownFolders()).toEqual(["Hangar Drive", "Fotos"]);
+  });
+
+  it("moves marked folders by dragging them onto a tab, and out again onto Alle", async () => {
+    const { mock } = await withGroupsAndRender();
+    await click(button(/^Alle$/));
+    await mouseClick(row("Hangar Drive"));
+    await mouseClick(row("Fotos"), { ctrlKey: true });
+    const target = tab("Privat");
+    const spot = vi.spyOn(document, "elementFromPoint").mockReturnValue(target);
+    await pointer(row("Fotos"), "pointerdown", 100, 100);
+    // A few pixels are still a click; past the threshold the drag starts.
+    await pointer(window, "pointermove", 102, 101);
+    expect(document.querySelector(".drag-ghost")).toBeNull();
+    await pointer(window, "pointermove", 140, 60);
+    expect(document.querySelector(".drag-ghost")?.textContent).toBe("2 Ordner");
+    expect(target.classList.contains("is-drop-target")).toBe(true);
+    await pointer(window, "pointerup", 140, 60);
+    expect(document.querySelector(".drag-ghost")).toBeNull();
+    expect(marked()).toEqual([]);
+    await click(tab("Privat"));
+    expect(shownFolders()).toEqual(["Hangar Drive", "Fotos"]);
+    // Dragging an unmarked folder carries it alone; "Alle" takes it out of every group.
+    spot.mockReturnValue(tab("Alle"));
+    await pointer(row("Fotos"), "pointerdown", 100, 100);
+    await pointer(window, "pointermove", 160, 60);
+    expect(document.querySelector(".drag-ghost")?.textContent).toBe("Fotos");
+    await pointer(window, "pointerup", 160, 60);
+    expect(shownFolders()).toEqual(["Hangar Drive"]);
+    expect(mock.calls.filter((call) => call.startsWith("setFolderGroups")).length).toBeGreaterThan(
+      2,
+    );
+  });
+
+  it("ignores the click of a release and the second click of a double click", async () => {
+    const { mock } = await withGroupsAndRender();
+    await click(button(/^Alle$/));
+    await mouseClick(row("Hangar Drive"));
+    await mouseClick(row("Fotos"), { ctrlKey: true });
+    // Released over the row itself, nowhere to drop: the click that follows keeps the marks.
+    vi.spyOn(document, "elementFromPoint").mockReturnValue(row("Fotos"));
+    await pointer(row("Fotos"), "pointerdown", 100, 100);
+    await pointer(window, "pointermove", 140, 100);
+    await pointer(window, "pointerup", 140, 100);
+    await mouseClick(row("Fotos"));
+    expect(marked()).toEqual(["Hangar Drive", "Fotos"]);
+    // The second click of a double click leaves the marks; the double click opens the folder.
+    await mouseClick(row("Fotos"), { detail: 2 });
+    expect(marked()).toEqual(["Hangar Drive", "Fotos"]);
+    await act(async () => {
+      row("Fotos").dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+    expect(mock.calls.filter((call) => call.startsWith("openFolder")).length).toBe(1);
+  });
+
+  it("marks a folder alone on a right click unless it is marked already", async () => {
+    await withGroupsAndRender();
+    await click(button(/^Alle$/));
+    await mouseClick(row("Hangar Drive"));
+    await mouseClick(row("Fotos"), { ctrlKey: true });
+    const rightClick = async (name: string) => {
+      await act(async () => {
+        row(name)
+          .closest(".folder-row")
+          ?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+        await Promise.resolve();
+      });
+    };
+    await rightClick("Fotos");
+    expect(marked()).toEqual(["Hangar Drive", "Fotos"]);
+    expect(text()).toContain("2 Ordner in Gruppe verschieben …");
+    await key(document.activeElement ?? document.body, "Escape");
+    await mouseClick(row("Hangar Drive"));
+    await rightClick("Fotos");
+    expect(marked()).toEqual(["Fotos"]);
+    expect(text()).toContain("In Gruppe verschieben …");
+    expect(text()).not.toContain("2 Ordner in Gruppe verschieben …");
+  });
+
+  it("drops marks of folders a search hides, also after the search is cleared", async () => {
+    await renderApp();
+    await mouseClick(row("Hangar Drive"));
+    await mouseClick(row("Fotos"), { ctrlKey: true });
+    await type(search(), "fotos");
+    expect(marked()).toEqual(["Fotos"]);
+    await type(search(), "");
+    expect(marked()).toEqual(["Fotos"]);
+  });
+
+  it("cancels a drag with Escape and moves nothing", async () => {
+    await withGroupsAndRender();
+    await click(button(/^Alle$/));
+    vi.spyOn(document, "elementFromPoint").mockReturnValue(tab("Privat"));
+    await pointer(row("Hangar Drive"), "pointerdown", 100, 100);
+    await pointer(window, "pointermove", 160, 60);
+    expect(document.querySelector(".drag-ghost")).not.toBeNull();
+    await key(document.body, "Escape");
+    expect(document.querySelector(".drag-ghost")).toBeNull();
+    await pointer(window, "pointerup", 160, 60);
+    await click(tab("Arbeit"));
+    expect(shownFolders()).toEqual(["Hangar Drive"]);
+  });
+});
+
+async function withGroupsAndRender(): Promise<{ readonly mock: MockBackend }> {
+  const { mock } = await renderApp();
+  await withGroups(mock);
+  return { mock };
+}

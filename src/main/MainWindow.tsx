@@ -40,6 +40,7 @@ import {
   StopFolderDialog,
 } from "./FolderDialogs";
 import {
+  DragGhost,
   FolderSearch,
   GroupNameDialog,
   GroupTabs,
@@ -54,7 +55,7 @@ import {
   ALL_TAB,
   deleteGroup,
   foldersOfTab,
-  moveFolder,
+  moveFolders,
   newGroupId,
   renameGroup,
   visibleFolders,
@@ -62,6 +63,7 @@ import {
 import type { OpenDialog } from "./openDialog";
 import { StatusHeader, StatusHeading } from "./StatusHeader";
 import { TrafficBar } from "./TrafficBar";
+import { useFolderSelection } from "./useFolderSelection";
 
 /** The storage line appears only above this share of the quota (UX 6.3). */
 export const STORAGE_LINE_SHARE = 0.8;
@@ -160,13 +162,30 @@ export function MainWindow({
   const hasGroups = groups.groups.length > 0;
   const shown = visibleFolders(snapshot.folders, groups.groups, groups.tab, query);
   const searching = query.trim() !== "";
-  const count = folderCountText(
+  const marks = useFolderSelection(
+    shown.map((folder) => folder.id),
+    hasGroups,
+    (ids, tab) => {
+      groups.change(moveFolders(groups.groups, ids, tab === ALL_TAB ? null : tab));
+    },
+  );
+  const folderCount = folderCountText(
     shown.length,
     foldersOfTab(snapshot.folders, groups.groups, groups.tab).length,
     searching,
     language,
     t,
   );
+  // With more than one folder marked, the count says how many, so a move holds no surprise.
+  const count =
+    folderCount !== null && marks.selected.size > 1
+      ? `${folderCount} · ${t("main.marked", { count: marks.selected.size })}`
+      : folderCount;
+  const dragged = marks.drag?.ids ?? [];
+  const dragLabel =
+    dragged.length === 1
+      ? (snapshot.folders.find((folder) => folder.id === dragged[0])?.name ?? "")
+      : t("main.folderCount", { count: dragged.length });
   const backend = useBackend();
   const shortcut = (id: ShortcutId) => {
     const combo = SHORTCUTS.find((entry) => entry.id === id)?.combo;
@@ -327,6 +346,7 @@ export function MainWindow({
                   groups={groups.groups}
                   tab={groups.tab}
                   onTab={groups.setTab}
+                  dropTarget={marks.drag === null ? undefined : marks.drag.target}
                   onNew={() => {
                     open({ kind: "groupName", groupId: null });
                   }}
@@ -400,6 +420,8 @@ export function MainWindow({
                     open={open}
                     onDeleted={setDeleted}
                     hasGroups={hasGroups}
+                    selected={marks.selected}
+                    selection={marks.actions}
                   />
                 )}
               </div>
@@ -440,6 +462,9 @@ export function MainWindow({
           <TrafficBar />
         </div>
       </header>
+      {marks.drag !== null && (
+        <DragGhost point={marks.drag.point} label={dragLabel} target={marks.drag.target} />
+      )}
       {dialog && <DialogHost dialog={dialog} open={open} onClose={close} groups={groups} />}
     </div>
   );
@@ -479,10 +504,11 @@ function DialogHost({
     case "moveToGroup":
       return (
         <MoveToGroupDialog
-          folder={dialog.folder}
+          folderIds={dialog.folderIds}
+          name={dialog.name}
           groups={groups.groups}
           onMove={(groupId) => {
-            groups.change(moveFolder(groups.groups, dialog.folder.id, groupId));
+            groups.change(moveFolders(groups.groups, dialog.folderIds, groupId));
           }}
           onClose={onClose}
         />

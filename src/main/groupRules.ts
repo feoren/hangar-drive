@@ -87,13 +87,41 @@ export function moveFolder(
   folderId: FolderId,
   groupId: string | null,
 ): readonly FolderGroup[] {
+  return moveFolders(groups, [folderId], groupId);
+}
+
+/**
+ * Puts the folders into the group (out of any other), or into none with `null`; they join the
+ * group's end in the given order, and a folder already in it keeps its place.
+ */
+export function moveFolders(
+  groups: readonly FolderGroup[],
+  folderIds: readonly FolderId[],
+  groupId: string | null,
+): readonly FolderGroup[] {
+  const moving = new Set(folderIds);
   return groups.map((group) => {
-    const without = group.folders.filter((id) => id !== folderId);
-    return {
-      ...group,
-      folders: group.id === groupId ? [...without, folderId] : without,
-    };
+    if (group.id !== groupId) {
+      return { ...group, folders: group.folders.filter((id) => !moving.has(id)) };
+    }
+    const present = new Set(group.folders);
+    const joining = folderIds.filter(
+      (id, index) => !present.has(id) && folderIds.indexOf(id) === index,
+    );
+    return { ...group, folders: [...group.folders, ...joining] };
   });
+}
+
+/**
+ * The group all the folders are in: its id, null when none of them is in a group, undefined when
+ * they are spread over several (a move dialog then marks no choice).
+ */
+export function sharedGroup(
+  groups: readonly FolderGroup[],
+  folderIds: readonly FolderId[],
+): string | null | undefined {
+  const ids = new Set(folderIds.map((id) => groupOf(groups, id)?.id ?? null));
+  return ids.size === 1 ? [...ids][0] : undefined;
 }
 
 /** The group a folder is in, or null. */

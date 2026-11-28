@@ -96,6 +96,7 @@ describe("settings (UX 11)", () => {
       "Strg+Umschalt+D",
       "Esc",
       "Umschalt+F10",
+      "Leertaste",
     ]);
   });
 

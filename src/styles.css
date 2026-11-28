@@ -1376,6 +1376,66 @@ code.command {
   background: var(--selected);
 }
 
+/* Marked folders (a click, Ctrl+click, Shift+click): a tint of the accent, so several marked rows
+   read as one choice next to the row that only has the focus. */
+.folder-list:not(.is-grid) .folder-row.is-marked,
+.is-grid .folder-row.is-marked {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.is-grid .folder-row.is-marked {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+}
+
+.folder-list:not(.is-grid) .folder-row.is-marked::before,
+.folder-list:not(.is-grid) .folder-row.is-marked + .folder-row::before {
+  border-color: transparent;
+}
+
+/* While folders are dragged: every tab shows it takes them, the one under the pointer most. */
+.group-bar.is-dragging .group-tab {
+  color: var(--text);
+}
+
+.group-tab.is-drop-target {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+/* The card under the pointer while dragging; it never takes the pointer, so the tab below it is
+   the one found. */
+.drag-ghost {
+  position: fixed;
+  z-index: 400;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 16rem;
+  padding: 5px 10px 5px 8px;
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--radius-m);
+  background: var(--panel-raised);
+  box-shadow: 0 8px 24px var(--shadow);
+  color: var(--text);
+  font-size: var(--text-s);
+  pointer-events: none;
+}
+
+.drag-ghost.is-over {
+  border-color: var(--accent);
+}
+
+.drag-ghost .icon {
+  flex: none;
+  color: var(--muted);
+}
+
+.drag-ghost-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* The keyboard's ring goes around the whole row, "…" included, like its background. */
 .folder-list:not(.is-grid) .folder-row:has(.row-main:focus-visible) {
   outline: 2px solid var(--accent);
@@ -3296,6 +3356,17 @@ code.command {
   .group-card,
   .code-groups,
   .number-rows {
+    border: 1px solid CanvasText;
+  }
+
+  /* Marks and the drop target are tints, which forced colors drop: outline them in Highlight. */
+  .folder-row.is-marked,
+  .group-tab.is-drop-target {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .drag-ghost {
     border: 1px solid CanvasText;
   }
 

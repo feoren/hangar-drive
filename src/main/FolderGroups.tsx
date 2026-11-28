@@ -4,21 +4,22 @@
 // one. The rules (which folders a tab shows, names, moves) live in groupRules.ts.
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
-import type { Folder, FolderGroup } from "../backend/types";
+import type { Folder, FolderGroup, FolderId } from "../backend/types";
 import { useT } from "../i18n";
 import { useBackend } from "../ui/backendContext";
 import { Dialog } from "../ui/Dialog";
-import { CheckIcon, CloseIcon, PlusIcon, SearchIcon } from "../ui/icons";
+import { CheckIcon, CloseIcon, FolderIcon, PlusIcon, SearchIcon } from "../ui/icons";
 import { RowMenu, type MenuItem } from "../ui/Menu";
 import { isMenuKey } from "../ui/roving";
 import {
   ALL_TAB,
   groupNameProblem,
-  groupOf,
   MAX_GROUP_NAME,
   MAX_GROUPS,
   pruneGroups,
+  sharedGroup,
   shownTab,
 } from "./groupRules";
 
@@ -130,7 +131,7 @@ export function wheelScroll(
 /**
  * The tab bar: a tablist ("Alle" and the groups; arrow keys, Home and End move and show), the
  * menu of the shown group (rename, delete; also by right click or Shift+F10 on its tab), and "+"
- * for a new group.
+ * for a new group. Every tab takes dragged folders; "Alle" takes them out of their group.
  */
 export function GroupTabs({
   idBase,
@@ -141,6 +142,7 @@ export function GroupTabs({
   onNew,
   onRename,
   onDelete,
+  dropTarget,
 }: {
   readonly idBase: string;
   readonly panelId: string;
@@ -150,6 +152,8 @@ export function GroupTabs({
   readonly onNew: () => void;
   readonly onRename: (group: FolderGroup) => void;
   readonly onDelete: (group: FolderGroup) => void;
+  /** While folders are dragged: the tab under the pointer (null for none); undefined otherwise. */
+  readonly dropTarget?: string | null | undefined;
 }) {
   const t = useT();
   const list = useRef<HTMLDivElement>(null);
@@ -234,7 +238,7 @@ export function GroupTabs({
     : [];
 
   return (
-    <div className="group-bar">
+    <div className={dropTarget === undefined ? "group-bar" : "group-bar is-dragging"}>
       <div
         ref={list}
         className="group-tabs"
@@ -251,7 +255,8 @@ export function GroupTabs({
               id={tabElementId(idBase, entry.id)}
               type="button"
               role="tab"
-              className="group-tab"
+              className={entry.id === dropTarget ? "group-tab is-drop-target" : "group-tab"}
+              data-drop-tab={entry.id}
               aria-selected={selected}
               aria-controls={panelId}
               tabIndex={selected ? 0 : -1}
@@ -427,26 +432,60 @@ export function GroupNameDialog({
   );
 }
 
-/** "In Gruppe verschieben": the groups and "Keine Gruppe"; a click moves and closes. */
+/**
+ * The card that follows the pointer while folders are dragged: the folder's name or "3 Ordner",
+ * and a plus once a tab would take them. Never in the way of the pointer (styles.css).
+ */
+export function DragGhost({
+  point,
+  label,
+  target,
+}: {
+  readonly point: { readonly x: number; readonly y: number };
+  readonly label: string;
+  readonly target: string | null;
+}) {
+  return createPortal(
+    <div
+      className={target === null ? "drag-ghost" : "drag-ghost is-over"}
+      style={{ left: point.x + 14, top: point.y + 10 }}
+      aria-hidden="true"
+    >
+      <FolderIcon size={16} />
+      <span className="drag-ghost-name">{label}</span>
+    </div>,
+    document.body,
+  );
+}
+
+/**
+ * "In Gruppe verschieben": the groups and "Keine Gruppe"; a click moves and closes. For several
+ * folders the current group is marked only when they all share it.
+ */
 export function MoveToGroupDialog({
-  folder,
+  folderIds,
+  name,
   groups,
   onMove,
   onClose,
 }: {
-  readonly folder: Folder;
+  readonly folderIds: readonly FolderId[];
+  /** The folder's name, for the title when it is one. */
+  readonly name: string;
   readonly groups: readonly FolderGroup[];
   readonly onMove: (groupId: string | null) => void;
   readonly onClose: () => void;
 }) {
   const t = useT();
   const titleId = useId();
-  const current = groupOf(groups, folder.id)?.id ?? null;
+  const current = sharedGroup(groups, folderIds);
   const options = [{ id: null, name: t("groups.none") }, ...groups];
   return (
     <Dialog labelledBy={titleId} onClose={onClose}>
       <h2 id={titleId} className="dialog-title">
-        {t("groups.moveTitle", { folder: folder.name })}
+        {folderIds.length === 1
+          ? t("groups.moveTitle", { folder: name })
+          : t("groups.moveManyTitle", { count: folderIds.length })}
       </h2>
       <div className="group-choices" role="group" aria-labelledby={titleId}>
         {options.map((option) => {

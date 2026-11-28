@@ -1,7 +1,7 @@
 // Which dialog of the main window is open. One at a time; every view opens the next one through
 // `open`, so the window has one place that knows what is on screen.
 
-import type { Folder, Warning } from "../backend/types";
+import type { Folder, FolderId, Warning } from "../backend/types";
 
 export type OpenDialog =
   | { readonly kind: "devices" }
@@ -39,7 +39,12 @@ export type OpenDialog =
   | { readonly kind: "notSynced"; readonly folder: Folder }
   /** A new folder group, or the name of one (UX 6.3). */
   | { readonly kind: "groupName"; readonly groupId: string | null }
-  | { readonly kind: "moveToGroup"; readonly folder: Folder }
+  /** One folder or the marked ones; `name` is the folder the menu was opened on. */
+  | {
+      readonly kind: "moveToGroup";
+      readonly folderIds: readonly FolderId[];
+      readonly name: string;
+    }
   | { readonly kind: "addFolder" }
   /** `link`: a pairing link the OS handed over, filled in. */
   | { readonly kind: "serverScan"; readonly link?: string }

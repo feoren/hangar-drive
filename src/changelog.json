@@ -2,7 +2,22 @@
   {
     "version": "0.2.1",
     "date": null,
-    "items": []
+    "items": [
+      {
+        "de": "Du kannst mehrere Ordner auswählen (Strg oder Umschalt und Klick, Leertaste) und sie zusammen in eine Gruppe verschieben, über ihr Menü oder indem du sie auf einen Tab ziehst.",
+        "en": "You can select several folders (Ctrl or Shift and click, Space) and move them to a group together, from their menu or by dragging them onto a tab.",
+        "el": "Μπορείς να επιλέγεις πολλούς φακέλους (Ctrl ή Shift και κλικ, Διάστημα) και να τους μετακινείς μαζί σε μια ομάδα, από το μενού τους ή σύροντάς τους σε μια καρτέλα.",
+        "es": "Puedes seleccionar varias carpetas (Ctrl o Mayús y clic, Espacio) y moverlas juntas a un grupo, desde su menú o arrastrándolas a una pestaña.",
+        "fr": "Tu peux sélectionner plusieurs dossiers (Ctrl ou Maj et clic, Espace) et les déplacer ensemble vers un groupe, depuis leur menu ou en les faisant glisser sur un onglet.",
+        "it": "Puoi selezionare più cartelle (Ctrl o Maiusc e clic, Spazio) e spostarle insieme in un gruppo, dal loro menu o trascinandole su una scheda.",
+        "ja": "複数のフォルダーを選択し（Ctrl か Shift を押してクリック、または Space）、メニューから、またはタブへドラッグして、まとめてグループへ移動できます。",
+        "pl": "Możesz zaznaczyć kilka folderów (Ctrl lub Shift i kliknięcie, Spacja) i przenieść je razem do grupy, z ich menu albo przeciągając je na kartę.",
+        "pt": "Você pode selecionar várias pastas (Ctrl ou Shift e clique, Espaço) e movê-las juntas para um grupo, pelo menu delas ou arrastando-as para uma aba.",
+        "ru": "Можно выбрать несколько папок (Ctrl или Shift и щелчок, Пробел) и переместить их вместе в группу через их меню или перетащив на вкладку.",
+        "tr": "Birden çok klasör seçebilir (Ctrl veya Shift ile tıklama, Boşluk) ve bunları menülerinden ya da bir sekmeye sürükleyerek birlikte bir gruba taşıyabilirsin.",
+        "zh": "你可以选择多个文件夹（按住 Ctrl 或 Shift 点击，或按空格键），并通过其菜单或拖到标签上，将它们一起移到分组中。"
+      }
+    ]
   },
   {
     "version": "0.2.0",

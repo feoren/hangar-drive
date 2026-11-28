@@ -5,11 +5,13 @@
 // path is the tooltip, the hints a badge on the icon); the choice is kept in the shell's settings.
 // "Add folder" is a button next to the search (MainWindow.tsx), not an entry of the list.
 // One tab stop for the list; arrow keys move, Enter opens the folder, Shift+F10, the context menu
-// key and a right click open the row menu.
+// key and a right click open the row menu. A click marks a folder, Ctrl+click and Shift+click mark
+// several (selection.ts), Space marks the focused one and Escape clears; marked folders move to a
+// group together, by their row menu or by dragging them onto a tab (folderDrag.ts).
 
 import { Fragment, memo, useEffect, useRef, useState } from "react";
 
-import type { Folder, FolderView, StopReason } from "../backend/types";
+import type { Folder, FolderId, FolderView, StopReason } from "../backend/types";
 import { formatSize } from "../format";
 import {
   displayName,
@@ -27,6 +29,7 @@ import { Feedback, PathText } from "../ui/parts";
 import { isMenuKey, useRoving } from "../ui/roving";
 import { errorText, useAction } from "../ui/useAsync";
 import type { Open } from "./openDialog";
+import { clickKind, type ClickKind } from "./selection";
 
 /** Why a folder stopped, in words. */
 const STOP_REASON_TEXT: Readonly<Record<StopReason, MessageKey>> = {
@@ -292,6 +295,23 @@ export function FolderViewSwitch({
   );
 }
 
+/**
+ * What a row may do with the marks, stable for the window's life (the rows are memoized): mark by
+ * a click, clear, tell the folders an action applies to, and start a drag.
+ */
+export interface SelectionActions {
+  readonly select: (id: FolderId, kind: ClickKind) => void;
+  readonly clear: () => void;
+  /** All marked folders when `id` is one of them, else `id` alone (selection.ts `actedOn`). */
+  readonly actedOn: (id: FolderId) => readonly FolderId[];
+  /** A row was pressed with the mouse: a drag may follow (only with groups to drop on). */
+  readonly press: ((event: React.PointerEvent, id: FolderId) => void) | null;
+  /** True once after a drag ended, so the click of the release does not mark anew. */
+  readonly consumeClick: () => boolean;
+}
+
+const NO_SELECTION: ReadonlySet<FolderId> = new Set();
+
 export function FolderList({
   folders,
   view = "list",
@@ -299,6 +319,8 @@ export function FolderList({
   open,
   onDeleted,
   hasGroups = false,
+  selected = NO_SELECTION,
+  selection = null,
 }: {
   readonly folders: readonly Folder[];
   readonly view?: FolderView;
@@ -309,13 +331,25 @@ export function FolderList({
   readonly onDeleted: (name: string) => void;
   /** The person has groups, so the row menu offers "In Gruppe verschieben". */
   readonly hasGroups?: boolean;
+  /** The marked folders. */
+  readonly selected?: ReadonlySet<FolderId>;
+  /** Marking; without it a click only focuses, as before. */
+  readonly selection?: SelectionActions | null;
 }) {
   const roving = useRoving(folders.length);
   return (
     <div
       className={view === "grid" ? "folder-list is-grid" : "list folder-list"}
       role="list"
-      onKeyDown={roving.onKeyDown}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && selection !== null && selected.size > 0) {
+          event.preventDefault();
+          event.stopPropagation();
+          selection.clear();
+          return;
+        }
+        roving.onKeyDown(event);
+      }}
     >
       {folders.map((folder, index) => (
         <FolderRow
@@ -329,6 +363,8 @@ export function FolderList({
           index={index}
           tabIndex={roving.tabIndex(index)}
           onItemFocus={roving.onItemFocus}
+          markedCount={selected.has(folder.id) ? selected.size : 0}
+          selection={selection}
         />
       ))}
     </div>
@@ -347,6 +383,9 @@ interface FolderRowProps {
   readonly tabIndex: 0 | -1;
   /** Stable (the roving list's state setter), so a row's props compare equal. */
   readonly onItemFocus: (index: number) => void;
+  /** How many folders are marked when this one is, 0 when it is not: the menu names the count. */
+  readonly markedCount: number;
+  readonly selection: SelectionActions | null;
 }
 
 /**
@@ -363,6 +402,8 @@ export function sameRowProps(a: FolderRowProps, b: FolderRowProps): boolean {
     a.index === b.index &&
     a.tabIndex === b.tabIndex &&
     a.onItemFocus === b.onItemFocus &&
+    a.markedCount === b.markedCount &&
+    a.selection === b.selection &&
     (a.folder === b.folder || JSON.stringify(a.folder) === JSON.stringify(b.folder))
   );
 }
@@ -381,6 +422,8 @@ function FolderRowView({
   index,
   tabIndex,
   onItemFocus,
+  markedCount,
+  selection,
 }: FolderRowProps) {
   const t = useT();
   const language = useLanguage();
@@ -395,6 +438,7 @@ function FolderRowView({
   const mark = folderMark(folder, online);
   const paused = folder.status.kind === "paused";
   const hints = folderHints(folder, t);
+  const marked = markedCount > 0;
 
   const openInExplorer = () => {
     void action.run(() => backend.openFolder(folder.id));
@@ -410,9 +454,16 @@ function FolderRowView({
       ? [
           {
             id: "move",
-            label: t("folder.menu.move"),
+            label:
+              markedCount > 1
+                ? t("folder.menu.moveMany", { count: markedCount })
+                : t("folder.menu.move"),
             onSelect: () => {
-              open({ kind: "moveToGroup", folder });
+              open({
+                kind: "moveToGroup",
+                folderIds: selection?.actedOn(folder.id) ?? [folder.id],
+                name: folder.name,
+              });
             },
           },
         ]
@@ -485,7 +536,7 @@ function FolderRowView({
   return (
     <div
       role="listitem"
-      className={`row folder-row ${folderTone(folder, online)}`}
+      className={`row folder-row ${folderTone(folder, online)}${marked ? " is-marked" : ""}`}
       onContextMenu={(event) => {
         // A right click opens the row menu, as in Explorer; the "…" stays faint until hover.
         event.preventDefault();
@@ -493,6 +544,9 @@ function FolderRowView({
         // menu must not pull the focus back to the row.
         const target = event.target;
         if (!(target instanceof Node) || !event.currentTarget.contains(target)) return;
+        // A right click on a folder that is not marked marks it alone, as in Explorer, so the
+        // marks on screen always show what the menu acts on.
+        if (!marked && selection !== null) selection.select(folder.id, "plain");
         main.current?.focus();
         setMenuOpen(true);
       }}
@@ -510,6 +564,7 @@ function FolderRowView({
             status,
             size,
             ...hints.map((hint) => hint.sentence),
+            marked ? t("folder.marked") : null,
           ]
             .filter(Boolean)
             .join(", ")}
@@ -518,6 +573,9 @@ function FolderRowView({
           title={`${folder.name}\n${displayName(folder.path)}`}
           onFocus={() => {
             onItemFocus(index);
+          }}
+          onPointerDown={(event) => {
+            selection?.press?.(event, folder.id);
           }}
           onDoubleClick={(event) => {
             if (clickedHint(event.target) === null) openInExplorer();
@@ -530,13 +588,25 @@ function FolderRowView({
               openHint(hint);
               return;
             }
-            // A single click only selects; Enter and a double click open (Explorer habit).
-            if (event.detail === 0) openInExplorer();
+            // A single click only marks; Enter and a double click open (Explorer habit).
+            if (event.detail === 0) {
+              openInExplorer();
+              return;
+            }
+            if (selection === null || selection.consumeClick()) return;
+            // The second click of a double click leaves the marks of the first as they are.
+            if (event.detail === 1) selection.select(folder.id, clickKind(event));
           }}
           onKeyDown={(event) => {
             if (isMenuKey(event)) {
               event.preventDefault();
               setMenuOpen(true);
+              return;
+            }
+            // Space marks or unmarks the focused folder, as in Explorer; Enter opens it.
+            if (event.key === " " && selection !== null) {
+              event.preventDefault();
+              selection.select(folder.id, "toggle");
             }
           }}
         >

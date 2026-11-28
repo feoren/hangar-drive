@@ -32,6 +32,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
 export const FIXED_KEYS: readonly { readonly combo: KeyCombo; readonly label: MessageKey }[] = [
   { combo: { key: "Escape" }, label: "help.key.close" },
   { combo: { key: "F10", shift: true }, label: "help.key.menu" },
+  { combo: { key: " " }, label: "help.key.mark" },
 ];
 
 export interface KeyInput {
@@ -71,9 +72,11 @@ export function formatCombo(combo: KeyCombo, t: Translate): string {
   parts.push(
     combo.key === "Escape"
       ? t("keys.escape")
-      : combo.key.length === 1
-        ? combo.key.toUpperCase()
-        : combo.key,
+      : combo.key === " "
+        ? t("keys.space")
+        : combo.key.length === 1
+          ? combo.key.toUpperCase()
+          : combo.key,
   );
   return parts.join("+");
 }
