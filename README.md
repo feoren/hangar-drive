@@ -156,7 +156,7 @@ planned is listed below.
 
 ### Install
 
-Download `Hangar Drive_<version>_x64-setup.exe` and `SHA256SUMS.txt` from the
+Download `Hangar.Drive_<version>_x64-setup.exe` and `SHA256SUMS.txt` from the
 [releases page](https://github.com/feoren/hangar-drive/releases) and run the installer. It installs
 for your user only. The installer is not code-signed yet, so Windows SmartScreen warns on the first
 start; check the file against `SHA256SUMS.txt` first, for example with `Get-FileHash` in PowerShell.
