@@ -111,3 +111,11 @@ describe("main window layout", () => {
     const block = css.slice(start, css.indexOf("\n}", start));
     expect(block).not.toMatch(/max-width/);
   });
+
+  it("never scrolls the group tabs up and down, only sideways", () => {
+    const start = css.indexOf(".group-tabs {");
+    const block = css.slice(start, css.indexOf("\n}", start));
+    expect(block).toContain("overflow: auto hidden;");
+    expect(block).toContain("padding-bottom: var(--hairline);");
+  });
+});

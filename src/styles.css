@@ -1176,8 +1176,13 @@ code.command {
   position: relative;
   display: flex;
   gap: 2px;
+  align-self: stretch;
   min-width: 0;
-  overflow-x: auto;
+  /* Room for the shown tab's underline, which lies on the bar's line: without it the line reaches
+     1 px out of the scrolling box and a vertical scrollbar shows up next to the tabs. */
+  margin-bottom: calc(-1 * var(--hairline));
+  padding-bottom: var(--hairline);
+  overflow: auto hidden;
   scrollbar-width: thin;
   scrollbar-color: var(--field-line) transparent;
 }
@@ -1207,7 +1212,7 @@ code.command {
   content: "";
   position: absolute;
   right: 10px;
-  bottom: -1px;
+  bottom: calc(-1 * var(--hairline));
   left: 10px;
   height: 2px;
   border-radius: 2px;
