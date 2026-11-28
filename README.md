@@ -235,13 +235,15 @@ On a Linux host with Docker and Docker Compose 2.24 or newer:
 git clone https://github.com/feoren/hangar-drive.git
 cd hangar-drive
 cp .env.example .env          # set HANGAR_DRIVE_PUBLIC_URL, for example https://drive.example.org/
-docker compose up -d --build
+docker compose up -d
 curl http://localhost:8080/api/v1/health
 docker compose exec server hangar-drive-server invite
 ```
 
 The last command prints the invite link for the first account. The server listens on `127.0.0.1`
-only; devices reach it through a reverse proxy with TLS. The image is a static binary on a
+only; devices reach it through a reverse proxy with TLS. Compose pulls the release's image
+`ghcr.io/feoren/hangar-drive-server` (amd64 and arm64); to build it from this repository
+instead, follow the comment in `docker-compose.yml`. The image is a static binary on a
 distroless base, running as an unprivileged user. The Compose file adds a read-only root file
 system, drops all capabilities and sets memory and process limits.
 

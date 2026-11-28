@@ -18,14 +18,19 @@ backups, updates and the server key number.
 
 ## Install in five steps
 
-1. Get the source, set the address devices will reach your server under, and build the image:
+1. Get the Compose file, set the address devices will reach your server under, and start the
+   server. Compose pulls the image of the release, `ghcr.io/feoren/hangar-drive-server`, for
+   amd64 and arm64:
 
    ```sh
-   git clone <repository URL> hangar-drive
+   git clone https://github.com/feoren/hangar-drive.git
    cd hangar-drive
    echo "HANGAR_DRIVE_PUBLIC_URL=https://drive.example.org/" > .env
-   docker compose up -d --build
+   docker compose up -d
    ```
+
+   To build the image from the source instead, follow the comment at the `image:` line of
+   `docker-compose.yml` and start with `docker compose up -d --build`.
 
    `HANGAR_DRIVE_PUBLIC_URL` is required: without it Compose refuses to start the service
    and the server itself does not start either, with a message that says how to set it.
@@ -36,7 +41,7 @@ backups, updates and the server key number.
 
    ```sh
    curl http://localhost:8080/api/v1/health
-   # {"version":"0.1.0","protocol_version":1}
+   # {"version":"0.2.0","protocol_version":1}
    ```
 
    The port is bound to `127.0.0.1` only. Devices never talk to it directly.
@@ -629,11 +634,12 @@ Changes made after the backup survive on the devices that had them.
 ## Updates
 
 ```sh
-git pull
-docker compose up -d --build
+git pull                 # the Compose file names the new release's image
+docker compose pull
+docker compose up -d
 ```
 
-To build the image for another machine, for example an ARM64 NAS, from an x86-64 one (both
+Built from the source instead: `git pull` and `docker compose up -d --build`. To build the image for another machine, for example an ARM64 NAS, from an x86-64 one (both
 platforms are cross-compiled, nothing runs under emulation):
 
 ```sh

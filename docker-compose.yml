@@ -1,7 +1,7 @@
-# Hangar Drive server, built from this repository.
+# Hangar Drive server, from the image published with each release (amd64 and arm64).
 #
 #   echo "HANGAR_DRIVE_PUBLIC_URL=https://drive.example.org/" > .env
-#   docker compose up -d --build
+#   docker compose up -d
 #   curl http://localhost:8080/api/v1/health
 #   docker compose exec server hangar-drive-server invite
 #
@@ -11,10 +11,13 @@
 
 services:
   server:
-    build:
-      context: .
-      dockerfile: server/Dockerfile
-    image: hangar-drive-server:local
+    # The release this file belongs to; a new release raises it. To build from this repository
+    # instead, replace the image line with the three build lines below and run
+    # `docker compose up -d --build`.
+    image: ghcr.io/feoren/hangar-drive-server:0.2.0
+    # build:
+    #   context: .
+    #   dockerfile: server/Dockerfile
     restart: unless-stopped
     environment:
       HANGAR_DRIVE_PORT: "8080"
