@@ -1463,8 +1463,15 @@ code.command {
   min-width: auto;
 }
 
+/* The parent folders count as nothing toward the path's smallest width (`width: 0`), so a long
+   path is cut in the middle ("E:\…\www.example.com") instead of leaving the line whole; they
+   grow back up to their own text (`max-width: max-content`). Without it the path's smallest width
+   was its full text, and a long path vanished although its folder name had room. */
 .folder-row .path-head {
-  flex-shrink: 1000;
+  flex: 1 1 0;
+  width: 0;
+  min-width: 0;
+  max-width: max-content;
 }
 
 .folder-row .path-tail {

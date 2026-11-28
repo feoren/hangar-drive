@@ -770,8 +770,10 @@ The tray shows one state for the whole app, the most urgent across all folders. 
   button. "Neue Gruppe" has a tab bar with a plus as its icon, so it is not mistaken for adding a
   folder.
 - **Folder rows.** [Design, owner 2026-11-28] One line of about 40 px per folder: a small folder
-  icon, the name in bold, the path muted after it (shown readable, at least about 6rem and its
-  last folder whole, or not at all, never as a fragment; the name ends in an ellipsis only when
+  icon, the name in bold, the path muted after it (cut in the middle with its own folder name
+  whole, "E:\…\www.example.com"; only when not even the folder name fits does the path leave the
+  line, never as a fragment; the parent folders count as nothing toward its smallest width, since
+  otherwise a long path vanished although its folder name had room, seen in the installed app; the name ends in an ellipsis only when
   even it does not fit, and the row's tooltip names the name and the full path, which are also in
   its accessible name),
   the hints, the content ("1.234 Dateien · 2,4 GB") right aligned, then the status in a column of
