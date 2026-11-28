@@ -3,7 +3,10 @@ import { describe, expect, it } from "vitest";
 import type { Folder, FolderStatus } from "../backend/types";
 import { createTranslator, LANGUAGES, type Language } from "../i18n";
 import {
+  folderContentParts,
   folderContentText,
+  folderCountText,
+  folderMark,
   folderShortStatusText,
   folderStatusText,
   folderTone,
@@ -47,6 +50,53 @@ describe("folder tone", () => {
     expect(folderTone(folder({ kind: "uploading", count: 3 }), true)).toBe("is-active");
     expect(folderTone(folder({ kind: "downloading", count: 3 }), true)).toBe("is-active");
     expect(folderTone(folder({ kind: "paused" }), true)).toBe("is-quiet");
+  });
+});
+
+describe("folder mark", () => {
+  it("gives every state its own shape, so color is never the only signal", () => {
+    const marks = [
+      folderMark(folder({ kind: "upToDate" }), true),
+      folderMark(folder({ kind: "uploading", count: 3 }), true),
+      folderMark(folder({ kind: "downloading", count: 3 }), true),
+      folderMark(folder({ kind: "paused" }), true),
+      folderMark(folder({ kind: "stopped", reason: "missing" }), true),
+    ];
+    expect(marks).toEqual(["ok", "up", "down", "paused", "stopped"]);
+  });
+
+  it("shows a done folder as quiet while the server does not answer", () => {
+    expect(folderMark(folder({ kind: "upToDate" }), false)).toBe("quiet");
+    expect(folderMark(folder({ kind: "stopped", reason: "tooLarge" }), false)).toBe("stopped");
+  });
+});
+
+describe("folder count", () => {
+  const de = createTranslator("de");
+
+  it("names the folders of the tab, with the separators of the language", () => {
+    expect(folderCountText(40, 40, false, "de", de)).toBe("40");
+    expect(folderCountText(1234, 1234, false, "de", de)).toBe("1.234");
+    expect(folderCountText(1234, 1234, false, "en", createTranslator("en"))).toBe("1,234");
+  });
+
+  it("names the hits out of the tab's folders while searching, also when nothing matches", () => {
+    expect(folderCountText(3, 40, true, "de", de)).toBe("3 von 40");
+    expect(folderCountText(0, 40, true, "de", de)).toBe("0 von 40");
+    expect(folderCountText(3, 40, true, "en", createTranslator("en"))).toBe("3 of 40");
+  });
+
+  it("shows nothing for a tab without folders", () => {
+    expect(folderCountText(0, 0, false, "de", de)).toBeNull();
+    expect(folderCountText(0, 0, true, "de", de)).toBeNull();
+  });
+
+  it("stays short in every language", () => {
+    for (const language of LANGUAGES) {
+      const text = folderCountText(123, 456, true, language, createTranslator(language)) ?? "";
+      expect(text, language).toMatch(/123.*456/);
+      expect(text.length, language).toBeLessThanOrEqual(14);
+    }
   });
 });
 
@@ -115,6 +165,20 @@ describe("folder content line", () => {
     expect(content("de", 1234, 6_200_000_000)).toBe("1.234 Dateien · 6,2 GB");
     expect(content("en", 1234, 6_200_000_000)).toBe("1,234 files · 6.2 GB");
     expect(content("de", 1, 2_000)).toBe("1 Datei · 2 kB");
+  });
+
+  it("keeps the two parts apart, so a narrow list can drop the files", () => {
+    const parts = folderContentParts(
+      { ...folder({ kind: "upToDate" }), fileCount: 1234, bytes: 6_200_000_000 },
+      "de",
+      createTranslator("de"),
+    );
+    expect(parts.files).toBe("1.234 Dateien");
+    expect(parts.size?.replace(/\u00a0/g, " ")).toBe("6,2 GB");
+    expect(folderContentParts(folder({ kind: "upToDate" }), "de", createTranslator("de"))).toEqual({
+      files: null,
+      size: null,
+    });
   });
 
   it("leaves out what is not known yet, and shows nothing when nothing is", () => {

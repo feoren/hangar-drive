@@ -4,6 +4,7 @@
 // in English and with made-up names only. The real mock backend then runs unchanged on it.
 
 import type { Millis, Warning } from "../../src/backend/types";
+import { isLanguage } from "../../src/i18n";
 import * as real from "../../src/backend/mock/scenarios";
 import * as fx from "./fixtures";
 
@@ -46,7 +47,12 @@ export function scenarioState(_id: real.ScenarioId, now: Millis): real.MockState
       folder.id === folderId ? { ...folder, status: next } : folder,
     );
   };
-  switch (readmeScene()) {
+  const scene = readmeScene();
+  if (scene === "preview" || scene.startsWith("preview-")) {
+    preview(state, scene);
+    return state;
+  }
+  switch (scene) {
     case "overview":
       state.sync.pendingFiles = 120;
       state.sync.bytesLeft = 840_000_000;
@@ -74,4 +80,29 @@ export function scenarioState(_id: real.ScenarioId, now: Millis): real.MockState
       break;
   }
   return state;
+}
+
+/**
+ * The preview scenes of run.mjs (not in the README): forty folders, named like
+ * `preview-grid-ru-groups`. "grid" shows the cards, a language code the texts of that language,
+ * "groups" three folder groups as tabs.
+ */
+function preview(state: real.MockState, scene: string): void {
+  const parts = scene.split("-").slice(1);
+  state.folders = fx.manyFolders();
+  state.sync.pendingFiles = 9_342;
+  state.sync.bytesLeft = 2_400_000_000;
+  const language = parts.find((part) => part.length === 2);
+  state.settings = {
+    ...state.settings,
+    folderView: parts.includes("grid") ? "grid" : "list",
+    language: isLanguage(language) ? language : "en",
+    folderGroups: parts.includes("groups")
+      ? [
+          { id: "g-work", name: "Work", folders: ["f-many-4", "f-many-10", "f-many-11"] },
+          { id: "g-family", name: "Family", folders: ["f-many-6", "f-many-19", "f-many-38"] },
+          { id: "g-media", name: "Media and archives", folders: ["f-many-1", "f-many-23"] },
+        ]
+      : [],
+  };
 }

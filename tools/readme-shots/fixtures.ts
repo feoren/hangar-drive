@@ -494,3 +494,78 @@ export function fakeQr(seed: number): QrMatrix {
   }
   return { size, modules: cells.map((dark) => (dark ? "1" : "0")).join("") };
 }
+
+/**
+ * Forty folders for the preview scenes (run.mjs, not in the README): short and very long names,
+ * deep paths, every status and both hints, to check that a long list stays calm.
+ */
+export function manyFolders(): Folder[] {
+  const names = [
+    "Documents",
+    "Photos",
+    "Projects",
+    "Music",
+    "Quarterly reports and tax documents 2019 to 2026",
+    "Invoices",
+    "Wedding photos of Anna and Ben, all cameras",
+    "Recipes",
+    "Thesis",
+    "Design assets",
+    "Client work Northwind",
+    "Client work Contoso, signed contracts and briefings",
+    "Scans",
+    "Podcast",
+    "Garden plans",
+    "Taxes",
+    "Car",
+    "House renovation 2025, offers, invoices and plans",
+    "Travel",
+    "Kids school",
+    "Archive",
+    "Screenshots",
+    "Fonts",
+    "Videos 2024",
+    "Videos 2025",
+    "Notes",
+    "Health",
+    "Bank statements",
+    "Board game rules",
+    "Band rehearsals",
+    "Old laptop backup",
+    "Website",
+    "Presentations",
+    "Letters",
+    "Manuals",
+    "Wallpapers",
+    "E-books",
+    "Sheet music",
+    "Family tree",
+    "Camera raw files from the trip through Norway and Sweden",
+  ];
+  return names.map((name, index): Folder => {
+    const status: Folder["status"] =
+      index === 1
+        ? { kind: "uploading", count: 117 }
+        : index === 2
+          ? { kind: "downloading", count: 3 }
+          : index === 9
+            ? { kind: "uploading", count: 9_222 }
+            : index === 13
+              ? { kind: "paused" }
+              : index === 20
+                ? { kind: "stopped", reason: "missing" }
+                : { kind: "upToDate" };
+    const drive = index % 3 === 0 ? "D:\\" : `${HOME}\\`;
+    const deep = index % 4 === 1 ? "Shared\\Family\\2026\\" : "";
+    return {
+      id: `f-many-${String(index)}`,
+      name,
+      path: `${drive}${deep}${name}`,
+      status,
+      freezeDays: index === 5 ? 14 : null,
+      notSyncedCount: index === 5 || index === 11 ? 3 : 0,
+      bytes: index === 38 ? null : 1_000_000 * ((index * 7_919) % 90_000) + 120_000,
+      fileCount: index === 38 ? null : 12 + ((index * 3_571) % 24_000),
+    };
+  });
+}

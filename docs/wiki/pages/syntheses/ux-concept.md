@@ -685,12 +685,10 @@ The tray shows one state for the whole app, the most urgent across all folders. 
 +------------------------------------------------------------------+
 |  (banner area, only when there is something to decide)           |
 |                                                                  |
-|  Ordner                                              [list|grid] |
-|  [folder] Hangar Drive    %USERPROFILE%\Hangar Drive   Aktuell [...] |
-|                                         1.234 Dateien · 2,4 GB   |
-|  [folder] Fotos           D:\Fotos         120 Dateien hoch... [...] |
-|                                       18.406 Dateien · 86,3 GB   |
-|  + Ordner hinzufügen                                             |
+|  Ordner 12      [Ordner suchen] [list|grid] [+ Ordner hinzufügen] |
+|  Alle  Arbeit  Familie  +                     (sticky head)      |
+|  [] Hangar Drive  %USERPROFILE%\...  1.234 Dateien · 2,4 GB  ● Aktuell  … |
+|  [] Fotos  D:\Fotos           18.406 Dateien · 86,3 GB  ↑ Lädt hoch · 120 … |
 |                                                                  |
 |  {used} von {quota} auf deinem Server belegt  (only above 80 %)  |
 +------------------------------------------------------------------+
@@ -761,10 +759,34 @@ The tray shows one state for the whole app, the most urgent across all folders. 
   counted on it ("Noch 2 weitere Hinweise"). A banner has a title, one sentence and one or two
   buttons. Banners are the only place where problems appear in the window, so the person never
   has to search.
-- **Folder rows.** [Design] Name, full path (muted, truncated in the middle, full path as tooltip
-  and accessible name), the status in a short form on one line with the folder's number of files
-  and size on this disk below it, so the status column is at most two lines in every state and
-  language (owner, 2026-11-28). The short form names the work and the files left ("Lädt hoch ·
+- **Many folders.** [Design, owner 2026-11-28: "absolut benutzerfreundlich, einfach und schön ...
+  da es viele Ordner werden können"] The folder head (heading with a quiet count, `main.folders.count`,
+  "40" or "2 von 40" while searching, a polite status; the search; the view switch; "Neue Gruppe"
+  before the first group; the button "+ Ordner hinzufügen" with its words, only the plus below
+  600 px; and the group tabs) stays at the top while the list scrolls, and `scroll-padding-top`
+  keeps a row reached by the arrow keys out from under it. There is no "Ordner hinzufügen" row or
+  card at the end of the list any more: at the end of a long list it was hard to reach, and the
+  button in the head is always in sight. An empty folder list keeps its own empty state with its
+  button. "Neue Gruppe" has a tab bar with a plus as its icon, so it is not mistaken for adding a
+  folder.
+- **Folder rows.** [Design, owner 2026-11-28] One line of about 40 px per folder: a small folder
+  icon, the name in bold, the path muted after it (shown readable, at least about 6rem and its
+  last folder whole, or not at all, never as a fragment; the name ends in an ellipsis only when
+  even it does not fit, and the row's tooltip names the name and the full path, which are also in
+  its accessible name),
+  the hints, the content ("1.234 Dateien · 2,4 GB") right aligned, then the status in a column of
+  its own so the states of all rows line up, and the row menu. Fine dividers start at the name; the
+  row under the mouse and the selected row are shaded instead, and the keyboard focus frames the
+  whole row. Every state has its own mark next to its words, so color is never alone and the marks
+  are drawn with outlines that survive Windows high contrast: a small green dot for "Aktuell" (a
+  ring while offline, when nothing can be confirmed), the arrows "↑" and "↓" in the traffic colors
+  of the header while uploading and downloading, two bars for paused, a red "!" in a circle for a
+  stopped folder. "Aktuell" stays muted; only work and problems stand out. The "…" is faint until
+  the mouse or the focus is on the row; a right click on the row opens the same menu, as in
+  Explorer. Below a list width of 600 px (the smallest window) the file count and the words of the
+  hints are left out; their marks stay, and the full text stays the tooltip and accessible name.
+  The status is a short form ("Lädt hoch · 9.222", `folder.short.uploading` /
+  `folder.short.downloading`). The short form names the work and the files left ("Lädt hoch ·
   9.222", `folder.short.uploading` / `folder.short.downloading`) or only a stopped folder's reason
   ("Ordner fehlt", `folder.short.stopped.*`; "Angehalten" in front would not fit a card in Russian
   or Greek; the red tone and the alert shape of the icon, a folder with "!" (`FolderAlertIcon`),
@@ -786,14 +808,14 @@ The tray shows one state for the whole app, the most urgent across all folders. 
   (every reason of `folder.reason.*`), neutral while syncing, paused or offline. A segmented
   switch next to "Ordner" (`main.view`, "Liste" and "Kacheln", `aria-pressed`) shows the same rows
   as cards; the choice is kept in the shell's `settings.json` (`folderView`, `set_folder_view`).
-- **Cards.** [Design, owner 2026-11-28: "absolut benutzerfreundlich, einfach und schön"] A card
-  holds the folder icon (the folder with "!" for a stopped folder), the name in at most two lines
-  with an ellipsis, and at its foot the one short status line and the quiet files and size line.
-  Every card has the height of the tallest (`grid-auto-rows: 1fr`), so the grid reads as calm
-  rows; the path is the card's tooltip only, since a card has no room for a path that is cut
-  twice. With a mouse the card's "…" appears on hover and while the card has the focus; touch and
-  pen (`hover: none` or `pointer: coarse`) always see it, and the keyboard opens it with Shift+F10
-  on the card as in the list. "Ordner hinzufügen" is a dashed card; the grid reflows from one
+- **Cards.** [Design, owner 2026-11-28: "absolut benutzerfreundlich, einfach und schön"] Small
+  cards of equal height, as wide as the row allows from 11rem on
+  (`repeat(auto-fill, minmax(min(100%, 11rem), 1fr))`), so many fit at once without looking
+  cramped. A card holds the folder icon (the folder with "!" for a stopped folder), the name in at
+  most two lines with an ellipsis, and at its foot the status with its mark and the quiet files and
+  size line. The path is the card's tooltip only. With a mouse the card's "…" appears on hover and
+  while the card has the focus; touch and pen (`hover: none` or `pointer: coarse`) always see it,
+  and the keyboard opens it with Shift+F10 on the card as in the list. The grid reflows down to one
   column at the minimum width.
 - **Hints in the row.** [Design, owner 2026-11-28] A folder's two quiet notes no longer float as
   loose lines under the row, where they read as belonging to no folder. They sit in the row
@@ -806,13 +828,14 @@ The tray shows one state for the whole app, the most urgent across all folders. 
   it. The row is one button, and a button cannot hold another, so the hint is a part of it that
   the row's click handler recognizes; the keyboard reaches the same list through the row menu
   ("3 Einträge werden nicht synchronisiert") and the folder number through "Ordnernummer
-  anzeigen". On a card the hints are small round badges on the corner of the folder icon, without
-  words. Each hint has its own mark, an "i" for the entries left out and a clock for no news, so
+  anzeigen". On a card only the most important hint is a small round badge on the corner of the
+  folder icon, without words (two badges covered the name); all hints stay in the card's accessible
+  name and its menu. Each hint has its own mark, an "i" for the entries left out and a clock for no news, so
   the badges differ by shape and not by color alone (UX 12).
 - **Search.** [Design, owner 2026-11-28] A field "Ordner suchen" left of the view switch, exactly
   as high (32 px), filters the folders of the shown tab by name and path, without case and
-  accents ("muller" finds "Müller"). Its ✕ and Escape clear it. While a search runs, "Ordner
-  hinzufügen" leaves the list, and with no hit a short line says "Kein Ordner passt zu „…“."
+  accents ("muller" finds "Müller"). Its ✕ and Escape clear it. While a search runs, the count
+  says how many folders match, and with no hit a short line says "Kein Ordner passt zu „…“."
   (`search.*`). The search is not kept: a new window starts with all folders.
 - **Folder groups as tabs.** [Design, owner 2026-11-28] The person may sort folders into own
   groups, shown as tabs above the list: "Alle" first, then the groups in the order they were made;
@@ -826,8 +849,7 @@ The tray shows one state for the whole app, the most urgent across all folders. 
   line says so with "Rückgängig" (`common.undo`), which brings the group back with its folders
   and shows it again. A folder's row menu gets "In Gruppe verschieben …" once a group exists; a small
   dialog lists "Keine Gruppe" and the groups, the current one checked, and one click moves the
-  folder. A folder is in at most one group. "Ordner hinzufügen" belongs to "Alle"; an empty group
-  says how to fill it. The tabs are an ARIA tablist (arrow keys, Home and End move and show a
+  folder. A folder is in at most one group. An empty group says how to fill it. The tabs are an ARIA tablist (arrow keys, Home and End move and show a
   tab, one tab stop), the list below is its tab panel. More tabs than fit scroll sideways: a thin
   scrollbar, the mouse wheel turned sideways while there is room (at either end it scrolls the
   page), and the shown tab always brought into sight after a click, a key and a restart, instantly

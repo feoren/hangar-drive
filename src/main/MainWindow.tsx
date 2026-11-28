@@ -48,11 +48,12 @@ import {
   useFolderGroups,
   type FolderGroups,
 } from "./FolderGroups";
-import { FolderList, FolderViewSwitch, useFolderView } from "./FolderList";
+import { FolderList, FolderViewSwitch, folderCountText, useFolderView } from "./FolderList";
 import {
   addGroup,
   ALL_TAB,
   deleteGroup,
+  foldersOfTab,
   moveFolder,
   newGroupId,
   renameGroup,
@@ -159,7 +160,13 @@ export function MainWindow({
   const hasGroups = groups.groups.length > 0;
   const shown = visibleFolders(snapshot.folders, groups.groups, groups.tab, query);
   const searching = query.trim() !== "";
-  const inAll = groups.tab === ALL_TAB;
+  const count = folderCountText(
+    shown.length,
+    foldersOfTab(snapshot.folders, groups.groups, groups.tab).length,
+    searching,
+    language,
+    t,
+  );
   const backend = useBackend();
   const shortcut = (id: ShortcutId) => {
     const combo = SHORTCUTS.find((entry) => entry.id === id)?.combo;
@@ -270,51 +277,71 @@ export function MainWindow({
           <StatusHeading />
           <BannerArea open={open} focus={focus} heads={heads} region={banner} />
           <section className="section" aria-labelledby="folders-title">
-            <div className="section-head">
-              <h2 id="folders-title" className="section-title">
-                {t("main.folders")}
-              </h2>
-              {snapshot.folders.length > 0 && (
-                <div className="folder-tools">
-                  <FolderSearch value={query} onChange={setQuery} />
-                  {!hasGroups && (
+            {/* Stays on top while the folders scroll, so the search, the tabs and "Add folder"
+                are always at hand in a long list. */}
+            <div className="folder-head">
+              <div className="section-head">
+                <h2 id="folders-title" className="section-title">
+                  {t("main.folders")}
+                </h2>
+                {count !== null && (
+                  <span className="section-count" role="status">
+                    {count}
+                  </span>
+                )}
+                {snapshot.folders.length > 0 && (
+                  <div className="folder-tools">
+                    <FolderSearch value={query} onChange={setQuery} />
+                    {!hasGroups && (
+                      <button
+                        type="button"
+                        className="tool-button"
+                        aria-label={t("groups.new")}
+                        title={t("groups.new")}
+                        onClick={() => {
+                          open({ kind: "groupName", groupId: null });
+                        }}
+                      >
+                        <GroupAddIcon size={18} />
+                      </button>
+                    )}
+                    <FolderViewSwitch view={folderView} onChange={setFolderView} />
                     <button
                       type="button"
-                      className="tool-button"
-                      aria-label={t("groups.new")}
-                      title={t("groups.new")}
+                      className="tool-button add-button"
+                      title={t("main.addFolder")}
                       onClick={() => {
-                        open({ kind: "groupName", groupId: null });
+                        open({ kind: "addFolder" });
                       }}
                     >
-                      <GroupAddIcon size={18} />
+                      <PlusIcon size={18} />
+                      <span className="add-button-text">{t("main.addFolder")}</span>
                     </button>
-                  )}
-                  <FolderViewSwitch view={folderView} onChange={setFolderView} />
-                </div>
+                  </div>
+                )}
+              </div>
+              {snapshot.folders.length > 0 && hasGroups && (
+                <GroupTabs
+                  idBase={tabsId}
+                  panelId={panelId}
+                  groups={groups.groups}
+                  tab={groups.tab}
+                  onTab={groups.setTab}
+                  onNew={() => {
+                    open({ kind: "groupName", groupId: null });
+                  }}
+                  onRename={(group) => {
+                    open({ kind: "groupName", groupId: group.id });
+                  }}
+                  onDelete={(group) => {
+                    const before = groups.groups;
+                    groups.change(deleteGroup(before, group.id));
+                    groups.setTab(ALL_TAB);
+                    setDeletedGroup({ group, before });
+                  }}
+                />
               )}
             </div>
-            {snapshot.folders.length > 0 && hasGroups && (
-              <GroupTabs
-                idBase={tabsId}
-                panelId={panelId}
-                groups={groups.groups}
-                tab={groups.tab}
-                onTab={groups.setTab}
-                onNew={() => {
-                  open({ kind: "groupName", groupId: null });
-                }}
-                onRename={(group) => {
-                  open({ kind: "groupName", groupId: group.id });
-                }}
-                onDelete={(group) => {
-                  const before = groups.groups;
-                  groups.change(deleteGroup(before, group.id));
-                  groups.setTab(ALL_TAB);
-                  setDeletedGroup({ group, before });
-                }}
-              />
-            )}
             {deletedGroup !== null && (
               <Feedback
                 action={
@@ -365,14 +392,13 @@ export function MainWindow({
                     {searching ? t("search.empty", { query: query.trim() }) : t("groups.empty")}
                   </p>
                 )}
-                {(shown.length > 0 || (inAll && !searching)) && (
+                {shown.length > 0 && (
                   <FolderList
                     folders={shown}
                     view={folderView}
                     online={snapshot.sync.connection.kind === "online"}
                     open={open}
                     onDeleted={setDeleted}
-                    showAdd={inAll && !searching}
                     hasGroups={hasGroups}
                   />
                 )}

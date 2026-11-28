@@ -203,13 +203,17 @@ export function ClockIcon(props: IconProps) {
   );
 }
 
-/** Two stacked tabs with a plus: a new folder group, apart from the plain plus of "Add folder". */
+/**
+ * A tab bar over a page with a plus on it: a new folder group, shown as a tab. No folder shape, so
+ * it never reads as "Add folder" next to that button.
+ */
 export function GroupAddIcon(props: IconProps) {
   return (
     <Svg {...props}>
-      <path d="M3 7.25V5.5a1.5 1.5 0 0 1 1.5-1.5h4l1.5 1.75h5.5A1.5 1.5 0 0 1 17 7.25V9" />
-      <path d="M3 7.25v7.25A1.5 1.5 0 0 0 4.5 16H10" />
-      <path d="M14.5 11.5v5M12 14h5" />
+      <path d="M2.75 7.75h14.5v7a1.5 1.5 0 0 1-1.5 1.5H4.25a1.5 1.5 0 0 1-1.5-1.5z" />
+      <path d="M2.75 7.75v-2.5a1.25 1.25 0 0 1 1.25-1.25h3.25a1.25 1.25 0 0 1 1.25 1.25v2.5" />
+      <path d="M8.5 5.75h4.25a1.25 1.25 0 0 1 1.25 1.25v.75" />
+      <path d="M10 10v3.75M8.125 11.875h3.75" />
     </Svg>
   );
 }

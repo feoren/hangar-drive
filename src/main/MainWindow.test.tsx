@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 
+import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MockBackend } from "../backend/mock/mockBackend";
@@ -664,15 +665,17 @@ describe("folders", () => {
     expect(mock.calls).toContain("setFolderView:grid");
     expect(grid.getAttribute("aria-pressed")).toBe("true");
     expect(list.getAttribute("aria-pressed")).toBe("false");
-    // The cards keep everything: name, status, size, the menu and the dashed "add" card.
+    // The cards keep everything: name, status, size and the menu; "Add folder" stays a button
+    // next to the search, never a card among the folders.
     const cards = all(".folder-list.is-grid .folder-row");
     expect(cards).toHaveLength(2);
     expect(cards[1]?.querySelector(".row-size")?.textContent.replace(/\s/g, " ")).toBe(
       "18.406 Dateien · 86,3 GB",
     );
-    expect(button("Fotos, D:\\Fotos, Aktuell").getAttribute("title")).toBe("D:\\Fotos");
+    expect(button("Fotos, D:\\Fotos, Aktuell").getAttribute("title")).toBe("Fotos\nD:\\Fotos");
     expect(button("Aktionen für „Fotos“")).toBeTruthy();
-    expect(document.querySelector(".is-grid .add-row")).not.toBeNull();
+    expect(document.querySelector(".folder-list .add-row")).toBeNull();
+    expect(button(/^Ordner hinzufügen$/).closest(".folder-tools")).not.toBeNull();
     // Read again on the next start.
     await renderWith(mock);
     expect(document.querySelector(".folder-list.is-grid")).not.toBeNull();
@@ -714,13 +717,18 @@ describe("folders", () => {
 
   it("moves through the list with the arrow keys as one tab stop", async () => {
     await renderApp();
+    // Only the folders: "Add folder" is a button in the head, not the list's last entry.
     const rows = all(".folder-list [data-roving]");
-    expect(rows.map((row) => row.tabIndex)).toEqual([0, -1, -1]);
+    expect(rows.map((row) => row.tabIndex)).toEqual([0, -1]);
     rows[0]?.focus();
     await key(rows[0] ?? document.body, "ArrowDown");
     expect(document.activeElement).toBe(rows[1]);
-    await key(rows[1] ?? document.body, "End");
-    expect(document.activeElement?.textContent).toContain("Ordner hinzufügen");
+    await key(rows[1] ?? document.body, "ArrowDown");
+    expect(document.activeElement).toBe(rows[1]);
+    await key(rows[1] ?? document.body, "Home");
+    expect(document.activeElement).toBe(rows[0]);
+    await key(rows[0] ?? document.body, "End");
+    expect(document.activeElement?.textContent).toContain("Fotos");
   });
 
   it("pauses one folder from its menu", async () => {
@@ -814,6 +822,22 @@ describe("folders", () => {
     );
   });
 
+  it("keeps name and path together before the hints, so a path without room drops out whole", async () => {
+    await renderApp("freeze");
+    const row = document.querySelector('.row-hint[data-hint="notSynced"]')?.closest(".row-text");
+    const parts = Array.from(row?.children ?? [], (child) => child.className);
+    expect(parts).toEqual(["row-title", "row-hints"]);
+    const title = row?.querySelector(".row-title");
+    expect(Array.from(title?.children ?? [], (child) => child.className)).toEqual([
+      "row-name",
+      "path row-sub",
+    ]);
+    // The whole path stays the tooltip and part of the row's name.
+    const path = title?.querySelector(".row-sub")?.getAttribute("title") ?? "";
+    expect(path).not.toBe("");
+    expect(row?.closest(".row-main")?.getAttribute("aria-label")).toContain(path);
+  });
+
   it("reaches the entries left out from the row menu too, for the keyboard", async () => {
     await renderApp("freeze");
     const hint = document.querySelector('.row-hint[data-hint="notSynced"]');
@@ -821,6 +845,70 @@ describe("folders", () => {
     await click(`Aktionen für „${name}“`);
     await click("3 Einträge werden nicht synchronisiert");
     expect(dialogTitle()).toBe("3 Einträge werden nicht synchronisiert");
+  });
+
+  it("keeps the list to the folders and offers 'Add folder' in the head above them", async () => {
+    await renderApp();
+    expect(document.querySelector(".add-row")).toBeNull();
+    expect(all('.folder-list > [role="listitem"]')).toHaveLength(2);
+    const head = document.querySelector(".folder-head");
+    // The head stays on top while the list scrolls: heading, count, search, view and "add".
+    expect(head?.querySelector("#folders-title")?.textContent).toBe("Ordner");
+    expect(head?.querySelector(".section-count")?.textContent).toBe("2");
+    expect(head?.querySelector('input[type="search"]')).not.toBeNull();
+    expect(head?.querySelector(".segmented")).not.toBeNull();
+    const add = button(/^Ordner hinzufügen$/);
+    expect(head?.contains(add)).toBe(true);
+    await click(add);
+    expect(dialogTitle()).toBe("Ordner hinzufügen");
+  });
+
+  it("counts the hits of a search next to the heading", async () => {
+    await renderApp();
+    const search = document.querySelector<HTMLInputElement>('input[type="search"]');
+    if (!search) throw new Error("no search");
+    await type(search, "foto");
+    expect(document.querySelector(".section-count")?.textContent).toBe("1 von 2");
+    expect(document.querySelector(".section-count")?.getAttribute("role")).toBe("status");
+    await type(search, "nichts davon");
+    expect(document.querySelector(".section-count")?.textContent).toBe("0 von 2");
+  });
+
+  it("opens the row menu with a right click on the row", async () => {
+    await renderApp();
+    const row = button("Fotos, D:\\Fotos").closest<HTMLElement>(".folder-row");
+    if (!row) throw new Error("no row");
+    await act(async () => {
+      row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+    await flush();
+    expect(all('[role="menuitem"]').map((item) => item.textContent)).toContain(
+      "Im Explorer öffnen",
+    );
+    expect(document.querySelector('[role="menu"]')?.getAttribute("aria-label")).toBe(
+      "Aktionen für „Fotos“",
+    );
+    // A right click inside the open menu (a portal, but React still bubbles the event to the row)
+    // leaves the focus on the menu, so the arrow keys keep working there.
+    const first = all('[role="menuitem"]')[0];
+    if (!first) throw new Error("no menu item");
+    first.focus();
+    await act(async () => {
+      first.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+    expect(document.activeElement).toBe(first);
+  });
+
+  it("marks each status with its own shape next to the words", async () => {
+    await renderApp("syncing");
+    const marks = all(".folder-row .row-mark").map((mark) => mark.getAttribute("data-mark"));
+    expect(marks.length).toBeGreaterThan(0);
+    expect(marks.every((mark) => mark === "up" || mark === "down")).toBe(true);
+    expect(all(".folder-row .row-mark").every((mark) => mark.getAttribute("aria-hidden"))).toBe(
+      true,
+    );
   });
 
   it("invites to add the first folder", async () => {

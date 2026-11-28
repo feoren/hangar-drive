@@ -1,10 +1,11 @@
-// The folder rows (UX 6.3): name, full path truncated in the middle, status in a few words with
-// the number of files and the size on this disk below it (two lines, never more), row menu. A
-// folder's hints (entries left out, no news from the other devices) sit in the row itself, after
-// the path, so they never float between rows. As a grid, the same rows are cards (the path is the
-// tooltip, the hints a badge), and "Add folder" is a dashed card; the choice is kept in the
-// shell's settings.
-// One tab stop for the list; arrow keys move, Enter opens the folder, Shift+F10 the menu.
+// The folder rows (UX 6.3), one line each so that many folders stay easy to scan: the name, the
+// path truncated in the middle, the folder's hints (entries left out, no news from the other
+// devices), then the number of files and the size, the status as a mark and a few words in a
+// column of its own, and the row menu. As a grid, the same rows are small cards of one height (the
+// path is the tooltip, the hints a badge on the icon); the choice is kept in the shell's settings.
+// "Add folder" is a button next to the search (MainWindow.tsx), not an entry of the list.
+// One tab stop for the list; arrow keys move, Enter opens the folder, Shift+F10, the context menu
+// key and a right click open the row menu.
 
 import { memo, useEffect, useRef, useState } from "react";
 
@@ -12,6 +13,7 @@ import type { Folder, FolderView, StopReason } from "../backend/types";
 import { formatSize } from "../format";
 import {
   displayName,
+  LOCALES,
   useLanguage,
   useT,
   type Language,
@@ -19,15 +21,7 @@ import {
   type Translate,
 } from "../i18n";
 import { useBackend } from "../ui/backendContext";
-import {
-  ClockIcon,
-  FolderAlertIcon,
-  FolderIcon,
-  GridIcon,
-  InfoIcon,
-  ListIcon,
-  PlusIcon,
-} from "../ui/icons";
+import { ClockIcon, FolderAlertIcon, FolderIcon, GridIcon, InfoIcon, ListIcon } from "../ui/icons";
 import { RowMenu, type MenuItem } from "../ui/Menu";
 import { Feedback, PathText } from "../ui/parts";
 import { isMenuKey, useRoving } from "../ui/roving";
@@ -100,10 +94,59 @@ export function folderShortStatusText(folder: Folder, t: Translate): string {
  * which would read as empty; null when neither is known.
  */
 export function folderContentText(folder: Folder, language: Language, t: Translate): string | null {
-  const parts: string[] = [];
-  if (folder.fileCount !== null) parts.push(t("folder.files", { count: folder.fileCount }));
-  if (folder.bytes !== null) parts.push(formatSize(language, folder.bytes));
+  const { files, size } = folderContentParts(folder, language, t);
+  const parts = [files, size].filter((part) => part !== null);
   return parts.length === 0 ? null : parts.join(" · ");
+}
+
+/** The two parts of the content line, each null while unknown; a narrow list drops the files. */
+export function folderContentParts(
+  folder: Folder,
+  language: Language,
+  t: Translate,
+): { readonly files: string | null; readonly size: string | null } {
+  return {
+    files: folder.fileCount === null ? null : t("folder.files", { count: folder.fileCount }),
+    size: folder.bytes === null ? null : formatSize(language, folder.bytes),
+  };
+}
+
+/**
+ * The small mark before the status words, one shape per state so color is never the only signal
+ * (UX 12): a dot for done (filled and green only while the server answers, a ring offline), an
+ * arrow for the work, two bars for paused, an exclamation mark for a folder that needs the person.
+ */
+export type FolderMark = "ok" | "quiet" | "up" | "down" | "paused" | "stopped";
+
+export function folderMark(folder: Folder, online: boolean): FolderMark {
+  switch (folder.status.kind) {
+    case "upToDate":
+      return online ? "ok" : "quiet";
+    case "uploading":
+      return "up";
+    case "downloading":
+      return "down";
+    case "paused":
+      return "paused";
+    case "stopped":
+      return "stopped";
+  }
+}
+
+/**
+ * The quiet count next to the "Folders" heading: the folders of the shown tab, and while
+ * searching the hits out of those ("3 von 40"); null without folders.
+ */
+export function folderCountText(
+  shown: number,
+  total: number,
+  searching: boolean,
+  language: Language,
+  t: Translate,
+): string | null {
+  if (total === 0) return null;
+  if (!searching) return new Intl.NumberFormat(LOCALES[language]).format(total);
+  return t("main.folders.count", { shown, total });
 }
 
 /**
@@ -231,7 +274,6 @@ export function FolderList({
   online,
   open,
   onDeleted,
-  showAdd = true,
   hasGroups = false,
 }: {
   readonly folders: readonly Folder[];
@@ -241,13 +283,10 @@ export function FolderList({
   readonly open: Open;
   /** A folder was deleted everywhere (the person said yes in the native question). */
   readonly onDeleted: (name: string) => void;
-  /** "Add folder" at the end; left out in a group's tab and while searching. */
-  readonly showAdd?: boolean;
   /** The person has groups, so the row menu offers "In Gruppe verschieben". */
   readonly hasGroups?: boolean;
 }) {
-  const t = useT();
-  const roving = useRoving(folders.length + (showAdd ? 1 : 0));
+  const roving = useRoving(folders.length);
   return (
     <div
       className={view === "grid" ? "folder-list is-grid" : "list folder-list"}
@@ -267,27 +306,6 @@ export function FolderList({
           onItemFocus={roving.onItemFocus}
         />
       ))}
-      {showAdd && (
-        <div role="listitem" className="row add-row">
-          <button
-            type="button"
-            className="row-main add-folder"
-            data-roving
-            tabIndex={roving.tabIndex(folders.length)}
-            onFocus={() => {
-              roving.onItemFocus(folders.length);
-            }}
-            onClick={() => {
-              open({ kind: "addFolder" });
-            }}
-          >
-            <span className="row-icon">
-              <PlusIcon />
-            </span>
-            <span className="row-name">{t("main.addFolder")}</span>
-          </button>
-        </div>
-      )}
     </div>
   );
 }
@@ -344,6 +362,8 @@ function FolderRowView({
   const status = folderStatusText(folder, t);
   const shortStatus = folderShortStatusText(folder, t);
   const size = folderContentText(folder, language, t);
+  const content = folderContentParts(folder, language, t);
+  const mark = folderMark(folder, online);
   const paused = folder.status.kind === "paused";
   const hints = folderHints(folder, t);
 
@@ -434,7 +454,20 @@ function FolderRowView({
   ];
 
   return (
-    <div role="listitem" className={`row folder-row ${folderTone(folder, online)}`}>
+    <div
+      role="listitem"
+      className={`row folder-row ${folderTone(folder, online)}`}
+      onContextMenu={(event) => {
+        // A right click opens the row menu, as in Explorer; the "…" stays faint until hover.
+        event.preventDefault();
+        // React lets the event bubble out of the menu's portal too; a right click inside the open
+        // menu must not pull the focus back to the row.
+        const target = event.target;
+        if (!(target instanceof Node) || !event.currentTarget.contains(target)) return;
+        main.current?.focus();
+        setMenuOpen(true);
+      }}
+    >
       <div className="row-line">
         <button
           ref={main}
@@ -451,7 +484,9 @@ function FolderRowView({
           ]
             .filter(Boolean)
             .join(", ")}
-          title={displayName(folder.path)}
+          // The name may end in an ellipsis in a narrow row or on a card, so the tooltip names
+          // it whole above the path.
+          title={`${folder.name}\n${displayName(folder.path)}`}
           onFocus={() => {
             onItemFocus(index);
           }}
@@ -477,36 +512,57 @@ function FolderRowView({
           }}
         >
           <span className="row-icon">
-            {folder.status.kind === "stopped" ? <FolderAlertIcon /> : <FolderIcon />}
+            {folder.status.kind === "stopped" ? (
+              <FolderAlertIcon size={18} />
+            ) : (
+              <FolderIcon size={18} />
+            )}
           </span>
           <span className="row-text">
-            <span className="row-name">{folder.name}</span>
-            <span className="row-subline">
+            {/* Name and path in one line of their own: a path without room drops out whole
+                (styles.css), the hints after them always stay. */}
+            <span className="row-title">
+              <span className="row-name">{folder.name}</span>
               <PathText path={folder.path} className="row-sub" />
-              {hints.length > 0 && (
-                <span className="row-hints">
-                  {hints.map((hint) => (
-                    <span
-                      key={hint.kind}
-                      className={hint.warn ? "row-hint is-warn" : "row-hint"}
-                      data-hint={hint.kind}
-                      title={hint.sentence}
-                    >
-                      {/* Its own shape per hint, so the grid's badges differ by more than
-                          color (UX 12). */}
-                      {hint.kind === "freeze" ? <ClockIcon size={14} /> : <InfoIcon size={14} />}
-                      <span className="row-hint-text">{hint.short}</span>
-                    </span>
-                  ))}
-                </span>
-              )}
             </span>
+            {hints.length > 0 && (
+              <span className="row-hints">
+                {hints.map((hint) => (
+                  <span
+                    key={hint.kind}
+                    className={hint.warn ? "row-hint is-warn" : "row-hint"}
+                    data-hint={hint.kind}
+                    title={hint.sentence}
+                  >
+                    {/* Its own shape per hint, so the grid's badges differ by more than
+                        color (UX 12). */}
+                    {hint.kind === "freeze" ? <ClockIcon size={14} /> : <InfoIcon size={14} />}
+                    <span className="row-hint-text">{hint.short}</span>
+                  </span>
+                ))}
+              </span>
+            )}
           </span>
           <span className="row-end">
-            <span className="row-status" title={status}>
-              {shortStatus}
+            <span className="row-state">
+              <span className="row-mark" data-mark={mark} aria-hidden="true">
+                {mark === "up" ? "↑" : mark === "down" ? "↓" : null}
+              </span>
+              <span className="row-status" title={status}>
+                {shortStatus}
+              </span>
             </span>
-            {size !== null && <span className="row-size">{size}</span>}
+            {size !== null && (
+              <span className="row-size" title={size}>
+                {content.files !== null && (
+                  <span className="row-files">
+                    {content.files}
+                    {content.size !== null && <span className="row-sep"> · </span>}
+                  </span>
+                )}
+                {content.size}
+              </span>
+            )}
           </span>
         </button>
         <RowMenu

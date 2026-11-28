@@ -3,7 +3,14 @@
 // scheme, e.g. hangar-drive-dark.png (the overview) and hangar-drive-versions-light.png. Modeled on
 // the readme-shots tools of Hangar and Hangar Note (MIT, same owner).
 //
-// Usage: pnpm readme:shots [--scene <name>]...   (default: every scene)
+// Usage: pnpm readme:shots [--scene <name>]... [--out <dir>]   (default: every scene)
+//
+// Preview scenes check the folder views with forty folders and are never part of the README:
+// `--scene preview` or `--scene preview-<parts>`, the parts joined by "-" in any order: "grid" (cards), a language code
+// such as "ru", "groups" (three group tabs), "narrow" (640 px) or "wide" (1100 px), "scrolled" (the
+// list scrolled, the folder head on top), "search" (a search with a few hits) and "focus" (the
+// third folder chosen with the keyboard). They land in
+// tests/.tmp/readme-previews unless --out names another folder.
 //
 // The mock backend keeps its logic; only its example data (fixtures.ts), the starting state of
 // each scene (scenarios.ts) and its dev setup (devMock.ts) are swapped for the English README
@@ -24,6 +31,7 @@ const HERE = import.meta.dirname;
 const REPO = path.resolve(HERE, "../..");
 const WORK = path.join(REPO, "tests/.tmp/readme-shots");
 const OUT_DIR = path.join(REPO, "docs/images");
+const PREVIEW_DIR = path.join(REPO, "tests/.tmp/readme-previews");
 
 /** The window in CSS pixels, drawn at twice the density so the text stays sharp on any screen. */
 const WIDTH = 800;
@@ -113,7 +121,7 @@ const SCENES = [
     file: "hangar-drive",
     maxBytes: 300 * KB,
     // As tall as the four folders need, without an empty lower half.
-    height: 400,
+    height: 310,
     steps: [
       { ready: `(${shows(".traffic")} && ${shows("body", "Syncing 120 files")})`, timeout: 10_000 },
     ],
@@ -273,10 +281,54 @@ const FREEZE_ANIMATIONS = `(() => {
   return true;
 })()`;
 
+/** A preview scene from its name (see the usage at the top); null for any other name. */
+function previewScene(name) {
+  if (name !== "preview" && !name.startsWith("preview-")) return null;
+  const parts = name.split("-").slice(1);
+  const steps = [];
+  if (parts.includes("search")) {
+    steps.push({
+      run: type('input[type="search"]', "photo"),
+      ready: shows(".section-count", "of"),
+    });
+  }
+  if (parts.includes("scrolled")) {
+    steps.push({
+      run: `(() => { document.querySelector(".main").scrollTop = 420; return true; })()`,
+      ready: "true",
+    });
+  }
+  if (parts.includes("focus")) {
+    // The third folder chosen with the keyboard: its background, its ring and its "…".
+    steps.push({
+      run: `(() => {
+        const rows = document.querySelectorAll(".folder-row .row-main");
+        rows[0].focus();
+        rows[0].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+        document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+        return true;
+      })()`,
+      ready: "true",
+    });
+  } else {
+    steps.push({ run: BLUR, ready: "true" });
+  }
+  return {
+    name,
+    file: name,
+    preview: true,
+    maxBytes: 2048 * KB,
+    width: parts.includes("narrow") ? 640 : parts.includes("wide") ? 1100 : WIDTH,
+    height: 760,
+    steps,
+  };
+}
+
 /** Loads one scene in one color scheme and returns the raw screenshot. */
 async function render(page, url, scene, scheme) {
+  const width = scene.width ?? WIDTH;
   await page.send("Emulation.setDeviceMetricsOverride", {
-    width: WIDTH,
+    width,
     height: scene.height ?? HEIGHT,
     deviceScaleFactor: SCALE,
     mobile: false,
@@ -314,7 +366,7 @@ async function render(page, url, scene, scheme) {
   }
   // Let the window settle, move the pointer away, stop the clock and freeze every animation.
   await sleep(600);
-  await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: WIDTH - 2, y: 2 });
+  await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: width - 2, y: 2 });
   await page.evaluate(`(() => { window.__readmeShots.freeze = true; return true; })()`);
   await sleep(400);
   await page.evaluate(FREEZE_ANIMATIONS);
@@ -322,22 +374,35 @@ async function render(page, url, scene, scheme) {
   return page.screenshot();
 }
 
-/** Scene names from `--scene a --scene b` or `--scene a,b`; every scene without the option. */
+/**
+ * The scenes from `--scene a --scene b` or `--scene a,b` (every README scene without the option)
+ * and the folder from `--out`.
+ */
 function chosenScenes(argv) {
   const names = [];
+  let out = null;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--scene") names.push(...(argv[(i += 1)] ?? "").split(","));
     else if (arg.startsWith("--scene=")) names.push(...arg.slice(8).split(","));
-    else throw new Error(`Unknown argument ${arg}. Usage: run.mjs [--scene <name>]...`);
+    else if (arg === "--out") out = argv[(i += 1)] ?? null;
+    else if (arg.startsWith("--out=")) out = arg.slice(6);
+    else {
+      throw new Error(`Unknown argument ${arg}. Usage: run.mjs [--scene <name>]... [--out <dir>]`);
+    }
   }
-  if (names.length === 0) return SCENES;
+  if (names.length === 0) return { scenes: SCENES, out };
   const known = SCENES.map((scene) => scene.name);
-  const unknown = names.filter((name) => !known.includes(name));
+  const unknown = names.filter((name) => !known.includes(name) && !previewScene(name));
   if (unknown.length > 0) {
-    throw new Error(`Unknown scene ${unknown.join(", ")}. Known: ${known.join(", ")}.`);
+    throw new Error(
+      `Unknown scene ${unknown.join(", ")}. Known: ${known.join(", ")}, preview-<parts>.`,
+    );
   }
-  return SCENES.filter((scene) => names.includes(scene.name));
+  const scenes = names.map(
+    (name) => SCENES.find((scene) => scene.name === name) ?? previewScene(name),
+  );
+  return { scenes, out };
 }
 
 function removeWork() {
@@ -349,12 +414,13 @@ function removeWork() {
 }
 
 async function main() {
-  const scenes = chosenScenes(process.argv.slice(2));
+  const { scenes, out } = chosenScenes(process.argv.slice(2));
   const { version } = JSON.parse(readFileSync(path.join(REPO, "package.json"), "utf8"));
   const browserPath = findBrowser();
   rmSync(WORK, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   mkdirSync(WORK, { recursive: true });
-  mkdirSync(OUT_DIR, { recursive: true });
+  const outDir = (scene) => (out ? path.resolve(out) : scene.preview ? PREVIEW_DIR : OUT_DIR);
+  for (const scene of scenes) mkdirSync(outDir(scene), { recursive: true });
 
   let vite = null;
   let page = null;
@@ -377,7 +443,10 @@ async function main() {
         const optimized = optimizePng(raw);
         const { width, height } = pngSize(optimized);
         const name = `${scene.file}-${scheme}.png`;
-        const expected = { width: WIDTH * SCALE, height: (scene.height ?? HEIGHT) * SCALE };
+        const expected = {
+          width: (scene.width ?? WIDTH) * SCALE,
+          height: (scene.height ?? HEIGHT) * SCALE,
+        };
         if (width !== expected.width || height !== expected.height) {
           throw new Error(
             `${name}: got ${width} x ${height}, expected ${expected.width} x ${expected.height}.`,
@@ -388,7 +457,7 @@ async function main() {
             `${name}: ${optimized.length} bytes, more than the ${scene.maxBytes} allowed.`,
           );
         }
-        const target = path.join(OUT_DIR, name);
+        const target = path.join(outDir(scene), name);
         writeFileSync(target, optimized);
         console.log(
           `${path.relative(REPO, target)}: ${width} x ${height}, ${Math.round(optimized.length / KB)} KB` +

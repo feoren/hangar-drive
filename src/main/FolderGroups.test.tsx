@@ -205,13 +205,14 @@ describe("folder groups (UX 6.3)", () => {
 });
 
 describe("folder search (UX 6.3)", () => {
-  it("sits before the view switch at the same height", async () => {
+  it("sits before the view switch and 'Add folder' at the same height", async () => {
     await renderApp();
     const tools = document.querySelector(".folder-tools");
     expect(Array.from(tools?.children ?? [], (child) => child.className)).toEqual([
       "search",
       "tool-button",
       "segmented",
+      "tool-button add-button",
     ]);
     expect(search().getAttribute("placeholder")).toBe("Ordner suchen");
   });
