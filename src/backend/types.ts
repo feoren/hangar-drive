@@ -817,6 +817,11 @@ export type HandoverNotice =
   | { readonly kind: "alreadySynced"; readonly folder: string }
   /** The folder may not be synced, for the same reasons as a picked one. */
   | { readonly kind: "refused"; readonly reason: FolderRefusal; readonly folder: string | null }
+  /**
+   * A hidden folder or a folder right in the home folder: the person may add it in the app, but
+   * no other program may propose it.
+   */
+  | { readonly kind: "guarded" }
   /** The person said yes and adding the folder failed. */
   | { readonly kind: "failed" };
 

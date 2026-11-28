@@ -27,6 +27,8 @@ function noticeTexts(notice: HandoverNotice, t: Translate): { title: string; bod
         title: t("handover.refused.title"),
         body: folderRefusalText(notice.reason, notice.folder, t),
       };
+    case "guarded":
+      return { title: t("handover.refused.title"), body: t("handover.guarded.body", { app }) };
     case "failed":
       return { title: t("handover.refused.title"), body: t("error.unexpected") };
   }

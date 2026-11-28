@@ -1,12 +1,14 @@
 //! `hangar-drive://add-folder?path=<percent-encoded absolute path>` (ADR 0004): another program
 //! of this user, Hangar first of all, proposes a folder to sync. Any web page can fire such a
-//! link, so it is only ever a proposal: this module reads it strictly ([`parse`]), lets at most
-//! one proposal be open at a time with a short pause after a refusal ([`Gate`]), and holds the
-//! window's notice until the window listens ([`WindowNotices`]). The path never travels through
-//! the window; the backend checks the folder like a picked one and asks natively
-//! (`commands::hand_over_folder`, `confirm::hand_over_folder`).
+//! link, so it is only ever a proposal: this module reads it strictly ([`parse`]), refuses
+//! hidden folders and the main folders of the home folder even where the picker takes them
+//! ([`guarded`]), lets at most one proposal be open at a time with a growing pause after each
+//! one that added nothing ([`Gate`]), and holds the window's notice until the window listens
+//! ([`WindowNotices`]). The path never travels through the window; the backend checks the folder
+//! like a picked one and asks natively (`commands::hand_over_folder`,
+//! `confirm::hand_over_folder`).
 
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -24,10 +26,15 @@ const PARAMETER: &str = "path=";
 pub const MAX_PATH_BYTES: usize = 4096;
 /// The longest link taken: every byte of the longest path percent-encoded.
 pub const MAX_LINK_LEN: usize = PREFIX.len() + 2 + PARAMETER.len() + 3 * MAX_PATH_BYTES;
-/// How long further proposals are dropped after one ended without a folder added (a "no", a
-/// notice, a dialog that could not be shown): a page that fires the link in a loop gets one
-/// question, not a storm of them.
-pub const COOLDOWN: Duration = Duration::from_secs(30);
+/// How long further proposals are dropped after the first, second and third proposal in a row
+/// that ended without a folder added (a "no", a notice, a dialog that could not be shown); after
+/// the fourth, proposals are dropped until the app starts again. A page that fires the link in a
+/// loop gets a few questions, not a storm of them; an added folder starts the count again.
+pub const PAUSES: [Duration; 3] = [
+    Duration::from_secs(30),
+    Duration::from_secs(2 * 60),
+    Duration::from_secs(10 * 60),
+];
 
 /// Why an add-folder link was not taken. None of these reaches the person: a link that is not
 /// well formed is dropped (and logged), since nobody can do anything about it in the window.
@@ -134,16 +141,51 @@ fn hex(byte: u8) -> Option<u8> {
     }
 }
 
-/// Characters that change how a path looks without being visible: the bidi controls, the zero
-/// width characters, the byte order mark and the line and paragraph separators. The question
-/// shows the path, so it must read as what it is.
+/// Characters that change how a path looks without being seen, or look like a plain space
+/// without being one: every format character (Unicode category Cf, among them the bidi controls,
+/// the zero width characters, the soft hyphen, the byte order mark and the tag characters),
+/// every space separator but the plain space (Zs: the no-break space, the en and em spaces, the
+/// ideographic space ...), the line and paragraph separators, the variation selectors and the
+/// Hangul fillers. The question shows the path, so it must read as what it is.
 fn invisible(c: char) -> bool {
     matches!(c,
-        '\u{061C}'
+        // Cf
+        '\u{00AD}'
+        | '\u{0600}'..='\u{0605}'
+        | '\u{061C}'
+        | '\u{06DD}'
+        | '\u{070F}'
+        | '\u{0890}'..='\u{0891}'
+        | '\u{08E2}'
+        | '\u{180E}'
         | '\u{200B}'..='\u{200F}'
-        | '\u{2028}'..='\u{202E}'
-        | '\u{2060}'..='\u{2069}'
-        | '\u{FEFF}')
+        | '\u{202A}'..='\u{202E}'
+        | '\u{2060}'..='\u{2064}'
+        | '\u{2066}'..='\u{206F}'
+        | '\u{FEFF}'
+        | '\u{FFF9}'..='\u{FFFB}'
+        | '\u{110BD}'
+        | '\u{110CD}'
+        | '\u{13430}'..='\u{1343F}'
+        | '\u{1BCA0}'..='\u{1BCA3}'
+        | '\u{1D173}'..='\u{1D17A}'
+        | '\u{E0001}'
+        | '\u{E0020}'..='\u{E007F}'
+        // Zs without U+0020, Zl and Zp
+        | '\u{00A0}'
+        | '\u{1680}'
+        | '\u{2000}'..='\u{200A}'
+        | '\u{2028}'..='\u{2029}'
+        | '\u{202F}'
+        | '\u{205F}'
+        | '\u{3000}'
+        // Variation selectors, the combining grapheme joiner and the Hangul fillers
+        | '\u{034F}'
+        | '\u{FE00}'..='\u{FE0F}'
+        | '\u{E0100}'..='\u{E01EF}'
+        | '\u{115F}'..='\u{1160}'
+        | '\u{3164}'
+        | '\u{FFA0}')
 }
 
 /// A Windows path: a drive letter, a colon and a separator first (so no UNC share `\\server\`,
@@ -199,13 +241,16 @@ fn parts<'a>(rest: &'a str, separators: &[char]) -> Result<Vec<&'a str>, LinkErr
     Ok(names)
 }
 
-/// `CON`, `PRN`, `AUX`, `NUL`, `COM0` to `COM9` and `LPT0` to `LPT9` (with the superscript
-/// digits Windows also treats as devices), with or without an extension: Windows opens the
-/// device for such a name in any folder.
+/// `CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, `COM0` to `COM9` and `LPT0` to `LPT9`
+/// (with the superscript digits Windows also treats as devices), with or without an extension:
+/// Windows opens the device for such a name in any folder.
 fn reserved_device(name: &str) -> bool {
     let stem = name.split('.').next().unwrap_or(name).trim_end();
     let upper = stem.to_ascii_uppercase();
-    if matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
+    if matches!(
+        upper.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) {
         return true;
     }
     let mut chars = upper.chars();
@@ -221,18 +266,76 @@ fn reserved_device(name: &str) -> bool {
 /// The form a canonical path is shown and stored in: without the Windows verbatim prefix of a
 /// drive path (`\\?\C:\` becomes `C:\`), as the folder picker gives it. `None` for a network
 /// path (`\\?\UNC\`, `\\server\`), which a link may not propose even through a link or junction
-/// on a local drive.
-pub fn local_form(canonical: &std::path::Path) -> Option<PathBuf> {
+/// on a local drive, and for any other verbatim path whose rest is not a drive path `X:\` (a
+/// volume GUID path `\\?\Volume{...}\` and the like).
+pub fn local_form(canonical: &Path) -> Option<PathBuf> {
     let text = canonical.to_string_lossy();
     let plain = match text.strip_prefix(r"\\?\") {
-        Some(rest) if rest.starts_with(r"UNC\") => return None,
-        Some(rest) => rest,
+        Some(rest) if drive_path(rest) => rest,
+        Some(_) => return None,
         None => &text,
     };
     if plain.starts_with(r"\\") {
         return None;
     }
     Some(PathBuf::from(plain))
+}
+
+/// `X:\` and anything below it.
+fn drive_path(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    bytes.first().is_some_and(u8::is_ascii_alphabetic)
+        && bytes.get(1) == Some(&b':')
+        && bytes.get(2) == Some(&b'\\')
+}
+
+/// Whether a proposed folder is one the link may not offer even though the picker takes it
+/// (security review M1): a folder with a name starting with `.` anywhere in its canonical path
+/// (`.ssh`, `.aws`, `.gnupg`, `~/.config`, `~/.local`), a direct child of the home folder
+/// (`Documents`, `Desktop`, `Downloads`), and a folder that `marked` reports (Windows: hidden or
+/// system), the folder itself or any folder above it below the home folder. The person can
+/// still add such a folder in Hangar Drive itself.
+pub fn guarded(canonical: &Path, home: Option<&Path>, marked: impl Fn(&Path) -> bool) -> bool {
+    use hangar_drive_sync::roots::{key, within};
+    let dotted = canonical.components().any(|c| match c {
+        Component::Normal(name) => name.to_string_lossy().starts_with('.'),
+        _ => false,
+    });
+    if dotted || marked(canonical) {
+        return true;
+    }
+    let Some(home) = home.map(key) else {
+        return false;
+    };
+    if canonical.parent().map(key).as_deref() == Some(home.as_str()) {
+        return true;
+    }
+    canonical.ancestors().skip(1).any(|above| {
+        let above_key = key(above);
+        above_key != home && within(&above_key, &home) && marked(above)
+    })
+}
+
+/// Whether Windows marks `path` hidden or as a system folder (`AppData`, folders a program hid).
+#[cfg(windows)]
+pub fn hidden_or_system(path: &Path) -> bool {
+    use std::os::windows::ffi::OsStrExt as _;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileAttributesW, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM, INVALID_FILE_ATTRIBUTES,
+    };
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    // SAFETY: `wide` is a NUL-terminated UTF-16 string that outlives the call, which only reads
+    // it and returns the attributes or INVALID_FILE_ATTRIBUTES.
+    let attributes = unsafe { GetFileAttributesW(wide.as_ptr()) };
+    // A folder whose attributes cannot be read counts as marked: the proposal fails closed.
+    attributes == INVALID_FILE_ATTRIBUTES
+        || attributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) != 0
+}
+
+/// Elsewhere a hidden folder is one whose name starts with `.`, which [`guarded`] refuses anyway.
+#[cfg(not(windows))]
+pub fn hidden_or_system(_path: &Path) -> bool {
+    false
 }
 
 /// What the window shows instead of a question (ADR 0004); a proposal that leads to a question
@@ -249,6 +352,9 @@ pub enum Notice {
         reason: FolderRefusal,
         folder: Option<String>,
     },
+    /// A hidden folder or a main folder of the home folder ([`guarded`]): the person may add it
+    /// in the app, but no other program may propose it.
+    Guarded,
     /// The person said yes, and adding the folder failed.
     Failed,
 }
@@ -265,25 +371,30 @@ pub enum Outcome {
 }
 
 impl Outcome {
-    /// Whether the gate pauses after this outcome ([`COOLDOWN`]).
+    /// Whether the gate counts this outcome as one that added nothing ([`PAUSES`]).
     pub fn cools_down(&self) -> bool {
         !matches!(self, Outcome::Added)
     }
 }
 
-/// The state of the one proposal slot.
+/// The state of the one proposal slot. `misses` counts the proposals in a row that ended
+/// without a folder added; an added folder resets it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum Slot {
-    /// No proposal is open.
+    /// No proposal is open, and no pause runs.
     #[default]
     Idle,
     /// A proposal is being checked or asked about; every other one is dropped.
-    Open,
+    Open { misses: usize },
     /// The last one ended without a folder added; others are dropped until `until`.
-    CoolingDown { until: Instant },
+    CoolingDown { until: Instant, misses: usize },
+    /// Too many proposals in a row added nothing; every further one is dropped until the app
+    /// starts again.
+    Shut,
 }
 
-/// At most one open proposal, and a pause after one that ended without a folder added.
+/// At most one open proposal, and a growing pause after each one that ended without a folder
+/// added ([`PAUSES`]).
 #[derive(Debug, Default)]
 pub struct Gate(Mutex<Slot>);
 
@@ -291,32 +402,38 @@ impl Gate {
     /// Opens the slot for a proposal at `now`; `false` drops the proposal.
     pub fn try_open(&self, now: Instant) -> bool {
         let mut slot = lock(&self.0);
-        let free = match *slot {
-            Slot::Idle => true,
-            Slot::Open => false,
-            Slot::CoolingDown { until } => now >= until,
+        let misses = match *slot {
+            Slot::Idle => 0,
+            Slot::CoolingDown { until, misses } if now >= until => misses,
+            Slot::Open { .. } | Slot::CoolingDown { .. } | Slot::Shut => return false,
         };
-        if free {
-            *slot = Slot::Open;
-        }
-        free
+        *slot = Slot::Open { misses };
+        true
     }
 
-    /// Ends the open proposal at `now`, with the pause when `cool_down`.
-    pub fn close(&self, now: Instant, cool_down: bool) {
+    /// Ends the open proposal at `now`: without a pause after an added folder (`missed` false),
+    /// else with the next longer one, or shut after the last.
+    pub fn close(&self, now: Instant, missed: bool) {
         let mut slot = lock(&self.0);
-        *slot = if cool_down {
-            Slot::CoolingDown {
-                until: now + COOLDOWN,
-            }
-        } else {
+        let Slot::Open { misses } = *slot else {
+            return;
+        };
+        *slot = if !missed {
             Slot::Idle
+        } else {
+            match PAUSES.get(misses) {
+                Some(pause) => Slot::CoolingDown {
+                    until: now + *pause,
+                    misses: misses + 1,
+                },
+                None => Slot::Shut,
+            }
         };
     }
 }
 
-/// Closes the gate when the proposal ends, also when its thread ends early; with the pause
-/// unless [`Ticket::added`] said otherwise.
+/// Closes the gate when the proposal ends, also when its thread ends early; counted as a
+/// proposal that added nothing unless [`Ticket::ended`] said otherwise.
 pub struct Ticket<'a> {
     gate: &'a Gate,
     cool_down: bool,
@@ -507,6 +624,19 @@ mod tests {
             "%EF%BB%BF",
             "%E2%80%A8",
             "%E2%81%A6",
+            // Security review I1: the soft hyphen, the Mongolian vowel separator, a variation
+            // selector, a tag character, the Hangul filler, the no-break space, an en quad, a
+            // hair space, the ideographic space, the narrow no-break space.
+            "%C2%AD",
+            "%E1%A0%8E",
+            "%EF%B8%8F",
+            "%F3%A0%80%A1",
+            "%E3%85%A4",
+            "%C2%A0",
+            "%E2%80%80",
+            "%E2%80%8A",
+            "%E3%80%80",
+            "%E2%80%AF",
         ] {
             let path = if cfg!(windows) {
                 format!("C%3A%5Cmark{bad}er")
@@ -578,6 +708,8 @@ mod tests {
             r"C:\a\LPT9.log",
             r"C:\a\COM¹",
             r"C:\a\aux \b",
+            r"C:\a\CONIN$",
+            r"C:\a\conout$.txt",
         ] {
             assert_eq!(check_windows(bad), Err(LinkError::Relative), "{bad:?}");
         }
@@ -641,24 +773,155 @@ mod tests {
             r"\\?\UNC\server\share\marker",
             r"\\server\share\marker",
             r"\\?\\\server\share",
+            // Security review N4: a verbatim path whose rest is no drive path.
+            r"\\?\Volume{0a1b2c3d-0000-0000-0000-000000000000}\marker",
+            r"\\?\GLOBALROOT\Device\HarddiskVolume2\marker",
+            r"\\?\C:marker",
+            r"\\?\marker",
         ] {
             assert_eq!(local_form(std::path::Path::new(network)), None, "{network}");
         }
     }
 
-    // One open proposal at a time; after one that added nothing, a pause.
+    // Security review M1: hidden folders and the home folder's main folders are not offered.
     #[test]
-    fn one_proposal_is_open_at_a_time() {
+    fn hidden_folders_and_main_folders_of_home_are_guarded() {
+        let none = |_: &Path| false;
+        let (home, other) = if cfg!(windows) {
+            (r"C:\Users\marker", r"D:\Work")
+        } else {
+            ("/home/marker", "/srv/work")
+        };
+        let home = Path::new(home);
+        let at = |rest: &str| home.join(rest);
+        for refused in [
+            at(".ssh"),
+            at(".aws"),
+            at(".gnupg"),
+            at(".config"),
+            at(".local/share/marker"),
+            at("Projects/.secret/marker"),
+            at("Documents"),
+            at("Desktop"),
+            at("Downloads"),
+            Path::new(other).join(".hidden"),
+        ] {
+            assert!(guarded(&refused, Some(home), none), "{refused:?}");
+        }
+        for allowed in [
+            at("Documents/Project"),
+            at("Projects/marker"),
+            Path::new(other).join("marker"),
+            Path::new(other).to_path_buf(),
+        ] {
+            assert!(!guarded(&allowed, Some(home), none), "{allowed:?}");
+        }
+        // Without a home folder only the names count.
+        assert!(!guarded(&at("Documents"), None, none));
+        assert!(guarded(&at(".ssh"), None, none));
+
+        // A marked folder (Windows: hidden or system) refuses itself and everything below it,
+        // as long as it lies below the home folder; the home folder and what is above it do not
+        // count (the drive root carries both attributes).
+        let app_data = at("AppData");
+        let marked_app_data = |p: &Path| p == app_data;
+        assert!(guarded(
+            &at("AppData/Local/marker"),
+            Some(home),
+            marked_app_data
+        ));
+        let marked_home_and_above = |p: &Path| home.starts_with(p);
+        assert!(!guarded(
+            &at("Projects/marker"),
+            Some(home),
+            marked_home_and_above
+        ));
+        let marked_outside = |p: &Path| p == Path::new(other);
+        assert!(!guarded(
+            &Path::new(other).join("marker"),
+            Some(home),
+            marked_outside
+        ));
+        let marked_self = |p: &Path| p.ends_with("marker");
+        assert!(guarded(
+            &Path::new(other).join("marker"),
+            Some(home),
+            marked_self
+        ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_reports_a_hidden_folder() {
+        use std::os::windows::ffi::OsStrExt as _;
+        use windows_sys::Win32::Storage::FileSystem::{SetFileAttributesW, FILE_ATTRIBUTE_HIDDEN};
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join(".tmp")
+            .join("handover-hidden");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("plain")).unwrap();
+        std::fs::create_dir_all(dir.join("hidden")).unwrap();
+        let wide: Vec<u16> = dir
+            .join("hidden")
+            .as_os_str()
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
+        // SAFETY: `wide` is a NUL-terminated path that outlives the call.
+        assert_ne!(
+            unsafe { SetFileAttributesW(wide.as_ptr(), FILE_ATTRIBUTE_HIDDEN) },
+            0
+        );
+        assert!(!hidden_or_system(&dir.join("plain")));
+        assert!(hidden_or_system(&dir.join("hidden")));
+        assert!(
+            hidden_or_system(&dir.join("missing")),
+            "unreadable counts as marked"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // One open proposal at a time; after each one that added nothing, a longer pause, and after
+    // the fourth none until the app starts again; an added folder starts the count again.
+    #[test]
+    fn one_proposal_is_open_at_a_time_with_growing_pauses() {
         let gate = Gate::default();
         let start = Instant::now();
         assert!(gate.try_open(start));
         assert!(!gate.try_open(start), "a second one is dropped");
-        assert!(!gate.try_open(start + COOLDOWN * 10), "still open");
+        assert!(!gate.try_open(start + PAUSES[2] * 10), "still open");
         gate.close(start, false);
         assert!(gate.try_open(start), "a yes leaves no pause");
+
+        let mut now = start;
+        for pause in PAUSES {
+            gate.close(now, true);
+            assert!(!gate.try_open(now + pause / 2), "paused for {pause:?}");
+            assert!(!gate.try_open(now + pause - Duration::from_millis(1)));
+            now += pause;
+            assert!(gate.try_open(now), "free after {pause:?}");
+        }
+        gate.close(now, true);
+        for later in [
+            Duration::from_secs(60 * 60),
+            Duration::from_secs(30 * 24 * 60 * 60),
+        ] {
+            assert!(!gate.try_open(now + later), "shut until a new start");
+        }
+
+        // An added folder resets the count: the next miss pauses for the first pause only.
+        let gate = Gate::default();
+        assert!(gate.try_open(start));
         gate.close(start, true);
-        assert!(!gate.try_open(start + COOLDOWN / 2), "paused after a no");
-        assert!(gate.try_open(start + COOLDOWN));
+        assert!(gate.try_open(start + PAUSES[0]));
+        gate.close(start + PAUSES[0], false);
+        assert!(gate.try_open(start + PAUSES[0]));
+        gate.close(start + PAUSES[0], true);
+        assert!(
+            gate.try_open(start + PAUSES[0] * 2),
+            "back to the first pause"
+        );
     }
 
     #[test]
@@ -709,6 +972,10 @@ mod tests {
         assert_eq!(
             serde_json::to_value(Notice::NotSetUp).unwrap(),
             json!({ "kind": "notSetUp" })
+        );
+        assert_eq!(
+            serde_json::to_value(Notice::Guarded).unwrap(),
+            json!({ "kind": "guarded" })
         );
         assert_eq!(
             serde_json::to_value(Notice::AlreadySynced {

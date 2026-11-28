@@ -157,19 +157,24 @@ pub fn write_atomically(dir: &Path, bytes: &[u8]) -> std::io::Result<()> {
     written
 }
 
+/// Writes `bytes` to a new file at `path` that only this user may read (security review I3): a
+/// file or link left there (a crash, or another process of the user) is removed first, then the
+/// file is created exclusively, on Unix with mode 0600 and without following a link that
+/// appeared in between (`O_NOFOLLOW`), so nothing is written through a planted link.
 fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write as _;
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
     let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(path)?;
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt as _;
-        // A temporary file left from a crash keeps its old mode through `open`.
-        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     }
+    let mut file = options.open(path)?;
     file.write_all(bytes)?;
     file.sync_all()
 }
@@ -432,6 +437,19 @@ mod tests {
             let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode(&dir), 0o700);
             assert_eq!(mode(&dir.join(FILE_NAME)), 0o600);
+            // Security review I3: a link planted at the temporary file's place is removed, not
+            // written through.
+            let outside = dir.with_file_name("public-atomic-outside.txt");
+            std::fs::write(&outside, b"marker").unwrap();
+            std::os::unix::fs::symlink(&outside, dir.join(format!(".{FILE_NAME}.tmp"))).unwrap();
+            write_atomically(&dir, b"{\"third\":3}").unwrap();
+            assert_eq!(std::fs::read(&outside).unwrap(), b"marker");
+            assert_eq!(
+                std::fs::read(dir.join(FILE_NAME)).unwrap(),
+                b"{\"third\":3}"
+            );
+            assert_eq!(mode(&dir.join(FILE_NAME)), 0o600);
+            let _ = std::fs::remove_file(&outside);
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

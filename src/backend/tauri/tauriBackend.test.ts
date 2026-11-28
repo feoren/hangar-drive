@@ -428,6 +428,7 @@ describe("the sync engine's shapes", () => {
       { kind: "alreadySynced", folder: "Docs" },
       { kind: "refused", reason: "nested", folder: "Docs" },
       { kind: "refused", reason: "noAccess", folder: null },
+      { kind: "guarded" },
       { kind: "failed" },
     ];
     for (const notice of notices) box.handler?.({ type: "folderHandover", notice });

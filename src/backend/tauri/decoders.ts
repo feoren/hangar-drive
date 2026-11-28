@@ -484,6 +484,7 @@ export const event = union("type", {
       notSetUp: {},
       alreadySynced: { folder: str },
       refused: { reason: folderRefusal, folder: nullable(str) },
+      guarded: {},
       failed: {},
     }),
   },

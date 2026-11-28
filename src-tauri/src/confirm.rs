@@ -23,7 +23,14 @@ pub struct Confirm {
     pub message: String,
     pub yes: String,
     pub no: String,
+    /// The "yes" button is disabled for the first [`HOLD_YES_MS`] (Windows); only for a question
+    /// something outside the app can raise.
+    pub hold_yes: bool,
 }
+
+/// How long a held "yes" stays disabled.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub const HOLD_YES_MS: usize = 1000;
 
 fn word(language: &str, key: &str, fallback: &str) -> String {
     let text = texts::text(language, key).unwrap_or(fallback);
@@ -62,6 +69,7 @@ pub fn pairing(
         ),
         yes: word(language, "pair.confirm.yes", "Add"),
         no: word(language, "pair.confirm.no", "Cancel"),
+        hold_yes: false,
     }
 }
 
@@ -83,6 +91,7 @@ pub fn server_number(language: &str, number: &[String]) -> Confirm {
         ),
         yes: word(language, "server.fix.yes", "Connect"),
         no: word(language, "server.fix.no", "Cancel"),
+        hold_yes: false,
     }
 }
 
@@ -104,6 +113,7 @@ pub fn delete_everywhere(language: &str, folder_name: &str, days: u32) -> Confir
         ),
         yes: word(language, "folder.delete.confirm", "Delete"),
         no: word(language, "common.cancel", "Cancel"),
+        hold_yes: false,
     }
 }
 
@@ -140,6 +150,7 @@ fn question(language: &str, parts: &[String], yes: &str, no: &str) -> Confirm {
         message: paragraphs(parts),
         yes: word(language, yes, "OK"),
         no: word(language, no, "Cancel"),
+        hold_yes: false,
     }
 }
 
@@ -403,22 +414,34 @@ pub fn join_folder(
 }
 
 /// "Sync this folder?" for a folder another program proposed through a
-/// `hangar-drive://add-folder` link (ADR 0004): the full canonical path, what syncing it does
-/// and on which server, and that the request came from outside the app, since any web page can
-/// fire the link.
+/// `hangar-drive://add-folder` link (ADR 0004): the folder's name on a line of its own above the
+/// full canonical path (security review I1), what syncing it does and on which server, and that
+/// the request came from outside the app, since any web page can fire the link. Its "yes" is held
+/// back for a moment ([`HOLD_YES_MS`]), so a click or key press meant for something else when
+/// the dialog appears cannot answer it.
 pub fn hand_over_folder(language: &str, path: &str, host: &str) -> Confirm {
     let params = Params::from([("host", host.to_owned())]);
-    question(
-        language,
-        &[
-            filled(language, "handover.confirm.title", &params),
-            texts::isolate_name(path),
-            filled(language, "handover.confirm.body", &params),
-            filled(language, "handover.confirm.origin", &params),
-        ],
-        "handover.confirm.yes",
-        "handover.confirm.no",
-    )
+    let name = std::path::Path::new(path)
+        .file_name()
+        .map(|n| texts::isolate_name(&n.to_string_lossy()));
+    let place = match name {
+        Some(name) => format!("{name}\n{}", texts::isolate_name(path)),
+        None => texts::isolate_name(path),
+    };
+    Confirm {
+        hold_yes: true,
+        ..question(
+            language,
+            &[
+                filled(language, "handover.confirm.title", &params),
+                place,
+                filled(language, "handover.confirm.body", &params),
+                filled(language, "handover.confirm.origin", &params),
+            ],
+            "handover.confirm.yes",
+            "handover.confirm.no",
+        )
+    }
 }
 
 /// "Reset this folder on all devices?" with its name and how many files disappear (follow-up
@@ -533,6 +556,8 @@ pub enum DefaultButton {
 /// trusted, a device added). A key press meant for the window, Enter in a field or Space on a
 /// button, must never answer one with "yes", so each starts on "no" (security review LOW 1): the
 /// person confirms with a click, or with Tab and then Enter.
+// Only the Windows dialog sets a default button; macOS and Linux place theirs by slot.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn default_button() -> DefaultButton {
     DefaultButton::No
 }
@@ -563,59 +588,129 @@ fn answered_yes(button: i32) -> bool {
 /// Asks `confirm` in a native dialog and waits for the answer; `false` for "no" and for a
 /// dialog that could not be shown.
 ///
-/// Windows: a task dialog of its own, so "no" is the default button ([`default_button`]); the
-/// plugin's dialog always starts on its first button. macOS: the plugin's `NSAlert` with the
-/// buttons in reverse order, so "no" is the first button, which takes Return, and "yes" stands
-/// left of it [UNVERIFIED on a running macOS]. Linux: the plugin's dialog as it is; which button
-/// GTK or the desktop portal focuses is theirs to decide [UNVERIFIED on a running desktop].
+/// Windows: a task dialog of its own, so "no" is the default button ([`default_button`]) and a
+/// held "yes" stays disabled for a moment; a task dialog that cannot be shown is a "no" (security
+/// review N1), never the plugin's dialog, whose first button would be the default. macOS and
+/// Linux: the plugin's dialog with the buttons in [`plugin_slots`]; only its own "yes" answers
+/// yes ([`plugin_said_yes`]).
 pub fn ask(app: &tauri::AppHandle, confirm: Confirm) -> bool {
-    use tauri_plugin_dialog::{
-        DialogExt as _, MessageDialogButtons, MessageDialogKind, MessageDialogResult,
-    };
     let window = tauri::Manager::get_webview_window(app, crate::tray::MAIN_WINDOW);
     #[cfg(windows)]
     {
         let parent = window.as_ref().and_then(|w| w.hwnd().ok()).map(|h| h.0);
-        if let Some(answer) = windows_dialog::ask(parent, &confirm) {
-            return answer;
-        }
+        windows_dialog::ask(parent, &confirm).unwrap_or_else(|| {
+            eprintln!("hangar-drive: a native question could not be shown; taken as no");
+            false
+        })
     }
-    let reverse = cfg!(target_os = "macos") && default_button() == DefaultButton::No;
+    #[cfg(not(windows))]
+    {
+        plugin_ask(app, window.as_ref(), confirm)
+    }
+}
+
+/// The question in the dialog plugin's message box (macOS, Linux).
+#[cfg(not(windows))]
+fn plugin_ask(
+    app: &tauri::AppHandle,
+    window: Option<&tauri::WebviewWindow>,
+    confirm: Confirm,
+) -> bool {
+    use tauri_plugin_dialog::{DialogExt as _, MessageDialogButtons, MessageDialogKind};
     let yes = confirm.yes.clone();
-    let buttons = if reverse {
-        MessageDialogButtons::OkCancelCustom(confirm.no, confirm.yes)
-    } else {
-        MessageDialogButtons::OkCancelCustom(confirm.yes, confirm.no)
-    };
+    let (ok, cancel) = plugin_slots(&confirm, cfg!(target_os = "macos"));
     let mut dialog = app
         .dialog()
         .message(confirm.message)
         .title(confirm.title)
         .kind(MessageDialogKind::Warning)
-        .buttons(buttons);
-    if let Some(window) = &window {
+        .buttons(MessageDialogButtons::OkCancelCustom(ok, cancel));
+    if let Some(window) = window {
         dialog = dialog.parent(window);
     }
-    match dialog.blocking_show_with_result() {
-        MessageDialogResult::Custom(chosen) => chosen == yes,
-        MessageDialogResult::Ok | MessageDialogResult::Yes => !reverse,
-        _ => false,
+    plugin_said_yes(&dialog.blocking_show_with_result(), &yes)
+}
+
+/// The labels of the plugin's two slots, (OK, Cancel).
+///
+/// macOS (`first_is_no`): "no" in the OK slot, so it is the first button of the `NSAlert`, which
+/// takes Return, and "yes" stands left of it [UNVERIFIED on a running macOS].
+///
+/// Linux: "yes" in the OK slot and "no" in the Cancel slot. The reverse order, as on macOS, would
+/// turn Escape and closing the window into a "yes": GTK answers both with its delete response,
+/// which rfd 0.17 reports as Cancel and tauri-plugin-dialog 2.8 then maps to the label of the
+/// Cancel slot (code reading of `rfd/src/backend/gtk3/message_dialog.rs` and the plugin's
+/// `desktop.rs`). So Escape and closing say "no" here; which button GTK focuses first, and so
+/// what Return answers, the plugin cannot set [UNVERIFIED on a running desktop, security review
+/// M2 left open until the Linux build gets a dialog of its own].
+#[cfg(any(not(windows), test))]
+fn plugin_slots(confirm: &Confirm, first_is_no: bool) -> (String, String) {
+    if first_is_no {
+        (confirm.no.clone(), confirm.yes.clone())
+    } else {
+        (confirm.yes.clone(), confirm.no.clone())
     }
+}
+
+/// Whether the plugin's answer is the "yes" button itself; every other answer (the "no" button,
+/// Escape, a closed or failed dialog) is "no".
+#[cfg(any(not(windows), test))]
+fn plugin_said_yes(result: &tauri_plugin_dialog::MessageDialogResult, yes: &str) -> bool {
+    matches!(result, tauri_plugin_dialog::MessageDialogResult::Custom(chosen) if chosen == yes)
+}
+
+/// Whether a held "yes" may be pressed `elapsed_ms` after the dialog appeared.
+#[cfg(any(windows, test))]
+fn yes_released(elapsed_ms: usize) -> bool {
+    elapsed_ms >= HOLD_YES_MS
 }
 
 /// The Windows question through `TaskDialogIndirect` (comctl32 6, which the app manifest and
 /// the dialog plugin already require), with "no" as its default button.
 #[cfg(windows)]
 mod windows_dialog {
-    use super::{answered_yes, button_id, default_button, Confirm, NO_ID, YES_ID};
+    use super::{answered_yes, button_id, default_button, yes_released, Confirm, NO_ID, YES_ID};
+    use windows_sys::core::HRESULT;
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, WPARAM};
     use windows_sys::Win32::UI::Controls::{
         TaskDialogIndirect, TASKDIALOGCONFIG, TASKDIALOGCONFIG_0, TASKDIALOG_BUTTON,
-        TDF_ALLOW_DIALOG_CANCELLATION, TDF_POSITION_RELATIVE_TO_WINDOW, TDF_SIZE_TO_CONTENT,
-        TD_WARNING_ICON,
+        TDF_ALLOW_DIALOG_CANCELLATION, TDF_CALLBACK_TIMER, TDF_POSITION_RELATIVE_TO_WINDOW,
+        TDF_SIZE_TO_CONTENT, TDM_ENABLE_BUTTON, TDN_CREATED, TDN_TIMER, TD_WARNING_ICON,
     };
+    use windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW;
 
     fn wide(text: &str) -> Vec<u16> {
         text.encode_utf16().chain(Some(0)).collect()
+    }
+
+    fn enable_yes(hwnd: HWND, enabled: bool) {
+        // SAFETY: `hwnd` is the task dialog that called the callback, alive for the call;
+        // TDM_ENABLE_BUTTON takes the button ID and a BOOL and touches no memory of ours.
+        unsafe {
+            SendMessageW(
+                hwnd,
+                TDM_ENABLE_BUTTON as u32,
+                YES_ID as WPARAM,
+                LPARAM::from(enabled),
+            );
+        }
+    }
+
+    /// Holds "yes" back: disabled once the dialog exists, enabled by the timer (which ticks about
+    /// every 200 ms with the time since the dialog appeared) once [`yes_released`].
+    unsafe extern "system" fn hold_yes(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        _lparam: LPARAM,
+        _data: isize,
+    ) -> HRESULT {
+        match message as i32 {
+            TDN_CREATED => enable_yes(hwnd, false),
+            TDN_TIMER if yes_released(wparam) => enable_yes(hwnd, true),
+            _ => {}
+        }
+        0
     }
 
     /// The answer, or `None` when the dialog could not be shown.
@@ -634,12 +729,15 @@ mod windows_dialog {
                 pszButtonText: no.as_ptr(),
             },
         ];
+        let mut flags =
+            TDF_ALLOW_DIALOG_CANCELLATION | TDF_SIZE_TO_CONTENT | TDF_POSITION_RELATIVE_TO_WINDOW;
+        if confirm.hold_yes {
+            flags |= TDF_CALLBACK_TIMER;
+        }
         let config = TASKDIALOGCONFIG {
             cbSize: core::mem::size_of::<TASKDIALOGCONFIG>() as u32,
             hwndParent: parent.unwrap_or(core::ptr::null_mut()),
-            dwFlags: TDF_ALLOW_DIALOG_CANCELLATION
-                | TDF_SIZE_TO_CONTENT
-                | TDF_POSITION_RELATIVE_TO_WINDOW,
+            dwFlags: flags,
             pszWindowTitle: title.as_ptr(),
             Anonymous1: TASKDIALOGCONFIG_0 {
                 pszMainIcon: TD_WARNING_ICON,
@@ -648,14 +746,20 @@ mod windows_dialog {
             cButtons: buttons.len() as u32,
             pButtons: buttons.as_ptr(),
             nDefaultButton: button_id(default_button()),
+            pfCallback: if confirm.hold_yes {
+                Some(hold_yes)
+            } else {
+                None
+            },
             ..Default::default()
         };
         let mut pressed = 0i32;
         // SAFETY: `config` is fully initialized with its own size; every string it points to
         // (`title`, `message`, `yes`, `no`) and the `buttons` array are NUL-terminated or
-        // counted and outlive the call, which returns only when the dialog closed. The radio
-        // button and verification out pointers may be null as the API documents. The parent
-        // is the main window's handle or null; the call is modal to it.
+        // counted and outlive the call, which returns only when the dialog closed. The callback
+        // is a plain function that uses no callback data. The radio button and verification out
+        // pointers may be null as the API documents. The parent is the main window's handle or
+        // null; the call is modal to it.
         let hr = unsafe {
             TaskDialogIndirect(
                 &config,
@@ -708,7 +812,12 @@ mod tests {
         let parts: Vec<&str> = c.message.split("\n\n").collect();
         assert_eq!(parts.len(), 4, "{}", c.message);
         assert_eq!(parts[0], "Diesen Ordner mit Hangar Drive synchronisieren?");
-        assert_eq!(parts[1], path);
+        // The folder's name on its own line, then the full path (security review I1).
+        if cfg!(windows) {
+            assert_eq!(parts[1], format!("My Project\n{path}"));
+        } else {
+            assert_eq!(parts[1], format!("C:\\Users\\marker\\My Project\n{path}"));
+        }
         assert!(parts[2].contains("drive.example"), "{}", parts[2]);
         assert!(parts[2].contains("Versionen"), "{}", parts[2]);
         assert!(parts[3].contains("außerhalb"), "{}", parts[3]);
@@ -717,9 +826,9 @@ mod tests {
             ("Synchronisieren", "Nicht hinzufügen")
         );
         let c = hand_over_folder("en", "/home/marker/Project", "drive.example");
-        assert!(c
-            .message
-            .starts_with("Sync this folder with Hangar Drive?\n\n/home/marker/Project\n\n"));
+        assert!(c.message.starts_with(
+            "Sync this folder with Hangar Drive?\n\nProject\n/home/marker/Project\n\n"
+        ));
         assert_eq!((c.yes.as_str(), c.no.as_str()), ("Sync", "Do not add"));
         // A path cannot reorder the question (security review L7).
         let c = hand_over_folder("en", "/home/x\u{202E}gpj", "drive.example");
@@ -1068,15 +1177,60 @@ mod default_button_tests {
     }
 
     // The Windows question is the app's own task dialog, not the plugin's, whose first button
-    // ("yes") would be the default.
+    // ("yes") would be the default; a task dialog that cannot be shown is a "no" and never falls
+    // back to the plugin's (security review N1).
     #[test]
-    fn windows_asks_in_its_own_task_dialog() {
+    fn windows_asks_in_its_own_task_dialog_and_fails_closed() {
         let source = include_str!("confirm.rs");
         let ask = &source[source.find("pub fn ask(").unwrap()..];
         let ask = &ask[..ask.find("\n}\n").unwrap()];
-        let ours = ask.find("windows_dialog::ask").unwrap();
-        let plugin = ask.find(".blocking_show_with_result()").unwrap();
-        assert!(ours < plugin, "the task dialog comes first");
+        let windows =
+            &ask[ask.find("#[cfg(windows)]").unwrap()..ask.find("#[cfg(not(windows))]").unwrap()];
+        assert!(windows.contains("windows_dialog::ask(parent, &confirm).unwrap_or_else("));
+        assert!(windows.contains("false"));
+        assert!(!windows.contains("plugin_ask"), "{windows}");
         assert!(source.contains("nDefaultButton: button_id(default_button())"));
+    }
+
+    // Security review M2: only the plugin's own "yes" answers yes; Escape, closing and a failed
+    // dialog say no. macOS puts "no" first; Linux keeps "no" in the Cancel slot, which Escape and
+    // closing the window report.
+    #[test]
+    fn the_plugin_dialog_says_yes_only_for_its_yes_button() {
+        use tauri_plugin_dialog::MessageDialogResult;
+        let c = reset("en");
+        assert_eq!(plugin_slots(&c, true), (c.no.clone(), c.yes.clone()));
+        assert_eq!(plugin_slots(&c, false), (c.yes.clone(), c.no.clone()));
+        assert!(plugin_said_yes(
+            &MessageDialogResult::Custom(c.yes.clone()),
+            &c.yes
+        ));
+        for other in [
+            MessageDialogResult::Custom(c.no.clone()),
+            MessageDialogResult::Ok,
+            MessageDialogResult::Yes,
+            MessageDialogResult::Cancel,
+            MessageDialogResult::No,
+        ] {
+            assert!(!plugin_said_yes(&other, &c.yes), "{other:?}");
+        }
+        // On Linux the Cancel slot, where Escape and closing land, holds "no".
+        let (_, cancel) = plugin_slots(&c, false);
+        assert_eq!(cancel, c.no);
+    }
+
+    // Security review N3: only the question something outside the app can raise holds its "yes"
+    // back, for one second.
+    #[test]
+    fn only_the_handover_question_holds_its_yes_back() {
+        assert!(hand_over_folder("en", "/home/marker/Project", "drive.example").hold_yes);
+        assert!(!reset("en").hold_yes);
+        assert!(!delete_everywhere("en", "Docs", 30).hold_yes);
+        assert!(!pairing("en", "Laptop", &[], None).hold_yes);
+        assert!(!server_number("en", &[]).hold_yes);
+        assert!(!yes_released(0));
+        assert!(!yes_released(HOLD_YES_MS - 1));
+        assert!(yes_released(HOLD_YES_MS));
+        assert!(yes_released(HOLD_YES_MS * 5));
     }
 }

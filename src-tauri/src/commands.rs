@@ -1412,7 +1412,18 @@ pub async fn add_folder(shell: State<'_, Shell>, token: String) -> Answer<()> {
 /// question; a device without an account, a folder that syncs already and a refused folder end
 /// in a notice for the window instead. An error of the engine ends in [`Notice::Failed`].
 pub async fn hand_over_folder(shell: &Shell, asker: &impl Ask, proposed: PathBuf) -> Outcome {
-    match hand_over(shell, asker, proposed).await {
+    hand_over_guarded(shell, asker, proposed, guarded_here).await
+}
+
+/// [`hand_over_folder`] with the rule for folders no other program may propose (`guard`); the
+/// tests' folders lie below `tests/.tmp`, which the real rule refuses for its dot.
+async fn hand_over_guarded(
+    shell: &Shell,
+    asker: &impl Ask,
+    proposed: PathBuf,
+    guard: fn(&Path) -> bool,
+) -> Outcome {
+    match hand_over(shell, asker, proposed, guard).await {
         Ok(outcome) => outcome,
         Err(error) => {
             eprintln!("hangar-drive: a proposed folder was not added: {error:?}");
@@ -1421,14 +1432,19 @@ pub async fn hand_over_folder(shell: &Shell, asker: &impl Ask, proposed: PathBuf
     }
 }
 
-async fn hand_over(shell: &Shell, asker: &impl Ask, proposed: PathBuf) -> Answer<Outcome> {
+async fn hand_over(
+    shell: &Shell,
+    asker: &impl Ask,
+    proposed: PathBuf,
+    guard: fn(&Path) -> bool,
+) -> Answer<Outcome> {
     let snapshot = fresh_snapshot(shell).await?;
     if snapshot.setup != SetupState::Done {
         return Ok(Outcome::Notice(Notice::NotSetUp));
     }
     let folders = snapshot.clone();
     let resolved = blocking(move || {
-        Ok(resolve_proposed(&proposed).map(|path| {
+        Ok(resolve_proposed(&proposed, guard).map(|path| {
             let synced = synced_folder_holding(&path, &folders);
             (path, synced)
         }))
@@ -1437,12 +1453,7 @@ async fn hand_over(shell: &Shell, asker: &impl Ask, proposed: PathBuf) -> Answer
     let path = match resolved {
         Ok((_, Some(folder))) => return Ok(Outcome::Notice(Notice::AlreadySynced { folder })),
         Ok((path, None)) => path,
-        Err(reason) => {
-            return Ok(Outcome::Notice(Notice::Refused {
-                reason,
-                folder: None,
-            }))
-        }
+        Err(notice) => return Ok(Outcome::Notice(notice)),
     };
     let text = path_text(&path);
     let probe = text.clone();
@@ -1479,14 +1490,33 @@ async fn hand_over(shell: &Shell, asker: &impl Ask, proposed: PathBuf) -> Answer
 }
 
 /// The canonical, local form of a proposed folder (`handover::local_form`), which must exist and
-/// be a directory; a path that resolves to a network share is refused as one.
-fn resolve_proposed(proposed: &Path) -> Result<PathBuf, FolderRefusal> {
-    let canonical = std::fs::canonicalize(proposed).map_err(|_| FolderRefusal::NoAccess)?;
-    let local = crate::handover::local_form(&canonical).ok_or(FolderRefusal::Network)?;
+/// be a directory; a path that resolves to a network share is refused as one, and a hidden folder
+/// or a main folder of the home folder is not offered at all (`handover::guarded`, security
+/// review M1).
+fn resolve_proposed(proposed: &Path, guard: fn(&Path) -> bool) -> Result<PathBuf, Notice> {
+    let refused = |reason| Notice::Refused {
+        reason,
+        folder: None,
+    };
+    let canonical =
+        std::fs::canonicalize(proposed).map_err(|_| refused(FolderRefusal::NoAccess))?;
+    let local =
+        crate::handover::local_form(&canonical).ok_or_else(|| refused(FolderRefusal::Network))?;
     if !local.is_dir() {
-        return Err(FolderRefusal::NoAccess);
+        return Err(refused(FolderRefusal::NoAccess));
+    }
+    if guard(&local) {
+        return Err(Notice::Guarded);
     }
     Ok(local)
+}
+
+/// `handover::guarded` against this user's home folder and the file attributes of this system.
+fn guarded_here(path: &Path) -> bool {
+    let home = dirs::home_dir()
+        .and_then(|home| std::fs::canonicalize(home).ok())
+        .and_then(|home| crate::handover::local_form(&home));
+    crate::handover::guarded(path, home.as_deref(), crate::handover::hidden_or_system)
 }
 
 /// The name of the synced folder that is `path` or holds it.
@@ -3775,7 +3805,11 @@ mod tests {
         asked: &std::sync::Mutex<Vec<crate::confirm::Confirm>>,
         path: PathBuf,
     ) -> Outcome {
-        tauri::async_runtime::block_on(hand_over_folder(shell, &Fixed(yes, asked), path))
+        // The test folders lie below `tests/.tmp`, which the real guard refuses for its dot;
+        // `a_hidden_or_main_folder_is_never_offered` covers the guard itself.
+        tauri::async_runtime::block_on(hand_over_guarded(shell, &Fixed(yes, asked), path, |_| {
+            false
+        }))
     }
 
     // ADR 0004: a device without an account asks nothing and tells the window to set up first.
@@ -3870,6 +3904,40 @@ mod tests {
         }
         assert!(lock(&asked).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // Security review M1: a folder the guard refuses is a notice, not a question, and the real
+    // guard refuses a folder below a dotted one (the test folder itself lies in `tests/.tmp`).
+    #[test]
+    fn a_hidden_or_main_folder_is_never_offered() {
+        let dir = handover_dir("guarded");
+        let (shell, _events) = set_up_shell();
+        let asked = std::sync::Mutex::new(Vec::new());
+        let outcome = tauri::async_runtime::block_on(hand_over_guarded(
+            &shell,
+            &Fixed(true, &asked),
+            dir.join("Project"),
+            |_| true,
+        ));
+        assert_eq!(outcome, Outcome::Notice(Notice::Guarded));
+        assert_eq!(
+            hand_over_folder_real(&shell, &asked, dir.join("Project")),
+            Outcome::Notice(Notice::Guarded)
+        );
+        assert!(lock(&asked).is_empty(), "nothing was asked");
+        let folders = tauri::async_runtime::block_on(fresh_snapshot(&shell))
+            .unwrap()
+            .folders;
+        assert!(folders.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn hand_over_folder_real(
+        shell: &Shell,
+        asked: &std::sync::Mutex<Vec<crate::confirm::Confirm>>,
+        path: PathBuf,
+    ) -> Outcome {
+        tauri::async_runtime::block_on(hand_over_folder(shell, &Fixed(true, asked), path))
     }
 
     // Security review H1, N8: proposals are new folders below ~/Hangar Drive, never an existing

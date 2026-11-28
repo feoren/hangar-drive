@@ -139,6 +139,11 @@ describe("App", () => {
       await flush();
       expect(text()).toContain("Dieser Ordner liegt in „Fotos“ oder enthält ihn.");
       await click("Schließen");
+      mock.handOverFolder({ kind: "guarded" });
+      await flush();
+      expect(dialogTitle()).toBe("Dieser Ordner kann nicht synchronisiert werden");
+      expect(text()).toContain("füge ihn direkt in Hangar Drive hinzu.");
+      await click("Schließen");
       mock.handOverFolder({ kind: "failed" });
       await flush();
       expect(text()).toContain("Etwas ist schiefgegangen.");
