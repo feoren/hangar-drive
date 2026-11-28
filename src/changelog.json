@@ -2,7 +2,78 @@
   {
     "version": "0.2.0",
     "date": null,
-    "items": []
+    "items": [
+      {
+        "de": "Viele Ordner bleiben übersichtlich: eine ruhige Zeile pro Ordner mit Statuszeichen, kleinere Kacheln und ein Kopf mit Anzahl, Suche und „Ordner hinzufügen“, der beim Scrollen oben bleibt.",
+        "en": "Many folders stay easy to scan: one calm line per folder with a status mark, smaller cards and a head with the count, the search and “Add folder” that stays at the top while you scroll.",
+        "el": "Πολλοί φάκελοι μένουν ευανάγνωστοι: μία ήρεμη γραμμή ανά φάκελο με σήμα κατάστασης, μικρότερες κάρτες και μια κεφαλίδα με το πλήθος, την αναζήτηση και την «Προσθήκη φακέλου» που μένει επάνω όταν κάνεις κύλιση.",
+        "es": "Muchas carpetas siguen siendo fáciles de ver: una línea tranquila por carpeta con una marca de estado, tarjetas más pequeñas y una cabecera con el número, la búsqueda y «Añadir carpeta» que se queda arriba al desplazarte.",
+        "fr": "Beaucoup de dossiers restent lisibles : une ligne calme par dossier avec un repère d’état, des cartes plus petites et un en-tête avec le nombre, la recherche et « Ajouter un dossier » qui reste en haut pendant le défilement.",
+        "it": "Molte cartelle restano leggibili: una riga tranquilla per cartella con un segno di stato, schede più piccole e un’intestazione con il numero, la ricerca e «Aggiungi cartella» che resta in alto mentre scorri.",
+        "ja": "フォルダーが多くても見やすくなりました。フォルダーごとに状態マーク付きの落ち着いた 1 行、小さめのカード、そしてスクロールしても上に残る、件数・検索・「フォルダーを追加」のヘッダーです。",
+        "pl": "Wiele folderów pozostaje przejrzystych: jeden spokojny wiersz na folder ze znakiem stanu, mniejsze kafelki i nagłówek z liczbą, wyszukiwaniem i „Dodaj folder”, który zostaje na górze podczas przewijania.",
+        "pt": "Muitas pastas continuam fáceis de ver: uma linha tranquila por pasta com um sinal de estado, cartões menores e um cabeçalho com a contagem, a busca e “Adicionar pasta” que fica no topo ao rolar.",
+        "ru": "Много папок остаются наглядными: одна спокойная строка на папку со значком состояния, плитки поменьше и заголовок с числом папок, поиском и кнопкой «Добавить папку», который остаётся наверху при прокрутке.",
+        "tr": "Çok sayıda klasör kolayca izlenir: her klasör için durum işaretli sakin bir satır, daha küçük kartlar ve kaydırırken üstte kalan, sayıyı, aramayı ve “Klasör ekle”yi içeren bir başlık.",
+        "zh": "文件夹再多也一目了然：每个文件夹一行，带状态标记；卡片更小；顶部栏显示数量、搜索和“添加文件夹”，滚动时保持在上方。"
+      },
+      {
+        "de": "Du kannst Ordner in eigene Gruppen sortieren, die als Tabs erscheinen, und Ordner nach Name und Pfad suchen.",
+        "en": "You can sort folders into your own groups, shown as tabs, and search folders by name and path.",
+        "el": "Μπορείς να ταξινομείς φακέλους σε δικές σου ομάδες, που εμφανίζονται ως καρτέλες, και να αναζητάς φακέλους με όνομα και διαδρομή.",
+        "es": "Puedes ordenar las carpetas en grupos propios, que aparecen como pestañas, y buscar carpetas por nombre y ruta.",
+        "fr": "Tu peux ranger tes dossiers dans tes propres groupes, affichés en onglets, et chercher des dossiers par nom et par chemin.",
+        "it": "Puoi ordinare le cartelle in gruppi tuoi, mostrati come schede, e cercare le cartelle per nome e percorso.",
+        "ja": "フォルダーを自分のグループに分けてタブで表示し、名前とパスでフォルダーを検索できます。",
+        "pl": "Możesz układać foldery we własne grupy wyświetlane jako karty i wyszukiwać foldery po nazwie i ścieżce.",
+        "pt": "Você pode organizar as pastas em grupos próprios, mostrados como abas, e buscar pastas por nome e caminho.",
+        "ru": "Ты можешь распределять папки по своим группам, которые показаны вкладками, и искать папки по имени и пути.",
+        "tr": "Klasörleri sekme olarak görünen kendi gruplarına ayırabilir, klasörleri ada ve yola göre arayabilirsin.",
+        "zh": "你可以把文件夹整理到自己的分组中（以标签页显示），并按名称和路径搜索文件夹。"
+      },
+      {
+        "de": "Die Netzwerkanzeige steht jetzt rechts neben dem Status, bleibt auch ohne Verkehr an ihrem Platz und lässt sich in den Einstellungen ausblenden.",
+        "en": "The network display now sits right of the status, stays in place when there is no traffic and can be hidden in the settings.",
+        "el": "Η ένδειξη δικτύου βρίσκεται τώρα δεξιά από την κατάσταση, μένει στη θέση της και χωρίς κίνηση και μπορεί να κρυφτεί στις ρυθμίσεις.",
+        "es": "El indicador de red está ahora a la derecha del estado, se queda en su sitio aunque no haya tráfico y se puede ocultar en los ajustes.",
+        "fr": "L’affichage réseau se trouve maintenant à droite de l’état, reste en place sans trafic et peut être masqué dans les réglages.",
+        "it": "L’indicatore di rete ora si trova a destra dello stato, resta al suo posto anche senza traffico e si può nascondere nelle impostazioni.",
+        "ja": "ネットワーク表示は状態の右側に移り、通信がないときも位置が変わらず、設定で非表示にできます。",
+        "pl": "Wskaźnik sieci jest teraz po prawej stronie stanu, zostaje na miejscu także bez ruchu i można go ukryć w ustawieniach.",
+        "pt": "O indicador de rede agora fica à direita do estado, permanece no lugar mesmo sem tráfego e pode ser ocultado nas configurações.",
+        "ru": "Индикатор сети теперь справа от состояния, остаётся на месте даже без трафика и скрывается в настройках.",
+        "tr": "Ağ göstergesi artık durumun sağında yer alıyor, trafik yokken de yerinde kalıyor ve ayarlardan gizlenebiliyor.",
+        "zh": "网络指示现在位于状态右侧，没有流量时也保持在原位，并可在设置中隐藏。"
+      },
+      {
+        "de": "Hangar kann dir einen Projektordner zum Synchronisieren vorschlagen; Hangar Drive fragt dich immer, bevor es ihn hinzufügt.",
+        "en": "Hangar can propose a project folder to sync; Hangar Drive always asks you before it adds it.",
+        "el": "Το Hangar μπορεί να σου προτείνει έναν φάκελο έργου για συγχρονισμό· το Hangar Drive σε ρωτά πάντα πριν τον προσθέσει.",
+        "es": "Hangar puede proponerte una carpeta de proyecto para sincronizar; Hangar Drive siempre te pregunta antes de añadirla.",
+        "fr": "Hangar peut te proposer un dossier de projet à synchroniser ; Hangar Drive te demande toujours avant de l’ajouter.",
+        "it": "Hangar può proporti una cartella di progetto da sincronizzare; Hangar Drive ti chiede sempre prima di aggiungerla.",
+        "ja": "Hangar から同期するプロジェクトフォルダーを提案できるようになりました。Hangar Drive は追加する前に必ず確認します。",
+        "pl": "Hangar może zaproponować folder projektu do synchronizacji; Hangar Drive zawsze pyta cię, zanim go doda.",
+        "pt": "O Hangar pode sugerir uma pasta de projeto para sincronizar; o Hangar Drive sempre pergunta antes de adicioná-la.",
+        "ru": "Hangar может предложить папку проекта для синхронизации; Hangar Drive всегда спрашивает тебя, прежде чем её добавить.",
+        "tr": "Hangar eşitlemen için bir proje klasörü önerebilir; Hangar Drive onu eklemeden önce sana her zaman sorar.",
+        "zh": "Hangar 可以向你推荐要同步的项目文件夹；Hangar Drive 在添加前总会先询问你。"
+      },
+      {
+        "de": "Git-Repositorys (.git) werden nicht mehr synchronisiert, damit kein anderes Gerät Git-Einstellungen auf deinen Rechner bringen kann. Aktualisiere alle deine Geräte.",
+        "en": "Git repositories (.git) are no longer synced, so no other device can put Git settings on your computer. Update all your devices.",
+        "el": "Τα αποθετήρια Git (.git) δεν συγχρονίζονται πια, ώστε καμία άλλη συσκευή να μη φέρνει ρυθμίσεις Git στον υπολογιστή σου. Ενημέρωσε όλες τις συσκευές σου.",
+        "es": "Los repositorios Git (.git) ya no se sincronizan, para que ningún otro dispositivo pueda llevar ajustes de Git a tu ordenador. Actualiza todos tus dispositivos.",
+        "fr": "Les dépôts Git (.git) ne sont plus synchronisés, afin qu’aucun autre appareil ne puisse placer des réglages Git sur ton ordinateur. Mets à jour tous tes appareils.",
+        "it": "I repository Git (.git) non vengono più sincronizzati, così nessun altro dispositivo può portare impostazioni Git sul tuo computer. Aggiorna tutti i tuoi dispositivi.",
+        "ja": "Git リポジトリ（.git）は同期されなくなりました。ほかのデバイスがあなたのコンピューターに Git の設定を持ち込めないようにするためです。すべてのデバイスを更新してください。",
+        "pl": "Repozytoria Git (.git) nie są już synchronizowane, aby żadne inne urządzenie nie mogło przenieść ustawień Git na twój komputer. Zaktualizuj wszystkie swoje urządzenia.",
+        "pt": "Repositórios Git (.git) não são mais sincronizados, para que nenhum outro dispositivo possa levar configurações do Git ao seu computador. Atualize todos os seus dispositivos.",
+        "ru": "Репозитории Git (.git) больше не синхронизируются, чтобы другое устройство не могло перенести настройки Git на твой компьютер. Обнови все свои устройства.",
+        "tr": "Git depoları (.git) artık eşitlenmiyor; böylece başka bir cihaz bilgisayarına Git ayarları getiremez. Tüm cihazlarını güncelle.",
+        "zh": "Git 仓库（.git）不再同步，这样其他设备就无法把 Git 设置带到你的电脑上。请更新你的所有设备。"
+      }
+    ]
   },
   {
     "version": "0.1.0",
