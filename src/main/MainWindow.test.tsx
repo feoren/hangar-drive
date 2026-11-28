@@ -829,6 +829,16 @@ describe("folders", () => {
     );
   });
 
+  it("breaks a name only on a card, never in the one line of the list", async () => {
+    await renderApp("manyFolders");
+    const nameIn = () =>
+      all(".folder-row .row-name").find((n) => n.textContent === "www.example.com");
+    // In the list the name may not wrap inside its title line, which pushed the path away.
+    expect(nameIn()?.innerHTML).toBe("www.example.com");
+    await click(button("Kacheln"));
+    expect(nameIn()?.innerHTML).toBe("www.<wbr>example.<wbr>com");
+  });
+
   it("lets a name end a line only after a dot, an underscore or a hyphen", async () => {
     const host = document.createElement("div");
     document.body.append(host);

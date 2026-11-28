@@ -551,7 +551,13 @@ function FolderRowView({
             {/* Name and path in one line of their own: a path without room drops out whole
                 (styles.css), the hints after them always stay. */}
             <span className="row-title">
-              <FolderName name={folder.name} />
+              {/* Break opportunities only on a card: in the one line of the list they let the
+                  name wrap inside its title line, which pushed the path out of sight. */}
+              {card ? (
+                <FolderName name={folder.name} />
+              ) : (
+                <span className="row-name">{folder.name}</span>
+              )}
               <PathText path={folder.path} className="row-sub" />
             </span>
             {hints.length > 0 && (

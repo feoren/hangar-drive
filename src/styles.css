@@ -1632,11 +1632,17 @@ code.command {
   margin: 0 8px 6px 39px;
 }
 
-/* A narrower list drops the number of files and the hint words (their icons stay, the words are
-   the tooltip); a very narrow one the path, so the names keep their room. */
-@container folders (max-width: 600px) {
-  .folder-list:not(.is-grid) .row-files,
+/* A narrower list drops the hint words first (their icons stay, the words are the tooltip): two
+   German hints left a name of a few letters at 736 px (seen in the installed app). Narrower still,
+   the number of files goes; a very narrow list drops the path, so the names keep their room. */
+@container folders (max-width: 760px) {
   .folder-list:not(.is-grid) .row-hint-text {
+    display: none;
+  }
+}
+
+@container folders (max-width: 600px) {
+  .folder-list:not(.is-grid) .row-files {
     display: none;
   }
 }

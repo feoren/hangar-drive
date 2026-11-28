@@ -116,6 +116,7 @@ export function isScenarioId(value: string | null): value is ScenarioId {
 function manyFolders(): Folder[] {
   const names = [
     "Rechnungen",
+    "www.example.com",
     "Steuer 2019 bis 2026 mit allen Belegen und Bescheiden",
     "Hochzeitsfotos von Anna und Ben, alle Kameras",
     "Rezepte",

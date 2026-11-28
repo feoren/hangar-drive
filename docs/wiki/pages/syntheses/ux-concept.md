@@ -783,8 +783,11 @@ The tray shows one state for the whole app, the most urgent across all folders. 
   of the header while uploading and downloading, two bars for paused, a red "!" in a circle for a
   stopped folder. "Aktuell" stays muted; only work and problems stand out. The "…" is faint until
   the mouse or the focus is on the row; a right click on the row opens the same menu, as in
-  Explorer. Below a list width of 600 px (the smallest window) the file count and the words of the
-  hints are left out; their marks stay, and the full text stays the tooltip and accessible name.
+  Explorer. Below a list width of 760 px the words of the hints are left out, so the list shows
+  only their marks (two German hints left a name of a few letters in the installed app); below
+  600 px the file count goes as well. The full text stays the tooltip, the accessible name and
+  the row menu's entry. The name is shown without break opportunities in the list, since they let
+  it wrap inside its title line and pushed the path out of sight (cards only, see below).
   The status is a short form ("Lädt hoch · 9.222", `folder.short.uploading` /
   `folder.short.downloading`). The short form names the work and the files left ("Lädt hoch ·
   9.222", `folder.short.uploading` / `folder.short.downloading`) or only a stopped folder's reason
