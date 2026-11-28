@@ -13,6 +13,10 @@
 //! - **Mass delete:** above the threshold the engine holds every local delete of the round the
 //!   same way, until the person decides; "restore" then recreates the items on disk.
 //!
+//! Entries on the ignore list (`.git` above all) that the synced tree holds are taken as present
+//! and unchanged as well, and the executor never touches an ignored entry of `P`
+//! ([`crate::ignored`]): the scan leaves them out, and that must never read as a delete.
+//!
 //! A third guard works on the remote input, for deletes another device made (ADR 0001,
 //! amendment "incoming mass deletes"): [`hold_deletes`] decides when the folder keeps them on
 //! this disk until the person decides, and the folder leaves those items to the executor's skip
@@ -23,6 +27,7 @@ use std::collections::BTreeSet;
 
 use hangar_drive_protocol::ids::ItemId;
 
+use crate::ignored::{ignored_items, remove_ignored, with_ignored_of};
 use crate::merge::{merge3, ConflictCopy, ItemIds, MergeLabels, Rekey};
 use crate::tree::{Tree, ROOT};
 
@@ -111,11 +116,16 @@ pub fn plan(input: PlanInput<'_>, labels: &MergeLabels<'_>, ids: &mut dyn ItemId
     // Restored items first, so a parent both need is recreated rather than skipped.
     let (local, restored) = with_present(input.local, input.synced, input.restore);
     let (local, delayed) = with_present(&local, input.synced, input.delayed);
+    // Ignored entries the base holds (a `.git` a device of version 0.1.0 synced) are taken as
+    // present and unchanged: the scan never sees them, and that must not read as a delete
+    // (`crate::ignored`).
+    let local = with_ignored_of(&local, input.synced);
     let out = merge3(input.synced, input.remote, &local, labels, ids);
     let mut disk = out.local;
     for id in restored.iter().chain(delayed.iter()) {
         disk.remove(id);
     }
+    remove_ignored(&mut disk);
     disk.clear_dirty();
     let local_deletes = input
         .synced
@@ -125,8 +135,10 @@ pub fn plan(input: PlanInput<'_>, labels: &MergeLabels<'_>, ids: &mut dyn ItemId
         })
         .map(|(id, _)| *id)
         .collect();
-    // A parent put back only for a delayed child stays untouched as well.
-    let skip = delayed;
+    // A parent put back only for a delayed child stays untouched as well, and so does every
+    // ignored entry of the target: the executor never creates, replaces or deletes one.
+    let mut skip = delayed;
+    skip.extend(ignored_items(&out.tree));
     Plan {
         publish: out.tree != *input.remote,
         merged: out.tree,
@@ -274,5 +286,82 @@ mod tests {
         assert!(!p.publish);
         assert!(p.skip.is_empty());
         assert!(p.merged.contains(&id(3)) && !p.disk.contains(&id(3)));
+    }
+
+    /// `d/.git/config` and `d/.git/HEAD` in the base and on the server, as a device of version
+    /// 0.1.0 synced them; the scan of a newer device never sees them.
+    fn with_git() -> Tree {
+        let mut t = base();
+        t.insert(id(20), Node::dir(id(1), ".git"));
+        t.insert(id(21), Node::file(id(20), "config", file(21)));
+        t.insert(id(22), Node::file(id(20), "HEAD", file(22)));
+        t
+    }
+
+    fn plan_of(remote: &Tree, synced: &Tree, local: &Tree) -> Plan {
+        let empty = BTreeSet::new();
+        let words = LabelWords::default();
+        plan(
+            PlanInput {
+                remote,
+                synced,
+                local,
+                delayed: &empty,
+                restore: &empty,
+            },
+            &labels(&words),
+            &mut Ids(0),
+        )
+    }
+
+    #[test]
+    fn git_entries_the_scan_leaves_out_are_never_a_delete() {
+        let t = with_git();
+        let p = plan_of(&t, &t, &base());
+        assert!(
+            !p.publish,
+            "nothing to publish: the .git entries are carried over"
+        );
+        assert_eq!(p.merged, t);
+        assert!(p.local_deletes.is_empty());
+        assert_eq!(p.disk, base(), "the executor's start never holds them");
+        for n in [20, 21, 22] {
+            assert!(p.skip.contains(&id(n)));
+        }
+    }
+
+    #[test]
+    fn git_entries_another_device_changes_are_never_applied() {
+        let synced = with_git();
+        // Changed, added and deleted on the server by an older device.
+        let mut remote = with_git();
+        remote.insert(id(21), Node::file(id(20), "config", file(41)));
+        remote.insert(id(23), Node::file(id(20), "hooks-pre-commit", file(23)));
+        remote.remove(&id(22));
+        // And a new repository at the root, which this device never had.
+        remote.insert(id(30), Node::dir(ROOT, ".git"));
+        remote.insert(id(31), Node::file(id(30), "config", file(31)));
+        let p = plan_of(&remote, &synced, &base());
+        assert!(!p.publish, "the server's version stays as it is");
+        assert_eq!(p.merged, remote);
+        assert!(p.local_deletes.is_empty());
+        assert_eq!(p.disk, base());
+        for n in [20, 21, 23, 30, 31] {
+            assert!(p.skip.contains(&id(n)), "{n} is never written");
+        }
+    }
+
+    #[test]
+    fn a_deleted_directory_takes_its_git_entries_along() {
+        let t = with_git();
+        let mut local = base();
+        local.remove(&id(2));
+        local.remove(&id(1));
+        let p = plan_of(&t, &t, &local);
+        assert!(p.publish);
+        for n in [1, 2, 20, 21, 22] {
+            assert!(!p.merged.contains(&id(n)), "{n} goes with d/");
+        }
+        assert!(p.merged.contains(&id(3)));
     }
 }

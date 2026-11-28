@@ -127,11 +127,7 @@ impl ChangeSource for std::sync::Arc<crate::memory::MemFs> {
         let paths: BTreeSet<Vec<String>> = self
             .take_events()
             .into_iter()
-            .filter(|p| {
-                !p.first().is_some_and(|n| {
-                    n.eq_ignore_ascii_case(hangar_drive_protocol::name::RESERVED_ROOT_DIR)
-                })
-            })
+            .filter(|p| !hangar_drive_protocol::name::is_ignored_path(p))
             .collect();
         Changes {
             paths,
@@ -222,11 +218,10 @@ impl FolderWatcher {
 
     fn add(&self, path: &Path, changes: &mut Changes) {
         match self.root.relative(path) {
-            // Our own reserved directory (temporary files, park) is no change of the folder.
-            Some(rel)
-                if rel.first().is_some_and(|n| {
-                    n.eq_ignore_ascii_case(hangar_drive_protocol::name::RESERVED_ROOT_DIR)
-                }) => {}
+            // Our own reserved directory (temporary files, park) is no change of the folder, and
+            // neither is anything on or below an ignored entry: a `git commit` writes thousands
+            // of files under `.git`, none of which the scan reads.
+            Some(rel) if hangar_drive_protocol::name::is_ignored_path(&rel) => {}
             Some(rel) => changes.add_path(rel),
             // A path the watcher reports outside the root or not as UTF-8: scan everything.
             None => changes.set_rescan(),

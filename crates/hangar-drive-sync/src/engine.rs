@@ -59,7 +59,7 @@ use crate::ports::{Clock, FileSystem, FsError, Keychain, NetError, ServerApi, St
 use crate::progress::Live;
 use crate::removal::{accept_removed_heads, complete_pending, remove_devices, JobCtx};
 use crate::traffic::TrafficCounter;
-use crate::tree::{NodeKind, Tree, ROOT};
+use crate::tree::{FileVersion, NodeKind, Tree, ROOT};
 use crate::watch::{ChangeSource, FolderWatcher, Waker};
 
 const ENGINE_KEY: &str = "engine";
@@ -1499,9 +1499,12 @@ impl EngineCore {
 
     fn pending(f: &LocalFolder) -> (u64, u64) {
         let (local, synced, remote) = (f.sync.local(), f.sync.synced(), f.sync.remote());
+        // Ignored entries of the server's tree (a `.git` an older device synced) never come to
+        // this disk, so they are nothing to wait for.
         let files = |t: &Tree, other: &Tree| {
+            let ignored = crate::ignored::ignored_items(t);
             t.iter()
-                .filter(|(id, n)| !n.is_dir() && other.get(id) != Some(*n))
+                .filter(|(id, n)| !n.is_dir() && other.get(id) != Some(*n) && !ignored.contains(id))
                 .count() as u64
         };
         let skip = f.sync.cannot_sync().len() as u64;
@@ -1523,8 +1526,9 @@ impl EngineCore {
         }
         let skip = f.sync.cannot_sync();
         let new_content = |t: &Tree, other: &Tree| -> u64 {
+            let ignored = crate::ignored::ignored_items(t);
             t.iter()
-                .filter(|(id, _)| !skip.contains_key(id))
+                .filter(|(id, _)| !skip.contains_key(id) && !ignored.contains(id))
                 .filter_map(|(id, n)| {
                     let v = n.kind.file()?;
                     let known = other.get(id).and_then(|o| o.kind.file()).map(|o| o.content);
@@ -3781,16 +3785,7 @@ impl EngineCore {
     // -- Conflicts and names ----------------------------------------------------------------
 
     fn conflict_groups(f: &LocalFolder) -> Vec<(ItemId, Vec<ItemId>)> {
-        let tree = f.sync.local();
-        let mut groups: BTreeMap<ItemId, Vec<ItemId>> = BTreeMap::new();
-        for (id, node) in tree.iter() {
-            if let Some(original) = node.conflict_of {
-                if tree.contains(&original) {
-                    groups.entry(original).or_default().push(*id);
-                }
-            }
-        }
-        groups.into_iter().collect()
+        conflict_groups_in(f.sync.local())
     }
 
     /// Every conflict group (`listConflicts`).
@@ -3896,8 +3891,29 @@ impl EngineCore {
             ),
         );
         let orig_path = tree.path(&original).ok_or(SyncError::Invalid("original"))?;
+        // This writes and deletes on the disk directly, past the executor's guard, so it checks
+        // the same rule itself: nothing on or below an ignored entry (a `.git` hook that a
+        // crafted conflict link names) is ever written or deleted (security review of the
+        // `.git` exclusion, N1).
+        if hangar_drive_protocol::name::is_ignored_path(&orig_path) {
+            return Err(SyncError::Invalid("original"));
+        }
+        let copies: Vec<(Vec<String>, FileVersion)> = tree
+            .iter()
+            .filter(|(_, n)| n.conflict_of == Some(original))
+            .filter_map(|(id, n)| Some((tree.path(id)?, *n.kind.file()?)))
+            .collect();
+        if copies
+            .iter()
+            .any(|(path, _)| hangar_drive_protocol::name::is_ignored_path(path))
+        {
+            return Err(SyncError::Invalid("version"));
+        }
         if chosen != original {
             let chosen_path = tree.path(&chosen).ok_or(SyncError::Invalid("version"))?;
+            if hangar_drive_protocol::name::is_ignored_path(&chosen_path) {
+                return Err(SyncError::Invalid("version"));
+            }
             let orig_stat =
                 f.fs.stat(&orig_path)?
                     .ok_or(SyncError::Invalid("original"))?;
@@ -3928,19 +3944,15 @@ impl EngineCore {
                 }),
             )?;
         }
-        for (id, node) in tree.iter() {
-            if node.conflict_of == Some(original) {
-                if let (Some(path), NodeKind::File(v)) = (tree.path(id), &node.kind) {
-                    f.fs.remove_file(
-                        &path,
-                        crate::ports::Expect {
-                            size: v.size,
-                            mtime_ms: v.mtime_ms,
-                            file_id: None,
-                        },
-                    )?;
-                }
-            }
+        for (path, v) in &copies {
+            f.fs.remove_file(
+                path,
+                crate::ports::Expect {
+                    size: v.size,
+                    mtime_ms: v.mtime_ms,
+                    file_id: None,
+                },
+            )?;
         }
         f.sync.request_full_scan();
         Ok(self.remember_undo(fid, Some(before)).unwrap_or_default())
@@ -3986,7 +3998,11 @@ impl EngineCore {
         issue_id: &str,
         name: &str,
     ) -> Result<ApiResult<(), RenameError>, SyncError> {
-        if hangar_drive_protocol::name::check_name(name).is_err() || windows_problem(name).is_some()
+        // A name on the ignore list (`.git` above all) would vanish from every disk and sync
+        // nothing; it is refused like a name no device can hold.
+        if hangar_drive_protocol::name::check_name(name).is_err()
+            || windows_problem(name).is_some()
+            || hangar_drive_protocol::name::is_ignored(name, true)
         {
             return Ok(ApiResult::Err(RenameError::Invalid));
         }
@@ -4194,7 +4210,8 @@ impl EngineCore {
         let commit = CommitId::from_hex(entry).map_err(|_| SyncError::Invalid("entry"))?;
         self.with_ctx(folder, |sync, cx| {
             let old = sync.tree_at(cx, &commit)?;
-            let now = sync.remote();
+            // The history leaves out what this device ignores, and a reset carries it over.
+            let now = crate::ignored::without_ignored(sync.remote());
             let vanishing = now
                 .iter()
                 .filter(|(id, node)| !node.is_dir() && !old.contains(id))
@@ -4231,7 +4248,7 @@ impl EngineCore {
             }),
             RestoreKind::Folder { entry } => self.with_ctx(&hex, |sync, cx| {
                 sync.restore_folder(cx, entry)?;
-                let files = sync.remote().count_files() as u64;
+                let files = crate::ignored::without_ignored(sync.remote()).count_files() as u64;
                 Ok((files, None, sync.take_last_action()))
             }),
             RestoreKind::Trash { items } => self.with_ctx(&hex, |sync, cx| {
@@ -4935,6 +4952,23 @@ fn parse_folder(folder: &str) -> Result<FolderId, SyncError> {
     FolderId::from_hex(folder).map_err(|_| SyncError::Invalid("folder id"))
 }
 
+/// The conflict groups of a local tree: each original with its copies. An original or a copy on
+/// or below an ignored entry (a `.git` a crafted conflict link names) is never part of one, so
+/// "keep this version" never offers to write into it (security review of the `.git` exclusion,
+/// N1).
+fn conflict_groups_in(tree: &Tree) -> Vec<(ItemId, Vec<ItemId>)> {
+    let ignored = crate::ignored::ignored_items(tree);
+    let mut groups: BTreeMap<ItemId, Vec<ItemId>> = BTreeMap::new();
+    for (id, node) in tree.iter() {
+        if let Some(original) = node.conflict_of {
+            if tree.contains(&original) && !ignored.contains(&original) && !ignored.contains(id) {
+                groups.entry(original).or_default().push(*id);
+            }
+        }
+    }
+    groups.into_iter().collect()
+}
+
 fn diff_counts(before: &Tree, now: &Tree) -> (u64, u64, u64) {
     let (mut changed, mut added, mut deleted) = (0, 0, 0);
     for (id, node) in now.iter().filter(|(_, n)| !n.is_dir()) {
@@ -5162,6 +5196,38 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Security review of the `.git` exclusion, N1: a conflict link that names a `.git` hook (or
+    // a copy below `.git`) never makes a group, so "keep this version" is never offered for it.
+    #[test]
+    fn a_conflict_link_into_git_makes_no_group() {
+        use crate::tree::Node;
+        let id = |n: u8| ItemId::from_bytes([n; 16]);
+        let version = |n: u8| FileVersion {
+            size: u64::from(n),
+            mtime_ms: 1000,
+            executable: false,
+            content: crate::tree::ContentKey([n; 32]),
+        };
+        let copy = |parent: ItemId, name: &str, of: ItemId, n: u8| Node {
+            conflict_of: Some(of),
+            ..Node::file(parent, name, version(n))
+        };
+        let mut tree = Tree::new();
+        tree.insert(id(1), Node::dir(ROOT, "repo"));
+        tree.insert(id(2), Node::dir(id(1), ".git"));
+        tree.insert(id(3), Node::dir(id(2), "hooks"));
+        tree.insert(id(4), Node::file(id(3), "pre-commit", version(4)));
+        // A crafted copy at the root that names the hook as its original.
+        tree.insert(id(5), copy(ROOT, "evil.sh", id(4), 5));
+        // A copy below `.git` that names a real file.
+        tree.insert(id(6), Node::file(id(1), "plan.txt", version(6)));
+        tree.insert(id(7), copy(id(2), "plan (copy).txt", id(6), 7));
+        // A real conflict.
+        tree.insert(id(8), Node::file(ROOT, "notes.txt", version(8)));
+        tree.insert(id(9), copy(ROOT, "notes (copy).txt", id(8), 9));
+        assert_eq!(conflict_groups_in(&tree), vec![(id(8), vec![id(9)])]);
+    }
 
     // The window explains each Windows name problem; a shell junction name reads as reserved,
     // not as "cannot create" (follow-up review of the Windows handles, M1).

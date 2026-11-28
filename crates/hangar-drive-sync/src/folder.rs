@@ -30,7 +30,7 @@ use hangar_drive_protocol::api::{CommitRequest, CommitUpload, ErrorCode, Referen
 use hangar_drive_protocol::ids::{
     Blob, CommitId, DeviceId, FolderId, Generation, ItemId, ObjectId,
 };
-use hangar_drive_protocol::name::{is_ignored, RESERVED_ROOT_DIR};
+use hangar_drive_protocol::name::{is_git_dir, is_ignored, is_ignored_path, RESERVED_ROOT_DIR};
 use hangar_drive_protocol::object::ObjectType;
 use serde::{Deserialize, Serialize};
 
@@ -45,6 +45,10 @@ use crate::chunker::{hash_many, ChunkError, HashJob, PartialHash};
 use crate::codec::{self, CodecError, Encoded, FolderCrypto};
 use crate::download::{FetchLane, Fetched, DOWNLOAD_WORKERS, FETCH_WINDOW_BYTES};
 use crate::error::SyncError;
+use crate::ignored::{
+    carry_ignored, ignored_items, remove_ignored, same_without_ignored, with_ignored_of,
+    without_ignored,
+};
 use crate::interrupt::Interrupt;
 use crate::merge::{ConflictCopy, ItemIds, MergeLabels};
 use crate::names::{date_label, LabelWords};
@@ -1264,8 +1268,55 @@ fn partial_name(content: &ContentKey) -> String {
 /// more covers a file it went past and comes back to.
 const MAX_PARTIAL_DOWNLOADS: usize = 2;
 
+/// How deep [`holds_only_ignored`] looks; a deeper directory counts as holding something else.
+const ONLY_IGNORED_DEPTH: usize = 32;
+
+/// Whether the directory at `path` holds something, and nothing but entries on the ignore list
+/// (`.git`, `desktop.ini`, `Thumbs.db`) or directories that hold only such entries in turn. It
+/// lists, never descends into an ignored entry and never changes anything. An empty directory,
+/// a file or link the scan would see, or a directory it cannot read holds something else.
+fn holds_only_ignored(fs: &dyn FileSystem, path: &[String]) -> bool {
+    fn walk(fs: &dyn FileSystem, path: &[String], depth: usize) -> bool {
+        if depth > ONLY_IGNORED_DEPTH {
+            return false;
+        }
+        let Ok(entries) = fs.list(path) else {
+            return false;
+        };
+        !entries.is_empty()
+            && entries.into_iter().all(|entry| {
+                let Some(name) = entry.name else {
+                    return false;
+                };
+                if is_ignored(&name, path.is_empty()) {
+                    return true;
+                }
+                if entry.stat.kind != EntryType::Directory {
+                    return false;
+                }
+                let mut child = path.to_vec();
+                child.push(name);
+                walk(fs, &child, depth + 1)
+            })
+    }
+    walk(fs, path, 0)
+}
+
+/// The last line of defense for ignored entries (`crate::ignored`): the planner keeps every one
+/// of them out of the executor's work, and no disk operation ever reaches a path on or below
+/// one either, so a local `.git` is never created, written, renamed, deleted or parked.
+fn refuse_ignored(path: &[String]) -> Result<(), ActionError> {
+    if is_ignored_path(path) {
+        return Err(ActionError::CannotSync(
+            "the name is reserved on this device".into(),
+        ));
+    }
+    Ok(())
+}
+
 impl DiskActions for FsDisk<'_> {
     fn create_dir(&mut self, path: &[String]) -> Result<(), ActionError> {
+        refuse_ignored(path)?;
         self.fs.create_dir(path).map_err(action_error)
     }
 
@@ -1276,6 +1327,7 @@ impl DiskActions for FsDisk<'_> {
         version: &FileVersion,
         expect: Option<&FileVersion>,
     ) -> Result<(), ActionError> {
+        refuse_ignored(path)?;
         // The run was cut (budget, a waiting command): no other download starts in it, so the
         // files still to come do not each wait for their content.
         if self.cut {
@@ -1413,6 +1465,7 @@ impl DiskActions for FsDisk<'_> {
         version: &FileVersion,
         expect: &FileVersion,
     ) -> Result<(), ActionError> {
+        refuse_ignored(path)?;
         self.fs
             .set_meta(
                 path,
@@ -1424,6 +1477,8 @@ impl DiskActions for FsDisk<'_> {
     }
 
     fn rename(&mut self, from: &[String], to: &[String]) -> Result<(), ActionError> {
+        refuse_ignored(from)?;
+        refuse_ignored(to)?;
         self.fs.rename(from, to).map_err(action_error)
     }
 
@@ -1433,6 +1488,7 @@ impl DiskActions for FsDisk<'_> {
         path: &[String],
         expect: &FileVersion,
     ) -> Result<(), ActionError> {
+        refuse_ignored(path)?;
         // Another device deleted it: the recycle bin or the quarantine, never into nothing
         // (security review M2).
         self.fs
@@ -1446,10 +1502,19 @@ impl DiskActions for FsDisk<'_> {
     }
 
     fn remove_dir(&mut self, path: &[String]) -> Result<(), ActionError> {
-        self.fs.remove_dir(path).map_err(action_error)
+        refuse_ignored(path)?;
+        match self.fs.remove_dir(path) {
+            // Another device deleted the directory, and what keeps it on this disk is only what
+            // this device never syncs (a `.git`, `desktop.ini`): it stays on the disk untouched,
+            // and the delete counts as done, so the folder does not try again in every round
+            // (`holds_only_ignored`; the scan does not take it in again either).
+            Err(FsError::NotEmpty) if holds_only_ignored(self.fs, path) => Ok(()),
+            other => other.map_err(action_error),
+        }
     }
 
     fn park(&mut self, item: &ItemId, path: &[String]) -> Result<(), ActionError> {
+        refuse_ignored(path)?;
         self.ensure_park_dir();
         self.fs
             .rename(path, &Self::park_path(item))
@@ -1457,6 +1522,7 @@ impl DiskActions for FsDisk<'_> {
     }
 
     fn unpark(&mut self, item: &ItemId, path: &[String]) -> Result<(), ActionError> {
+        refuse_ignored(path)?;
         self.fs
             .rename(&Self::park_path(item), path)
             .map_err(action_error)
@@ -1569,14 +1635,27 @@ impl FolderSync {
             meta.marks.iter().copied().collect(),
             meta.discarded.iter().copied().collect(),
         )?;
-        let local = Tree::from_nodes(stored.local);
+        // An index written before a name joined the ignore list (a `.git` of version 0.1.0)
+        // holds it in the local tree; it leaves at once, not only with the first scan, so no
+        // command that works on the local tree (such as "keep this version" of a conflict)
+        // reaches it in between (security review of the `.git` exclusion, N1).
+        let mut local = Tree::from_nodes(stored.local);
+        let dropped = ignored_items(&local);
+        remove_ignored(&mut local);
+        let mut file_ids: BTreeMap<ItemId, u128> = stored.file_ids.into_iter().collect();
+        let mut file_ids_dirty = BTreeMap::new();
+        for id in &dropped {
+            if file_ids.remove(id).is_some() {
+                file_ids_dirty.insert(*id, None);
+            }
+        }
         let saved_meta = Some(stored.meta.clone());
         Ok(Some(Self {
             folder,
             remote: Tree::from_nodes(stored.remote),
             synced: Tree::from_nodes(stored.synced),
-            file_ids: stored.file_ids.into_iter().collect(),
-            file_ids_dirty: BTreeMap::new(),
+            file_ids,
+            file_ids_dirty,
             view,
             scan_scope: ScanScope::Full,
             too_large_at: None,
@@ -1771,6 +1850,15 @@ impl FolderSync {
     /// The local tree.
     pub fn local(&self) -> &Tree {
         &self.local
+    }
+
+    /// Puts an entry into the synced and the local tree as a device of an older version left
+    /// them in its index, for tests of an upgrade: version 0.1.0 synced `.git`, so the index of
+    /// such a device holds it in both trees.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn insert_as_synced_before_upgrade(&mut self, id: ItemId, node: Node) {
+        self.synced.insert(id, node.clone());
+        self.local.insert(id, node);
     }
 
     /// The bytes of the folder's files on this disk as the local tree holds them, so the window
@@ -1989,6 +2077,7 @@ impl FolderSync {
             .iter()
             .filter(|(id, n)| !n.is_dir() && !self.remote.contains(id))
             .count() as u64;
+        let tree = carry_ignored(&tree, &self.remote);
         if tree != self.remote {
             self.publish_tree(cx, tree)?;
             // Brought back from a question, not an action with its own undo.
@@ -2004,9 +2093,12 @@ impl FolderSync {
     /// Whether disk, server and synced tree agree (cannot-sync items aside).
     pub fn in_sync(&self) -> bool {
         let skip = |id: &ItemId| self.meta.cannot_sync.contains_key(id);
+        // Ignored entries (a `.git` an older device synced) are on the server's tree and never
+        // on this disk; they keep no folder from being in sync (`crate::ignored`).
         let strip = |t: &Tree| -> Vec<(ItemId, Node)> {
+            let ignored = ignored_items(t);
             t.iter()
-                .filter(|(id, _)| !skip(id))
+                .filter(|(id, _)| !skip(id) && !ignored.contains(id))
                 .map(|(id, n)| (*id, n.clone()))
                 .collect()
         };
@@ -2278,7 +2370,7 @@ impl FolderSync {
             return Ok(report);
         };
         self.apply_plan(cx, p, &mut report)?;
-        if self.remote == self.synced {
+        if same_without_ignored(&self.remote, &self.synced) {
             if let Some(frontier) = self.view.frontier() {
                 if let Some(root) = self.meta.remote_root {
                     self.meta.sync_base = Some(SyncBase {
@@ -2373,7 +2465,15 @@ impl FolderSync {
     /// count only after the fewest of the day, so they do not dilute it. Also keeps this hour's
     /// fewest files, once the folder was fully synced.
     fn files_before(&mut self, now: i64) -> u64 {
-        let count = self.synced.count_files() as u64;
+        // Ignored files of the base (a `.git` an older device synced, carried over and never on
+        // this disk) are left out: tens of thousands of them would dilute the share rule until
+        // a real mass delete passes unasked (security review of the `.git` exclusion, M1).
+        let ignored = ignored_items(&self.synced);
+        let count = self
+            .synced
+            .iter()
+            .filter(|(id, n)| !n.is_dir() && !ignored.contains(id))
+            .count() as u64;
         let minimums = &mut self.meta.file_minimums;
         minimums.retain(|(at, _)| (now - at).abs() < LONG_DELETE_WINDOW_MS);
         if self.meta.sync_base.is_some() {
@@ -2696,6 +2796,7 @@ impl FolderSync {
         // (security review of the scan, HIGH 1); the remote one only when a new file needs it.
         let local_index = NameIndex::new(&self.local);
         let remote_index = std::cell::OnceCell::new();
+        let local_dir_ids: std::cell::OnceCell<BTreeSet<u128>> = std::cell::OnceCell::new();
         // The limits of a folder (follow-up check N-4), checked while walking, so a folder far
         // beyond them is not read to its end: more items than a device decodes, or an item
         // deeper than it decodes.
@@ -2721,6 +2822,11 @@ impl FolderSync {
                         let Some(node) = self.local.get(child) else {
                             continue;
                         };
+                        // An index written before a name joined the ignore list (a `.git` of
+                        // version 0.1.0) still holds it; it never comes back from there.
+                        if is_ignored(&node.name, dir.is_empty()) {
+                            continue;
+                        }
                         let mut path = dir.clone();
                         path.push(node.name.clone());
                         let file_id = self.file_ids.get(child).copied();
@@ -2773,6 +2879,30 @@ impl FolderSync {
                 path.push(name);
                 match entry.stat.kind {
                     EntryType::File => found.push((path, entry.stat)),
+                    // A directory this device does not know and the server's tree does not
+                    // hold, with nothing in it but ignored entries, is not taken in: it is what
+                    // a delete from another device left behind around a `.git` (the executor's
+                    // `remove_dir`), or a new repository without a file yet. It syncs with its
+                    // first real file; taking it in now would bring a deleted directory back
+                    // on every device.
+                    EntryType::Directory
+                        if local_index.lookup_exact(&path).is_none()
+                            && !entry.stat.file_id.is_some_and(|f| {
+                                local_dir_ids
+                                    .get_or_init(|| {
+                                        self.file_ids
+                                            .iter()
+                                            .filter(|(item, _)| self.local.contains(item))
+                                            .map(|(_, f)| *f)
+                                            .collect()
+                                    })
+                                    .contains(&f)
+                            })
+                            && remote_index
+                                .get_or_init(|| NameIndex::new(&self.remote))
+                                .lookup_exact(&path)
+                                .is_none()
+                            && holds_only_ignored(cx.fs, &path) => {}
                     EntryType::Directory => {
                         found.push((path.clone(), entry.stat));
                         dirs.push(path);
@@ -3187,10 +3317,13 @@ impl FolderSync {
 
     /// Local deletes: remembers when each was first seen.
     fn note_local_deletes(&mut self, now: i64) {
+        // Ignored entries of the base are never on the scan's tree and never a delete
+        // (`crate::ignored`).
+        let ignored = ignored_items(&self.synced);
         let deleted: BTreeSet<ItemId> = self
             .synced
             .ids()
-            .filter(|id| !self.local.contains(id))
+            .filter(|id| !self.local.contains(id) && !ignored.contains(id))
             .copied()
             .collect();
         self.meta.deleted_seen.retain(|id, _| deleted.contains(id));
@@ -4511,12 +4644,15 @@ impl FolderSync {
         // An incoming entry with a name this device ignores (the reserved directory at the
         // root, editor lock files, `desktop.ini` and the like) is never written: it could
         // overwrite the root marker or a quarantined file, and the scan would never see it
-        // (security review L5).
+        // (security review L5). The planner skips them already; a `.git` is expected in the
+        // trees of older devices and stays out of the cannot-sync list, silently.
         for (id, node) in p.merged.iter() {
             if is_ignored(&node.name, node.parent == ROOT) {
-                self.meta
-                    .cannot_sync
-                    .insert(*id, "the name is reserved on this device".into());
+                if !is_git_dir(&node.name) {
+                    self.meta
+                        .cannot_sync
+                        .insert(*id, "the name is reserved on this device".into());
+                }
                 skip.extend(p.merged.subtree(id));
             }
         }
@@ -4833,7 +4969,17 @@ impl FolderSync {
         }
     }
 
-    /// The tree of a commit of the timeline.
+    /// A person's action on the history (a restore): `tree` with the ignored entries of the
+    /// server's tree carried over in place of its own (`crate::ignored`), published as a
+    /// normal commit.
+    fn publish_action(&mut self, cx: &mut Ctx<'_>, tree: Tree) -> Result<(), SyncError> {
+        let tree = carry_ignored(&tree, &self.remote);
+        self.publish_tree(cx, tree)
+    }
+
+    /// The tree of a commit of the timeline, without the entries this device ignores (a `.git`
+    /// an older device synced): the history never shows them, and no restore brings an old
+    /// version of them back.
     pub fn tree_at(&self, cx: &mut Ctx<'_>, commit: &CommitId) -> Result<Tree, SyncError> {
         let root = self
             .meta
@@ -4843,14 +4989,16 @@ impl FolderSync {
             .map(|t| t.root)
             .ok_or(SyncError::Invalid("unknown timeline entry"))?;
         let reader = cx.account.folder_reader(&self.folder)?;
-        Ok(codec::decode(&root, &reader, cx.store, cx.server)?)
+        Ok(without_ignored(&codec::decode(
+            &root, &reader, cx.store, cx.server,
+        )?))
     }
 
     /// Restores the whole folder to `commit` (pull first, then a commit with the old tree).
     pub fn restore_folder(&mut self, cx: &mut Ctx<'_>, commit: &CommitId) -> Result<(), SyncError> {
         self.pull(cx)?;
         let old = self.tree_at(cx, commit)?;
-        self.publish_tree(cx, old)
+        self.publish_action(cx, old)
     }
 
     /// Restores one item of `commit` (a file or a directory with everything below it) into the
@@ -4874,7 +5022,7 @@ impl FolderSync {
             &mut ids,
         )?;
         ids.check()?;
-        self.publish_tree(cx, tree)?;
+        self.publish_action(cx, tree)?;
         Ok(name)
     }
 
@@ -4904,7 +5052,7 @@ impl FolderSync {
             .filter(|(id, n)| !n.is_dir() && !self.remote.contains(id))
             .count() as u64;
         if back > 0 {
-            self.publish_tree(cx, tree)?;
+            self.publish_action(cx, tree)?;
         }
         Ok(back)
     }
@@ -4924,7 +5072,7 @@ impl FolderSync {
         if report.offline {
             return Err(SyncError::Net(NetError::Unreachable));
         }
-        let tree = undo.apply_to(&self.remote)?;
+        let tree = carry_ignored(&undo.apply_to(&self.remote)?, &self.remote);
         if tree == self.remote {
             return Ok(());
         }
@@ -5034,7 +5182,11 @@ impl FolderSync {
             date: &date,
         };
         let mut ids = EntropyIds::new(cx.entropy);
-        let merged = crate::merge::merge3(&base_tree, &remote, &self.local, &labels, &mut ids);
+        // As in every round, the ignored entries of the base are present and unchanged, so the
+        // re-anchor never publishes their absence from the scan as a delete (`crate::ignored`).
+        let local = with_ignored_of(&self.local, &base_tree);
+        let mut merged = crate::merge::merge3(&base_tree, &remote, &local, &labels, &mut ids);
+        remove_ignored(&mut merged.local);
         ids.check()?;
         let crypto = cx
             .account

@@ -2,7 +2,10 @@
 //! Windows cannot hold, and the built-in ignore list.
 //!
 //! These rules are part of the protocol and change only with [`crate::PROTOCOL_VERSION`], so
-//! every device decides the same and no device uploads what another ignores.
+//! every device decides the same and no device uploads what another ignores. One exception:
+//! [`GIT_DIR`] joined the ignore list within version 1 (ADR 0001, amendment "Git repositories
+//! are never synced"), so trees of older devices can hold it; the sync engine carries such
+//! entries over and never applies or deletes them (`hangar_drive_sync::ignored`).
 //!
 //! - **Names are UTF-8.** The exact bytes from disk are kept in the directory node (a macOS
 //!   name may be decomposed). A name that is not valid UTF-8 (possible on Linux) cannot be
@@ -48,6 +51,12 @@ pub const MAX_NAME_LEN: usize = 1024;
 
 /// The reserved directory at the sync root (root marker, temporary downloads). Never synced.
 pub const RESERVED_ROOT_DIR: &str = ".hangar-drive";
+
+/// The Git repository directory, ignored at every depth with everything below it (ADR 0001,
+/// amendment "Git repositories are never synced"). Synced, it would let any device of the
+/// account write `.git/config` or hooks that run code on the other devices once Git runs
+/// there, and two clones that sync their `.git` into each other break both.
+pub const GIT_DIR: &str = ".git";
 
 /// Why a name can never be part of a tree, on any platform.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
@@ -684,12 +693,16 @@ const IGNORED_NAMES: [&str; 9] = [
 /// The list (ADR 0001, section 7): `desktop.ini`, `Thumbs.db`, `ehthumbs.db`, `.DS_Store`,
 /// names starting with `._`, `Icon\r`, `$RECYCLE.BIN`, `System Volume Information`,
 /// `.Trashes`, `.Spotlight-V100`, `.fseventsd`, Office owner files `~$*`, Office temporary
-/// files `~*.tmp`, LibreOffice lock files `.~lock.*#`, and `.hangar-drive` at the sync root.
-/// Whole names ignore ASCII case; patterns match exactly, except the `.tmp` ending, which
-/// ignores case like the Office programs that write it.
+/// files `~*.tmp`, LibreOffice lock files `.~lock.*#`, `.hangar-drive` at the sync root, and
+/// [`GIT_DIR`] at every depth ([`is_git_dir`]). Whole names ignore ASCII case; patterns match
+/// exactly, except the `.tmp` ending, which ignores case like the Office programs that write
+/// it.
 pub fn is_ignored(name: &str, at_root: bool) -> bool {
     let lower = name.to_ascii_lowercase();
     if IGNORED_NAMES.contains(&lower.as_str()) {
+        return true;
+    }
+    if is_git_dir(name) {
         return true;
     }
     // The reserved directory is compared with the case keys of the name policy, not only in
@@ -715,6 +728,46 @@ pub fn is_ignored(name: &str, at_root: bool) -> bool {
         return true;
     }
     false
+}
+
+/// Whether `name` is the Git repository directory [`GIT_DIR`], whatever its kind on disk: a
+/// directory, or the `.git` file of a worktree or a submodule that points at one.
+///
+/// Every spelling that some file system or Git itself reads as `.git` counts, on every
+/// platform, so a Linux device decides the same as a Windows one and no device uploads a name
+/// another device would open as a repository:
+///
+/// - compared with the case keys of the name policy, which also drop the code points HFS+
+///   ignores: `.GIT`, `.g\u{131}t`, `.g\u{200c}it` (Git on Windows and macOS, CVE-2014-9390);
+/// - as Git's `is_ntfs_dotgit` (`core.protectNTFS`): trailing dots and spaces dropped (`.git.`,
+///   `.git . `), an alternate data stream cut off (`.git:x`, `.git::$INDEX_ALLOCATION`), and the
+///   8.3 short name `git~1` in any case.
+pub fn is_git_dir(name: &str) -> bool {
+    // Cheap rejection first, since the scan asks for every entry of a folder and the views ask
+    // for every node of a tree: only a name whose core has the four characters `.git` (or is
+    // `git~1`) can be one, and the three Unicode keys are computed for those alone.
+    let core = name.split(':').next().unwrap_or(name);
+    let core = core.trim_end_matches([' ', '.']);
+    let mut chars = core.chars().filter(|c| !is_hfs_ignorable(*c));
+    let first = chars.next();
+    let rest = chars.take(5).count();
+    match (first, rest) {
+        (Some('.'), 3) => {}
+        (Some('g' | 'G'), 4) => {
+            let plain: String = core.chars().filter(|c| !is_hfs_ignorable(*c)).collect();
+            return plain.eq_ignore_ascii_case("git~1");
+        }
+        _ => return false,
+    }
+    core.eq_ignore_ascii_case(GIT_DIR) || CaseKeys::of(core).collides(&CaseKeys::of(GIT_DIR))
+}
+
+/// Whether a path below the sync root (names from the root) lies on or below an ignored entry
+/// ([`is_ignored`], the first name counting as an entry of the root).
+pub fn is_ignored_path(path: &[String]) -> bool {
+    path.iter()
+        .enumerate()
+        .any(|(depth, name)| is_ignored(name, depth == 0))
 }
 
 #[cfg(test)]
@@ -1204,6 +1257,75 @@ mod tests {
             assert!(!is_ignored(name, false));
         }
         assert!(!is_ignored(".hangar-drives", true));
+        // The Git directory (or the `.git` file of a worktree) at every depth, in every
+        // spelling a case-insensitive file system folds onto it: ASCII case, the dotless i and
+        // the code points HFS+ ignores.
+        for name in [
+            ".git",
+            ".GIT",
+            ".Git",
+            ".g\u{131}t",
+            ".G\u{131}T",
+            ".g\u{200c}it",
+            "\u{feff}.git",
+            // What NTFS and Git's `is_ntfs_dotgit` read as `.git`, decided alike everywhere.
+            ".git.",
+            ".git ",
+            ".GIT. .",
+            ".git:stream",
+            ".git::$INDEX_ALLOCATION",
+            ".g\u{131}t.",
+            "git~1",
+            "GIT~1",
+            "Git~1. ",
+            "git~1:x",
+        ] {
+            assert!(is_git_dir(name), "{name:?} is the Git directory");
+            assert!(
+                is_ignored(name, true),
+                "{name:?} must be ignored at the root"
+            );
+            assert!(is_ignored(name, false), "{name:?} must be ignored below it");
+        }
+        for name in [
+            ".gitignore",
+            ".gitattributes",
+            ".gitmodules",
+            ".git2",
+            "git",
+            ".gi",
+            "x.git",
+            ".git.bak",
+            "repo.git",
+            ".gi\u{307}t",
+            "git~2",
+            "git~10",
+            "agit~1",
+            ".git.x",
+            ".git x",
+            ".gitx:y",
+            ":.git",
+            ".",
+            "",
+        ] {
+            assert!(!is_git_dir(name), "{name:?} is no Git directory");
+            assert!(!is_ignored(name, false), "{name:?} must be synced");
+        }
+        let path =
+            |names: &[&str]| -> Vec<String> { names.iter().map(|n| (*n).to_owned()).collect() };
+        assert!(is_ignored_path(&path(&[".git"])));
+        assert!(is_ignored_path(&path(&["repo", ".git", "config"])));
+        assert!(is_ignored_path(&path(&[
+            "a",
+            "b",
+            ".GIT",
+            "hooks",
+            "pre-commit"
+        ])));
+        assert!(is_ignored_path(&path(&[".hangar-drive", "tmp"])));
+        assert!(!is_ignored_path(&path(&["sub", ".hangar-drive", "x"])));
+        assert!(!is_ignored_path(&path(&["repo", ".gitignore"])));
+        assert!(!is_ignored_path(&[]));
         for name in [
             "Icon",
             "icon\r",
