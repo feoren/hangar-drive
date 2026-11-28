@@ -948,7 +948,7 @@ const en: Dictionary = {
     "You do not need this link here. Open it on the device you want to set up.",
   "handover.confirm.title": "Sync this folder with {app}?",
   "handover.confirm.body":
-    "Its files are synced, encrypted, with your server {host}, and earlier versions are kept.",
+    "Its files are encrypted and synced with your server {host}, and earlier versions are kept.",
   "handover.confirm.origin":
     "This request came from outside {app}, from another program or a web page. If you did not start it yourself, do not add the folder.",
   "handover.confirm.yes": "Sync",

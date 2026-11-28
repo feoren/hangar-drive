@@ -147,8 +147,13 @@ its content as a permission or as a reason to skip a question.
   engine's root check at the add refuses what the rules refuse, and a folder that still passes is
   one the picker would accept too (residual risk, as for the picker).
 - Network shares reached through a mapped drive letter are refused: on Windows 11 a mapped drive
-  `M:\` canonicalizes to `\\?\UNC\<host>\<share>` (measured by the security review, 2026-11-28),
-  which `local_form` refuses as `network`.
+  `M:\` canonicalizes to `\\?\UNC\<host>\<share>`, which `local_form` refuses as `network`.
+
+> [!question] Unverified
+> The mapped drive result was reported by the security review (2026-11-28), but no measurement
+> record exists under `raw/` (command, Windows build, output). Until one is filed, treat it as
+> unverified; `local_form` refuses `\\?\UNC\` either way, so only the claim about what a mapped
+> drive resolves to is open.
 - On Linux, Return in the question may answer "yes" (see the warning above); Escape and closing
   answer "no". The one second hold of "yes" exists on Windows only.
 
