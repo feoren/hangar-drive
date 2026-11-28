@@ -966,7 +966,7 @@ const en: Dictionary = {
   "handover.guarded.body":
     "{app} does not add hidden folders, or folders right in your user folder such as Documents or Downloads, when another program asks. To sync it, add it directly in {app}.",
   "handover.missing.body":
-    "This folder does not exist on this device (any more). Check in the program that proposed it where it is.",
+    "This folder does not exist on this device (any more). Check where it is in the program that proposed it.",
   "handover.failed.body":
     "The folder was not added. Your files are not affected. Add it directly in {app}.",
   "setup.deviceName.label": "Name of this device",
