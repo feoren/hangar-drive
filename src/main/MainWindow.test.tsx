@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 
 import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MockBackend } from "../backend/mock/mockBackend";
@@ -24,6 +25,7 @@ import {
   type,
 } from "../test/harness";
 import { pinClock } from "../test/clock";
+import { FolderName } from "./FolderList";
 
 // Relative times ("vor 1 Std.", "Heute") come from fixtures placed relative to now.
 pinClock();
@@ -669,8 +671,13 @@ describe("folders", () => {
     // next to the search, never a card among the folders.
     const cards = all(".folder-list.is-grid .folder-row");
     expect(cards).toHaveLength(2);
-    expect(cards[1]?.querySelector(".row-size")?.textContent.replace(/\s/g, " ")).toBe(
-      "18.406 Dateien · 86,3 GB",
+    // A card names only the size, which always fits; the files stay in its tooltip, in the
+    // card's accessible name and in the list.
+    const size = cards[1]?.querySelector(".row-size");
+    expect(size?.textContent.replace(/\s/g, " ")).toBe("86,3 GB");
+    expect(size?.getAttribute("title")?.replace(/\s/g, " ")).toBe("18.406 Dateien · 86,3 GB");
+    expect(cards[1]?.querySelector(".row-main")?.getAttribute("aria-label")).toContain(
+      "18.406 Dateien",
     );
     expect(button("Fotos, D:\\Fotos, Aktuell").getAttribute("title")).toBe("Fotos\nD:\\Fotos");
     expect(button("Aktionen für „Fotos“")).toBeTruthy();
@@ -820,6 +827,24 @@ describe("folders", () => {
     expect(dialog()?.textContent).toContain(
       "Seit 14 Tagen nichts Neues von deinen anderen Geräten.",
     );
+  });
+
+  it("lets a name end a line only after a dot, an underscore or a hyphen", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    await act(async () => {
+      root.render(<FolderName name="www.feoren.com" />);
+      await Promise.resolve();
+    });
+    const name = host.querySelector(".row-name");
+    // The text stays the same; the break opportunities sit after the dots only.
+    expect(name?.textContent).toBe("www.feoren.com");
+    expect(name?.innerHTML).toBe("www.<wbr>feoren.<wbr>com");
+    act(() => {
+      root.unmount();
+    });
+    host.remove();
   });
 
   it("keeps name and path together before the hints, so a path without room drops out whole", async () => {

@@ -7,7 +7,8 @@
 //
 // Preview scenes check the folder views with forty folders and are never part of the README:
 // `--scene preview` or `--scene preview-<parts>`, the parts joined by "-" in any order: "grid" (cards), a language code
-// such as "ru", "groups" (three group tabs), "narrow" (640 px) or "wide" (1100 px), "scrolled" (the
+// such as "ru", "groups" (three group tabs), "narrow" (640 px), "wide" (1100 px) or an exact width
+// such as "w736", "scrolled" (the
 // list scrolled, the folder head on top), "search" (a search with a few hits) and "focus" (the
 // third folder chosen with the keyboard). They land in
 // tests/.tmp/readme-previews unless --out names another folder.
@@ -285,6 +286,7 @@ const FREEZE_ANIMATIONS = `(() => {
 function previewScene(name) {
   if (name !== "preview" && !name.startsWith("preview-")) return null;
   const parts = name.split("-").slice(1);
+  const exactWidth = parts.find((part) => /^w\d{3,4}$/.test(part));
   const steps = [];
   if (parts.includes("search")) {
     steps.push({
@@ -318,7 +320,13 @@ function previewScene(name) {
     file: name,
     preview: true,
     maxBytes: 2048 * KB,
-    width: parts.includes("narrow") ? 640 : parts.includes("wide") ? 1100 : WIDTH,
+    width: exactWidth
+      ? Number(exactWidth.slice(1))
+      : parts.includes("narrow")
+        ? 640
+        : parts.includes("wide")
+          ? 1100
+          : WIDTH,
     height: 760,
     steps,
   };

@@ -10,6 +10,7 @@ import {
   folderShortStatusText,
   folderStatusText,
   folderTone,
+  nameParts,
   sameRowProps,
 } from "./FolderList";
 
@@ -222,6 +223,7 @@ describe("folder row memo", () => {
     open,
     onDeleted,
     hasGroups: false,
+    card: false,
     index: 0,
     tabIndex: 0 as const,
     onItemFocus,
@@ -239,6 +241,9 @@ describe("folder row memo", () => {
     expect(
       sameRowProps(props({ kind: "upToDate" }), { ...props({ kind: "upToDate" }), tabIndex: -1 }),
     ).toBe(false);
+    expect(
+      sameRowProps(props({ kind: "upToDate" }), { ...props({ kind: "upToDate" }), card: true }),
+    ).toBe(false);
     // The row menu offers "In Gruppe verschieben" once there are groups.
     expect(
       sameRowProps(props({ kind: "upToDate" }), {
@@ -246,5 +251,27 @@ describe("folder row memo", () => {
         hasGroups: true,
       }),
     ).toBe(false);
+  });
+});
+
+describe("folder name breaks", () => {
+  it("allows a line break only after a dot, an underscore or a hyphen", () => {
+    expect(nameParts("www.feoren.com")).toEqual(["www.", "feoren.", "com"]);
+    expect(nameParts("hangar.feoren.com")).toEqual(["hangar.", "feoren.", "com"]);
+    expect(nameParts("Kundenprojekt_Nordwind-2026")).toEqual([
+      "Kundenprojekt_",
+      "Nordwind-",
+      "2026",
+    ]);
+  });
+
+  it("keeps every letter, so the name reads and compares as before", () => {
+    for (const name of ["Fotos", "a..b", "-x-", "Steuer 2025.pdf", "", "...", "name."]) {
+      expect(nameParts(name).join(""), name).toBe(name);
+    }
+  });
+
+  it("leaves a name without separators whole, spaces break by themselves", () => {
+    expect(nameParts("Wedding photos of Anna")).toEqual(["Wedding photos of Anna"]);
   });
 });

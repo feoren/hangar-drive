@@ -809,11 +809,15 @@ The tray shows one state for the whole app, the most urgent across all folders. 
   switch next to "Ordner" (`main.view`, "Liste" and "Kacheln", `aria-pressed`) shows the same rows
   as cards; the choice is kept in the shell's `settings.json` (`folderView`, `set_folder_view`).
 - **Cards.** [Design, owner 2026-11-28: "absolut benutzerfreundlich, einfach und schön"] Small
-  cards of equal height, as wide as the row allows from 11rem on
-  (`repeat(auto-fill, minmax(min(100%, 11rem), 1fr))`), so many fit at once without looking
+  cards of equal height, as wide as the row allows from 12rem on
+  (`repeat(auto-fill, minmax(min(100%, 12rem), 1fr))`), so many fit at once without looking
   cramped. A card holds the folder icon (the folder with "!" for a stopped folder), the name in at
-  most two lines with an ellipsis, and at its foot the status with its mark and the quiet files and
-  size line. The path is the card's tooltip only. With a mouse the card's "…" appears on hover and
+  most two lines, and at its foot the status with its mark and the size alone; the file count is
+  in the size's tooltip, the card's accessible name and the list, since the size must never be cut
+  in a narrow card (seen in the installed app, 2026-11-28). The name breaks only at spaces and
+  after `.`, `_` and `-` (`<wbr>` in the display only, `nameParts`), never inside a word, so
+  "www.feoren.com" reads "www.feoren." and "com"; a single word that does not fit alone ends in an
+  ellipsis. The path is the card's tooltip only. With a mouse the card's "…" appears on hover and
   while the card has the focus; touch and pen (`hover: none` or `pointer: coarse`) always see it,
   and the keyboard opens it with Shift+F10 on the card as in the list. The grid reflows down to one
   column at the minimum width.

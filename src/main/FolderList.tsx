@@ -7,7 +7,7 @@
 // One tab stop for the list; arrow keys move, Enter opens the folder, Shift+F10, the context menu
 // key and a right click open the row menu.
 
-import { memo, useEffect, useRef, useState } from "react";
+import { Fragment, memo, useEffect, useRef, useState } from "react";
 
 import type { Folder, FolderView, StopReason } from "../backend/types";
 import { formatSize } from "../format";
@@ -199,6 +199,30 @@ export function folderHints(folder: Folder, t: Translate): FolderHint[] {
   return hints;
 }
 
+/**
+ * A folder name in pieces that may end a line: after a dot, an underscore or a hyphen, so
+ * "www.feoren.com" breaks as "www.feoren." and "com", never inside "com". Spaces break by
+ * themselves; a piece that fits no line alone ends in an ellipsis (styles.css).
+ */
+export function nameParts(name: string): string[] {
+  return name.match(/[^._-]*[._-]+|[^._-]+$/g) ?? [name];
+}
+
+/** The name with a line break opportunity after each piece; the text itself is unchanged. */
+export function FolderName({ name }: { readonly name: string }) {
+  const parts = nameParts(name);
+  return (
+    <span className="row-name">
+      {parts.map((part, index) => (
+        <Fragment key={index}>
+          {part}
+          {index < parts.length - 1 && <wbr />}
+        </Fragment>
+      ))}
+    </span>
+  );
+}
+
 /** The hint a click inside a row landed on, if any. */
 function clickedHint(target: EventTarget): FolderHint["kind"] | null {
   if (!(target instanceof Element)) return null;
@@ -301,6 +325,7 @@ export function FolderList({
           open={open}
           onDeleted={onDeleted}
           hasGroups={hasGroups}
+          card={view === "grid"}
           index={index}
           tabIndex={roving.tabIndex(index)}
           onItemFocus={roving.onItemFocus}
@@ -316,6 +341,8 @@ interface FolderRowProps {
   readonly open: Open;
   readonly onDeleted: (name: string) => void;
   readonly hasGroups: boolean;
+  /** Shown as a card: the content line names only the size, which always fits. */
+  readonly card: boolean;
   readonly index: number;
   readonly tabIndex: 0 | -1;
   /** Stable (the roving list's state setter), so a row's props compare equal. */
@@ -332,6 +359,7 @@ export function sameRowProps(a: FolderRowProps, b: FolderRowProps): boolean {
     a.open === b.open &&
     a.onDeleted === b.onDeleted &&
     a.hasGroups === b.hasGroups &&
+    a.card === b.card &&
     a.index === b.index &&
     a.tabIndex === b.tabIndex &&
     a.onItemFocus === b.onItemFocus &&
@@ -349,6 +377,7 @@ function FolderRowView({
   open,
   onDeleted,
   hasGroups,
+  card,
   index,
   tabIndex,
   onItemFocus,
@@ -522,7 +551,7 @@ function FolderRowView({
             {/* Name and path in one line of their own: a path without room drops out whole
                 (styles.css), the hints after them always stay. */}
             <span className="row-title">
-              <span className="row-name">{folder.name}</span>
+              <FolderName name={folder.name} />
               <PathText path={folder.path} className="row-sub" />
             </span>
             {hints.length > 0 && (
@@ -554,7 +583,7 @@ function FolderRowView({
             </span>
             {size !== null && (
               <span className="row-size" title={size}>
-                {content.files !== null && (
+                {content.files !== null && (!card || content.size === null) && (
                   <span className="row-files">
                     {content.files}
                     {content.size !== null && <span className="row-sep"> · </span>}
