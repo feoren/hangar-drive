@@ -1155,7 +1155,7 @@ and atime. Everything in this subsection is a conclusion of this ADR.
 | Junctions, mount points and other reparse points on Windows | not synced and never followed. This includes other providers' cloud placeholders, so a scan never starts their download |
 | Hardlinks | every name is synced as an independent file; the link is not kept, and equal content dedups to the same objects. The local index groups names that share a file ID, so a change through one name rehashes all of them, and a second name is never taken for a move |
 | FIFOs, sockets, device nodes | not synced |
-| Built-in ignore list | never added to a tree: `desktop.ini`, `Thumbs.db`, `ehthumbs.db`, `.DS_Store`, names starting with `._`, `Icon\r`, `$RECYCLE.BIN`, `System Volume Information`, `.Trashes`, `.Spotlight-V100`, `.fseventsd`, Office owner files `~$*`, Office temporary files `~*.tmp`, LibreOffice lock files `.~lock.*#`, and `.hangar-drive` at the sync root |
+| Built-in ignore list | never added to a tree: `desktop.ini`, `Thumbs.db`, `ehthumbs.db`, `.DS_Store`, names starting with `._`, `Icon\r`, `$RECYCLE.BIN`, `System Volume Information`, `.Trashes`, `.Spotlight-V100`, `.fseventsd`, Office owner files `~$*`, Office temporary files `~*.tmp`, LibreOffice lock files `.~lock.*#`, `.hangar-drive` at the sync root, and `.git` at every depth (amendment 2026-11-28 "Git repositories are never synced") |
 
 - **Reserved directory:** `.hangar-drive` at the sync root holds the root marker and the
   temporary download files. It lies on the same volume as the files, so the final rename is
@@ -4480,3 +4480,119 @@ Committed in `9e7a405` and `54e92f4`; code in `server/src/db.rs`, `config.rs`, `
   `interrupt::tests` and the part file tests in `localfs::tests`.
 - The timing bounds of the tests are about ten times what a desktop measured, so a slow CI
   runner passes while the old behavior (a command behind a one-second upload) still fails.
+
+## Amendment 2026-11-28: Git repositories are never synced
+
+**Decision (owner).** Hangar Drive never syncs `.git`, in any synced folder, in either direction.
+Found in a security review: a Drive folder that holds a repository synced `.git` both ways, so a
+hostile or compromised device of the account could write `.git/config` (`core.fsmonitor`,
+`core.hooksPath`) or hooks onto the other devices, which runs code there as soon as Git runs; and
+two active clones that sync their `.git` into each other break both. Code in
+`crates/hangar-drive-protocol/src/name.rs`, `crates/hangar-drive-sync/src/ignored.rs`,
+`planner.rs`, `folder.rs`, `engine.rs` and `watch.rs`; tests in
+`crates/hangar-drive-sync/tests/git_dir.rs` and unit tests in `name`, `ignored`, `planner` and
+`engine`.
+
+### The rule
+
+- `name::is_git_dir` joins the built-in ignore list (`name::is_ignored`, section 7) at every
+  depth, whatever the entry is on disk: a directory, or the `.git` file of a worktree or a
+  submodule. Every spelling some file system or Git reads as `.git` counts, on every platform,
+  so a Linux device decides the same as a Windows one:
+  - compared with the case keys of the name policy, which also drop the code points HFS+
+    ignores: `.GIT`, `.g` + dotless i + `t`, `.g` + ZWNJ + `it` (Git on Windows and macOS,
+    CVE-2014-9390);
+  - as Git's `is_ntfs_dotgit` (`core.protectNTFS`): trailing dots and spaces dropped (`.git.`,
+    `.git . `), an alternate data stream cut off (`.git:x`, `.git::$INDEX_ALLOCATION`), and the
+    8.3 short name `git~1` in any case.
+
+  A cheap check on the length of the name runs first, so the three Unicode keys are computed
+  only for names that can be one; the scan and the views ask for every entry. `.gitignore`,
+  `.gitattributes` and `.gitmodules` are ordinary files and stay synced.
+- As for every ignored name, the scan never adds it or anything below it (also not from the
+  index of an older version: `FolderSync::load` drops it from the local tree at once, with its
+  file IDs, and the scan does not take it from the index), `roots::count_files` does not count
+  it, and the watcher reports no change on or below it (`name::is_ignored_path`), so the many
+  writes of a `git commit` start no round. It is silent: no "not synced" entry and no
+  cannot-sync entry, since it is expected.
+- The ignore list is part of the protocol (section 7) but changes here without a new protocol
+  version: devices of version 0.1.0 keep uploading `.git`. The rest of this amendment makes
+  that mix safe for the devices of this version.
+- **What the rule does not do.** It removes `.git` directories, not every Git configuration. A
+  hostile device can still sync the layout of a bare repository (`HEAD`, `objects/`, `refs/`,
+  `config`) under another name, and Git run inside it reads that `config`. Hangar Drive cannot
+  tell such a directory from ordinary files; set `git config --global safe.bareRepository
+  explicit` on every device, so Git opens a bare repository only when it is named.
+
+### Remote `.git` entries are carried over, never applied and never deleted
+
+The server's trees can hold `.git` entries: version 0.1.0 synced them, and the index of a device
+that ran it holds them in its synced and local tree. Dropping them in the next commit would be
+unsafe: a device of version 0.1.0 applies a remote delete of a path it holds like any other
+delete (to the recycle bin or the quarantine, but gone from the repository), so it would remove
+its real `.git`. So every device of this version carries them over (`crate::ignored`):
+
+- **Planner.** The ignored subtrees of the synced tree are taken as present and unchanged
+  (`ignored::with_ignored_of`, like a delayed delete), where the disk still holds the directory
+  above them; so their absence from the scan is never a local delete, the merged tree keeps the
+  server's version of them, and the commit carries them over as they are. The executor's start
+  (`Plan::disk`) never holds an ignored entry, and every ignored entry of the merged tree is in
+  its skip set: no `.git` entry of another device is created, replaced or deleted on this disk,
+  and none is read for an upload. The re-anchor merges the same way.
+- **Executor.** `FsDisk` refuses every operation on or below an ignored path (create, write,
+  set times, rename from or to, delete to the recycle bin or the quarantine, remove a
+  directory, park, unpark), a last line behind the planner. "Keep this version" of a conflict
+  writes past the executor, so it checks the same rule itself, and a conflict link that names
+  an entry on or below `.git` never makes a conflict group.
+- **A directory left behind.** When another device deletes a directory that still holds a real
+  `.git` on this disk (or only a `desktop.ini`, a `Thumbs.db` and the like), the executor
+  removes its files and then finds it not empty. If it holds nothing but ignored entries
+  (`holds_only_ignored`: listed, never entered below an ignored entry, nothing changed), the
+  delete counts as done and the directory stays on the disk untouched. Before, the folder
+  tried again in every round and never became in sync. The scan then does not take in a
+  directory that this device does not know (neither by path nor by file ID), that the server's
+  tree does not hold, and that holds only ignored entries, so the deleted directory does not
+  come back on every device. **Deliberate side effect:** a new directory that holds only a
+  `.git` (a fresh `git init`) or only a `desktop.ini` syncs with its first real file. An empty
+  directory without any ignored entry syncs as before, and a directory with a file the scan has
+  not seen yet is never taken as deleted, since the listing finds that file.
+- **They leave the tree only with their directory.** When the person deletes the directory
+  above a `.git` (or the whole repository), that `.git` is not put back, and the delete of the
+  directory with everything below it goes out. A device of version 0.1.0 then deletes its copy of
+  the repository with its `.git`, which is what the person did; a device of this version
+  deletes the repository's files and keeps its own `.git`. A `.git` at the root of a folder stays
+  in the tree for good.
+- **Person's actions.** A restore of a folder, an item or deleted items, and an undo, publish
+  their tree with the `.git` entries of the server's current tree in place of their own
+  (`ignored::carry_ignored`): an old `.git` never comes back through the history, and the
+  current one is never dropped by it. `FolderSync::tree_at` leaves them out, so the version
+  history, the trash, the timeline counts and the reset preview never show them, and a restore
+  cannot pick one. The name issue rename refuses every ignored name.
+- **Views and guards.** `in_sync`, the sync base, the files and bytes left to transfer and the
+  restore count leave them out, so a folder whose server tree holds `.git` from an older device
+  is in sync and waits for nothing. The guard for incoming mass deletes counts only the real
+  files of the synced tree (`files_before`): tens of thousands of hidden `.git` files would
+  otherwise dilute its share rule until a real mass delete passed unasked.
+
+### Open points
+
+- **Carried entries cost space.** The carried `.git` entries stay invisible, but their objects
+  stay referenced by every new head: they stay in the live set, count toward the quota and
+  toward the tree's item limit (`max_tree_items`) until their directory is deleted or a restore
+  to a state without it runs; a `.git` at the root of a folder stays for good. The server needs
+  no change. `[UNVERIFIED: no measurement of how much a real repository adds]`
+- **Devices of version 0.1.0 stay exposed until they are updated.** They go on uploading `.git`
+  changes (devices of this version never apply them) and they apply what another device of
+  0.1.0 writes into `.git`. Update every device of the account.
+- **Moves seen as a delete and a create.** On a volume without stable file IDs (some network
+  and FAT volumes) the scan of any version sees a moved directory as a delete and a create. A
+  repository moved there goes to its new place on the other devices without its `.git`, since a
+  delete never takes a local `.git` along: a device of this version keeps its own `.git` at the
+  old place (in a directory that holds only it, which is not synced again), and the working tree
+  at the new place is no repository until it is cloned or moved there by hand. A device of
+  version 0.1.0 applies the delete and the create to its synced `.git` as well, which may leave
+  a mix of two states there. A move on a volume with stable file IDs is a rename of the
+  directory, and the `.git` inside moves with it on every device.
+- **A real directory renamed to `.git` by a device of version 0.1.0** (follow-up, not fixed):
+  on a device of this version the rename is planned and skipped in every round, so the folder
+  does not become in sync until the entry leaves the tree.

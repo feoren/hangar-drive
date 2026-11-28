@@ -323,9 +323,18 @@ The installer is not yet signed with a code signing certificate, so Windows does
 Check the file against `SHA256SUMS.txt`, then choose _More info_ and _Run anyway_.
 
 **What does Hangar Drive not sync?**
-Symbolic links, junctions, network drives as sync folders, alternate data streams, ACLs and Windows
-attributes such as hidden or read-only. The full list is in
+The `.git` folder of a Git repository (the files of the repository itself are synced; use a Git
+remote for its history), symbolic links, junctions, network drives as sync folders, alternate data
+streams, ACLs and Windows attributes such as hidden or read-only. The full list is in
 [ADR 0001](docs/wiki/pages/decisions/0001-foundation.md).
+
+Leaving out `.git` keeps another device from planting Git settings or hooks in your repositories,
+but it does not cover every Git configuration: a synced folder can still hold a bare repository
+under another name. Run `git config --global safe.bareRepository explicit` on every device. Version
+0.1.0 still synced `.git`: update every device. Those older `.git` folders stay on the server,
+hidden and counting toward your storage, until the folder that holds them is deleted (a `.git` at
+the top of a synced folder stays for good). A new folder that holds only a `.git` (right after
+`git init`) syncs with its first file.
 
 ## Build from source
 
