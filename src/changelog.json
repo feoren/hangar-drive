@@ -1,7 +1,12 @@
 [
   {
-    "version": "0.2.0",
+    "version": "0.2.1",
     "date": null,
+    "items": []
+  },
+  {
+    "version": "0.2.0",
+    "date": "2026-11-28",
     "items": [
       {
         "de": "Viele Ordner bleiben übersichtlich: eine ruhige Zeile pro Ordner mit Statuszeichen, kleinere Kacheln und ein Kopf mit Anzahl, Suche und „Ordner hinzufügen“, der beim Scrollen oben bleibt.",

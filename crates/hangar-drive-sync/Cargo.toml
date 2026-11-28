@@ -1,6 +1,6 @@
 [package]
 name = "hangar-drive-sync"
-version = "0.2.0"
+version = "0.2.1"
 description = "Sync engine of Hangar Drive: three trees, one control loop, merge, chunking, the local index, the file system watcher and the HTTP client of the server API"
 edition.workspace = true
 rust-version.workspace = true

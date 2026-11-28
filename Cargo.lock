@@ -1997,7 +1997,7 @@ dependencies = [
 
 [[package]]
 name = "hangar-drive"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dirs 7.0.0",
  "hangar-drive-crypto",
@@ -2026,7 +2026,7 @@ dependencies = [
 
 [[package]]
 name = "hangar-drive-crypto"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "chacha20poly1305",
  "ed25519-dalek",
@@ -2046,7 +2046,7 @@ dependencies = [
 
 [[package]]
 name = "hangar-drive-protocol"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "data-encoding",
  "proptest",
@@ -2060,7 +2060,7 @@ dependencies = [
 
 [[package]]
 name = "hangar-drive-server"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -2086,7 +2086,7 @@ dependencies = [
 
 [[package]]
 name = "hangar-drive-sync"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "bytes",
  "dirs 7.0.0",
