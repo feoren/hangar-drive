@@ -23,13 +23,14 @@
 //! set. The same rule over the long window also guards this device's own deletes, so a slow
 //! delete below the per round threshold adds up.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use hangar_drive_protocol::ids::ItemId;
 
-use crate::ignored::{ignored_items, remove_ignored, with_ignored_of};
-use crate::merge::{merge3, ConflictCopy, ItemIds, MergeLabels, Rekey};
-use crate::tree::{Tree, ROOT};
+use crate::ignored::{ignored_items, leaving_for_ignored, remove_ignored, with_ignored_of};
+use crate::merge::{merge3, ConflictCopy, CopyReason, ItemIds, MergeLabels, Rekey};
+use crate::names::{conflict_label, first_free};
+use crate::tree::{Node, Tree, ROOT};
 
 /// The deletes of one round from which the engine asks the person first (ADR 0001, section 5;
 /// Nextcloud's default).
@@ -111,6 +112,104 @@ fn with_present(local: &Tree, synced: &Tree, ids: &BTreeSet<ItemId>) -> (Tree, B
     (out, inserted)
 }
 
+/// Keeps the local work among the items that leave the disk for a Git directory
+/// ([`leaving_for_ignored`]): a file this disk holds that is new or changed since the base,
+/// and every directory above it that leaves as well, stays at its place on the disk under a
+/// new item ID, like a conflict copy. The merged tree gets the copies, and the old IDs keep the
+/// server's version below `.git` (or leave the tree when the server never had them). So moving
+/// a directory into `.git` takes no more from a disk than a remote delete would: the merge
+/// rules keep a changed or new file over a delete (security review of the `.git` move, M1).
+/// A copy whose name another entry took meanwhile gets a free conflict name, as the merge
+/// gives a colliding loser; the disk follows by a rename. Returns the rekeys from the old to
+/// the new IDs and the conflict copies.
+fn keep_local_work(
+    merged: &mut Tree,
+    disk: &mut Tree,
+    remote: &Tree,
+    synced: &Tree,
+    labels: &MergeLabels<'_>,
+    ids: &mut dyn ItemIds,
+) -> (Vec<Rekey>, Vec<ConflictCopy>) {
+    let leaving = leaving_for_ignored(merged, disk);
+    let mut kept: BTreeSet<ItemId> = leaving
+        .iter()
+        .filter(|id| synced.get(id) != disk.get(id))
+        .copied()
+        .collect();
+    // The directories above a kept item that leave too are kept, so the copy has its place.
+    for id in kept.clone() {
+        let mut at = disk.get(&id).map(|n| n.parent);
+        while let Some(parent) = at {
+            if parent == ROOT || !leaving.contains(&parent) || !kept.insert(parent) {
+                break;
+            }
+            at = disk.get(&parent).map(|n| n.parent);
+        }
+    }
+    if kept.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let new_ids: BTreeMap<ItemId, ItemId> =
+        kept.iter().map(|id| (*id, ids.new_item_id())).collect();
+    let remap = |mut node: Node| {
+        if let Some(parent) = new_ids.get(&node.parent) {
+            node.parent = *parent;
+        }
+        node
+    };
+    // The old IDs first, so the names they held are free before the copies are placed.
+    for old in new_ids.keys() {
+        match remote.get(old) {
+            Some(theirs) => merged.insert(*old, theirs.clone()),
+            None => {
+                merged.remove(old);
+            }
+        }
+    }
+    let label = conflict_label(labels.words, labels.device, labels.date);
+    let mut copies = Vec::new();
+    for (old, new) in &new_ids {
+        let Some(node) = disk.remove(old) else {
+            continue;
+        };
+        let node = remap(node);
+        let mut placed = node.clone();
+        // Copies below a copied directory keep their names: they were siblings on this disk.
+        if !new_ids.values().any(|n| *n == node.parent) {
+            let others = merged.colliding_children(&node.parent, &node.name, new);
+            if let Some(original) = others.first() {
+                let taken = |candidate: &str| {
+                    !merged
+                        .colliding_children(&node.parent, candidate, new)
+                        .is_empty()
+                };
+                placed.name = first_free(&node.name, &label, &taken);
+                copies.push(ConflictCopy {
+                    original: *original,
+                    copy: *new,
+                    reason: CopyReason::Collision,
+                });
+            }
+        }
+        merged.insert(*new, placed);
+        disk.insert(*new, node);
+    }
+    // What leaves from inside a kept directory leaves from the copy.
+    let moved: Vec<(ItemId, Node)> = disk
+        .iter()
+        .filter(|(_, n)| new_ids.contains_key(&n.parent))
+        .map(|(id, n)| (*id, remap(n.clone())))
+        .collect();
+    for (id, node) in moved {
+        disk.insert(id, node);
+    }
+    let rekeys = new_ids
+        .into_iter()
+        .map(|(from, to)| Rekey { from, to })
+        .collect();
+    (rekeys, copies)
+}
+
 /// Plans one round (module docs).
 pub fn plan(input: PlanInput<'_>, labels: &MergeLabels<'_>, ids: &mut dyn ItemIds) -> Plan {
     // Restored items first, so a parent both need is recreated rather than skipped.
@@ -121,30 +220,50 @@ pub fn plan(input: PlanInput<'_>, labels: &MergeLabels<'_>, ids: &mut dyn ItemId
     // (`crate::ignored`).
     let local = with_ignored_of(&local, input.synced);
     let out = merge3(input.synced, input.remote, &local, labels, ids);
+    let mut merged = out.tree;
+    let mut rekeys = out.rekeys;
     let mut disk = out.local;
     for id in restored.iter().chain(delayed.iter()) {
         disk.remove(id);
     }
     remove_ignored(&mut disk);
+    let (kept, kept_copies) = keep_local_work(
+        &mut merged,
+        &mut disk,
+        input.remote,
+        input.synced,
+        labels,
+        ids,
+    );
+    rekeys.extend(kept);
+    let mut copies = out.copies;
+    copies.extend(kept_copies);
     disk.clear_dirty();
     let local_deletes = input
         .synced
         .iter()
         .filter(|(id, node)| {
-            input.remote.get(id) == Some(*node) && !local.contains(id) && !out.tree.contains(id)
+            input.remote.get(id) == Some(*node) && !local.contains(id) && !merged.contains(id)
         })
         .map(|(id, _)| *id)
         .collect();
     // A parent put back only for a delayed child stays untouched as well, and so does every
-    // ignored entry of the target: the executor never creates, replaces or deletes one.
+    // ignored entry of the target: the executor never creates, replaces or deletes one. An item
+    // the disk holds under a real name that the target moves into an ignored entry is the
+    // exception: it leaves the disk ([`leaving_for_ignored`]).
+    let leaving = leaving_for_ignored(&merged, &disk);
     let mut skip = delayed;
-    skip.extend(ignored_items(&out.tree));
+    skip.extend(
+        ignored_items(&merged)
+            .into_iter()
+            .filter(|id| !leaving.contains(id)),
+    );
     Plan {
-        publish: out.tree != *input.remote,
-        merged: out.tree,
+        publish: merged != *input.remote,
+        merged,
         disk,
-        rekeys: out.rekeys,
-        copies: out.copies,
+        rekeys,
+        copies,
         dropped_local_moves: out.dropped_local_moves,
         local_deletes,
         skip,

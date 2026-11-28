@@ -251,3 +251,6 @@ pages/decisions/0004-hangar-folder-handover.md: the claim that a mapped drive ca
 
 ## [2026-11-28] update | Folder handover: clearer notices
 pages/decisions/0004-hangar-folder-handover.md: a proposed path without a folder (nothing there, or a file) is the new notice `missing` instead of `noAccess`, whose text spoke of missing write access; `failed` gets its own text instead of the general error with its "try again". The round trip of a link through the deep link plugin's `Url` and `as_str()` is recorded with its test.
+
+## [2026-11-28] update | Entries another device moves into .git
+pages/decisions/0001-foundation.md: the follow-up "a real directory renamed to `.git` by a device of version 0.1.0" is fixed and described under "A real entry moved into `.git` by another device": what this disk holds under a real name and the target places below a Git directory leaves the disk like an incoming delete (counted by the incoming guard, nothing written below `.git`), new or locally changed files stay as copies under new IDs (with a conflict name where the name is taken), "restore on all devices" moves held entries back out of `.git`, and only `.git` counts. Reviewed by security (M1, M2, L1, L2) and acceptance.

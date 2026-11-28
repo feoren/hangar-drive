@@ -21,7 +21,7 @@
 use std::collections::BTreeSet;
 
 use hangar_drive_protocol::ids::ItemId;
-use hangar_drive_protocol::name::is_ignored;
+use hangar_drive_protocol::name::{is_git_dir, is_ignored};
 
 use crate::tree::{Node, Tree, ROOT};
 
@@ -40,6 +40,36 @@ pub fn ignored_items(tree: &Tree) -> BTreeSet<ItemId> {
     out
 }
 
+/// The items `disk` holds under a name this device syncs that `target` places on or below a
+/// Git directory: a device of version 0.1.0 renamed a real directory to `.git` or moved an
+/// entry into one. This device never writes below `.git`, so they leave its disk like an
+/// incoming delete, and the target carries them over on the server as it does every ignored
+/// entry. Without this the move would be planned and skipped in every round, and the folder
+/// would never be in sync. `disk` never holds an ignored entry itself (the scan leaves them
+/// out and the planner removes them), so the intersection is the whole rule.
+///
+/// Only `.git` counts: it is the one name version 0.1.0 synced that this version ignores. A
+/// move into another ignored name (`desktop.ini`, `~$*`) can only come from a client that
+/// breaks the name rules; it keeps its cannot-sync notice and the entry stays on the disk.
+pub fn leaving_for_ignored(target: &Tree, disk: &Tree) -> BTreeSet<ItemId> {
+    let mut out = BTreeSet::new();
+    for (id, node) in target.iter() {
+        if is_git_dir(&node.name) && !out.contains(id) {
+            out.extend(target.subtree(id).into_iter().filter(|s| disk.contains(s)));
+        }
+    }
+    out
+}
+
+/// `tree` without these items.
+pub fn without_items(tree: &Tree, items: &BTreeSet<ItemId>) -> Tree {
+    Tree::from_nodes(
+        tree.iter()
+            .filter(|(id, _)| !items.contains(id))
+            .map(|(id, n)| (*id, n.clone())),
+    )
+}
+
 /// `tree` without its ignored entries ([`ignored_items`]): what the version history and the
 /// views show.
 pub fn without_ignored(tree: &Tree) -> Tree {
@@ -47,11 +77,7 @@ pub fn without_ignored(tree: &Tree) -> Tree {
     if ignored.is_empty() {
         return tree.clone();
     }
-    Tree::from_nodes(
-        tree.iter()
-            .filter(|(id, _)| !ignored.contains(id))
-            .map(|(id, n)| (*id, n.clone())),
-    )
+    without_items(tree, &ignored)
 }
 
 /// Removes the ignored entries of `tree` in place.
@@ -145,6 +171,24 @@ mod tests {
         remove_ignored(&mut stripped);
         assert!(same_without_ignored(&stripped, &t));
         assert!(same_without_ignored(&t, &shown));
+    }
+
+    #[test]
+    fn leaving_are_the_entries_the_disk_holds_that_the_target_moves_into_git() {
+        let target = repo();
+        // The disk holds repo/ with a.txt, and still holds hooks/ (id 4) and pre-commit (id 5)
+        // under a real name: another device moved them into `.git`.
+        let mut disk = without_ignored(&target);
+        disk.insert(id(4), Node::dir(id(1), "hooks"));
+        disk.insert(id(5), Node::file(id(4), "pre-commit", file(5)));
+        let want: BTreeSet<ItemId> = [id(4), id(5)].into();
+        assert_eq!(leaving_for_ignored(&target, &disk), want);
+        // What only the target holds below `.git` is no concern of the disk.
+        assert!(leaving_for_ignored(&target, &without_ignored(&target)).is_empty());
+        // A file the disk holds that the target renames to another ignored name stays.
+        let mut thumbs = target.clone();
+        thumbs.insert(id(6), Node::file(id(1), "Thumbs.db", file(6)));
+        assert!(leaving_for_ignored(&thumbs, &without_ignored(&target)).is_empty());
     }
 
     #[test]

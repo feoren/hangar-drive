@@ -4568,6 +4568,37 @@ its real `.git`. So every device of this version carries them over (`crate::igno
   current one is never dropped by it. `FolderSync::tree_at` leaves them out, so the version
   history, the trash, the timeline counts and the reset preview never show them, and a restore
   cannot pick one. The name issue rename refuses every ignored name.
+- **A real entry moved into `.git` by another device.** A device of version 0.1.0 can rename a
+  real directory to `.git` or move an entry into a `.git` directory. Before, a device of this
+  version planned that move and skipped it in every round, so the folder never became in sync.
+  Now the items this disk holds under a real name that the target places on or below a Git
+  directory (`ignored::leaving_for_ignored`) leave the disk like an incoming delete: the
+  executor works toward the target without them, through the same delete path as any incoming
+  delete (`trash_file`: the recycle bin or the quarantine), an emptied directory goes, and
+  nothing is written below `.git`. The merged tree still holds them at their new place, so the
+  server keeps them and no device publishes anything for them.
+  - **Local work stays.** A file of this disk that is new or changed since the base, and every
+    directory above it that leaves too, stays at its place under a new item ID, like a conflict
+    copy (`planner::keep_local_work`); the old IDs keep the server's version below `.git`. So
+    such a move takes no more from a disk than a remote delete, where the merge rules keep a
+    changed or new file (security review of the `.git` move, M1). A copy whose name another
+    entry took meanwhile gets a free conflict name. A file this device moved into a directory
+    another device renames to `.git` is kept twice rather than lost: at its new place as a copy
+    and at its old place from the server.
+  - **Guarded.** The leaving items count as incoming deletes, so renaming a large directory to
+    `.git` waits for the person like any incoming mass delete. "Restore on all devices" moves
+    the held items back out of `.git` to their place (where the place is still there and its
+    name free by the merge's collision rule), instead of grafting copies (M2). One that cannot
+    go back stays below `.git`, so the next round asks about it again.
+  - **Only `.git`.** It is the one name version 0.1.0 synced that this version ignores. A move
+    into another ignored name can only come from a client that breaks the name rules; that
+    entry keeps its cannot-sync notice and stays on the disk (L2).
+  - Tests in `tests/git_dir.rs`: `a_directory_an_old_device_renames_to_git_leaves_the_disk_and_the_folder_settles`,
+    `new_and_changed_files_in_a_directory_renamed_to_git_stay_as_copies`,
+    `a_kept_copy_whose_name_was_taken_gets_a_conflict_name`,
+    `a_changed_file_moved_into_an_existing_git_stays_at_its_place`,
+    `a_large_directory_renamed_to_git_waits_for_the_incoming_delete_guard` (held, then
+    approved) and `restore_on_all_devices_moves_entries_back_out_of_git`.
 - **Views and guards.** `in_sync`, the sync base, the files and bytes left to transfer and the
   restore count leave them out, so a folder whose server tree holds `.git` from an older device
   is in sync and waits for nothing. The guard for incoming mass deletes counts only the real
@@ -4593,6 +4624,3 @@ its real `.git`. So every device of this version carries them over (`crate::igno
   version 0.1.0 applies the delete and the create to its synced `.git` as well, which may leave
   a mix of two states there. A move on a volume with stable file IDs is a rename of the
   directory, and the `.git` inside moves with it on every device.
-- **A real directory renamed to `.git` by a device of version 0.1.0** (follow-up, not fixed):
-  on a device of this version the rename is planned and skipped in every round, so the folder
-  does not become in sync until the entry leaves the tree.

@@ -773,3 +773,277 @@ fn an_old_index_loads_without_its_git_entries_in_the_local_tree() {
     );
     assert!(loaded.local().iter().any(|(_, n)| n.name == "a.txt"));
 }
+
+#[test]
+fn a_directory_an_old_device_renames_to_git_leaves_the_disk_and_the_folder_settles() {
+    let mut w = synced_repo(6001);
+    let fs = &w.devices[0].fs;
+    assert!(fs.user_mkdir(&p(&["work"])));
+    assert!(fs.user_write(&p(&["work", "w.txt"]), b"work in progress"));
+    w.settle();
+    assert!(w.devices[1].fs.read_all(&p(&["work", "w.txt"])).is_some());
+
+    // A device of version 0.1.0 renames `work/` to `repo/.git` and then moves `repo/c.txt`
+    // into it: both leave the synced tree for an entry this version never syncs.
+    let mut tree = w.remote(0).clone();
+    let work = dir_id(&tree, "work");
+    let repo = dir_id(&tree, "repo");
+    tree.insert(work, Node::dir(repo, ".git"));
+    let c = tree
+        .iter()
+        .find(|(_, n)| n.name == "c.txt")
+        .map(|(id, n)| (*id, n.clone()))
+        .expect("c.txt");
+    tree.insert(
+        c.0,
+        Node::file(work, "hooks-pre-commit", version_of(&tree, "c.txt")),
+    );
+    w.publish_as_old_device(0, tree.clone());
+    let published = w.sequence();
+
+    w.settle();
+    let seq = w.sequence();
+    w.settle();
+    assert_eq!(seq, w.sequence(), "nothing moves any more");
+    assert_eq!(seq, published, "no device publishes anything");
+    for i in 0..2 {
+        let fs = &w.devices[i].fs;
+        assert!(
+            fs.read_all(&p(&["work", "w.txt"])).is_none(),
+            "work/ left the disk of device {i}"
+        );
+        assert!(
+            !fs.snapshot().contains_key(&p(&["work"])),
+            "no empty work/ stays on device {i}"
+        );
+        assert!(fs.read_all(&p(&["repo", "c.txt"])).is_none());
+        assert!(
+            w.git_on_disk(i).is_empty(),
+            "no .git is written on device {i}"
+        );
+        assert!(fs.read_all(&p(&["repo", "a.txt"])).is_some());
+        let f = &w.devices[i].folder;
+        assert!(f.in_sync(), "device {i} is in sync");
+        assert!(f.meta().cannot_sync.is_empty(), "silent on device {i}");
+        assert_eq!(
+            git_nodes(f.remote()),
+            git_nodes(&tree),
+            "the server keeps the renamed entries on device {i}"
+        );
+    }
+}
+
+#[test]
+fn a_large_directory_renamed_to_git_waits_for_the_incoming_delete_guard() {
+    let mut w = World::new(6002);
+    let fs = &w.devices[0].fs;
+    assert!(fs.user_mkdir(&p(&["docs"])));
+    for i in 0..150 {
+        let name = format!("f{i}.txt");
+        assert!(fs.user_write(&p(&["docs", &name]), format!("file {i}").as_bytes()));
+    }
+    w.settle();
+    // Past the long window, so the files count as old ones.
+    w.clock.advance(25 * 60 * 60 * 1000);
+    w.settle();
+    let mut tree = w.remote(0).clone();
+    let docs = dir_id(&tree, "docs");
+    tree.insert(docs, Node::dir(ROOT, ".git"));
+    w.publish_as_old_device(0, tree);
+    w.sync(1, false);
+    assert!(
+        w.devices[1].fs.read_all(&p(&["docs", "f0.txt"])).is_some(),
+        "150 files leaving the disk at once wait for the person"
+    );
+    assert_eq!(
+        w.devices[1].folder.meta().incoming_held.len(),
+        151,
+        "the 150 files and docs/ itself"
+    );
+    assert!(!w.devices[1].folder.in_sync());
+    // "Delete here too": docs/ leaves the disk, and nothing is published.
+    let before = w.sequence();
+    let d = &mut w.devices[1];
+    let revision = d.folder.meta().incoming_revision;
+    assert_eq!(
+        d.folder
+            .approve_incoming(revision, &mut d.store)
+            .expect("approve"),
+        150
+    );
+    w.settle();
+    assert_eq!(w.sequence(), before);
+    let b = &w.devices[1];
+    assert!(
+        !b.fs.snapshot().contains_key(&p(&["docs"])),
+        "docs/ is gone"
+    );
+    assert!(w.git_on_disk(1).is_empty());
+    assert!(b.folder.meta().incoming_held.is_empty());
+    assert!(b.folder.meta().incoming_approved.is_empty());
+    assert!(b.folder.in_sync());
+}
+
+#[test]
+fn new_and_changed_files_in_a_directory_renamed_to_git_stay_as_copies() {
+    let mut w = synced_repo(6003);
+    let fs = &w.devices[0].fs;
+    assert!(fs.user_mkdir(&p(&["work"])));
+    assert!(fs.user_write(&p(&["work", "w.txt"]), b"first"));
+    assert!(fs.user_write(&p(&["work", "old.txt"]), b"untouched"));
+    w.settle();
+    // Device B changes w.txt and adds new.txt; the old device's rename of work/ to repo/.git
+    // arrives before B's next round, which scans both and merges them with the rename.
+    let b = &w.devices[1].fs;
+    assert!(b.user_write(&p(&["work", "w.txt"]), b"changed on B"));
+    assert!(b.user_write(&p(&["work", "new.txt"]), b"new on B"));
+    let mut tree = w.remote(0).clone();
+    let work = dir_id(&tree, "work");
+    let repo = dir_id(&tree, "repo");
+    tree.insert(work, Node::dir(repo, ".git"));
+    w.publish_as_old_device(0, tree);
+    w.settle();
+    let seq = w.sequence();
+    w.settle();
+    assert_eq!(seq, w.sequence(), "nothing moves any more");
+    for (i, d) in w.devices.iter().enumerate() {
+        let fs = &d.fs;
+        assert_eq!(
+            fs.read_all(&p(&["work", "w.txt"])).as_deref(),
+            Some(&b"changed on B"[..]),
+            "B's change stays at its place on device {i}"
+        );
+        assert_eq!(
+            fs.read_all(&p(&["work", "new.txt"])).as_deref(),
+            Some(&b"new on B"[..]),
+            "B's new file stays at its place on device {i}"
+        );
+        assert!(
+            fs.read_all(&p(&["work", "old.txt"])).is_none(),
+            "the untouched file left with the rename on device {i}"
+        );
+        assert!(fs.read_all(&p(&["repo", ".git", "w.txt"])).is_none());
+        assert!(d.folder.in_sync(), "device {i} is in sync");
+        assert!(d.folder.meta().incoming_held.is_empty());
+    }
+    assert!(w.git_on_disk(0).is_empty() && w.git_on_disk(1).is_empty());
+}
+
+#[test]
+fn restore_on_all_devices_moves_entries_back_out_of_git() {
+    let mut w = World::new(6004);
+    let fs = &w.devices[0].fs;
+    assert!(fs.user_mkdir(&p(&["docs"])));
+    for i in 0..150 {
+        let name = format!("f{i}.txt");
+        assert!(fs.user_write(&p(&["docs", &name]), format!("file {i}").as_bytes()));
+    }
+    w.settle();
+    w.clock.advance(25 * 60 * 60 * 1000);
+    w.settle();
+    let mut tree = w.remote(0).clone();
+    let docs = dir_id(&tree, "docs");
+    tree.insert(docs, Node::dir(ROOT, ".git"));
+    w.publish_as_old_device(0, tree);
+    w.sync(1, false);
+    assert_eq!(w.devices[1].folder.meta().incoming_held.len(), 151);
+    let back = w
+        .with(1, |folder, cx| folder.restore_incoming(cx))
+        .expect("restore");
+    assert_eq!(back, 150);
+    w.settle();
+    for (i, d) in w.devices.iter().enumerate() {
+        assert_eq!(
+            d.fs.read_all(&p(&["docs", "f0.txt"])).as_deref(),
+            Some(&b"file 0"[..]),
+            "docs/ is back on device {i}"
+        );
+        assert!(
+            d.folder.meta().incoming_held.is_empty(),
+            "no question on device {i}"
+        );
+        assert!(d.folder.in_sync(), "device {i} is in sync");
+        assert!(
+            git_nodes(d.folder.remote()).is_empty(),
+            "no .git left on the server"
+        );
+    }
+}
+
+#[test]
+fn a_kept_copy_whose_name_was_taken_gets_a_conflict_name() {
+    let mut w = synced_repo(6005);
+    let fs = &w.devices[0].fs;
+    assert!(fs.user_mkdir(&p(&["work"])));
+    assert!(fs.user_write(&p(&["work", "w.txt"]), b"first"));
+    w.settle();
+    // B changes w.txt; the old device renames work/ to repo/.git and makes a new work/.
+    assert!(w.devices[1]
+        .fs
+        .user_write(&p(&["work", "w.txt"]), b"changed on B"));
+    let mut tree = w.remote(0).clone();
+    let work = dir_id(&tree, "work");
+    let repo = dir_id(&tree, "repo");
+    tree.insert(work, Node::dir(repo, ".git"));
+    tree.insert(item(9), Node::dir(ROOT, "work"));
+    w.publish_as_old_device(0, tree);
+    w.settle();
+    let seq = w.sequence();
+    w.settle();
+    assert_eq!(seq, w.sequence(), "nothing moves any more");
+    for (i, d) in w.devices.iter().enumerate() {
+        assert!(d.folder.in_sync(), "device {i} is in sync");
+        assert!(
+            d.folder.meta().cannot_sync.is_empty(),
+            "silent on device {i}"
+        );
+        let snapshot = d.fs.snapshot();
+        assert!(
+            snapshot.contains_key(&p(&["work"])),
+            "the new work/ on device {i}"
+        );
+        let copy = snapshot
+            .iter()
+            .find(|(path, data)| {
+                path.len() == 2 && path[1] == "w.txt" && data.as_deref() == Some(b"changed on B")
+            })
+            .map(|(path, _)| path[0].clone());
+        let copy = copy.expect("B's change in a copy directory");
+        assert_ne!(copy, "work", "the copy took a conflict name on device {i}");
+    }
+}
+
+#[test]
+fn a_changed_file_moved_into_an_existing_git_stays_at_its_place() {
+    let mut w = synced_repo(6006);
+    with_old_git(&mut w);
+    w.settle();
+    assert!(w.devices[1]
+        .fs
+        .user_write(&p(&["repo", "a.txt"]), b"changed on B"));
+    let mut tree = w.remote(0).clone();
+    let a = tree
+        .iter()
+        .find(|(_, n)| n.name == "a.txt")
+        .map(|(id, n)| (*id, n.clone()))
+        .expect("a.txt");
+    tree.insert(
+        a.0,
+        Node::file(item(1), "a.txt", version_of(&tree, "a.txt")),
+    );
+    w.publish_as_old_device(0, tree);
+    w.settle();
+    let seq = w.sequence();
+    w.settle();
+    assert_eq!(seq, w.sequence(), "nothing moves any more");
+    for (i, d) in w.devices.iter().enumerate() {
+        assert_eq!(
+            d.fs.read_all(&p(&["repo", "a.txt"])).as_deref(),
+            Some(&b"changed on B"[..]),
+            "B's change stays at its place on device {i}"
+        );
+        assert!(d.folder.in_sync(), "device {i} is in sync");
+        let under_git = d.folder.remote().get(&a.0).expect("the old ID");
+        assert_eq!(under_git.parent, item(1), "the old ID stays below .git");
+    }
+}

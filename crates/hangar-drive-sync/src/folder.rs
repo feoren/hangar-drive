@@ -19,6 +19,7 @@
 //! Everything a round changes is written to the [`Store`] in one batch at the end of each step,
 //! so a restart resumes from the last step and never takes a missing file for a delete.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use hangar_drive_crypto::commit::{
@@ -46,8 +47,8 @@ use crate::codec::{self, CodecError, Encoded, FolderCrypto};
 use crate::download::{FetchLane, Fetched, DOWNLOAD_WORKERS, FETCH_WINDOW_BYTES};
 use crate::error::SyncError;
 use crate::ignored::{
-    carry_ignored, ignored_items, remove_ignored, same_without_ignored, with_ignored_of,
-    without_ignored,
+    carry_ignored, ignored_items, leaving_for_ignored, remove_ignored, same_without_ignored,
+    with_ignored_of, without_ignored, without_items,
 };
 use crate::interrupt::Interrupt;
 use crate::merge::{ConflictCopy, ItemIds, MergeLabels};
@@ -2065,6 +2066,34 @@ impl FolderSync {
             .filter(|id| base.children(id).next().is_none())
             .collect();
         let mut tree = self.remote.clone();
+        // A held item another device moved into a Git directory is in the server's tree, below
+        // `.git`: it goes back to its place instead (security review of the `.git` move, M2).
+        // The topmost of them carries its subtree along. Where the place is gone or its name
+        // taken meanwhile, it stays below `.git`: it still leaves the disk, so the next round
+        // holds it again and the person is asked anew about what is left.
+        let in_git = ignored_items(&tree);
+        let mut moved_back = 0u64;
+        for item in &self.meta.incoming_held {
+            let (Some(node), true) = (base.get(item), in_git.contains(item)) else {
+                continue;
+            };
+            if self.meta.incoming_held.contains(&node.parent) && in_git.contains(&node.parent) {
+                continue;
+            }
+            let place_held =
+                node.parent == ROOT || tree.get(&node.parent).is_some_and(Node::is_dir);
+            let name_free = tree
+                .colliding_children(&node.parent, &node.name, item)
+                .is_empty();
+            if place_held && name_free {
+                moved_back += tree
+                    .subtree(item)
+                    .iter()
+                    .filter(|id| base.get(id).is_some_and(|n| !n.is_dir()))
+                    .count() as u64;
+                tree.insert(*item, node.clone());
+            }
+        }
         for item in files.iter().chain(empty_dirs.iter()) {
             if tree.contains(item) {
                 continue;
@@ -2076,7 +2105,8 @@ impl FolderSync {
         let back = tree
             .iter()
             .filter(|(id, n)| !n.is_dir() && !self.remote.contains(id))
-            .count() as u64;
+            .count() as u64
+            + moved_back;
         let tree = carry_ignored(&tree, &self.remote);
         if tree != self.remote {
             self.publish_tree(cx, tree)?;
@@ -2524,13 +2554,19 @@ impl FolderSync {
     /// a question is open, the new ones are held: the executor leaves them (and the deleted
     /// directories above them) on the disk and in the synced tree, so everything else of the
     /// folder keeps syncing. A local change to a held file makes the plan keep it (the merge
-    /// rules), so it leaves the question by itself.
+    /// rules), so it leaves the question by itself. An item another device moved into an
+    /// ignored entry (a directory renamed to `.git` by version 0.1.0) leaves this disk all the
+    /// same ([`leaving_for_ignored`]), so it counts as an incoming delete too.
     fn guard_incoming(&mut self, now: i64, files: u64, own: DeviceId, p: &mut Plan) {
         let (synced, remote) = (&self.synced, &self.remote);
+        let leaving = leaving_for_ignored(&p.merged, &p.disk);
         let incoming: BTreeSet<ItemId> = p
             .disk
             .ids()
-            .filter(|id| synced.contains(id) && !remote.contains(id) && !p.merged.contains(id))
+            .filter(|id| {
+                synced.contains(id)
+                    && ((!remote.contains(id) && !p.merged.contains(id)) || leaving.contains(id))
+            })
             .copied()
             .collect();
         self.meta.incoming_held.retain(|id| incoming.contains(id));
@@ -4641,6 +4677,16 @@ impl FolderSync {
     ) -> Result<(), SyncError> {
         let now = cx.clock.now_ms();
         let mut skip: BTreeSet<ItemId> = p.skip.clone();
+        // What the disk holds under a real name and the target moves into an ignored entry
+        // leaves the disk: the executor works toward the target without those items, so it
+        // deletes them as it would an incoming delete, unless the incoming guard holds them
+        // (then they are in `p.skip`). The merged tree still carries them for the server.
+        let leaving = leaving_for_ignored(&p.merged, &p.disk);
+        let target: Cow<'_, Tree> = if leaving.is_empty() {
+            Cow::Borrowed(&p.merged)
+        } else {
+            Cow::Owned(without_items(&p.merged, &leaving))
+        };
         // An incoming entry with a name this device ignores (the reserved directory at the
         // root, editor lock files, `desktop.ini` and the like) is never written: it could
         // overwrite the root marker or a quarantined file, and the scan would never see it
@@ -4653,10 +4699,21 @@ impl FolderSync {
                         .cannot_sync
                         .insert(*id, "the name is reserved on this device".into());
                 }
-                skip.extend(p.merged.subtree(id));
+                skip.extend(
+                    p.merged
+                        .subtree(id)
+                        .into_iter()
+                        .filter(|s| !leaving.contains(s)),
+                );
             }
         }
-        skip.extend(self.meta.cannot_sync.keys().copied());
+        skip.extend(
+            self.meta
+                .cannot_sync
+                .keys()
+                .filter(|id| !leaving.contains(id))
+                .copied(),
+        );
         // A remote item at the path of a new file that waits for its hash is left alone this
         // round: written now it would meet the file on disk (`Exists`) and stay in the
         // cannot-sync list for good, or come back as a needless conflict copy. Once the file is
@@ -4801,7 +4858,7 @@ impl FolderSync {
             partials: &mut self.partial_downloads,
             progress: &cx.settings.progress,
         };
-        let result = apply(&p.merged, &mut work, &mut self.synced, &skip, &mut disk);
+        let result = apply(&target, &mut work, &mut self.synced, &skip, &mut disk);
         let cut = disk.cut;
         if cut {
             report.more = true;
@@ -4818,7 +4875,7 @@ impl FolderSync {
             .iter()
             .filter(|id| {
                 before.get(id).is_some_and(|n| !n.is_dir())
-                    && !p.merged.contains(id)
+                    && !target.contains(id)
                     && !self.meta.incoming_approved.contains(id)
                     && !self.meta.fresh_files.contains_key(id)
             })
@@ -4828,13 +4885,13 @@ impl FolderSync {
         }
         self.note_fresh(now, &arriving, baseline);
         for id in &result.done {
-            let action = match (before.get(id), p.merged.get(id)) {
+            let action = match (before.get(id), target.get(id)) {
                 (None, Some(_)) => ChangeAction::Added,
                 (Some(_), None) => ChangeAction::Deleted,
                 (Some(a), Some(b)) if a.location() != b.location() => ChangeAction::Moved,
                 _ => ChangeAction::Changed,
             };
-            let path = path_string(&p.merged, id);
+            let path = path_string(&target, id);
             let path = if path.is_empty() {
                 path_string(&before, id)
             } else {
