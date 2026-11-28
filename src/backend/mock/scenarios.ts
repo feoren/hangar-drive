@@ -100,12 +100,66 @@ export const SCENARIOS = [
   { id: "deepLinkRecover", label: "Setup opened by a recovery link" },
   { id: "deepLinkDone", label: "Link opened on a set-up device" },
   { id: "many", label: "Several problems at once" },
+  { id: "manyFolders", label: "40 folders" },
 ] as const;
 
 export type ScenarioId = (typeof SCENARIOS)[number]["id"];
 
 export function isScenarioId(value: string | null): value is ScenarioId {
   return SCENARIOS.some((scenario) => scenario.id === value);
+}
+
+/**
+ * 38 more folders for the scenario "manyFolders", so the list and the grid can be judged with a
+ * long list: long names and paths, every state and both hints.
+ */
+function manyFolders(): Folder[] {
+  const names = [
+    "Rechnungen",
+    "Steuer 2019 bis 2026 mit allen Belegen und Bescheiden",
+    "Hochzeitsfotos von Anna und Ben, alle Kameras",
+    "Rezepte",
+    "Abschlussarbeit",
+    "Kundenprojekt Nordwind",
+    "Scans",
+    "Podcast",
+    "Gartenplanung",
+    "Auto",
+    "Hausrenovierung Dachgeschoss",
+    "Reisen",
+    "Schule Kinder",
+    "Archiv",
+    "Bildschirmfotos",
+    "Schriften",
+    "Videos 2024",
+  ];
+  const out: Folder[] = [];
+  for (let i = 0; i < 38; i += 1) {
+    const base = names[i % names.length] ?? "Ordner";
+    const name = i < names.length ? base : `${base} ${String(Math.floor(i / names.length) + 1)}`;
+    const deep = i % 3 === 0;
+    const status: Folder["status"] =
+      i === 4
+        ? { kind: "uploading", count: 9222 }
+        : i === 9
+          ? { kind: "downloading", count: 12 }
+          : i === 13
+            ? { kind: "paused" }
+            : i === 20
+              ? { kind: "stopped", reason: "missing" }
+              : { kind: "upToDate" };
+    out.push({
+      id: `f-many-${String(i)}`,
+      name,
+      path: deep ? `C:\\Users\\sam\\Geteilt\\Familie\\2026\\${name}` : `D:\\${name}`,
+      status,
+      freezeDays: i === 1 ? 14 : null,
+      notSyncedCount: i === 1 || i === 7 ? 3 : 0,
+      bytes: 120_000_000 + i * 1_870_000_000,
+      fileCount: 40 + i * 1311,
+    });
+  }
+  return out;
 }
 
 function baseSync(now: Millis): Mutable<SyncSummary> {
@@ -443,6 +497,9 @@ export function scenarioState(id: ScenarioId, now: Millis): MockState {
     case "many":
       state.warnings = [conflictsBanner, warn.missing(), warn.massDelete(), namesBanner];
       setFolderStatus(state, "f-photos", { kind: "stopped", reason: "missing" });
+      break;
+    case "manyFolders":
+      state.folders = [...state.folders, ...manyFolders()];
       break;
   }
   return state;
