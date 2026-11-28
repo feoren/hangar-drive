@@ -201,7 +201,7 @@ export function folderHints(folder: Folder, t: Translate): FolderHint[] {
 
 /**
  * A folder name in pieces that may end a line: after a dot, an underscore or a hyphen, so
- * "www.feoren.com" breaks as "www.feoren." and "com", never inside "com". Spaces break by
+ * "www.example.com" breaks as "www.example." and "com", never inside "com". Spaces break by
  * themselves; a piece that fits no line alone ends in an ellipsis (styles.css).
  */
 export function nameParts(name: string): string[] {

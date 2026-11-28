@@ -256,8 +256,8 @@ describe("folder row memo", () => {
 
 describe("folder name breaks", () => {
   it("allows a line break only after a dot, an underscore or a hyphen", () => {
-    expect(nameParts("www.feoren.com")).toEqual(["www.", "feoren.", "com"]);
-    expect(nameParts("hangar.feoren.com")).toEqual(["hangar.", "feoren.", "com"]);
+    expect(nameParts("www.example.com")).toEqual(["www.", "example.", "com"]);
+    expect(nameParts("drive.example.org")).toEqual(["drive.", "example.", "org"]);
     expect(nameParts("Kundenprojekt_Nordwind-2026")).toEqual([
       "Kundenprojekt_",
       "Nordwind-",

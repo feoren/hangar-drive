@@ -816,7 +816,7 @@ The tray shows one state for the whole app, the most urgent across all folders. 
   in the size's tooltip, the card's accessible name and the list, since the size must never be cut
   in a narrow card (seen in the installed app, 2026-11-28). The name breaks only at spaces and
   after `.`, `_` and `-` (`<wbr>` in the display only, `nameParts`), never inside a word, so
-  "www.feoren.com" reads "www.feoren." and "com"; a single word that does not fit alone ends in an
+  "www.example.com" reads "www.example." and "com"; a single word that does not fit alone ends in an
   ellipsis. The path is the card's tooltip only. With a mouse the card's "…" appears on hover and
   while the card has the focus; touch and pen (`hover: none` or `pointer: coarse`) always see it,
   and the keyboard opens it with Shift+F10 on the card as in the list. The grid reflows down to one

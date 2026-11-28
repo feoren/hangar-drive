@@ -834,13 +834,13 @@ describe("folders", () => {
     document.body.append(host);
     const root = createRoot(host);
     await act(async () => {
-      root.render(<FolderName name="www.feoren.com" />);
+      root.render(<FolderName name="www.example.com" />);
       await Promise.resolve();
     });
     const name = host.querySelector(".row-name");
     // The text stays the same; the break opportunities sit after the dots only.
-    expect(name?.textContent).toBe("www.feoren.com");
-    expect(name?.innerHTML).toBe("www.<wbr>feoren.<wbr>com");
+    expect(name?.textContent).toBe("www.example.com");
+    expect(name?.innerHTML).toBe("www.<wbr>example.<wbr>com");
     act(() => {
       root.unmount();
     });
