@@ -23,11 +23,11 @@ afterEach(() => {
 });
 
 describe("settings (UX 11)", () => {
-  it("has only autostart, the network tiles and the language, then account and about", async () => {
+  it("has only autostart, the network tiles, the language and updates, then account and about", async () => {
     await renderApp();
     await openMenu("Einstellungen");
     expect(dialogTitle()).toBe("Einstellungen");
-    expect(all('[role="dialog"] input[type="checkbox"], [role="dialog"] select')).toHaveLength(3);
+    expect(all('[role="dialog"] input[type="checkbox"], [role="dialog"] select')).toHaveLength(4);
     expect(text()).toContain("Server: drive.example.org");
     expect(text()).toContain("Versionen bleiben 30 Tage erhalten.");
     expect(text()).toContain("Version 0.1.0");

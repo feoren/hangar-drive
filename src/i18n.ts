@@ -675,6 +675,36 @@ const de = {
   "update.upToDate": "Es gibt noch keine neuere Version. Versuch es später noch einmal.",
   "update.installed":
     "Version {version} ist installiert. Starte {app} neu, falls es nicht von selbst neu startet.",
+
+  // In-app updates: the header's hint, "Check for updates" and Settings (src/update)
+  "updater.title": "Updates",
+  "updater.check": "Nach Updates suchen",
+  "updater.checking": "Suche nach Updates …",
+  "updater.current": "{app} ist auf dem neuesten Stand.",
+  "updater.available": "Version {version} ist da.",
+  "updater.availableBody":
+    "{app} lädt sie, installiert sie und startet neu. Deine Dateien und Einstellungen bleiben, wie sie sind.",
+  "updater.later": "Später",
+  "updater.hint": "Update",
+  "updater.hintTitle": "Version {version} installieren. {app} startet danach neu.",
+  "updater.installing": "Update wird geladen …",
+  "updater.installingPercent": "Update wird geladen · {percent} %",
+  "updater.restarting": "Version {version} ist installiert. {app} startet neu.",
+  "updater.restartingShort": "Startet neu …",
+  "updater.failedShort": "Update fehlgeschlagen",
+  "updater.failedTitle": "Version {version} ließ sich nicht installieren. Klick für Details.",
+  "updater.checkFailed":
+    "Gerade lässt sich nicht nach Updates suchen. Prüf deine Internetverbindung und versuch es später noch einmal.",
+  "updater.installFailed": "Das Update hat nicht geklappt. Versuch es später noch einmal.",
+  "updater.retry": "Erneut versuchen",
+  "updater.off":
+    "Diese Version von {app} aktualisiert sich nicht selbst. Neue Versionen lädst du von der Projektseite herunter.",
+  "updater.auto": "Automatisch nach Updates suchen",
+  "updater.autoHelp":
+    "{app} sucht kurz nach dem Start und dann alle sechs Stunden. Installiert wird nur, wenn du zustimmst.",
+  "updater.lastChecked": "Zuletzt gesucht um {time}.",
+  "updater.lastCheckedDay": "Zuletzt gesucht am {date} um {time}.",
+
   "refused.body": "Dein Server lässt dieses Gerät nicht mehr herein.",
 
   // Restore (UX 13.8)
@@ -1565,6 +1595,36 @@ const en: Dictionary = {
   "update.upToDate": "There is no newer version yet. Try again later.",
   "update.installed":
     "Version {version} is installed. Restart {app} if it does not restart by itself.",
+
+  // In-app updates: the header's hint, "Check for updates" and Settings (src/update)
+  "updater.title": "Updates",
+  "updater.check": "Check for updates",
+  "updater.checking": "Checking for updates …",
+  "updater.current": "{app} is up to date.",
+  "updater.available": "Version {version} is available.",
+  "updater.availableBody":
+    "{app} downloads it, installs it and restarts. Your files and settings stay as they are.",
+  "updater.later": "Later",
+  "updater.hint": "Update",
+  "updater.hintTitle": "Install version {version}. {app} restarts afterwards.",
+  "updater.installing": "Downloading update …",
+  "updater.installingPercent": "Downloading update · {percent}%",
+  "updater.restarting": "Version {version} is installed. {app} is restarting.",
+  "updater.restartingShort": "Restarting …",
+  "updater.failedShort": "Update failed",
+  "updater.failedTitle": "Version {version} could not be installed. Click for details.",
+  "updater.checkFailed":
+    "Updates cannot be checked right now. Check your internet connection and try again later.",
+  "updater.installFailed": "The update did not work. Try again later.",
+  "updater.retry": "Try again",
+  "updater.off":
+    "This version of {app} does not update itself. Download new versions from the project page.",
+  "updater.auto": "Check for updates automatically",
+  "updater.autoHelp":
+    "{app} checks shortly after it starts and then every six hours. Nothing is installed unless you agree.",
+  "updater.lastChecked": "Last checked at {time}.",
+  "updater.lastCheckedDay": "Last checked on {date} at {time}.",
+
   "refused.body": "Your server no longer lets this device in.",
 
   "restore.title": "Earlier versions of “{folder}”",
@@ -2419,6 +2479,36 @@ const el: Dictionary = {
   "update.upToDate": "Δεν υπάρχει ακόμα νεότερη έκδοση. Δοκίμασε ξανά αργότερα.",
   "update.installed":
     "Η έκδοση {version} εγκαταστάθηκε. Επανεκκίνησε το {app}, αν δεν ξεκινήσει μόνο του.",
+
+  // In-app updates: the header's hint, "Check for updates" and Settings (src/update)
+  "updater.title": "Ενημερώσεις",
+  "updater.check": "Έλεγχος για ενημερώσεις",
+  "updater.checking": "Έλεγχος για ενημερώσεις …",
+  "updater.current": "Το {app} είναι ενημερωμένο.",
+  "updater.available": "Η έκδοση {version} είναι διαθέσιμη.",
+  "updater.availableBody":
+    "Το {app} την κατεβάζει, την εγκαθιστά και κάνει επανεκκίνηση. Τα αρχεία και οι ρυθμίσεις σου μένουν όπως είναι.",
+  "updater.later": "Αργότερα",
+  "updater.hint": "Ενημέρωση",
+  "updater.hintTitle": "Εγκατάσταση της έκδοσης {version}. Το {app} κάνει μετά επανεκκίνηση.",
+  "updater.installing": "Λήψη ενημέρωσης …",
+  "updater.installingPercent": "Λήψη ενημέρωσης · {percent}%",
+  "updater.restarting": "Η έκδοση {version} εγκαταστάθηκε. Το {app} κάνει επανεκκίνηση.",
+  "updater.restartingShort": "Επανεκκίνηση …",
+  "updater.failedShort": "Η ενημέρωση απέτυχε",
+  "updater.failedTitle": "Η έκδοση {version} δεν εγκαταστάθηκε. Κάνε κλικ για λεπτομέρειες.",
+  "updater.checkFailed":
+    "Δεν γίνεται έλεγχος για ενημερώσεις αυτή τη στιγμή. Έλεγξε τη σύνδεσή σου στο διαδίκτυο και δοκίμασε ξανά αργότερα.",
+  "updater.installFailed": "Η ενημέρωση δεν πέτυχε. Δοκίμασε ξανά αργότερα.",
+  "updater.retry": "Δοκίμασε ξανά",
+  "updater.off":
+    "Αυτή η έκδοση του {app} δεν ενημερώνεται μόνη της. Κατέβασε τις νέες εκδόσεις από τη σελίδα του έργου.",
+  "updater.auto": "Αυτόματος έλεγχος για ενημερώσεις",
+  "updater.autoHelp":
+    "Το {app} ελέγχει λίγο μετά την εκκίνηση και μετά κάθε έξι ώρες. Τίποτα δεν εγκαθίσταται χωρίς τη συγκατάθεσή σου.",
+  "updater.lastChecked": "Τελευταίος έλεγχος στις {time}.",
+  "updater.lastCheckedDay": "Τελευταίος έλεγχος στις {date}, {time}.",
+
   "refused.body": "Ο διακομιστής σου δεν δέχεται πια αυτή τη συσκευή.",
   "restore.title": "Προηγούμενες εκδόσεις του «{folder}»",
   "restore.tab.versions": "Εκδόσεις",
@@ -3329,6 +3419,37 @@ const es: Dictionary = {
     "{app} necesita una actualización para seguir sincronizando. Instala la nueva versión y seguirá por sí solo.",
   "update.upToDate": "Todavía no hay una versión más nueva. Vuelve a intentarlo más tarde.",
   "update.installed": "La versión {version} está instalada. Reinicia {app} si no se reinicia solo.",
+
+  // In-app updates: the header's hint, "Check for updates" and Settings (src/update)
+  "updater.title": "Actualizaciones",
+  "updater.check": "Buscar actualizaciones",
+  "updater.checking": "Buscando actualizaciones …",
+  "updater.current": "{app} está al día.",
+  "updater.available": "La versión {version} está disponible.",
+  "updater.availableBody":
+    "{app} la descarga, la instala y se reinicia. Tus archivos y ajustes se quedan como están.",
+  "updater.later": "Más tarde",
+  "updater.hint": "Actualizar",
+  "updater.hintTitle": "Instalar la versión {version}. Después {app} se reinicia.",
+  "updater.installing": "Descargando la actualización …",
+  "updater.installingPercent": "Descargando la actualización · {percent} %",
+  "updater.restarting": "La versión {version} está instalada. {app} se está reiniciando.",
+  "updater.restartingShort": "Reiniciando …",
+  "updater.failedShort": "Error al actualizar",
+  "updater.failedTitle":
+    "No se pudo instalar la versión {version}. Haz clic para ver los detalles.",
+  "updater.checkFailed":
+    "Ahora no se pueden buscar actualizaciones. Comprueba tu conexión a internet y vuelve a intentarlo más tarde.",
+  "updater.installFailed": "La actualización no ha funcionado. Vuelve a intentarlo más tarde.",
+  "updater.retry": "Reintentar",
+  "updater.off":
+    "Esta versión de {app} no se actualiza sola. Descarga las versiones nuevas desde la página del proyecto.",
+  "updater.auto": "Buscar actualizaciones automáticamente",
+  "updater.autoHelp":
+    "{app} busca poco después de iniciarse y luego cada seis horas. Solo se instala algo si tú lo aceptas.",
+  "updater.lastChecked": "Última búsqueda a las {time}.",
+  "updater.lastCheckedDay": "Última búsqueda el {date} a las {time}.",
+
   "refused.body": "Tu servidor ya no deja entrar a este dispositivo.",
   "restore.title": "Versiones anteriores de «{folder}»",
   "restore.tab.versions": "Versiones",
@@ -4250,6 +4371,36 @@ const fr: Dictionary = {
   "update.upToDate": "Il n’y a pas encore de version plus récente. Réessaie plus tard.",
   "update.installed":
     "La version {version} est installée. Redémarre {app} s’il ne redémarre pas tout seul.",
+
+  // In-app updates: the header's hint, "Check for updates" and Settings (src/update)
+  "updater.title": "Mises à jour",
+  "updater.check": "Rechercher des mises à jour",
+  "updater.checking": "Recherche de mises à jour …",
+  "updater.current": "{app} est à jour.",
+  "updater.available": "La version {version} est disponible.",
+  "updater.availableBody":
+    "{app} la télécharge, l’installe et redémarre. Tes fichiers et tes réglages restent tels quels.",
+  "updater.later": "Plus tard",
+  "updater.hint": "Mettre à jour",
+  "updater.hintTitle": "Installer la version {version}. {app} redémarre ensuite.",
+  "updater.installing": "Téléchargement de la mise à jour …",
+  "updater.installingPercent": "Téléchargement de la mise à jour · {percent} %",
+  "updater.restarting": "La version {version} est installée. {app} redémarre.",
+  "updater.restartingShort": "Redémarrage …",
+  "updater.failedShort": "Échec de la mise à jour",
+  "updater.failedTitle": "La version {version} n’a pas pu être installée. Clique pour les détails.",
+  "updater.checkFailed":
+    "Impossible de rechercher des mises à jour pour le moment. Vérifie ta connexion Internet et réessaie plus tard.",
+  "updater.installFailed": "La mise à jour n’a pas fonctionné. Réessaie plus tard.",
+  "updater.retry": "Réessayer",
+  "updater.off":
+    "Cette version de {app} ne se met pas à jour toute seule. Télécharge les nouvelles versions sur la page du projet.",
+  "updater.auto": "Rechercher les mises à jour automatiquement",
+  "updater.autoHelp":
+    "{app} vérifie peu après le démarrage, puis toutes les six heures. Rien n’est installé sans ton accord.",
+  "updater.lastChecked": "Dernière recherche à {time}.",
+  "updater.lastCheckedDay": "Dernière recherche le {date} à {time}.",
+
   "refused.body": "Ton serveur n’accepte plus cet appareil.",
   "restore.title": "Versions précédentes de « {folder} »",
   "restore.tab.versions": "Versions",
@@ -5178,6 +5329,37 @@ const it: Dictionary = {
   "update.upToDate": "Non c’è ancora una versione più recente. Riprova più tardi.",
   "update.installed":
     "La versione {version} è installata. Riavvia {app} se non si riavvia da solo.",
+
+  // In-app updates: the header's hint, "Check for updates" and Settings (src/update)
+  "updater.title": "Aggiornamenti",
+  "updater.check": "Cerca aggiornamenti",
+  "updater.checking": "Ricerca di aggiornamenti …",
+  "updater.current": "{app} è aggiornato.",
+  "updater.available": "La versione {version} è disponibile.",
+  "updater.availableBody":
+    "{app} la scarica, la installa e si riavvia. I tuoi file e le tue impostazioni restano come sono.",
+  "updater.later": "Più tardi",
+  "updater.hint": "Aggiorna",
+  "updater.hintTitle": "Installa la versione {version}. Poi {app} si riavvia.",
+  "updater.installing": "Download dell’aggiornamento …",
+  "updater.installingPercent": "Download dell’aggiornamento · {percent}%",
+  "updater.restarting": "La versione {version} è installata. {app} si sta riavviando.",
+  "updater.restartingShort": "Riavvio …",
+  "updater.failedShort": "Aggiornamento non riuscito",
+  "updater.failedTitle":
+    "Non è stato possibile installare la versione {version}. Fai clic per i dettagli.",
+  "updater.checkFailed":
+    "Al momento non è possibile cercare aggiornamenti. Controlla la connessione a Internet e riprova più tardi.",
+  "updater.installFailed": "L’aggiornamento non è riuscito. Riprova più tardi.",
+  "updater.retry": "Riprova",
+  "updater.off":
+    "Questa versione di {app} non si aggiorna da sola. Scarica le nuove versioni dalla pagina del progetto.",
+  "updater.auto": "Cerca aggiornamenti automaticamente",
+  "updater.autoHelp":
+    "{app} controlla poco dopo l’avvio e poi ogni sei ore. Non viene installato nulla senza il tuo consenso.",
+  "updater.lastChecked": "Ultima ricerca alle {time}.",
+  "updater.lastCheckedDay": "Ultima ricerca il {date} alle {time}.",
+
   "refused.body": "Il tuo server non fa più entrare questo dispositivo.",
 
   "restore.title": "Versioni precedenti di «{folder}»",
@@ -6011,6 +6193,37 @@ const ja: Dictionary = {
   "update.upToDate": "新しいバージョンはまだありません。しばらくしてからもう一度お試しください。",
   "update.installed":
     "バージョン {version} をインストールしました。{app} が自動で再起動しない場合は、再起動してください。",
+
+  // In-app updates: the header's hint, "Check for updates" and Settings (src/update)
+  "updater.title": "アップデート",
+  "updater.check": "アップデートを確認",
+  "updater.checking": "アップデートを確認しています …",
+  "updater.current": "{app} は最新です。",
+  "updater.available": "バージョン {version} を利用できます。",
+  "updater.availableBody":
+    "{app} がダウンロードとインストールを行い、再起動します。ファイルと設定はそのまま残ります。",
+  "updater.later": "後で",
+  "updater.hint": "アップデート",
+  "updater.hintTitle": "バージョン {version} をインストールします。その後 {app} が再起動します。",
+  "updater.installing": "アップデートをダウンロードしています …",
+  "updater.installingPercent": "アップデートをダウンロードしています · {percent}%",
+  "updater.restarting": "バージョン {version} をインストールしました。{app} を再起動しています。",
+  "updater.restartingShort": "再起動しています …",
+  "updater.failedShort": "アップデートに失敗しました",
+  "updater.failedTitle":
+    "バージョン {version} をインストールできませんでした。クリックすると詳細を表示します。",
+  "updater.checkFailed":
+    "現在、アップデートを確認できません。インターネット接続を確認し、後でもう一度お試しください。",
+  "updater.installFailed": "アップデートできませんでした。後でもう一度お試しください。",
+  "updater.retry": "もう一度試す",
+  "updater.off":
+    "このバージョンの {app} は自動でアップデートされません。新しいバージョンはプロジェクトのページからダウンロードしてください。",
+  "updater.auto": "アップデートを自動で確認",
+  "updater.autoHelp":
+    "{app} は起動の少し後と、その後 6 時間ごとに確認します。同意しない限り何もインストールされません。",
+  "updater.lastChecked": "{time} に最終確認しました。",
+  "updater.lastCheckedDay": "{date} {time} に最終確認しました。",
+
   "refused.body": "サーバーがこのデバイスの接続を許可しなくなりました。",
 
   "restore.title": "「{folder}」の以前の版",
@@ -6959,6 +7172,37 @@ const pl: Dictionary = {
   "update.upToDate": "Nie ma jeszcze nowszej wersji. Spróbuj ponownie później.",
   "update.installed":
     "Wersja {version} jest zainstalowana. Uruchom {app} ponownie, jeśli nie uruchomi się samo.",
+
+  // In-app updates: the header's hint, "Check for updates" and Settings (src/update)
+  "updater.title": "Aktualizacje",
+  "updater.check": "Sprawdź aktualizacje",
+  "updater.checking": "Sprawdzanie aktualizacji …",
+  "updater.current": "{app} jest aktualny.",
+  "updater.available": "Dostępna jest wersja {version}.",
+  "updater.availableBody":
+    "{app} pobierze ją, zainstaluje i uruchomi się ponownie. Twoje pliki i ustawienia pozostaną bez zmian.",
+  "updater.later": "Później",
+  "updater.hint": "Aktualizuj",
+  "updater.hintTitle": "Zainstaluj wersję {version}. Potem {app} uruchomi się ponownie.",
+  "updater.installing": "Pobieranie aktualizacji …",
+  "updater.installingPercent": "Pobieranie aktualizacji · {percent}%",
+  "updater.restarting": "Wersja {version} jest zainstalowana. {app} uruchamia się ponownie.",
+  "updater.restartingShort": "Ponowne uruchamianie …",
+  "updater.failedShort": "Aktualizacja nieudana",
+  "updater.failedTitle":
+    "Nie udało się zainstalować wersji {version}. Kliknij, aby zobaczyć szczegóły.",
+  "updater.checkFailed":
+    "Teraz nie da się sprawdzić aktualizacji. Sprawdź połączenie z internetem i spróbuj ponownie później.",
+  "updater.installFailed": "Aktualizacja się nie udała. Spróbuj ponownie później.",
+  "updater.retry": "Spróbuj ponownie",
+  "updater.off":
+    "Ta wersja {app} nie aktualizuje się sama. Nowe wersje pobierzesz ze strony projektu.",
+  "updater.auto": "Automatycznie sprawdzaj aktualizacje",
+  "updater.autoHelp":
+    "{app} sprawdza chwilę po uruchomieniu, a potem co sześć godzin. Nic nie zostanie zainstalowane bez twojej zgody.",
+  "updater.lastChecked": "Ostatnio sprawdzono: {time}.",
+  "updater.lastCheckedDay": "Ostatnio sprawdzono: {date}, {time}.",
+
   "refused.body": "Twój serwer nie wpuszcza już tego urządzenia.",
 
   "restore.title": "Wcześniejsze wersje folderu „{folder}”",
@@ -7904,6 +8148,37 @@ const pt: Dictionary = {
   "update.upToDate": "Ainda não há uma versão mais nova. Tente de novo mais tarde.",
   "update.installed":
     "A versão {version} está instalada. Reinicie o {app} se ele não reiniciar sozinho.",
+
+  // In-app updates: the header's hint, "Check for updates" and Settings (src/update)
+  "updater.title": "Atualizações",
+  "updater.check": "Procurar atualizações",
+  "updater.checking": "Procurando atualizações …",
+  "updater.current": "O {app} está atualizado.",
+  "updater.available": "A versão {version} está disponível.",
+  "updater.availableBody":
+    "O {app} baixa, instala e reinicia. Seus arquivos e configurações continuam como estão.",
+  "updater.later": "Mais tarde",
+  "updater.hint": "Atualizar",
+  "updater.hintTitle": "Instalar a versão {version}. Depois o {app} reinicia.",
+  "updater.installing": "Baixando a atualização …",
+  "updater.installingPercent": "Baixando a atualização · {percent}%",
+  "updater.restarting": "A versão {version} está instalada. O {app} está reiniciando.",
+  "updater.restartingShort": "Reiniciando …",
+  "updater.failedShort": "Falha na atualização",
+  "updater.failedTitle":
+    "Não foi possível instalar a versão {version}. Clique para ver os detalhes.",
+  "updater.checkFailed":
+    "No momento não é possível procurar atualizações. Verifique sua conexão com a internet e tente de novo mais tarde.",
+  "updater.installFailed": "A atualização não funcionou. Tente de novo mais tarde.",
+  "updater.retry": "Tentar de novo",
+  "updater.off":
+    "Esta versão do {app} não se atualiza sozinha. Baixe as novas versões na página do projeto.",
+  "updater.auto": "Procurar atualizações automaticamente",
+  "updater.autoHelp":
+    "O {app} procura logo depois de iniciar e depois a cada seis horas. Nada é instalado sem a sua aprovação.",
+  "updater.lastChecked": "Última procura às {time}.",
+  "updater.lastCheckedDay": "Última procura em {date} às {time}.",
+
   "refused.body": "Seu servidor não aceita mais este dispositivo.",
 
   "restore.title": "Versões anteriores de “{folder}”",
@@ -8879,6 +9154,36 @@ const ru: Dictionary = {
   "update.upToDate": "Новой версии пока нет. Попробуй позже.",
   "update.installed":
     "Версия {version} установлена. Перезапусти {app}, если он не перезапустится сам.",
+
+  // In-app updates: the header's hint, "Check for updates" and Settings (src/update)
+  "updater.title": "Обновления",
+  "updater.check": "Проверить обновления",
+  "updater.checking": "Проверка обновлений …",
+  "updater.current": "У тебя последняя версия {app}.",
+  "updater.available": "Доступна версия {version}.",
+  "updater.availableBody":
+    "{app} скачает её, установит и перезапустится. Твои файлы и настройки останутся как есть.",
+  "updater.later": "Позже",
+  "updater.hint": "Обновить",
+  "updater.hintTitle": "Установить версию {version}. Затем {app} перезапустится.",
+  "updater.installing": "Загрузка обновления …",
+  "updater.installingPercent": "Загрузка обновления · {percent} %",
+  "updater.restarting": "Версия {version} установлена. {app} перезапускается.",
+  "updater.restartingShort": "Перезапуск …",
+  "updater.failedShort": "Обновление не удалось",
+  "updater.failedTitle": "Не удалось установить версию {version}. Нажми, чтобы узнать подробности.",
+  "updater.checkFailed":
+    "Сейчас не получается проверить обновления. Проверь подключение к интернету и попробуй позже.",
+  "updater.installFailed": "Обновление не получилось. Попробуй позже.",
+  "updater.retry": "Попробовать снова",
+  "updater.off":
+    "Эта версия {app} не обновляется сама. Новые версии можно скачать на странице проекта.",
+  "updater.auto": "Проверять обновления автоматически",
+  "updater.autoHelp":
+    "{app} проверяет вскоре после запуска, а затем каждые шесть часов. Без твоего согласия ничего не устанавливается.",
+  "updater.lastChecked": "Последняя проверка в {time}.",
+  "updater.lastCheckedDay": "Последняя проверка {date} в {time}.",
+
   "refused.body": "Твой сервер больше не пускает это устройство.",
 
   "restore.title": "Предыдущие версии «{folder}»",
@@ -9767,6 +10072,36 @@ const tr: Dictionary = {
   "update.upToDate": "Henüz daha yeni bir sürüm yok. Daha sonra yeniden dene.",
   "update.installed":
     "{version} sürümü kuruldu. {app} kendiliğinden yeniden başlamazsa yeniden başlat.",
+
+  // In-app updates: the header's hint, "Check for updates" and Settings (src/update)
+  "updater.title": "Güncellemeler",
+  "updater.check": "Güncellemeleri denetle",
+  "updater.checking": "Güncellemeler denetleniyor …",
+  "updater.current": "{app} güncel.",
+  "updater.available": "{version} sürümü kullanılabilir.",
+  "updater.availableBody":
+    "{app} onu indirir, kurar ve yeniden başlar. Dosyaların ve ayarların olduğu gibi kalır.",
+  "updater.later": "Sonra",
+  "updater.hint": "Güncelle",
+  "updater.hintTitle": "{version} sürümünü kur. {app} ardından yeniden başlar.",
+  "updater.installing": "Güncelleme indiriliyor …",
+  "updater.installingPercent": "Güncelleme indiriliyor · %{percent}",
+  "updater.restarting": "{version} sürümü kuruldu. {app} yeniden başlıyor.",
+  "updater.restartingShort": "Yeniden başlıyor …",
+  "updater.failedShort": "Güncelleme başarısız",
+  "updater.failedTitle": "{version} sürümü kurulamadı. Ayrıntılar için tıkla.",
+  "updater.checkFailed":
+    "Şu anda güncellemeler denetlenemiyor. İnternet bağlantını kontrol et ve daha sonra yeniden dene.",
+  "updater.installFailed": "Güncelleme olmadı. Daha sonra yeniden dene.",
+  "updater.retry": "Yeniden dene",
+  "updater.off":
+    "{app} uygulamasının bu sürümü kendini güncellemez. Yeni sürümleri proje sayfasından indir.",
+  "updater.auto": "Güncellemeleri otomatik denetle",
+  "updater.autoHelp":
+    "{app} başladıktan kısa süre sonra, ardından altı saatte bir denetler. Sen onaylamadan hiçbir şey kurulmaz.",
+  "updater.lastChecked": "Son denetim: {time}.",
+  "updater.lastCheckedDay": "Son denetim: {date} {time}.",
+
   "refused.body": "Sunucun bu cihazı artık içeri almıyor.",
 
   "restore.title": "“{folder}” için önceki sürümler",
@@ -10522,6 +10857,33 @@ const zh: Dictionary = {
   "update.bodyManual": "{app} 需要更新才能继续同步。安装新版本后会自动继续。",
   "update.upToDate": "暂时还没有更新的版本。请稍后再试。",
   "update.installed": "已安装版本 {version}。如果 {app} 没有自动重启，请手动重启。",
+
+  // In-app updates: the header's hint, "Check for updates" and Settings (src/update)
+  "updater.title": "更新",
+  "updater.check": "检查更新",
+  "updater.checking": "正在检查更新 …",
+  "updater.current": "{app} 已是最新版本。",
+  "updater.available": "版本 {version} 可用。",
+  "updater.availableBody": "{app} 会下载并安装它，然后重新启动。你的文件和设置保持不变。",
+  "updater.later": "稍后",
+  "updater.hint": "更新",
+  "updater.hintTitle": "安装版本 {version}。之后 {app} 会重新启动。",
+  "updater.installing": "正在下载更新 …",
+  "updater.installingPercent": "正在下载更新 · {percent}%",
+  "updater.restarting": "版本 {version} 已安装。{app} 正在重新启动。",
+  "updater.restartingShort": "正在重新启动 …",
+  "updater.failedShort": "更新失败",
+  "updater.failedTitle": "无法安装版本 {version}。点击查看详情。",
+  "updater.checkFailed": "暂时无法检查更新。请检查网络连接，稍后再试。",
+  "updater.installFailed": "更新未成功。请稍后再试。",
+  "updater.retry": "重试",
+  "updater.off": "此版本的 {app} 不会自动更新。请从项目页面下载新版本。",
+  "updater.auto": "自动检查更新",
+  "updater.autoHelp":
+    "{app} 会在启动后不久检查一次，之后每六小时检查一次。未经你同意不会安装任何内容。",
+  "updater.lastChecked": "上次检查于 {time}。",
+  "updater.lastCheckedDay": "上次检查于 {date} {time}。",
+
   "refused.body": "服务器已不再允许此设备连接。",
 
   "restore.title": "“{folder}”的早期版本",

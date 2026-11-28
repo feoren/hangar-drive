@@ -29,6 +29,8 @@ import { Dialog } from "../ui/Dialog";
 import { Feedback } from "../ui/parts";
 import { useLoad } from "../ui/useAsync";
 import { AppMenu, type AppMenuGroup } from "../ui/AppMenu";
+import { useUpdates } from "../update/UpdatesContext";
+import { UpdateDialog, UpdateHint } from "../update/UpdateViews";
 import { GroupAddIcon, PlusIcon } from "../ui/icons";
 import { ActivityDialog } from "./ActivityList";
 import { BannerArea } from "./BannerArea";
@@ -206,6 +208,7 @@ export function MainWindow({
       ? (snapshot.folders.find((folder) => folder.id === dragged[0])?.name ?? "")
       : t("main.folderCount", { count: dragged.length });
   const backend = useBackend();
+  const updates = useUpdates();
   const shortcut = (id: ShortcutId) => {
     const combo = SHORTCUTS.find((entry) => entry.id === id)?.combo;
     return combo ? { text: formatCombo(combo, t), aria: ariaCombo(combo) } : undefined;
@@ -300,6 +303,20 @@ export function MainWindow({
             open({ kind: "help" });
           },
         },
+        // A build without an updater key offers no check; Settings says why.
+        ...(updates.state.kind === "off"
+          ? []
+          : [
+              {
+                type: "action" as const,
+                id: "checkUpdates",
+                label: t("updater.check"),
+                run: () => {
+                  updates.check();
+                  open({ kind: "update" });
+                },
+              },
+            ]),
       ],
     },
   ];
@@ -496,6 +513,11 @@ export function MainWindow({
           <Brand />
         </div>
         <div className="topbar-actions">
+          <UpdateHint
+            onShowFailure={() => {
+              open({ kind: "update" });
+            }}
+          />
           <StatusHeader danger={danger} />
           <TrafficBar />
         </div>
@@ -569,6 +591,8 @@ function DialogHost({
       return <SettingsDialog onClose={onClose} />;
     case "help":
       return <HelpDialog onClose={onClose} />;
+    case "update":
+      return <UpdateDialog onClose={onClose} />;
     case "restore":
       return (
         <RestoreDialog

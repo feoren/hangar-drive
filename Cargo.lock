@@ -1999,6 +1999,7 @@ dependencies = [
 name = "hangar-drive"
 version = "0.2.1"
 dependencies = [
+ "base64 0.23.1",
  "dirs 7.0.0",
  "hangar-drive-crypto",
  "hangar-drive-protocol",
@@ -2006,6 +2007,7 @@ dependencies = [
  "keyring",
  "keyring-core",
  "libc",
+ "minisign-verify",
  "qrcode",
  "resvg",
  "serde",

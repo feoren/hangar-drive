@@ -21,6 +21,14 @@
       "desktop": {
         "schemes": ["hangar-drive"]
       }
+    },
+    "updater": {
+      "pubkey": "",
+      "endpoints": ["https://github.com/feoren/hangar-drive/releases/latest/download/latest.json"],
+      "requireSignedVersion": true,
+      "windows": {
+        "installMode": "passive"
+      }
     }
   },
   "bundle": {

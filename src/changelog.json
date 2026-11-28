@@ -16,6 +16,20 @@
         "ru": "Можно выбрать несколько папок (Ctrl или Shift и щелчок, Пробел) и переместить их вместе в группу через их меню или перетащив на вкладку.",
         "tr": "Birden çok klasör seçebilir (Ctrl veya Shift ile tıklama, Boşluk) ve bunları menülerinden ya da bir sekmeye sürükleyerek birlikte bir gruba taşıyabilirsin.",
         "zh": "你可以选择多个文件夹（按住 Ctrl 或 Shift 点击，或按空格键），并通过其菜单或拖到标签上，将它们一起移到分组中。"
+      },
+      {
+        "de": "Die App sucht von selbst nach Updates und zeigt einen ruhigen Hinweis im Kopf; ein Klick installiert das signierte Update und startet neu. Unter Hilfe kannst du auch selbst suchen, in den Einstellungen die automatische Suche abschalten.",
+        "en": "The app looks for updates on its own and shows a quiet hint in the header; one click installs the signed update and restarts. You can also check yourself under Help and turn the automatic check off in the settings.",
+        "el": "Η εφαρμογή αναζητά μόνη της ενημερώσεις και δείχνει μια διακριτική ένδειξη στην κεφαλίδα· ένα κλικ εγκαθιστά την υπογεγραμμένη ενημέρωση και κάνει επανεκκίνηση. Μπορείς επίσης να ελέγξεις μόνος σου από τη Βοήθεια και να απενεργοποιήσεις τον αυτόματο έλεγχο στις ρυθμίσεις.",
+        "es": "La app busca actualizaciones por sí sola y muestra un aviso discreto en la cabecera; un clic instala la actualización firmada y reinicia. También puedes buscar tú desde Ayuda y desactivar la búsqueda automática en los ajustes.",
+        "fr": "L’app cherche elle-même les mises à jour et affiche un discret indicateur dans l’en-tête ; un clic installe la mise à jour signée et redémarre. Tu peux aussi vérifier toi-même depuis Aide et désactiver la recherche automatique dans les réglages.",
+        "it": "L’app cerca da sola gli aggiornamenti e mostra un avviso discreto nell’intestazione; un clic installa l’aggiornamento firmato e riavvia. Puoi anche cercare tu da Aiuto e disattivare la ricerca automatica nelle impostazioni.",
+        "ja": "アプリが自動で更新を確認し、ヘッダーに控えめな表示を出します。クリックすると署名済みの更新をインストールして再起動します。「ヘルプ」から自分で確認したり、設定で自動確認をオフにしたりすることもできます。",
+        "pl": "Aplikacja sama szuka aktualizacji i pokazuje dyskretną wskazówkę w nagłówku; jedno kliknięcie instaluje podpisaną aktualizację i uruchamia ją ponownie. Możesz też sprawdzić sam w menu Pomoc, a w ustawieniach wyłączyć automatyczne sprawdzanie.",
+        "pt": "O app procura atualizações sozinho e mostra um aviso discreto no cabeçalho; um clique instala a atualização assinada e reinicia. Você também pode procurar pela Ajuda e desativar a busca automática nas configurações.",
+        "ru": "Приложение само ищет обновления и показывает ненавязчивую подсказку в заголовке; один щелчок устанавливает подписанное обновление и перезапускает приложение. Можно проверить и самому через «Справку», а автоматическую проверку отключить в настройках.",
+        "tr": "Uygulama güncellemeleri kendisi arar ve üst çubukta sade bir ipucu gösterir; tek tıklama imzalı güncellemeyi yükler ve yeniden başlatır. Yardım altında kendin de arayabilir, otomatik aramayı ayarlardan kapatabilirsin.",
+        "zh": "应用会自动检查更新，并在顶部栏显示一个低调的提示；点击一下即可安装已签名的更新并重启。你也可以在“帮助”中手动检查，或在设置中关闭自动检查。"
       }
     ]
   },

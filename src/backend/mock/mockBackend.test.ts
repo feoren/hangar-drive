@@ -334,10 +334,19 @@ describe("native confirmations, updates and the clipboard", () => {
   it("report whether updates are on and refuse to update while they are off", async () => {
     const mock = new MockBackend();
     expect((await mock.getAbout()).updates).toBe(true);
+    expect(await mock.checkUpdate()).toEqual({ kind: "available", version: "0.2.0" });
+    const progress: (number | null)[] = [];
+    mock.subscribe((event) => {
+      if (event.type === "updateProgress") progress.push(event.percent);
+    });
     expect(await mock.installUpdate()).toEqual({ kind: "installed", version: "0.2.0" });
+    expect(progress).toEqual([null, 30, 70, 100]);
+    mock.controls.update = "upToDate";
+    expect(await mock.checkUpdate()).toEqual({ kind: "upToDate" });
     const off = new MockBackend({ scenario: "updateOff" });
     expect((await off.getAbout()).updates).toBe(false);
     await expect(off.installUpdate()).rejects.toMatchObject({ code: "updatesOff" });
+    await expect(off.checkUpdate()).rejects.toMatchObject({ code: "updatesOff" });
   });
 
   it("let only links and codes of the app through, like the shell", () => {

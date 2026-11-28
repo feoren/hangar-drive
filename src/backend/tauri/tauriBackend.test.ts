@@ -61,6 +61,8 @@ describe("tauri backend", () => {
       folderView: "list",
       showTraffic: true,
       folderGroups: [],
+      // A shell from before the update setting looks for updates on its own.
+      autoUpdateCheck: true,
     });
     const grid = backendWith({
       get_settings: { autostart: true, language: "system", folderView: "grid" },
@@ -573,8 +575,44 @@ describe("tauri backend after the security review (L2, M2)", () => {
       () => Promise.resolve(() => undefined),
     );
     await expect(off.installUpdate()).rejects.toMatchObject({ code: "updatesOff" });
+    await expect(off.checkUpdate()).rejects.toMatchObject({ code: "updatesOff" });
     expect(codeOf({ code: "busy" })).toBe("busy");
     expect(codeOf({ code: "unexpected", message: "disk full" })).toBe("unexpected");
+  });
+
+  it("reads the update check, sends the update setting and reads the download events", async () => {
+    const { backend, calls } = backendWith({
+      check_update: { kind: "available", version: "0.3.0+57" },
+      set_auto_update_check: null,
+    });
+    await expect(backend.checkUpdate()).resolves.toEqual({
+      kind: "available",
+      version: "0.3.0+57",
+    });
+    await backend.setAutoUpdateCheck(false);
+    expect(calls.at(-1)).toEqual({ command: "set_auto_update_check", args: { on: false } });
+    const none = backendWith({ check_update: { kind: "upToDate" } });
+    await expect(none.backend.checkUpdate()).resolves.toEqual({ kind: "upToDate" });
+    const odd = backendWith({ check_update: { kind: "available" } });
+    await expect(odd.backend.checkUpdate()).rejects.toMatchObject({ code: "badResponse" });
+
+    const handlers: ((payload: unknown) => void)[] = [];
+    const listen: Listen = (_channel, handler) => {
+      handlers.push(handler);
+      return Promise.resolve(() => undefined);
+    };
+    const events: BackendEvent[] = [];
+    const listening = backendWith({}, listen);
+    listening.backend.subscribe((event) => events.push(event));
+    await Promise.resolve();
+    const send = handlers[0];
+    if (!send) throw new Error("not listening");
+    send({ type: "updateProgress", percent: 42 });
+    send({ type: "updateProgress", percent: null });
+    expect(events).toEqual([
+      { type: "updateProgress", percent: 42 },
+      { type: "updateProgress", percent: null },
+    ]);
   });
 
   it("reads how the native question ended from the shell's answer", async () => {

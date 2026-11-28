@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Main window: the Backend interface of src/backend/types.ts, one command per method (snapshot, network traffic, setup, pairing, recovery, folders, problems, conflicts, restore, devices, settings, reset, signed updates, tray, window, opened links), and listening to the event channel hangar-drive://event and the traffic readings on hangar-drive://traffic. No plugin permission: dialogs, clipboard, notifications, autostart and deep links are used by the backend only.",
+  "description": "Main window: the Backend interface of src/backend/types.ts, one command per method (snapshot, network traffic, setup, pairing, recovery, folders, problems, conflicts, restore, devices, settings, reset, signed updates: looking for one, installing it after a native question and the automatic check setting, tray, window, opened links), and listening to the event channel hangar-drive://event and the traffic readings on hangar-drive://traffic. No plugin permission: dialogs, clipboard, notifications, autostart, deep links and the updater are used by the backend only.",
   "windows": [
     "main"
   ],
@@ -92,12 +92,14 @@
     "allow-confirm-server-number",
     "allow-fix-server-with-offer",
     "allow-restore-remote-deleted",
+    "allow-check-update",
     "allow-install-update",
     "allow-get-settings",
     "allow-set-autostart",
     "allow-set-language",
     "allow-set-folder-view",
     "allow-set-show-traffic",
+    "allow-set-auto-update-check",
     "allow-set-folder-groups",
     "allow-get-about",
     "allow-update-tray",

@@ -1,7 +1,7 @@
 //! The one event channel to the window, `hangar-drive://event` (src/backend/tauri/
 //! tauriBackend.ts). The engine's events go out as they are (`BackendEvent`); the shell adds
-//! its own: a chosen tray item (`trayAction`), an opened link (`openLink`) and the notice of a
-//! proposed folder (`folderHandover`). Every snapshot also feeds the notification policy and
+//! its own: a chosen tray item (`trayAction`), an opened link (`openLink`), the notice of a
+//! proposed folder (`folderHandover`) and the download of an update (`updateProgress`). Every snapshot also feeds the notification policy and
 //! the public folder list (`public_folders`).
 
 use std::sync::mpsc::Receiver;
@@ -48,6 +48,11 @@ pub fn emit_held_folder_handover(app: &AppHandle, notice: crate::handover::Notic
     emit(app, ShellEvent::FolderHandover { notice });
 }
 
+/// How far the download of an update is: a whole percent, `None` while the size is unknown.
+pub fn emit_update_progress(app: &AppHandle, percent: Option<u8>) {
+    emit(app, ShellEvent::UpdateProgress { percent });
+}
+
 /// The shell's own events, in the window's `BackendEvent` shape.
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -59,6 +64,8 @@ enum ShellEvent {
     /// What became of a folder another program proposed, when it is not a question. The path
     /// itself never goes to the window.
     FolderHandover { notice: crate::handover::Notice },
+    /// The download of the update `install_update` is installing (updater.rs, `Progress`).
+    UpdateProgress { percent: Option<u8> },
 }
 
 impl ShellEvent {
@@ -139,6 +146,14 @@ mod tests {
             })
             .unwrap(),
             json!({ "type": "folderHandover", "notice": { "kind": "notSetUp" } })
+        );
+        assert_eq!(
+            serde_json::to_value(ShellEvent::UpdateProgress { percent: Some(42) }).unwrap(),
+            json!({ "type": "updateProgress", "percent": 42 })
+        );
+        assert_eq!(
+            serde_json::to_value(ShellEvent::UpdateProgress { percent: None }).unwrap(),
+            json!({ "type": "updateProgress", "percent": null })
         );
     }
 }

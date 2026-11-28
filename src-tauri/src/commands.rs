@@ -142,6 +142,7 @@ pub struct SettingsView {
     folder_view: String,
     show_traffic: bool,
     folder_groups: Vec<crate::settings::FolderGroup>,
+    auto_update_check: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -2547,29 +2548,50 @@ async fn disconnect(shell: &Shell, asker: &impl Ask) -> Answer<Confirmation> {
     Ok(Confirmation::Confirmed)
 }
 
+/// The newer version the update endpoint announces (tauri.conf.json, `plugins.updater`), if
+/// any; a clear error while tauri.conf.json carries no updater public key.
+async fn find_update(
+    app: &AppHandle,
+    updates: crate::updater::Updates,
+) -> Answer<Option<tauri_plugin_updater::Update>> {
+    use tauri_plugin_updater::UpdaterExt as _;
+    if !updates.enabled {
+        return Err(CommandError::unexpected(crate::updater::OFF));
+    }
+    app.updater()
+        .map_err(|e| CommandError::unexpected(e.to_string()))?
+        .check()
+        .await
+        .map_err(|e| CommandError::unexpected(e.to_string()))
+}
+
+/// Looks for a newer version and downloads nothing; the window says what it found.
+#[tauri::command]
+pub async fn check_update(
+    app: AppHandle,
+    updates: State<'_, crate::updater::Updates>,
+) -> Answer<crate::updater::UpdateCheck> {
+    Ok(match find_update(&app, *updates).await? {
+        Some(update) => crate::updater::UpdateCheck::Available {
+            version: update.version,
+        },
+        None => crate::updater::UpdateCheck::UpToDate,
+    })
+}
+
 /// Installs a signed update (`tauri-plugin-updater`, [`crate::updater`]); a clear error while
 /// tauri.conf.json carries no updater public key.
 ///
 /// A found update is installed only after a native question that names its version (security
-/// review, information finding); "no" there installs nothing.
+/// review, information finding); "no" there installs nothing. The download goes to the window
+/// as `updateProgress` events, once per new percent.
 #[tauri::command]
 pub async fn install_update(
     app: AppHandle,
     shell: State<'_, Shell>,
     updates: State<'_, crate::updater::Updates>,
 ) -> Answer<crate::updater::UpdateOutcome> {
-    use tauri_plugin_updater::UpdaterExt as _;
-    if !updates.enabled {
-        return Err(CommandError::unexpected(crate::updater::OFF));
-    }
-    let updater = app
-        .updater()
-        .map_err(|e| CommandError::unexpected(e.to_string()))?;
-    let Some(update) = updater
-        .check()
-        .await
-        .map_err(|e| CommandError::unexpected(e.to_string()))?
-    else {
+    let Some(update) = find_update(&app, *updates).await? else {
         return Ok(crate::updater::UpdateOutcome::UpToDate);
     };
     let version = update.version.clone();
@@ -2578,10 +2600,23 @@ pub async fn install_update(
         return Ok(crate::updater::UpdateOutcome::Declined);
     }
     clear_copied_secret(&app);
+    let mut progress = crate::updater::Progress::default();
+    let events = app.clone();
     update
-        .download_and_install(|_, _| {}, || {})
+        .download_and_install(
+            move |chunk, total| {
+                if let Some(percent) = progress.add(chunk, total) {
+                    crate::events::emit_update_progress(&events, percent);
+                }
+            },
+            || {},
+        )
         .await
         .map_err(|e| CommandError::unexpected(e.to_string()))?;
+    // Windows never gets here: the installer took over and ended the app, and it starts the
+    // new version itself. On macOS and Linux the new version is in place now and starts once
+    // this one has exited.
+    app.request_restart();
     Ok(crate::updater::UpdateOutcome::Installed { version })
 }
 
@@ -2614,6 +2649,7 @@ fn settings_view(shell: &Shell, autostart: bool) -> SettingsView {
         folder_view: settings.folder_view.clone(),
         show_traffic: settings.show_traffic,
         folder_groups: settings.folder_groups.clone(),
+        auto_update_check: settings.auto_update_check,
     }
 }
 
@@ -2679,6 +2715,14 @@ pub async fn set_folder_groups(
 #[tauri::command]
 pub async fn set_show_traffic(shell: State<'_, Shell>, on: bool) -> Answer<()> {
     lock(&shell.settings).show_traffic = on;
+    shell.save_settings_off_thread().await
+}
+
+/// Whether the window looks for a new version on its own, kept across restarts. Either way it
+/// only looks: installing asks natively first (`install_update`).
+#[tauri::command]
+pub async fn set_auto_update_check(shell: State<'_, Shell>, on: bool) -> Answer<()> {
+    lock(&shell.settings).auto_update_check = on;
     shell.save_settings_off_thread().await
 }
 
@@ -2816,12 +2860,14 @@ macro_rules! command_handler {
             $crate::commands::fix_server_with_offer,
             $crate::commands::restore_remote_deleted,
             $crate::commands::confirm_device_removed,
+            $crate::commands::check_update,
             $crate::commands::install_update,
             $crate::commands::get_settings,
             $crate::commands::set_autostart,
             $crate::commands::set_language,
             $crate::commands::set_folder_view,
             $crate::commands::set_show_traffic,
+            $crate::commands::set_auto_update_check,
             $crate::commands::set_folder_groups,
             $crate::commands::get_about,
             $crate::commands::update_tray,
@@ -2918,12 +2964,14 @@ pub const COMMAND_NAMES: &[&str] = &[
     "fix_server_with_offer",
     "restore_remote_deleted",
     "confirm_device_removed",
+    "check_update",
     "install_update",
     "get_settings",
     "set_autostart",
     "set_language",
     "set_folder_view",
     "set_show_traffic",
+    "set_auto_update_check",
     "set_folder_groups",
     "get_about",
     "update_tray",
@@ -2970,6 +3018,7 @@ mod tests {
         assert_eq!(view["showTraffic"], json!(false));
         assert_eq!(view["folderView"], json!("list"));
         assert_eq!(view["folderGroups"], json!([]));
+        assert_eq!(view["autoUpdateCheck"], json!(true));
     }
 
     #[test]

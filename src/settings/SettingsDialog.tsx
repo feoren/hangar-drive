@@ -1,5 +1,6 @@
 // Settings (UX 11): only "Start at sign-in", the network tiles in the header and the language.
-// Below them, not settings but information: the account and "About", with the error report and
+// Then Updates (update/UpdateViews.tsx) with their one switch. Below them, not settings but
+// information: the account and "About", with the error report and
 // the two honest notes, and "Help" with "Reset this device" for starting over.
 
 import { useId, useState } from "react";
@@ -15,6 +16,7 @@ import { Feedback, Loading } from "../ui/parts";
 import { errorText, useAction, useLoad } from "../ui/useAsync";
 import { formatVersion, withBuild } from "../version";
 import { PendingResetWarning } from "../setup/PendingReset";
+import { UpdatesSection } from "../update/UpdateViews";
 
 export function SettingsDialog({ onClose }: { readonly onClose: () => void }) {
   const t = useT();
@@ -135,6 +137,8 @@ export function SettingsDialog({ onClose }: { readonly onClose: () => void }) {
             ))}
           </section>
         )}
+
+        <UpdatesSection />
 
         <section className="settings-group" aria-labelledby={`${titleId}-about`}>
           <h3 id={`${titleId}-about`} className="section-label">

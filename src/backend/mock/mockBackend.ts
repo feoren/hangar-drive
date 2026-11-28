@@ -68,6 +68,7 @@ import type {
   TrafficSample,
   TrashItem,
   Unsubscribe,
+  UpdateCheck,
   UpdateOutcome,
   VersionTree,
 } from "../types";
@@ -99,6 +100,9 @@ export const MOCK_INPUTS = {
   recovery:
     "any 32 characters; starting with H: other app, 0000…: unknown, 1111…: used; at the last step 2222…: used meanwhile, 3333…: offline once, 4444…: the list changes once",
 } as const;
+
+/** The version "Update now" and the update check find (the mock app is 0.1.0). */
+const MOCK_UPDATE_VERSION = "0.2.0";
 
 /** The host of the "idn" pairing link before the window sees it in punycode. */
 const IDN_HOST = "drïve.example.org";
@@ -1227,6 +1231,16 @@ export class MockBackend implements Backend {
     return "confirmed";
   }
 
+  async checkUpdate(): Promise<UpdateCheck> {
+    await this.call("checkUpdate");
+    if (!this.updatesOn()) {
+      throw new BackendError("updatesOff", "checkUpdate", "updates are off");
+    }
+    return this.controls.update === "installed"
+      ? { kind: "available", version: MOCK_UPDATE_VERSION }
+      : { kind: "upToDate" };
+  }
+
   async installUpdate(): Promise<UpdateOutcome> {
     await this.call("installUpdate");
     if (!this.updatesOn()) {
@@ -1238,7 +1252,14 @@ export class MockBackend implements Backend {
         return { kind: "upToDate" };
       case "installed":
         if (this.controls.nativeConfirm === "no") return { kind: "declined" };
-        return { kind: "installed", version: "0.2.0" };
+        // The download as the shell reports it: unknown size first, then once per step.
+        for (const percent of [null, 30, 70, 100]) {
+          this.emit({ type: "updateProgress", percent });
+          await new Promise<void>((resolve) => {
+            this.later(400, resolve);
+          });
+        }
+        return { kind: "installed", version: MOCK_UPDATE_VERSION };
     }
   }
 
@@ -1636,6 +1657,11 @@ export class MockBackend implements Backend {
   async setShowTraffic(on: boolean): Promise<void> {
     await this.call(`setShowTraffic:${String(on)}`);
     this.state.settings = { ...this.state.settings, showTraffic: on };
+  }
+
+  async setAutoUpdateCheck(on: boolean): Promise<void> {
+    await this.call(`setAutoUpdateCheck:${String(on)}`);
+    this.state.settings = { ...this.state.settings, autoUpdateCheck: on };
   }
 
   async getAbout(): Promise<About> {

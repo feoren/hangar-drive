@@ -39,6 +39,7 @@ import type {
   TrafficHistory,
   TrafficSample,
   TrashItem,
+  UpdateCheck,
   UpdateOutcome,
   VersionTree,
 } from "../types";
@@ -408,6 +409,7 @@ export const settings = object({
   folderView: orDefault(literal("list", "grid"), "list"),
   showTraffic: orDefault(bool, true),
   folderGroups: orDefault(array(object({ id: str, name: str, folders: array(str) })), []),
+  autoUpdateCheck: orDefault(bool, true),
 }) satisfies Decoder<Settings>;
 
 /**
@@ -419,6 +421,11 @@ export const about = object({
   build: nullable(num),
   updates: orDefault(bool, true),
 }) satisfies Decoder<About>;
+
+export const updateCheck = union("kind", {
+  upToDate: {},
+  available: { version: str },
+}) satisfies Decoder<UpdateCheck>;
 
 export const updateOutcome = union("kind", {
   upToDate: {},
@@ -494,6 +501,7 @@ export const event = union("type", {
       failed: {},
     }),
   },
+  updateProgress: { percent: nullable(num) },
 }) satisfies Decoder<BackendEvent>;
 
 export const trafficSample = object({

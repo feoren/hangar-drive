@@ -217,3 +217,13 @@ export function GroupAddIcon(props: IconProps) {
     </Svg>
   );
 }
+
+/** An arrow down into a tray: a new version to install (the header's update hint). */
+export function UpdateIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M10 3.25v8.5M6.5 8.5 10 12l3.5-3.5" />
+      <path d="M3.75 12.75v1.5a2 2 0 0 0 2 2h8.5a2 2 0 0 0 2-2v-1.5" />
+    </Svg>
+  );
+}

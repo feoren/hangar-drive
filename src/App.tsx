@@ -18,6 +18,7 @@ import {
   useComputedTrayState,
 } from "./ui/appContext";
 import { BackendContext, SnapshotContext, useBackend } from "./ui/backendContext";
+import { UpdatesProvider } from "./update/UpdatesContext";
 
 // The mock panel exists only next to the mock backend; the production build never loads it.
 const MockPanel = loadMockPanel ? lazy(loadMockPanel) : null;
@@ -129,21 +130,23 @@ export function App({ backend }: { readonly backend: Backend }) {
       <I18nContext.Provider value={i18n}>
         <LanguageSettingContext.Provider value={languageSetting}>
           <TrafficSettingContext.Provider value={trafficSetting}>
-            {snapshot ? (
-              <SnapshotContext.Provider value={snapshot}>
-                <Shell snapshot={snapshot} language={language} link={link} heads={heads} />
-                {handover && (
-                  <HandoverNoticeDialog
-                    notice={handover}
-                    onClose={() => {
-                      setHandover(null);
-                    }}
-                  />
-                )}
-              </SnapshotContext.Provider>
-            ) : (
-              <div className="app-loading" aria-busy="true" />
-            )}
+            <UpdatesProvider>
+              {snapshot ? (
+                <SnapshotContext.Provider value={snapshot}>
+                  <Shell snapshot={snapshot} language={language} link={link} heads={heads} />
+                  {handover && (
+                    <HandoverNoticeDialog
+                      notice={handover}
+                      onClose={() => {
+                        setHandover(null);
+                      }}
+                    />
+                  )}
+                </SnapshotContext.Provider>
+              ) : (
+                <div className="app-loading" aria-busy="true" />
+              )}
+            </UpdatesProvider>
             {MockPanel && backend.kind === "mock" && (
               <Suspense fallback={null}>
                 <MockPanel />

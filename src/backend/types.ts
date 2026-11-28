@@ -717,6 +717,8 @@ export interface Settings {
   /** The network tiles in the main window's header (UX 6.3). */
   readonly showTraffic: boolean;
   readonly folderGroups: readonly FolderGroup[];
+  /** The window looks for a new version on its own; installing always asks first. */
+  readonly autoUpdateCheck: boolean;
 }
 
 export interface About {
@@ -729,10 +731,19 @@ export interface About {
   readonly updates: boolean;
 }
 
+/** What `checkUpdate` found; nothing is downloaded yet. */
+export type UpdateCheck =
+  | { readonly kind: "upToDate" }
+  /** `version` is the announced one, internally X.Y.Z+Build (version.ts). */
+  | { readonly kind: "available"; readonly version: string };
+
 /** What `installUpdate` did. */
 export type UpdateOutcome =
   | { readonly kind: "upToDate" }
-  /** The signed update is installed; on Windows the installer ends the app. */
+  /**
+   * The signed update is installed; on Windows the installer ends the app, elsewhere the app
+   * restarts itself.
+   */
   | { readonly kind: "installed"; readonly version: string }
   /** An update was found, and the person said no in the native dialog. */
   | { readonly kind: "declined" };
@@ -820,7 +831,12 @@ export type BackendEvent =
    * Another program proposed a folder (`hangar-drive://add-folder`) and the shell did not ask
    * about it natively; the window says why. The path never comes to the window.
    */
-  | { readonly type: "folderHandover"; readonly notice: HandoverNotice };
+  | { readonly type: "folderHandover"; readonly notice: HandoverNotice }
+  /**
+   * How far the download of the update `installUpdate` installs is: a whole percent, null while
+   * the size is unknown. Sent once per new percent.
+   */
+  | { readonly type: "updateProgress"; readonly percent: number | null };
 
 /** Why a proposed folder ended without a question (ADR 0004). */
 export type HandoverNotice =
@@ -1030,7 +1046,16 @@ export interface Backend {
    * (`removalReported`); the shell asks natively first. "declined" changes nothing.
    */
   confirmDeviceRemoved(): Promise<Confirmation>;
-  /** Rejects with "updatesOff" while this build has no updater key (see `About.updates`). */
+  /**
+   * Looks for a newer version and downloads nothing. Rejects with "updatesOff" while this build
+   * has no updater key (see `About.updates`).
+   */
+  checkUpdate(): Promise<UpdateCheck>;
+  /**
+   * Looks again and installs a newer version after a native question that names it; the
+   * download comes as `updateProgress` events. Rejects with "updatesOff" while this build has no
+   * updater key (see `About.updates`).
+   */
   installUpdate(): Promise<UpdateOutcome>;
   copyErrorReport(): Promise<void>;
   previewErrorReport(): Promise<string>;
@@ -1092,6 +1117,7 @@ export interface Backend {
   setLanguage(language: Language | "system"): Promise<void>;
   setFolderView(view: FolderView): Promise<void>;
   setShowTraffic(on: boolean): Promise<void>;
+  setAutoUpdateCheck(on: boolean): Promise<void>;
   /** The whole list; the shell drops what breaks a rule. */
   setFolderGroups(groups: readonly FolderGroup[]): Promise<void>;
   getAbout(): Promise<About>;

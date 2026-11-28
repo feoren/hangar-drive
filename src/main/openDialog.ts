@@ -8,6 +8,8 @@ export type OpenDialog =
   | { readonly kind: "activity" }
   | { readonly kind: "settings" }
   | { readonly kind: "help" }
+  /** "Check for updates" in the main menu, or the hint after a failed install. */
+  | { readonly kind: "update" }
   | {
       readonly kind: "restore";
       readonly folderId: string;

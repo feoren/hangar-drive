@@ -366,6 +366,9 @@ export class TauriBackend implements Backend {
   confirmDeviceRemoved() {
     return this.call("confirmDeviceRemoved", {}, d.confirmation);
   }
+  checkUpdate() {
+    return this.call("checkUpdate", {}, d.updateCheck);
+  }
   installUpdate() {
     return this.call("installUpdate", {}, d.updateOutcome);
   }
@@ -482,6 +485,9 @@ export class TauriBackend implements Backend {
   async setShowTraffic(on: boolean) {
     await this.run("setShowTraffic", { on });
   }
+  async setAutoUpdateCheck(on: boolean) {
+    await this.run("setAutoUpdateCheck", { on });
+  }
   async setFolderGroups(groups: readonly FolderGroup[]) {
     await this.run("setFolderGroups", { groups });
   }
@@ -511,7 +517,10 @@ const PAIR_ERRORS = [
   "insecure",
 ] as const;
 
-/** The start of the message `install_update` rejects with while updates are off (updater.rs). */
+/**
+ * The start of the message `check_update` and `install_update` reject with while updates are off
+ * (updater.rs).
+ */
 const UPDATES_OFF = "updates are off";
 
 /**

@@ -362,18 +362,18 @@ pub fn run() -> tauri::Result<()> {
     let updates = updater::Updates {
         enabled: updater::configured(context.config().plugins.0.get("updater")),
     };
-    let mut builder = tauri::Builder::default();
+    // First: a second start hands its link to this one and exits before anything else of it
+    // runs. With the `deep-link` feature the link arrives through `on_open_url`.
+    let mut builder =
+        tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            tray::show_main_window(app);
+        }));
     // Registered only with a public key and an endpoint in tauri.conf.json: its configuration
     // needs both, and without them no update may run (`install_update` refuses).
     if updates.enabled {
         builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     }
     builder
-        // First: a second start hands its link to this one and exits before anything else of
-        // it runs. With the `deep-link` feature the link arrives through `on_open_url`.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            tray::show_main_window(app);
-        }))
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())

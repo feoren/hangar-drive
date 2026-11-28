@@ -199,6 +199,7 @@ export function baseState(now: Millis): MockState {
       folderView: "list",
       showTraffic: true,
       folderGroups: [],
+      autoUpdateCheck: true,
     },
     startLink: null,
     removedHeads: null,

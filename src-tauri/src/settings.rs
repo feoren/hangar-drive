@@ -51,6 +51,9 @@ pub struct Stored {
     /// is left out on its own, so it never costs the other settings.
     #[serde(deserialize_with = "lenient_groups")]
     pub folder_groups: Vec<FolderGroup>,
+    /// The window looks for a new version on its own (shortly after the start, then every few
+    /// hours); a file from before this setting reads as on. Installing always asks first.
+    pub auto_update_check: bool,
 }
 
 impl Default for Stored {
@@ -62,6 +65,7 @@ impl Default for Stored {
             folder_view: "list".into(),
             show_traffic: true,
             folder_groups: Vec::new(),
+            auto_update_check: true,
         }
     }
 }
@@ -245,6 +249,7 @@ mod tests {
             folder_view: "grid".into(),
             show_traffic: false,
             folder_groups: vec![group("g1", "Arbeit", &["f-main"])],
+            auto_update_check: false,
         };
         stored.save(&path).unwrap();
         assert_eq!(Stored::load(&path), stored);
@@ -261,6 +266,10 @@ mod tests {
         assert!(read.show_traffic);
         std::fs::write(&path, b"{\"showTraffic\": false}").unwrap();
         assert!(!Stored::load(&path).show_traffic);
+        // A file from before the update setting looks for updates; one that says no keeps it off.
+        assert!(Stored::load(&path).auto_update_check);
+        std::fs::write(&path, b"{\"autoUpdateCheck\": false}").unwrap();
+        assert!(!Stored::load(&path).auto_update_check);
         std::fs::write(&path, b"not json").unwrap();
         assert_eq!(Stored::load(&path), Stored::default());
         let _ = std::fs::remove_dir_all(&dir);

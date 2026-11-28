@@ -125,3 +125,15 @@ serde_json.workspace = true
 # The engine's in-memory ports, so the command layer's tests run a real engine thread against
 # a simulated server. This repository, MIT; tests only.
 hangar-drive-sync = { path = "../crates/hangar-drive-sync", features = ["test-support"] }
+# examples/verify_update_sig.rs: tools/update_manifest.py builds it and verifies every updater
+# signature with the same crate and call tauri-plugin-updater uses, before latest.json is written. Both are
+# already in the tree at these versions through the plugin, so they add no code: minisign-verify
+# (MIT, jedisct1, no dependencies) and base64 (MIT/Apache-2.0, marshallpierce). The alternative,
+# an Ed25519 check in Python, needs a third-party package and could drift from the plugin.
+minisign-verify = "0.3"
+base64 = "0.23"
+
+# Its unit tests (the throwaway test vectors) run with `cargo test`.
+[[example]]
+name = "verify_update_sig"
+test = true

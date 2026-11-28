@@ -8,13 +8,14 @@ import { formatList, formatSince, formatSize } from "../format";
 import { shownWarnings, tone, type ShownWarning } from "../domain/warnings";
 import { useLanguage, useT, type Translate } from "../i18n";
 import { errorCode } from "../backend/errors";
-import type { Backend } from "../backend/types";
+import type { Backend, UpdateOutcome } from "../backend/types";
 import { deleteBody, deleteTitle } from "../problems/MassDeleteDialog";
 import { headsBody } from "../problems/RemovedHeadsDialog";
 import { suspectTitle } from "../problems/SuspectDialog";
 import { useBackend, useNow, useSnapshot } from "../ui/backendContext";
 import { Feedback } from "../ui/parts";
 import { errorText, useAction, useLoad } from "../ui/useAsync";
+import { useUpdates } from "../update/UpdatesContext";
 import type { Open } from "./openDialog";
 
 interface BannerButton {
@@ -44,7 +45,12 @@ function content(
   open: Open,
   since: (ms: number) => string,
   size: (bytes: number) => string,
-  updates: { readonly state: UpdatesState; readonly turnedOff: () => void },
+  updates: {
+    readonly state: UpdatesState;
+    readonly turnedOff: () => void;
+    /** The shared install (update/UpdatesContext.tsx), so the header shows the download. */
+    readonly install: () => Promise<UpdateOutcome | null>;
+  },
   list: (items: readonly string[]) => string,
 ): BannerContent {
   const app = t("app.name");
@@ -197,9 +203,10 @@ function content(
             primary: true,
             onClick: async () => {
               try {
-                const outcome = await backend.installUpdate();
-                // "No" in the native question installs nothing and says nothing.
-                if (outcome.kind === "declined") return null;
+                const outcome = await updates.install();
+                // "No" in the native question installs nothing and says nothing; null: an
+                // install from elsewhere runs already, and the header shows it.
+                if (outcome === null || outcome.kind === "declined") return null;
                 return outcome.kind === "upToDate"
                   ? t("update.upToDate")
                   : t("update.installed", { version: outcome.version, app });
@@ -460,6 +467,7 @@ export function BannerArea({
     [backend, needsUpdate],
   );
   const [refusedUpdate, setRefusedUpdate] = useState(false);
+  const shared = useUpdates();
   const updates: UpdatesState = refusedUpdate
     ? "off"
     : about.status === "loading"
@@ -534,6 +542,7 @@ export function BannerArea({
       turnedOff: () => {
         setRefusedUpdate(true);
       },
+      install: shared.install,
     },
     (items) => formatList(language, items),
   );

@@ -237,6 +237,12 @@
           "markdownDescription": "Enables the check_pairing command without any pre-configured scope."
         },
         {
+          "description": "Enables the check_update command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-check-update",
+          "markdownDescription": "Enables the check_update command without any pre-configured scope."
+        },
+        {
           "description": "Enables the confirm_device_removed command without any pre-configured scope.",
           "type": "string",
           "const": "allow-confirm-device-removed",
@@ -681,6 +687,12 @@
           "markdownDescription": "Enables the scan_with_camera command without any pre-configured scope."
         },
         {
+          "description": "Enables the set_auto_update_check command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-auto-update-check",
+          "markdownDescription": "Enables the set_auto_update_check command without any pre-configured scope."
+        },
+        {
           "description": "Enables the set_autostart command without any pre-configured scope.",
           "type": "string",
           "const": "allow-set-autostart",
@@ -817,6 +829,12 @@
           "type": "string",
           "const": "deny-check-pairing",
           "markdownDescription": "Denies the check_pairing command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the check_update command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-check-update",
+          "markdownDescription": "Denies the check_update command without any pre-configured scope."
         },
         {
           "description": "Denies the confirm_device_removed command without any pre-configured scope.",
@@ -1261,6 +1279,12 @@
           "type": "string",
           "const": "deny-scan-with-camera",
           "markdownDescription": "Denies the scan_with_camera command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_auto_update_check command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-auto-update-check",
+          "markdownDescription": "Denies the set_auto_update_check command without any pre-configured scope."
         },
         {
           "description": "Denies the set_autostart command without any pre-configured scope.",

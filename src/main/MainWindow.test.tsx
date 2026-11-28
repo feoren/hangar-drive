@@ -165,6 +165,7 @@ describe("status", () => {
     ]);
     expect(await entriesOf("Hilfe")).toEqual([
       { label: "Hilfe", role: "menuitem", checked: null, keys: "F1" },
+      { label: "Nach Updates suchen", role: "menuitem", checked: null, keys: null },
     ]);
     // The shortcut is shown next to the entry, in the UI language.
     expect(document.querySelector(".menu-sub .menu-hint")?.textContent).toBe("F1");
@@ -482,7 +483,9 @@ describe("banners", () => {
     await click("Jetzt aktualisieren");
     expect(update.mock.calls).toContain("installUpdate");
     expect(banner()?.textContent).toContain("Version 0.2.0 ist installiert.");
-    update.mock.controls.update = "upToDate";
+    // The installed build restarts; a second click there does nothing, so a fresh window asks.
+    const none = await renderApp("updateRequired");
+    none.mock.controls.update = "upToDate";
     await click("Jetzt aktualisieren");
     expect(banner()?.textContent).toContain("Es gibt noch keine neuere Version.");
   });

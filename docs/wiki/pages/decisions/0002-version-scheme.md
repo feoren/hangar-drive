@@ -6,7 +6,7 @@ superseded_by:
 tags: [release, version, updater, windows]
 sources: ["[[version-number-wikipedia]]", "[[tauri-version-handling-code-reading]]", "[[tauri-nsis-uninstall-code-reading]]"]
 created: 2026-11-26
-updated: 2026-11-27
+updated: 2026-11-29
 ---
 
 # ADR 0002: Version scheme
@@ -98,29 +98,69 @@ answers "updates are off" (`src-tauri/src/updater.rs`); no key is in the reposit
    repository, never in a synced or cloud folder (OneDrive, Dropbox, the Hangar Drive folders),
    backed up offline (for example on a USB stick in a safe). A lost key means no update can reach
    the installed apps any more; a leaked key means anyone can ship one.
-2. Put the public key (`hangar-drive.key.pub`, one line) into `tauri.conf.json`:
+2. Put the public key (`hangar-drive.key.pub`, one line) into `plugins.updater.pubkey` of
+   `tauri.conf.json`. Everything else of that block is in place already (amendment 2026-11-29
+   below); with the key, the next build registers the plugin and offers updates.
+3. At release time only the signer gets the key, never the build, and the key and its password
+   are never set in the release shell: the signer child process gets both through its own,
+   reduced environment, as in the sister app. See the amendment below.
 
-   ```json
-   "plugins": {
-     "updater": {
-       "pubkey": "<content of hangar-drive.key.pub>",
-       "endpoints": ["https://<download host>/hangar-drive/latest.json"],
-       "windows": { "installMode": "passive" }
-     }
-   }
-   ```
+**Update delivery (amendment 2026-11-29):**
 
-   and `"createUpdaterArtifacts": true` under `bundle`. The endpoint comes from the release
-   setup, never an internal host in the public repository.
-3. At release time the build reads the key from the environment only:
-   `TAURI_SIGNING_PRIVATE_KEY` (the path or the content) and
-   `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, set in the release shell, never in a file of the
-   repository or in `.env`.
+- **Endpoint:** only the public GitHub release of this repository,
+  `https://github.com/feoren/hangar-drive/releases/latest/download/latest.json`, no second
+  host while Hangar Drive has no download page. `releases/latest` follows the newest regular
+  (not pre-) release, so a test build never reaches installed apps.
+- **`requireSignedVersion: true`:** the signature's trusted comment must name the announced
+  version, so a crafted `latest.json` cannot pair a newer version number with an older signed
+  installer (downgrade). Possible from the first release on, since no older unversioned
+  signature has to stay valid. `windows.installMode` is `passive` (a progress window, no
+  questions; the NSIS installer starts the app again).
+- **No `createUpdaterArtifacts`, signing as a step of its own:** for NSIS the update artifact is
+  the setup `.exe` itself, so `tauri build` runs without any key in its environment (no build
+  script or dependency ever sees it). Afterwards `tools/update_manifest.py --sign` asks for the
+  password on the terminal and runs `tauri signer sign --app-version <X.Y.Z+Build> <installer>`
+  through node.exe and the CLI's `tauri.js` (no `.cmd` shim, no shell, no input) as the only
+  process that gets the key's content (`%USERPROFILE%\.tauri\hangar-drive.key`, or
+  `HANGAR_DRIVE_SIGNING_KEY`) and the password, in a reduced environment without Node settings.
+  It refuses to sign while `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` is set in the shell, and the
+  password is always passed, since without it the signer assumes an empty one (the sister app's
+  finding with Tauri CLI 2.12.4). This is the sister app's `tools/release.py` way. Linux and macOS bundles, once they ship, are built unsigned in CI (the
+  key never reaches CI), downloaded and signed on the release machine and entered as
+  `linux-x86_64-appimage` and `darwin-*` (tauri-plugin-updater 2.14.1 looks for
+  `linux-x86_64-<bundle type>` first).
+  `tools/update_manifest.py` builds `src-tauri/examples/verify_update_sig.rs` itself before the
+  key is used (`cargo build --locked --offline --message-format=json`, the path from Cargo's
+  report, its SHA-256 checked before every run), takes the installer's SHA-256 right after the
+  build (`--hash`) and demands it before and after the signer and before latest.json is written,
+  checks that the new signature's key id is the shipped one, verifies the exact signature text
+  latest.json gets as strictly as the plugin (no white space around key or signature), and only
+  then writes `latest.json`, which is uploaded as the release's last file. node and cargo are
+  taken from PATH only outside the working folder and the repository. A shipped test keeps the block as
+  described (`src-tauri/src/updater.rs`, `the_shipped_updater_configuration_points_at_the_public_release_only`).
+- **Window:** the window never talks to the plugin; `check_update` and `install_update` are app
+  commands, the capability grants no plugin permission. It looks 5 s after the start and then every
+  6 hours (a setting, on by default, never in a development build), silently; the menu item
+  "Check for updates" and Settings say what they found. Installing always asks natively first,
+  reports the download as `updateProgress` events and then restarts the app. On Windows the
+  plugin ends the process itself (`std::process::exit(0)` after its `on_before_exit` hook, which
+  runs `cleanup_before_exit`); the engine has no shutdown of its own beyond that, the same as the
+  normal Quit (`app.exit(0)`), and the copied secret is cleared before the download. The restart
+  passes on the start arguments, so a `hangar-drive://` link the app was started with is handed
+  over once more; the window only asks, never acts on a link by itself.
+
+> [!note] Checked 2026-11-29 against the installed CLI (tauri-cli 2.12.6)
+> `node node_modules/@tauri-apps/cli/tauri.js signer sign --help` lists
+> `--app-version <APP_VERSION>` ("Bind the signature to this app version"). Not yet run for a
+> Hangar Drive release; the first signed release shows it end to end, and `update_manifest.py`
+> refuses a signature without the version.
 
 > [!note] Checked 2026-11-26 against the installed CLI (tauri-cli 2.12.6)
 > `pnpm tauri signer generate --help` lists `-w, --write-keys`; the CLI's changelog documents
 > `TAURI_SIGNING_PRIVATE_KEY` (a path or the key itself for `build`) and
-> `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Check again after a major CLI update.
+> `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Check again after a major CLI update. Since the amendment
+> of 2026-11-29 the build never sees them; only the signer process gets both, set by
+> `tools/update_manifest.py --sign` in its own reduced environment, never in the release shell.
 
 **Authenticode (installer signature, owner):** the updater's signature protects updates, not the
 first download. The NSIS installer and the app's `.exe` should carry an Authenticode signature too,
