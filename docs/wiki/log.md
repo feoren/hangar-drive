@@ -248,3 +248,6 @@ pages/decisions/0004-hangar-folder-handover.md: M1 a link never offers a dotted 
 
 ## [2026-11-28] update | Folder handover: acceptance review
 pages/decisions/0004-hangar-folder-handover.md: the claim that a mapped drive canonicalizes to a UNC verbatim path is marked unverified, since no measurement record exists under `raw/`; the GTK and plugin mapping behind the Linux warning was checked against rfd 0.17.2 (`src/backend/gtk3/message_dialog.rs`) and tauri-plugin-dialog 2.8.4 (`src/desktop.rs`) and holds.
+
+## [2026-11-28] update | Folder handover: clearer notices
+pages/decisions/0004-hangar-folder-handover.md: a proposed path without a folder (nothing there, or a file) is the new notice `missing` instead of `noAccess`, whose text spoke of missing write access; `failed` gets its own text instead of the general error with its "try again". The round trip of a link through the deep link plugin's `Url` and `as_str()` is recorded with its test.

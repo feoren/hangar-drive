@@ -54,6 +54,8 @@ a proposal:
   empty part. A malformed link is dropped and logged; the person sees nothing, since there is
   nothing to decide.
 - **Same checks as the picker**: the path is canonicalized; it must exist and be a directory. A
+  path that does not resolve or names a file is the notice `missing` (only a path this user may
+  not read is `noAccess`). A
   canonical path on a network share is refused as `network`, and so is a verbatim path whose rest
   is not a drive path `X:\` (a volume GUID path, for example). The engine's `check_folder` (root,
   system folders, other clouds, nesting, no access) runs on the canonical path. The canonical
@@ -76,10 +78,17 @@ a proposal:
   Nothing is ever added without a "yes", and the engine checks the root once more as it adds it.
 - **Notices instead of questions** (event `folderHandover` to the window, shown over the setup as
   over the main window): `notSetUp` when the device has no account (no yes or no, "set up Hangar
-  Drive first"), `alreadySynced` when the folder is a synced folder or lies in one, `refused`
-  with the picker's reasons and texts, `guarded` for the folders above, `failed` when adding
-  failed after a yes. A notice that comes before the window listens (a start through the link)
-  waits for the window's first snapshot.
+  Drive first"), `missing` when no folder exists at the path (check in the program that proposed
+  it), `alreadySynced` when the folder is a synced folder or lies in one, `refused` with the
+  picker's reasons and texts, `guarded` for the folders above, `failed` when adding failed after
+  a yes (nothing was added, the files are untouched, add the folder in the app). A notice that
+  comes before the window listens (a start through the link) waits for the window's first
+  snapshot.
+- **Through the deep link plugin**: the plugin hands the link over as a parsed `Url`, and the
+  app reads it back with `as_str()`. That round trip keeps percent escapes (`%20`, `%2B`, UTF-8
+  escapes) as they are and escapes raw spaces and non-ASCII characters itself, so `parse` finds
+  the same path (test `an_add_folder_link_survives_the_url_parser_of_the_plugin` in
+  `src-tauri/src/lib.rs`, with tauri 2.12's re-exported `url::Url`).
 - **No storm** (`handover::Gate`, security review N2): at most one proposal is open at a time;
   others are dropped while it is checked or asked about. After each proposal in a row that added
   nothing (a "no", a notice, an early end) further proposals are dropped for 30 seconds, then
