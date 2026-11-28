@@ -703,8 +703,8 @@ The tray shows one state for the whole app, the most urgent across all folders. 
   build number, as in the settings) and carries the outlined `version.beta` badge in the accent
   color while the major version is 0, the same rule as Hangar (`versionParts`). Its line keeps its
   height before the answer arrives or if it never does, so the name never moves.
-- **Traffic line.** [Design, owner 2026-11-28, after Hangar's system bar] Left of the status,
-  only while there is traffic: two small tiles, "↑" upload and "↓" download, each with the
+- **Traffic line.** [Design, owner 2026-11-28, after Hangar's system bar] Right of the status, at
+  the header's right edge, always shown: two small tiles, "↑" upload and "↓" download, each with the
   sparkline of the last minute as its background and the current rate on top ("↑ 5,2 MB/s",
   decimal units through `Intl.NumberFormat` with `megabyte-per-second` and so on, cached per
   language and precision, `src/main/traffic.ts`). Upload is drawn in `--traffic-up` (the app's
@@ -714,8 +714,12 @@ The tray shows one state for the whole app, the most urgent across all folders. 
   Hangar. The tooltip holds both rates and the totals since the start
   (`traffic.session`); screen readers get the group name `traffic.label` and the same three
   sentences, never a live region. A minute in which both directions stay below 1000 B/s
-  (`QUIET_RATE`, the event stream's keep-alive and the feed poll stay below it) hides the line, so
-  an idle connection shows nothing. The tiles have fixed widths, so the header does not shift.
+  (`QUIET_RATE`, the event stream's keep-alive and the feed poll stay below it) draws no line: an
+  idle connection shows both tiles at the zero rate ("↑ 0 Byte/s") without a sparkline, so the
+  header does not shift when traffic starts or stops (owner, 2026-11-28; before, the tiles hid
+  while idle). The tiles have minimum widths for the same reason. Only the setting "Netzwerkanzeige
+  in der Kopfzeile" (§11, `showTraffic`) hides them; hidden, they are not mounted, so the window
+  does not listen to the readings either.
   Data path: `HttpServer` counts the payload bytes of every request body sent and every response
   body read, also the event stream's, on a shared `TrafficCounter` of two atomics
   (`crates/hangar-drive-sync/src/traffic.rs`, `engine::counted_server_factory`); headers are not
@@ -758,9 +762,19 @@ The tray shows one state for the whole app, the most urgent across all folders. 
   buttons. Banners are the only place where problems appear in the window, so the person never
   has to search.
 - **Folder rows.** [Design] Name, full path (muted, truncated in the middle, full path as tooltip
-  and accessible name), status in words with the folder's number of files and size on this disk
-  below it ("1.234 Dateien · 2,4 GB", `folder.files` with the plural forms of each language and
-  localized numbers, decimal units through `formatSize`, also at the end of the accessible name),
+  and accessible name), the status in a short form on one line with the folder's number of files
+  and size on this disk below it, so the status column is at most two lines in every state and
+  language (owner, 2026-11-28). The short form names the work and the files left ("Lädt hoch ·
+  9.222", `folder.short.uploading` / `folder.short.downloading`) or only a stopped folder's reason
+  ("Ordner fehlt", `folder.short.stopped.*`; "Angehalten" in front would not fit a card in Russian
+  or Greek; the red tone and the alert shape of the icon, a folder with "!" (`FolderAlertIcon`),
+  say stopped, UX 12: never color alone); "Aktuell" and "Angehalten" stay as they are. The full
+  sentence (`folder.status.*`) is the tooltip of the status and part of the row's accessible name.
+  Both lines never wrap; an ellipsis is only a fallback, since a browser measurement at 640 to
+  1400 px, list and grid, all twelve languages, showed every short form whole. Below the status:
+  the content line ("1.234 Dateien · 2,4 GB", `folder.files` with the plural forms of each
+  language and localized numbers, decimal units through `formatSize`, also at the end of the
+  accessible name),
   and a row menu. Each part is left out while unknown (`fileCount` and `bytes` are null before the
   first scan, and an older shell sends no `fileCount`), so a new folder never reads "0 B"; with
   neither known the line is empty. The size is the sum of the file sizes in the engine's local
@@ -1511,9 +1525,10 @@ As few as possible; every entry needs a reason that holds against "just pick a g
 | Setting | Default | Why it exists |
 | --- | --- | --- |
 | **Beim Anmelden starten** / Start at sign-in | on | The owner wants autostart on by default. A switch is still needed: people who sync only now and then, shared computers, and the expectation from every OS that background apps can be stopped from starting. [Design] |
+| **Netzwerkanzeige in der Kopfzeile** / Network activity in the header | on | The tiles move every second; someone who finds that distracting, or who works on a metered or watched connection and does not want to be reminded, can switch them off. Off, the header holds only the status. [Design, owner 2026-11-28] |
 | **Sprache** / Language | System | Twelve languages [project rules]; the system language is not always the one a person reads best, and the sister app has the same picker. [Design] |
 
-That is all. Below them, not settings but information:
+That is all: three entries. Below them, not settings but information:
 
 - **Konto:** server address, used storage, retention ("Versionen bleiben 30 Tage erhalten").
 - **Hilfe:** "Dieses Gerät zurücksetzen" (security review L1): the account is forgotten on this
@@ -1877,6 +1892,13 @@ is the kind of small mistake that makes an app feel careless. [Design]
 | `folder.status.downloading.other` | {count} Dateien werden heruntergeladen | Downloading {count} files |
 | `folder.status.paused` | Angehalten | Paused |
 | `folder.status.stopped` | Angehalten: {reason} | Stopped: {reason} |
+| `folder.short.uploading` | Lädt hoch · {count} | Uploading · {count} |
+| `folder.short.downloading` | Lädt herunter · {count} | Downloading · {count} |
+| `folder.short.stopped.missing` | Ordner fehlt | Folder missing |
+| `folder.short.stopped.olderState` | Älterer Serverstand | Older server state |
+| `folder.short.stopped.removedHeads` | Gerät entfernt | Device removed |
+| `folder.short.stopped.treeLimit` | Stand zu groß | Version too large |
+| `folder.short.stopped.tooLarge` | Ordner zu groß | Folder too large |
 | `folder.menu.open` | Im Explorer öffnen | Show in Explorer |
 | `folder.menu.versions` | Frühere Versionen | Earlier versions |
 | `folder.menu.trash` | Papierkorb | Trash |
@@ -2235,6 +2257,7 @@ is the kind of small mistake that makes an app feel careless. [Design]
 | `settings.title` | Einstellungen | Settings |
 | `settings.autostart` | Beim Anmelden starten | Start at sign-in |
 | `settings.autostartHelp` | Dann bleiben deine Ordner aktuell, ohne dass du daran denken musst. | Keeps your folders up to date without you having to think of it. |
+| `settings.showTraffic` | Netzwerkanzeige in der Kopfzeile | Network activity in the header |
 | `settings.language` | Sprache | Language |
 | `settings.languageSystem` | Wie das System | Same as system |
 | `settings.account` | Konto | Account |
