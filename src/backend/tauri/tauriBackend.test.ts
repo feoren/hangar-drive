@@ -425,6 +425,7 @@ describe("the sync engine's shapes", () => {
     await Promise.resolve();
     const notices = [
       { kind: "notSetUp" },
+      { kind: "missing" },
       { kind: "alreadySynced", folder: "Docs" },
       { kind: "refused", reason: "nested", folder: "Docs" },
       { kind: "refused", reason: "noAccess", folder: null },

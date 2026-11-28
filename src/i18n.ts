@@ -105,6 +105,10 @@ const de = {
   "handover.refused.title": "Dieser Ordner kann nicht synchronisiert werden",
   "handover.guarded.body":
     "Versteckte Ordner und Ordner direkt in deinem Benutzerordner, etwa Dokumente oder Downloads, fügt {app} nicht auf Anfrage eines anderen Programms hinzu. Willst du ihn synchronisieren, füge ihn direkt in {app} hinzu.",
+  "handover.missing.body":
+    "Diesen Ordner gibt es auf diesem Gerät nicht (mehr). Prüf in dem Programm, das ihn vorgeschlagen hat, wo er liegt.",
+  "handover.failed.body":
+    "Der Ordner wurde nicht hinzugefügt. Deine Dateien sind nicht betroffen. Füge ihn direkt in {app} hinzu.",
   "setup.deviceName.label": "Name dieses Geräts",
   "setup.deviceName.help": "So erkennst du es später in der Geräteliste.",
   "name.blank": "Der Name ist leer. Gib einen Namen mit sichtbaren Zeichen ein.",
@@ -961,6 +965,10 @@ const en: Dictionary = {
   "handover.refused.title": "This folder cannot be synced",
   "handover.guarded.body":
     "{app} does not add hidden folders, or folders right in your user folder such as Documents or Downloads, when another program asks. To sync it, add it directly in {app}.",
+  "handover.missing.body":
+    "This folder does not exist on this device (any more). Check in the program that proposed it where it is.",
+  "handover.failed.body":
+    "The folder was not added. Your files are not affected. Add it directly in {app}.",
   "setup.deviceName.label": "Name of this device",
   "setup.deviceName.help": "This is how you will recognize it in your device list.",
   "name.blank": "The name is empty. Enter a name with visible characters.",
@@ -1760,6 +1768,10 @@ const el: Dictionary = {
   "handover.refused.title": "Αυτός ο φάκελος δεν μπορεί να συγχρονιστεί",
   "handover.guarded.body":
     "Το {app} δεν προσθέτει κρυφούς φακέλους ή φακέλους απευθείας στον φάκελο χρήστη σου, όπως Έγγραφα ή Λήψεις, όταν το ζητά άλλο πρόγραμμα. Για να τον συγχρονίσεις, πρόσθεσέ τον απευθείας στο {app}.",
+  "handover.missing.body":
+    "Αυτός ο φάκελος δεν υπάρχει (πια) σε αυτή τη συσκευή. Έλεγξε στο πρόγραμμα που τον πρότεινε πού βρίσκεται.",
+  "handover.failed.body":
+    "Ο φάκελος δεν προστέθηκε. Τα αρχεία σου δεν επηρεάστηκαν. Πρόσθεσέ τον απευθείας στο {app}.",
   "setup.deviceName.label": "Όνομα αυτής της συσκευής",
   "setup.deviceName.help": "Έτσι θα την αναγνωρίζεις στη λίστα των συσκευών σου.",
   "name.blank": "Το όνομα είναι κενό. Γράψε ένα όνομα με ορατούς χαρακτήρες.",
@@ -2574,6 +2586,10 @@ const es: Dictionary = {
   "handover.refused.title": "Esta carpeta no se puede sincronizar",
   "handover.guarded.body":
     "{app} no añade carpetas ocultas ni carpetas situadas directamente en tu carpeta de usuario, como Documentos o Descargas, cuando lo pide otro programa. Para sincronizarla, añádela directamente en {app}.",
+  "handover.missing.body":
+    "Esta carpeta no existe (ya) en este dispositivo. Comprueba en el programa que la propuso dónde está.",
+  "handover.failed.body":
+    "La carpeta no se añadió. Tus archivos no se han visto afectados. Añádela directamente en {app}.",
   "setup.deviceName.label": "Nombre de este dispositivo",
   "setup.deviceName.help": "Así lo reconocerás en tu lista de dispositivos.",
   "name.blank": "El nombre está vacío. Escribe un nombre con caracteres visibles.",
@@ -3429,6 +3445,10 @@ const fr: Dictionary = {
   "handover.refused.title": "Ce dossier ne peut pas être synchronisé",
   "handover.guarded.body":
     "{app} n’ajoute pas de dossiers cachés ni de dossiers placés directement dans ton dossier utilisateur, comme Documents ou Téléchargements, à la demande d’un autre programme. Pour le synchroniser, ajoute-le directement dans {app}.",
+  "handover.missing.body":
+    "Ce dossier n’existe pas (ou plus) sur cet appareil. Vérifie dans le programme qui l’a proposé où il se trouve.",
+  "handover.failed.body":
+    "Le dossier n’a pas été ajouté. Tes fichiers ne sont pas concernés. Ajoute-le directement dans {app}.",
   "setup.deviceName.label": "Nom de cet appareil",
   "setup.deviceName.help": "C’est ainsi que tu le reconnaîtras dans ta liste d’appareils.",
   "name.blank": "Le nom est vide. Saisis un nom avec des caractères visibles.",
@@ -4294,6 +4314,10 @@ const it: Dictionary = {
   "handover.refused.title": "Questa cartella non può essere sincronizzata",
   "handover.guarded.body":
     "{app} non aggiunge cartelle nascoste o cartelle direttamente nella tua cartella utente, come Documenti o Download, su richiesta di un altro programma. Per sincronizzarla, aggiungila direttamente in {app}.",
+  "handover.missing.body":
+    "Questa cartella non esiste (più) su questo dispositivo. Controlla nel programma che l’ha proposta dove si trova.",
+  "handover.failed.body":
+    "La cartella non è stata aggiunta. I tuoi file non sono interessati. Aggiungila direttamente in {app}.",
   "setup.deviceName.label": "Nome di questo dispositivo",
   "setup.deviceName.help": "Così lo riconoscerai nell’elenco dei dispositivi.",
   "name.blank": "Il nome è vuoto. Scrivi un nome con caratteri visibili.",
@@ -5166,6 +5190,10 @@ const ja: Dictionary = {
   "handover.refused.title": "このフォルダーは同期できません",
   "handover.guarded.body":
     "{app}は、別のプログラムからの要求では、隠しフォルダーやユーザーフォルダー直下のフォルダー（ドキュメントやダウンロードなど）を追加しません。同期するには、{app}で直接追加してください。",
+  "handover.missing.body":
+    "このフォルダーはこのデバイス上にありません。提案したプログラムで場所を確認してください。",
+  "handover.failed.body":
+    "フォルダーは追加されませんでした。ファイルには影響ありません。{app}で直接追加してください。",
   "setup.deviceName.label": "このデバイスの名前",
   "setup.deviceName.help": "デバイスの一覧ではこの名前で表示されます。",
   "name.blank": "名前が空です。表示される文字で名前を入力してください。",
@@ -5922,6 +5950,10 @@ const pl: Dictionary = {
   "handover.refused.title": "Tego folderu nie można synchronizować",
   "handover.guarded.body":
     "{app} nie dodaje na prośbę innego programu ukrytych folderów ani folderów leżących bezpośrednio w twoim folderze użytkownika, takich jak Dokumenty czy Pobrane. Aby go synchronizować, dodaj go bezpośrednio w {app}.",
+  "handover.missing.body":
+    "Tego folderu nie ma (już) na tym urządzeniu. Sprawdź w programie, który go zaproponował, gdzie się znajduje.",
+  "handover.failed.body":
+    "Folder nie został dodany. Twoje pliki nie zostały naruszone. Dodaj go bezpośrednio w {app}.",
   "setup.deviceName.label": "Nazwa tego urządzenia",
   "setup.deviceName.help": "Po tej nazwie rozpoznasz je na liście urządzeń.",
   "name.blank": "Nazwa jest pusta. Wpisz nazwę z widocznymi znakami.",
@@ -6846,6 +6878,10 @@ const pt: Dictionary = {
   "handover.refused.title": "Esta pasta não pode ser sincronizada",
   "handover.guarded.body":
     "O {app} não adiciona pastas ocultas nem pastas diretamente na sua pasta de usuário, como Documentos ou Downloads, a pedido de outro programa. Para sincronizá-la, adicione-a diretamente no {app}.",
+  "handover.missing.body":
+    "Esta pasta não existe (mais) neste dispositivo. Verifique no programa que a sugeriu onde ela está.",
+  "handover.failed.body":
+    "A pasta não foi adicionada. Seus arquivos não foram afetados. Adicione-a diretamente no {app}.",
   "setup.deviceName.label": "Nome deste dispositivo",
   "setup.deviceName.help": "É assim que você vai reconhecê-lo na sua lista de dispositivos.",
   "name.blank": "O nome está vazio. Digite um nome com caracteres visíveis.",
@@ -7719,6 +7755,9 @@ const ru: Dictionary = {
   "handover.refused.title": "Эту папку нельзя синхронизировать",
   "handover.guarded.body":
     "{app} не добавляет по запросу другой программы скрытые папки и папки прямо в твоей папке пользователя, например «Документы» или «Загрузки». Чтобы синхронизировать её, добавь её прямо в {app}.",
+  "handover.missing.body":
+    "Этой папки на этом устройстве нет. Проверь в программе, которая её предложила, где она находится.",
+  "handover.failed.body": "Папка не добавлена. Твои файлы не затронуты. Добавь её прямо в {app}.",
   "setup.deviceName.label": "Название этого устройства",
   "setup.deviceName.help": "По нему ты узнаешь устройство в своём списке устройств.",
   "name.blank": "Имя пустое. Введи имя с видимыми символами.",
@@ -8638,6 +8677,10 @@ const tr: Dictionary = {
   "handover.refused.title": "Bu klasör eşitlenemez",
   "handover.guarded.body":
     "{app}, başka bir programın isteğiyle gizli klasörleri ya da Belgeler veya İndirilenler gibi doğrudan kullanıcı klasöründeki klasörleri eklemez. Eşitlemek istersen klasörü doğrudan {app} içinde ekle.",
+  "handover.missing.body":
+    "Bu klasör bu cihazda yok. Nerede olduğunu, onu öneren programda kontrol et.",
+  "handover.failed.body":
+    "Klasör eklenmedi. Dosyaların etkilenmedi. Klasörü doğrudan {app} içinde ekle.",
   "setup.deviceName.label": "Bu cihazın adı",
   "setup.deviceName.help": "Cihaz listende onu bu adla tanıyacaksın.",
   "name.blank": "Ad boş. Görünür karakterlerden oluşan bir ad yaz.",
@@ -9434,6 +9477,8 @@ const zh: Dictionary = {
   "handover.refused.title": "此文件夹无法同步",
   "handover.guarded.body":
     "{app} 不会应其他程序的请求添加隐藏文件夹或直接位于用户文件夹中的文件夹（例如“文档”或“下载”）。如需同步，请直接在 {app} 中添加。",
+  "handover.missing.body": "此设备上没有（或已不再有）这个文件夹。请在提出它的程序中查看它的位置。",
+  "handover.failed.body": "文件夹未添加。你的文件不受影响。请直接在 {app} 中添加。",
   "setup.deviceName.label": "此设备的名称",
   "setup.deviceName.help": "在设备列表中会以此名称显示。",
   "name.blank": "名称为空。请输入包含可见字符的名称。",

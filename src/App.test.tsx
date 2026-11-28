@@ -144,9 +144,18 @@ describe("App", () => {
       expect(dialogTitle()).toBe("Dieser Ordner kann nicht synchronisiert werden");
       expect(text()).toContain("füge ihn direkt in Hangar Drive hinzu.");
       await click("Schließen");
+      mock.handOverFolder({ kind: "missing" });
+      await flush();
+      expect(dialogTitle()).toBe("Dieser Ordner kann nicht synchronisiert werden");
+      expect(text()).toContain("Diesen Ordner gibt es auf diesem Gerät nicht (mehr).");
+      expect(text()).not.toContain("darf in diesen Ordner nicht schreiben");
+      await click("Schließen");
       mock.handOverFolder({ kind: "failed" });
       await flush();
-      expect(text()).toContain("Etwas ist schiefgegangen.");
+      expect(text()).toContain(
+        "Der Ordner wurde nicht hinzugefügt. Deine Dateien sind nicht betroffen. Füge ihn direkt in Hangar Drive hinzu.",
+      );
+      expect(text()).not.toContain("Versuch es noch mal");
     });
 
     it("keeps a notice that came before the window listened", async () => {

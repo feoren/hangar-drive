@@ -813,6 +813,8 @@ export type BackendEvent =
 export type HandoverNotice =
   /** The device has no account yet. */
   | { readonly kind: "notSetUp" }
+  /** No folder exists at the proposed path (any more), or the path names a file. */
+  | { readonly kind: "missing" }
   /** The folder syncs already, or lies in the synced folder `folder`. */
   | { readonly kind: "alreadySynced"; readonly folder: string }
   /** The folder may not be synced, for the same reasons as a picked one. */

@@ -445,6 +445,67 @@ mod tests {
         assert_eq!(conf["app"]["windows"], serde_json::json!([]));
     }
 
+    // ADR 0004: the deep link plugin hands a link over as a parsed `Url`, and `open_link` reads
+    // `as_str()`. That round trip keeps the encoding and the form, so `parse` finds the same
+    // path as in the link Hangar wrote: escaped spaces, `%2B`, UTF-8 escapes, and raw
+    // characters the URL parser escapes itself.
+    #[test]
+    fn an_add_folder_link_survives_the_url_parser_of_the_plugin() {
+        let (written, expected) = if cfg!(windows) {
+            (
+                [
+                    "hangar-drive://add-folder?path=C%3A%5CUsers%5Cmarker%5CMy%20Project",
+                    "hangar-drive://add-folder?path=C%3A%5CC%2B%2B%20Work%5CB%C3%BCro",
+                    "hangar-drive://add-folder?path=C:/Users/marker/Caf\u{e9} \u{65e5}\u{672c}",
+                    "hangar-drive://add-folder/?path=C%3A%5Cmarker",
+                ],
+                [
+                    r"C:\Users\marker\My Project",
+                    "C:\\C++ Work\\B\u{fc}ro",
+                    "C:/Users/marker/Caf\u{e9} \u{65e5}\u{672c}",
+                    r"C:\marker",
+                ],
+            )
+        } else {
+            (
+                [
+                    "hangar-drive://add-folder?path=%2Fhome%2Fmarker%2FMy%20Project",
+                    "hangar-drive://add-folder?path=%2Fsrv%2FC%2B%2B%20Work%2FB%C3%BCro",
+                    "hangar-drive://add-folder?path=/home/marker/Caf\u{e9} \u{65e5}\u{672c}",
+                    "hangar-drive://add-folder/?path=%2Fmarker",
+                ],
+                [
+                    "/home/marker/My Project",
+                    "/srv/C++ Work/B\u{fc}ro",
+                    "/home/marker/Caf\u{e9} \u{65e5}\u{672c}",
+                    "/marker",
+                ],
+            )
+        };
+        for (link, path) in written.iter().zip(expected) {
+            let url = tauri::Url::parse(link).unwrap();
+            let handed = url.as_str();
+            assert!(crate::handover::is_add_folder(handed), "{handed}");
+            assert_eq!(
+                crate::handover::parse(handed).unwrap(),
+                std::path::PathBuf::from(path),
+                "{link} became {handed}"
+            );
+            // A link that was percent-encoded already comes through unchanged.
+            if !link.contains(' ') {
+                assert_eq!(handed, *link);
+            }
+        }
+        // What the URL parser cannot repair stays refused: a fragment and a second parameter.
+        for bad in [
+            "hangar-drive://add-folder?path=%2Fmarker#x",
+            "hangar-drive://add-folder?path=%2Fmarker&mode=silent",
+        ] {
+            let url = tauri::Url::parse(bad).unwrap();
+            assert!(crate::handover::parse(url.as_str()).is_err(), "{bad}");
+        }
+    }
+
     /// The source of `build_main_window`, up to the next function.
     fn main_window_builder() -> &'static str {
         let source = include_str!("lib.rs");

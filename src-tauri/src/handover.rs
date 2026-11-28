@@ -345,6 +345,8 @@ pub fn hidden_or_system(_path: &Path) -> bool {
 pub enum Notice {
     /// The device has no account yet: set it up first.
     NotSetUp,
+    /// No folder exists at the path (any more), or the path names a file.
+    Missing,
     /// The folder is synced already, or lies in the synced folder `folder`.
     AlreadySynced { folder: String },
     /// The folder may not be synced, for the same reasons as a picked one.
@@ -976,6 +978,10 @@ mod tests {
         assert_eq!(
             serde_json::to_value(Notice::Guarded).unwrap(),
             json!({ "kind": "guarded" })
+        );
+        assert_eq!(
+            serde_json::to_value(Notice::Missing).unwrap(),
+            json!({ "kind": "missing" })
         );
         assert_eq!(
             serde_json::to_value(Notice::AlreadySynced {

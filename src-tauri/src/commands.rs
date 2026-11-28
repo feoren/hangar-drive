@@ -1490,20 +1490,26 @@ async fn hand_over(
 }
 
 /// The canonical, local form of a proposed folder (`handover::local_form`), which must exist and
-/// be a directory; a path that resolves to a network share is refused as one, and a hidden folder
-/// or a main folder of the home folder is not offered at all (`handover::guarded`, security
-/// review M1).
+/// be a directory: a path that does not resolve or names a file is [`Notice::Missing`], one this
+/// user may not read is refused as `noAccess`, one that resolves to a network share as
+/// `network`, and a hidden folder or a main folder of the home folder is not offered at all
+/// (`handover::guarded`, security review M1).
 fn resolve_proposed(proposed: &Path, guard: fn(&Path) -> bool) -> Result<PathBuf, Notice> {
     let refused = |reason| Notice::Refused {
         reason,
         folder: None,
     };
-    let canonical =
-        std::fs::canonicalize(proposed).map_err(|_| refused(FolderRefusal::NoAccess))?;
+    let canonical = std::fs::canonicalize(proposed).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::PermissionDenied {
+            refused(FolderRefusal::NoAccess)
+        } else {
+            Notice::Missing
+        }
+    })?;
     let local =
         crate::handover::local_form(&canonical).ok_or_else(|| refused(FolderRefusal::Network))?;
     if !local.is_dir() {
-        return Err(refused(FolderRefusal::NoAccess));
+        return Err(Notice::Missing);
     }
     if guard(&local) {
         return Err(Notice::Guarded);
@@ -3884,22 +3890,23 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    // ADR 0004: a folder that does not exist or is a file is refused like a picked one, with the
-    // window's own reasons, and nothing is asked.
+    // ADR 0004: a path where no folder exists (nothing at all, or a file) is a notice that says
+    // so, not "no access", and nothing is asked.
     #[test]
     fn a_proposed_folder_that_cannot_be_synced_is_refused_without_a_question() {
         let dir = handover_dir("refused");
         std::fs::write(dir.join("notes.txt"), b"marker").unwrap();
         let (shell, _events) = set_up_shell();
         let asked = std::sync::Mutex::new(Vec::new());
-        for refused in [dir.join("Missing"), dir.join("notes.txt")] {
+        for missing in [
+            dir.join("Missing"),
+            dir.join("Missing").join("Deeper"),
+            dir.join("notes.txt"),
+        ] {
             assert_eq!(
-                hand_over_now(&shell, true, &asked, refused.clone()),
-                Outcome::Notice(Notice::Refused {
-                    reason: FolderRefusal::NoAccess,
-                    folder: None
-                }),
-                "{refused:?}"
+                hand_over_now(&shell, true, &asked, missing.clone()),
+                Outcome::Notice(Notice::Missing),
+                "{missing:?}"
             );
         }
         assert!(lock(&asked).is_empty());

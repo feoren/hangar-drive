@@ -482,6 +482,7 @@ export const event = union("type", {
   folderHandover: {
     notice: union("kind", {
       notSetUp: {},
+      missing: {},
       alreadySynced: { folder: str },
       refused: { reason: folderRefusal, folder: nullable(str) },
       guarded: {},
