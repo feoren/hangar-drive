@@ -6,7 +6,9 @@
 // pointer moves onto its entry. Closing by keyboard or by a choice gives the focus back to the
 // button, so a dialog opened from the menu returns there too.
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+
+import { useFitWindow } from "./fitWindow";
 
 import { CheckIcon, MenuIcon } from "./icons";
 import {
@@ -143,6 +145,7 @@ function MenuPanel({
   autoFocus,
   onDone,
   onBack,
+  parent,
 }: {
   readonly items: readonly PanelItem[];
   readonly label: string;
@@ -153,7 +156,11 @@ function MenuPanel({
   readonly onDone: () => void;
   /** Close this submenu via Left arrow or Escape; the parent entry takes the focus. */
   readonly onBack?: () => void;
+  /** The panel a submenu opens from; it opens on the other side when the window has no room. */
+  readonly parent?: RefObject<HTMLUListElement | null>;
 }) {
+  const panel = useRef<HTMLUListElement>(null);
+  useFitWindow(panel, true, parent);
   const entries = navEntries(items);
   const [current, setCurrent] = useState(() => firstIndex(entries));
   const [openIndex, setOpenIndex] = useState<number | null>(null);
@@ -245,6 +252,7 @@ function MenuPanel({
 
   return (
     <ul
+      ref={panel}
       className={root ? "menu-panel menu-root" : "menu-panel menu-sub"}
       role="menu"
       aria-label={label}
@@ -306,6 +314,7 @@ function MenuPanel({
                 label={item.label}
                 autoFocus={childFocus}
                 onDone={onDone}
+                parent={panel}
                 onBack={() => {
                   setOpenIndex(null);
                   setChildFocus(false);

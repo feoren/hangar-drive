@@ -14,6 +14,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
+import { useFitWindow, WINDOW_MARGIN } from "./fitWindow";
 import { MoreIcon } from "./icons";
 
 export interface MenuItem {
@@ -75,20 +76,15 @@ export function RowMenu({
     setPosition(next);
   }, [open, items.length, align]);
 
-  // The estimate above can miss (long labels, larger text); the measured menu is moved fully into
-  // the window, and scrolls when the window is lower than the menu (UX 12: nothing cut off).
+  // The estimate above can miss (long labels, larger text); the menu scrolls when the window is
+  // lower than the menu, and the measured menu is moved fully into the window (UX 12: nothing cut
+  // off), also sideways next to a button near the edge.
   useLayoutEffect(() => {
     const element = menu.current;
     if (!open || !position || !element) return;
-    const margin = 8;
-    const room = window.innerHeight - 2 * margin;
-    element.style.maxHeight = `${String(room)}px`;
-    const rect = element.getBoundingClientRect();
-    if (rect.top >= margin && rect.bottom <= window.innerHeight - margin) return;
-    const top = Math.max(margin, Math.min(rect.top, window.innerHeight - margin - rect.height));
-    element.classList.remove("menu-up");
-    element.style.top = `${String(top)}px`;
+    element.style.maxHeight = `${String(window.innerHeight - 2 * WINDOW_MARGIN)}px`;
   }, [open, position]);
+  useFitWindow(menu, open && position !== null);
 
   useLayoutEffect(() => {
     if (open && position) menu.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();

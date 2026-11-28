@@ -12,6 +12,7 @@ import { stateText, waitingLines, type TrayState } from "../tray/trayModel";
 import { useBackend, useNow, useSnapshot } from "../ui/backendContext";
 import { useTrayState } from "../ui/appContext";
 import { Feedback } from "../ui/parts";
+import { useFitWindow } from "../ui/fitWindow";
 import { StatusMark } from "../ui/StatusMark";
 import { errorText, useAction } from "../ui/useAsync";
 
@@ -107,6 +108,7 @@ export function StatusHeader({ danger }: { readonly danger: boolean }) {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
+  useFitWindow(panel, open);
   const panelId = useId();
   const linesId = useId();
 

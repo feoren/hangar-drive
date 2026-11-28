@@ -209,7 +209,10 @@ describe("row menu", () => {
     Object.defineProperty(window, "innerHeight", { value: 420, configurable: true });
     await click(button("Aktionen für „Hangar Drive“"));
     const menu = document.querySelector<HTMLElement>('[role="menu"]');
-    const top = Number.parseFloat(menu?.style.top ?? "");
+    // Moved by the CSS `translate` property (fitWindow.ts), which leaves `top` as placed.
+    const shift = Number.parseFloat(menu?.style.translate.split(" ")[1] ?? "0");
+    const top = Number.parseFloat(menu?.style.top ?? "") + shift;
+    expect(top).toBeGreaterThanOrEqual(8);
     expect(top + 260).toBeLessThanOrEqual(420 - 8);
     expect(menu?.style.maxHeight).toBe("404px");
   });
