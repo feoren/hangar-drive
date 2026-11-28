@@ -15,10 +15,12 @@ mod deeplink;
 mod documents;
 mod error;
 mod events;
+mod handover;
 mod keychain;
 mod notifications;
 mod platform;
 mod print;
+mod public_folders;
 mod qr;
 mod settings;
 mod state;
@@ -73,6 +75,9 @@ fn open_engine(
 /// with waits until the window listens (it is sent after the first `get_snapshot`); a link that
 /// arrives later goes out at once.
 fn open_link(app: &AppHandle, text: &str, at_start: bool) -> bool {
+    if handover::is_add_folder(text) {
+        return propose_folder(app, text);
+    }
     let Some(link) = deeplink::classify(text) else {
         return false;
     };
@@ -82,6 +87,47 @@ fn open_link(app: &AppHandle, text: &str, at_start: bool) -> bool {
         events::emit_open_link(app, &link.link);
     }
     tray::show_main_window(app);
+    true
+}
+
+/// A folder proposed through `hangar-drive://add-folder` (ADR 0004): a link that is not well
+/// formed is dropped, and so is one that comes while another proposal is open or shortly after
+/// one ended without a folder added. The rest runs on a thread of its own, which waits for the
+/// engine at a start through the link, checks the folder, asks natively and leaves the window a
+/// notice where it does not ask. The path stays in the backend.
+fn propose_folder(app: &AppHandle, text: &str) -> bool {
+    let proposed = match handover::parse(text) {
+        Ok(path) => path,
+        Err(error) => {
+            eprintln!("hangar-drive: an add-folder link was dropped: {error}");
+            return false;
+        }
+    };
+    let app = app.clone();
+    let spawned = std::thread::Builder::new()
+        .name("hangar-drive-handover".into())
+        .spawn(move || {
+            let gate = app.state::<handover::Gate>();
+            let Some(mut ticket) = handover::Ticket::open(&gate, std::time::Instant::now()) else {
+                eprintln!("hangar-drive: an add-folder link was dropped: another one is open");
+                return;
+            };
+            tray::show_main_window(&app);
+            let shell = app.state::<Shell>();
+            let outcome = tauri::async_runtime::block_on(commands::hand_over_folder(
+                &shell,
+                &commands::Native(&app),
+                proposed,
+            ));
+            ticket.ended(&outcome);
+            if let handover::Outcome::Notice(notice) = outcome {
+                events::emit_folder_handover(&app, notice);
+            }
+        });
+    if let Err(error) = spawned {
+        eprintln!("hangar-drive: an add-folder link was dropped: {error}");
+        return false;
+    }
     true
 }
 
@@ -200,6 +246,12 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let slot = shell.engine_slot();
     app.manage(shell);
     app.manage(deeplink::Pending::default());
+    app.manage(handover::Gate::default());
+    app.manage(handover::WindowNotices::default());
+    app.manage(public_folders::Publisher::new(
+        public_folders::default_dir(),
+        env!("CARGO_PKG_VERSION"),
+    ));
     app.manage(tray::TrayState::default());
     app.manage(print::PrintPage::default());
     app.manage(traffic);

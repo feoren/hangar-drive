@@ -28,6 +28,9 @@ describe("linkKind", () => {
     "hangar-drive://pair#",
     "hangar-drive://update#x",
     "ftp://drive.example.org/join#x",
+    // A proposed folder is the shell's alone (ADR 0004); the window never routes it.
+    "hangar-drive://add-folder?path=C%3A%5Cmarker",
+    "hangar-drive://add-folder?path=%2Fhome%2Fmarker#join",
   ])("refuses %s", (text) => {
     expect(linkKind(text)).toBeNull();
   });

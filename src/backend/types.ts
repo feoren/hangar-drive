@@ -802,7 +802,23 @@ export type BackendEvent =
    * The OS handed the app a `hangar-drive://` link (join, pair, recover), at start or while it
    * runs. The text is passed on as it came; the window never acts on it without the person.
    */
-  | { readonly type: "openLink"; readonly link: string };
+  | { readonly type: "openLink"; readonly link: string }
+  /**
+   * Another program proposed a folder (`hangar-drive://add-folder`) and the shell did not ask
+   * about it natively; the window says why. The path never comes to the window.
+   */
+  | { readonly type: "folderHandover"; readonly notice: HandoverNotice };
+
+/** Why a proposed folder ended without a question (ADR 0004). */
+export type HandoverNotice =
+  /** The device has no account yet. */
+  | { readonly kind: "notSetUp" }
+  /** The folder syncs already, or lies in the synced folder `folder`. */
+  | { readonly kind: "alreadySynced"; readonly folder: string }
+  /** The folder may not be synced, for the same reasons as a picked one. */
+  | { readonly kind: "refused"; readonly reason: FolderRefusal; readonly folder: string | null }
+  /** The person said yes and adding the folder failed. */
+  | { readonly kind: "failed" };
 
 export type Unsubscribe = () => void;
 

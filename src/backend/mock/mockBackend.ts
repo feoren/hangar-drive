@@ -32,6 +32,7 @@ import type {
   FolderView,
   FolderPlace,
   FolderRefusal,
+  HandoverNotice,
   InspectedLink,
   InviteCheck,
   InviteError,
@@ -237,6 +238,11 @@ export class MockBackend implements Backend {
     this.emit({ type: "openLink", link });
   }
 
+  /** Simulates a folder another program proposed that the shell answers with a notice. */
+  handOverFolder(notice: HandoverNotice): void {
+    this.emit({ type: "folderHandover", notice });
+  }
+
   setCamera(on: boolean): void {
     this.state.camera = on;
     this.emitSnapshot();
@@ -335,7 +341,13 @@ export class MockBackend implements Backend {
 
   private emit(event: BackendEvent): void {
     if (this.listeners.size === 0) {
-      if (event.type === "openLink" || event.type === "removedHeads") this.held.push(event);
+      if (
+        event.type === "openLink" ||
+        event.type === "removedHeads" ||
+        event.type === "folderHandover"
+      ) {
+        this.held.push(event);
+      }
       return;
     }
     for (const listener of this.listeners) listener(event);

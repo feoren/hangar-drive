@@ -246,13 +246,12 @@ export const folderPlace = object({
   token: str,
 }) satisfies Decoder<FolderPlace>;
 
+const folderRefusal = literal("network", "root", "system", "nested", "noAccess", "wrongFolder");
+
 export const pickResult = union("kind", {
   picked: { path: str, name: str, token: str },
   cancelled: {},
-  refused: {
-    reason: literal("network", "root", "system", "nested", "noAccess", "wrongFolder"),
-    folder: nullable(str),
-  },
+  refused: { reason: folderRefusal, folder: nullable(str) },
 }) satisfies Decoder<PickResult>;
 
 export const pairWaiting = object({
@@ -480,6 +479,14 @@ export const event = union("type", {
     heads: array(object({ commit: str, deviceId: str, deviceName: str, sequence: num })),
   },
   openLink: { link: str },
+  folderHandover: {
+    notice: union("kind", {
+      notSetUp: {},
+      alreadySynced: { folder: str },
+      refused: { reason: folderRefusal, folder: nullable(str) },
+      failed: {},
+    }),
+  },
 }) satisfies Decoder<BackendEvent>;
 
 export const trafficSample = object({

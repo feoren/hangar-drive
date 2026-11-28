@@ -90,6 +90,19 @@ const de = {
   "link.notNeeded.title": "Dieses Gerät ist schon eingerichtet",
   "link.notNeeded.body":
     "Hier brauchst du den Link nicht. Öffne ihn auf dem Gerät, das du neu einrichten willst.",
+  "handover.confirm.title": "Diesen Ordner mit {app} synchronisieren?",
+  "handover.confirm.body":
+    "Seine Dateien werden verschlüsselt mit deinem Server {host} synchronisiert, und frühere Versionen werden aufbewahrt.",
+  "handover.confirm.origin":
+    "Diese Anfrage kam von außerhalb von {app}, von einem anderen Programm oder einer Webseite. Hast du sie nicht selbst ausgelöst, füge den Ordner nicht hinzu.",
+  "handover.confirm.yes": "Synchronisieren",
+  "handover.confirm.no": "Nicht hinzufügen",
+  "handover.notSetUp.title": "Richte {app} zuerst ein",
+  "handover.notSetUp.body":
+    "Ein anderes Programm wollte einen Ordner zum Synchronisieren hinzufügen. Das geht, sobald {app} auf diesem Gerät eingerichtet ist.",
+  "handover.synced.title": "Dieser Ordner wird schon synchronisiert",
+  "handover.synced.body": "Er gehört zu „{folder}“. Es ist nichts weiter zu tun.",
+  "handover.refused.title": "Dieser Ordner kann nicht synchronisiert werden",
   "setup.deviceName.label": "Name dieses Geräts",
   "setup.deviceName.help": "So erkennst du es später in der Geräteliste.",
   "name.blank": "Der Name ist leer. Gib einen Namen mit sichtbaren Zeichen ein.",
@@ -931,6 +944,19 @@ const en: Dictionary = {
   "link.notNeeded.title": "This device is already set up",
   "link.notNeeded.body":
     "You do not need this link here. Open it on the device you want to set up.",
+  "handover.confirm.title": "Sync this folder with {app}?",
+  "handover.confirm.body":
+    "Its files are synced, encrypted, with your server {host}, and earlier versions are kept.",
+  "handover.confirm.origin":
+    "This request came from outside {app}, from another program or a web page. If you did not start it yourself, do not add the folder.",
+  "handover.confirm.yes": "Sync",
+  "handover.confirm.no": "Do not add",
+  "handover.notSetUp.title": "Set up {app} first",
+  "handover.notSetUp.body":
+    "Another program wanted to add a folder to sync. That works once {app} is set up on this device.",
+  "handover.synced.title": "This folder is already synced",
+  "handover.synced.body": "It belongs to “{folder}”. There is nothing else to do.",
+  "handover.refused.title": "This folder cannot be synced",
   "setup.deviceName.label": "Name of this device",
   "setup.deviceName.help": "This is how you will recognize it in your device list.",
   "name.blank": "The name is empty. Enter a name with visible characters.",
@@ -1715,6 +1741,19 @@ const el: Dictionary = {
   "link.notNeeded.title": "Αυτή η συσκευή έχει ήδη ρυθμιστεί",
   "link.notNeeded.body":
     "Εδώ δεν χρειάζεσαι τον σύνδεσμο. Άνοιξέ τον στη συσκευή που θέλεις να ρυθμίσεις.",
+  "handover.confirm.title": "Συγχρονισμός αυτού του φακέλου με το {app};",
+  "handover.confirm.body":
+    "Τα αρχεία του συγχρονίζονται κρυπτογραφημένα με τον διακομιστή σου {host} και οι παλαιότερες εκδόσεις διατηρούνται.",
+  "handover.confirm.origin":
+    "Αυτό το αίτημα ήρθε από έξω από το {app}, από άλλο πρόγραμμα ή μια ιστοσελίδα. Αν δεν το ξεκίνησες εσύ, μην προσθέσεις τον φάκελο.",
+  "handover.confirm.yes": "Συγχρονισμός",
+  "handover.confirm.no": "Να μην προστεθεί",
+  "handover.notSetUp.title": "Ρύθμισε πρώτα το {app}",
+  "handover.notSetUp.body":
+    "Ένα άλλο πρόγραμμα ήθελε να προσθέσει έναν φάκελο για συγχρονισμό. Αυτό γίνεται μόλις ρυθμιστεί το {app} σε αυτή τη συσκευή.",
+  "handover.synced.title": "Αυτός ο φάκελος συγχρονίζεται ήδη",
+  "handover.synced.body": "Ανήκει στο «{folder}». Δεν χρειάζεται να κάνεις τίποτα άλλο.",
+  "handover.refused.title": "Αυτός ο φάκελος δεν μπορεί να συγχρονιστεί",
   "setup.deviceName.label": "Όνομα αυτής της συσκευής",
   "setup.deviceName.help": "Έτσι θα την αναγνωρίζεις στη λίστα των συσκευών σου.",
   "name.blank": "Το όνομα είναι κενό. Γράψε ένα όνομα με ορατούς χαρακτήρες.",
@@ -2514,6 +2553,19 @@ const es: Dictionary = {
   "link.notNeeded.title": "Este dispositivo ya está configurado",
   "link.notNeeded.body":
     "Aquí no necesitas el enlace. Ábrelo en el dispositivo que quieras configurar.",
+  "handover.confirm.title": "¿Sincronizar esta carpeta con {app}?",
+  "handover.confirm.body":
+    "Sus archivos se sincronizan cifrados con tu servidor {host} y se conservan las versiones anteriores.",
+  "handover.confirm.origin":
+    "Esta solicitud vino de fuera de {app}, de otro programa o de una página web. Si no la iniciaste tú, no añadas la carpeta.",
+  "handover.confirm.yes": "Sincronizar",
+  "handover.confirm.no": "No añadir",
+  "handover.notSetUp.title": "Configura {app} primero",
+  "handover.notSetUp.body":
+    "Otro programa quería añadir una carpeta para sincronizar. Eso funciona en cuanto {app} esté configurado en este dispositivo.",
+  "handover.synced.title": "Esta carpeta ya se sincroniza",
+  "handover.synced.body": "Pertenece a «{folder}». No hay nada más que hacer.",
+  "handover.refused.title": "Esta carpeta no se puede sincronizar",
   "setup.deviceName.label": "Nombre de este dispositivo",
   "setup.deviceName.help": "Así lo reconocerás en tu lista de dispositivos.",
   "name.blank": "El nombre está vacío. Escribe un nombre con caracteres visibles.",
@@ -3354,6 +3406,19 @@ const fr: Dictionary = {
   "link.notNeeded.title": "Cet appareil est déjà configuré",
   "link.notNeeded.body":
     "Tu n’as pas besoin de ce lien ici. Ouvre-le sur l’appareil que tu veux configurer.",
+  "handover.confirm.title": "Synchroniser ce dossier avec {app} ?",
+  "handover.confirm.body":
+    "Ses fichiers sont synchronisés, chiffrés, avec ton serveur {host}, et les versions précédentes sont conservées.",
+  "handover.confirm.origin":
+    "Cette demande vient de l’extérieur de {app}, d’un autre programme ou d’une page web. Si tu ne l’as pas lancée toi-même, n’ajoute pas le dossier.",
+  "handover.confirm.yes": "Synchroniser",
+  "handover.confirm.no": "Ne pas ajouter",
+  "handover.notSetUp.title": "Configure d’abord {app}",
+  "handover.notSetUp.body":
+    "Un autre programme voulait ajouter un dossier à synchroniser. Ce sera possible dès que {app} sera configuré sur cet appareil.",
+  "handover.synced.title": "Ce dossier est déjà synchronisé",
+  "handover.synced.body": "Il fait partie de « {folder} ». Il n’y a rien d’autre à faire.",
+  "handover.refused.title": "Ce dossier ne peut pas être synchronisé",
   "setup.deviceName.label": "Nom de cet appareil",
   "setup.deviceName.help": "C’est ainsi que tu le reconnaîtras dans ta liste d’appareils.",
   "name.blank": "Le nom est vide. Saisis un nom avec des caractères visibles.",
@@ -4204,6 +4269,19 @@ const it: Dictionary = {
   "link.needPair": "Qui serve un link di abbinamento.",
   "link.notNeeded.title": "Questo dispositivo è già configurato",
   "link.notNeeded.body": "Qui il link non ti serve. Aprilo sul dispositivo che vuoi configurare.",
+  "handover.confirm.title": "Sincronizzare questa cartella con {app}?",
+  "handover.confirm.body":
+    "I suoi file vengono sincronizzati cifrati con il tuo server {host} e le versioni precedenti vengono conservate.",
+  "handover.confirm.origin":
+    "Questa richiesta è arrivata dall’esterno di {app}, da un altro programma o da una pagina web. Se non l’hai avviata tu, non aggiungere la cartella.",
+  "handover.confirm.yes": "Sincronizza",
+  "handover.confirm.no": "Non aggiungere",
+  "handover.notSetUp.title": "Configura prima {app}",
+  "handover.notSetUp.body":
+    "Un altro programma voleva aggiungere una cartella da sincronizzare. Si potrà fare non appena {app} sarà configurato su questo dispositivo.",
+  "handover.synced.title": "Questa cartella è già sincronizzata",
+  "handover.synced.body": "Fa parte di «{folder}». Non c’è altro da fare.",
+  "handover.refused.title": "Questa cartella non può essere sincronizzata",
   "setup.deviceName.label": "Nome di questo dispositivo",
   "setup.deviceName.help": "Così lo riconoscerai nell’elenco dei dispositivi.",
   "name.blank": "Il nome è vuoto. Scrivi un nome con caratteri visibili.",
@@ -5061,6 +5139,19 @@ const ja: Dictionary = {
   "link.notNeeded.title": "このデバイスは設定済みです",
   "link.notNeeded.body":
     "このデバイスではこのリンクは不要です。設定したいデバイスで開いてください。",
+  "handover.confirm.title": "このフォルダーを{app}で同期しますか？",
+  "handover.confirm.body":
+    "ファイルは暗号化されてサーバー {host} と同期され、以前のバージョンも保存されます。",
+  "handover.confirm.origin":
+    "この要求は{app}の外部（別のプログラムまたはWebページ）から届きました。自分で行った操作でない場合は、フォルダーを追加しないでください。",
+  "handover.confirm.yes": "同期する",
+  "handover.confirm.no": "追加しない",
+  "handover.notSetUp.title": "先に{app}を設定してください",
+  "handover.notSetUp.body":
+    "別のプログラムが同期するフォルダーを追加しようとしました。このデバイスで{app}を設定すると追加できるようになります。",
+  "handover.synced.title": "このフォルダーはすでに同期されています",
+  "handover.synced.body": "「{folder}」に含まれています。これ以上の操作は不要です。",
+  "handover.refused.title": "このフォルダーは同期できません",
   "setup.deviceName.label": "このデバイスの名前",
   "setup.deviceName.help": "デバイスの一覧ではこの名前で表示されます。",
   "name.blank": "名前が空です。表示される文字で名前を入力してください。",
@@ -5802,6 +5893,19 @@ const pl: Dictionary = {
   "link.notNeeded.title": "To urządzenie jest już skonfigurowane",
   "link.notNeeded.body":
     "Tutaj ten link nie jest potrzebny. Otwórz go na urządzeniu, które chcesz skonfigurować.",
+  "handover.confirm.title": "Synchronizować ten folder z {app}?",
+  "handover.confirm.body":
+    "Jego pliki będą synchronizowane w postaci zaszyfrowanej z twoim serwerem {host}, a wcześniejsze wersje zostaną zachowane.",
+  "handover.confirm.origin":
+    "To żądanie przyszło spoza {app}, z innego programu lub strony internetowej. Jeśli to nie była twoja decyzja, nie dodawaj folderu.",
+  "handover.confirm.yes": "Synchronizuj",
+  "handover.confirm.no": "Nie dodawaj",
+  "handover.notSetUp.title": "Najpierw skonfiguruj {app}",
+  "handover.notSetUp.body":
+    "Inny program chciał dodać folder do synchronizacji. Będzie to możliwe, gdy {app} zostanie skonfigurowany na tym urządzeniu.",
+  "handover.synced.title": "Ten folder jest już synchronizowany",
+  "handover.synced.body": "Należy do „{folder}”. Nie trzeba nic więcej robić.",
+  "handover.refused.title": "Tego folderu nie można synchronizować",
   "setup.deviceName.label": "Nazwa tego urządzenia",
   "setup.deviceName.help": "Po tej nazwie rozpoznasz je na liście urządzeń.",
   "name.blank": "Nazwa jest pusta. Wpisz nazwę z widocznymi znakami.",
@@ -6711,6 +6815,19 @@ const pt: Dictionary = {
   "link.notNeeded.title": "Este dispositivo já está configurado",
   "link.notNeeded.body":
     "Você não precisa deste link aqui. Abra-o no dispositivo que quer configurar.",
+  "handover.confirm.title": "Sincronizar esta pasta com o {app}?",
+  "handover.confirm.body":
+    "Os arquivos dela são sincronizados, criptografados, com o seu servidor {host}, e as versões anteriores são mantidas.",
+  "handover.confirm.origin":
+    "Este pedido veio de fora do {app}, de outro programa ou de uma página da web. Se não foi você que o iniciou, não adicione a pasta.",
+  "handover.confirm.yes": "Sincronizar",
+  "handover.confirm.no": "Não adicionar",
+  "handover.notSetUp.title": "Configure o {app} primeiro",
+  "handover.notSetUp.body":
+    "Outro programa queria adicionar uma pasta para sincronizar. Isso funciona assim que o {app} estiver configurado neste dispositivo.",
+  "handover.synced.title": "Esta pasta já é sincronizada",
+  "handover.synced.body": "Ela faz parte de “{folder}”. Não há mais nada a fazer.",
+  "handover.refused.title": "Esta pasta não pode ser sincronizada",
   "setup.deviceName.label": "Nome deste dispositivo",
   "setup.deviceName.help": "É assim que você vai reconhecê-lo na sua lista de dispositivos.",
   "name.blank": "O nome está vazio. Digite um nome com caracteres visíveis.",
@@ -7569,6 +7686,19 @@ const ru: Dictionary = {
   "link.notNeeded.title": "Это устройство уже настроено",
   "link.notNeeded.body":
     "Здесь эта ссылка не нужна. Открой её на устройстве, которое хочешь настроить.",
+  "handover.confirm.title": "Синхронизировать эту папку с {app}?",
+  "handover.confirm.body":
+    "Её файлы будут синхронизироваться в зашифрованном виде с твоим сервером {host}, а прежние версии сохраняются.",
+  "handover.confirm.origin":
+    "Этот запрос пришёл извне {app}: от другой программы или веб-страницы. Если это сделал не ты, не добавляй папку.",
+  "handover.confirm.yes": "Синхронизировать",
+  "handover.confirm.no": "Не добавлять",
+  "handover.notSetUp.title": "Сначала настрой {app}",
+  "handover.notSetUp.body":
+    "Другая программа хотела добавить папку для синхронизации. Это станет возможно, как только {app} будет настроен на этом устройстве.",
+  "handover.synced.title": "Эта папка уже синхронизируется",
+  "handover.synced.body": "Она входит в «{folder}». Больше ничего делать не нужно.",
+  "handover.refused.title": "Эту папку нельзя синхронизировать",
   "setup.deviceName.label": "Название этого устройства",
   "setup.deviceName.help": "По нему ты узнаешь устройство в своём списке устройств.",
   "name.blank": "Имя пустое. Введи имя с видимыми символами.",
@@ -8473,6 +8603,19 @@ const tr: Dictionary = {
   "link.needPair": "Buraya bir eşleştirme bağlantısı gerekiyor.",
   "link.notNeeded.title": "Bu cihaz zaten kurulu",
   "link.notNeeded.body": "Bu bağlantıya burada ihtiyacın yok. Onu kurmak istediğin cihazda aç.",
+  "handover.confirm.title": "Bu klasör {app} ile eşitlensin mi?",
+  "handover.confirm.body":
+    "Dosyaları şifreli olarak {host} sunucunla eşitlenir ve önceki sürümler saklanır.",
+  "handover.confirm.origin":
+    "Bu istek {app} dışından, başka bir programdan ya da bir web sayfasından geldi. Bunu sen başlatmadıysan klasörü ekleme.",
+  "handover.confirm.yes": "Eşitle",
+  "handover.confirm.no": "Ekleme",
+  "handover.notSetUp.title": "Önce {app} uygulamasını kur",
+  "handover.notSetUp.body":
+    "Başka bir program eşitlenecek bir klasör eklemek istedi. {app} bu cihazda kurulduğunda bu mümkün olur.",
+  "handover.synced.title": "Bu klasör zaten eşitleniyor",
+  "handover.synced.body": "“{folder}” klasörüne ait. Yapacak başka bir şey yok.",
+  "handover.refused.title": "Bu klasör eşitlenemez",
   "setup.deviceName.label": "Bu cihazın adı",
   "setup.deviceName.help": "Cihaz listende onu bu adla tanıyacaksın.",
   "name.blank": "Ad boş. Görünür karakterlerden oluşan bir ad yaz.",
@@ -9255,6 +9398,18 @@ const zh: Dictionary = {
   "link.needPair": "此处需要配对链接。",
   "link.notNeeded.title": "此设备已设置完成",
   "link.notNeeded.body": "此处不需要这个链接。请在要设置的设备上打开它。",
+  "handover.confirm.title": "要将此文件夹与 {app} 同步吗？",
+  "handover.confirm.body": "其中的文件将加密后与服务器 {host} 同步，并保留以前的版本。",
+  "handover.confirm.origin":
+    "此请求来自 {app} 之外，例如其他程序或网页。如果并非本人发起，请不要添加该文件夹。",
+  "handover.confirm.yes": "同步",
+  "handover.confirm.no": "不添加",
+  "handover.notSetUp.title": "请先设置 {app}",
+  "handover.notSetUp.body":
+    "另一个程序想要添加一个要同步的文件夹。在此设备上设置 {app} 后即可添加。",
+  "handover.synced.title": "此文件夹已在同步",
+  "handover.synced.body": "它属于“{folder}”。无需其他操作。",
+  "handover.refused.title": "此文件夹无法同步",
   "setup.deviceName.label": "此设备的名称",
   "setup.deviceName.help": "在设备列表中会以此名称显示。",
   "name.blank": "名称为空。请输入包含可见字符的名称。",

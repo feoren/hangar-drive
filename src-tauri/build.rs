@@ -213,6 +213,8 @@ const TEXT_KEYS: &[&str] = &[
     "merge.body.",
     "merge.host",
     "merge.confirm",
+    // A folder another program proposed (ADR 0004).
+    "handover.confirm.",
     "merge.chooseOther",
     "removalReported.question",
     "removalReported.questionBody",

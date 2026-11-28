@@ -2,7 +2,8 @@
 //! opened link to the running app (the deep link plugin, through the single instance plugin on
 //! a second start); this module only recognises the kind and keeps the latest link until the
 //! window takes it. Nothing is acted on here: the window fills the matching field, and the
-//! engine's strict parsers read the link when the person continues.
+//! engine's strict parsers read the link when the person continues. A proposed folder,
+//! `hangar-drive://add-folder`, never reaches the window: `handover` takes it first.
 
 use std::sync::Mutex;
 

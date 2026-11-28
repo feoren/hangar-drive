@@ -4,7 +4,8 @@
 //! number comparison (ADR 0001, section 6, "Pin rotation"), removing a device, resetting or
 //! disconnecting this device, taking a renewed recovery code, continuing a folder with an older
 //! state, taking in the changes of a removed device, deleting many files, turning autostart off,
-//! installing an update, joining a place that already holds files, resetting a folder to an
+//! installing an update, joining a place that already holds files, syncing a folder another
+//! program proposed (ADR 0004), resetting a folder to an
 //! earlier state, removing old devices after a recovery and naming a device like another one
 //! of the account (follow-up check N-1, N-2, skeleton check). The backend asks in a
 //! dialog of the operating system that names what the action changes, with what the backend
@@ -401,6 +402,25 @@ pub fn join_folder(
     )
 }
 
+/// "Sync this folder?" for a folder another program proposed through a
+/// `hangar-drive://add-folder` link (ADR 0004): the full canonical path, what syncing it does
+/// and on which server, and that the request came from outside the app, since any web page can
+/// fire the link.
+pub fn hand_over_folder(language: &str, path: &str, host: &str) -> Confirm {
+    let params = Params::from([("host", host.to_owned())]);
+    question(
+        language,
+        &[
+            filled(language, "handover.confirm.title", &params),
+            texts::isolate_name(path),
+            filled(language, "handover.confirm.body", &params),
+            filled(language, "handover.confirm.origin", &params),
+        ],
+        "handover.confirm.yes",
+        "handover.confirm.no",
+    )
+}
+
 /// "Reset this folder on all devices?" with its name and how many files disappear (follow-up
 /// check N-1), asked before every reset, since it changes the folder on every device.
 pub fn reset_folder(language: &str, folder_name: &str, vanishing: u64) -> Confirm {
@@ -673,6 +693,38 @@ mod tests {
         assert!(
             c.message
                 .contains("Es gibt schon ein Gerät, das so heißt: „Laptop“"),
+            "{}",
+            c.message
+        );
+    }
+
+    // ADR 0004: a folder another program proposed is asked about with its full path, the
+    // server, what syncing keeps and where the request came from.
+    #[test]
+    fn the_handover_question_names_the_path_the_server_and_the_origin() {
+        let path = r"C:\Users\marker\My Project";
+        let c = hand_over_folder("de", path, "drive.example");
+        assert_eq!(c.title, "Hangar Drive");
+        let parts: Vec<&str> = c.message.split("\n\n").collect();
+        assert_eq!(parts.len(), 4, "{}", c.message);
+        assert_eq!(parts[0], "Diesen Ordner mit Hangar Drive synchronisieren?");
+        assert_eq!(parts[1], path);
+        assert!(parts[2].contains("drive.example"), "{}", parts[2]);
+        assert!(parts[2].contains("Versionen"), "{}", parts[2]);
+        assert!(parts[3].contains("außerhalb"), "{}", parts[3]);
+        assert_eq!(
+            (c.yes.as_str(), c.no.as_str()),
+            ("Synchronisieren", "Nicht hinzufügen")
+        );
+        let c = hand_over_folder("en", "/home/marker/Project", "drive.example");
+        assert!(c
+            .message
+            .starts_with("Sync this folder with Hangar Drive?\n\n/home/marker/Project\n\n"));
+        assert_eq!((c.yes.as_str(), c.no.as_str()), ("Sync", "Do not add"));
+        // A path cannot reorder the question (security review L7).
+        let c = hand_over_folder("en", "/home/x\u{202E}gpj", "drive.example");
+        assert!(
+            c.message.contains("\u{2068}/home/x\u{FFFD}gpj\u{2069}"),
             "{}",
             c.message
         );
@@ -977,6 +1029,11 @@ mod tests {
                 "server.number.label",
                 "server.fix.yes",
                 "server.fix.no",
+                "handover.confirm.title",
+                "handover.confirm.body",
+                "handover.confirm.origin",
+                "handover.confirm.yes",
+                "handover.confirm.no",
             ] {
                 assert!(
                     texts::TEXTS.iter().any(|(l, k, _)| *l == lang && *k == key),

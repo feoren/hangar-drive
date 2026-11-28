@@ -108,6 +108,59 @@ describe("App", () => {
     expect(mock.calls).toContain("showWindow");
   });
 
+  // ADR 0004: a folder another program proposed ends in a native question or in one of these
+  // notices; the window only says why and never adds a folder itself.
+  describe("a proposed folder", () => {
+    it("tells a device without an account to set up first, over the setup", async () => {
+      const { mock } = await renderApp("setup");
+      mock.handOverFolder({ kind: "notSetUp" });
+      await flush();
+      expect(dialogTitle()).toBe("Richte Hangar Drive zuerst ein");
+      expect(text()).toContain("Das geht, sobald Hangar Drive auf diesem Gerät eingerichtet ist.");
+      expect(mock.calls).toContain("showWindow");
+      await click("Schließen");
+      expect(dialogTitle()).toBe("");
+      expect(text()).toContain("Willkommen bei Hangar Drive");
+    });
+
+    it("says that a folder syncs already, and why another one is refused", async () => {
+      const { mock } = await renderApp("upToDate");
+      mock.handOverFolder({ kind: "alreadySynced", folder: "Fotos" });
+      await flush();
+      expect(dialogTitle()).toBe("Dieser Ordner wird schon synchronisiert");
+      expect(text()).toContain("Er gehört zu „Fotos“.");
+      await click("Schließen");
+      mock.handOverFolder({ kind: "refused", reason: "system", folder: null });
+      await flush();
+      expect(dialogTitle()).toBe("Dieser Ordner kann nicht synchronisiert werden");
+      expect(text()).toContain("Dieser Ordner gehört zum System.");
+      await click("Schließen");
+      mock.handOverFolder({ kind: "refused", reason: "nested", folder: "Fotos" });
+      await flush();
+      expect(text()).toContain("Dieser Ordner liegt in „Fotos“ oder enthält ihn.");
+      await click("Schließen");
+      mock.handOverFolder({ kind: "failed" });
+      await flush();
+      expect(text()).toContain("Etwas ist schiefgegangen.");
+    });
+
+    it("keeps a notice that came before the window listened", async () => {
+      const mock = new MockBackend({ scenario: "setup" });
+      await mock.setLanguage("de");
+      mock.handOverFolder({ kind: "notSetUp" });
+      await renderWith(mock);
+      expect(dialogTitle()).toBe("Richte Hangar Drive zuerst ein");
+    });
+
+    it("never treats the add-folder link as one of the window's links", async () => {
+      const { mock } = await renderApp("upToDate");
+      mock.openLink("hangar-drive://add-folder?path=%2Fhome%2Fmarker");
+      await flush();
+      expect(dialogTitle()).toBe("");
+      expect(mock.calls.some((call) => call.startsWith("addFolder"))).toBe(false);
+    });
+  });
+
   it("says so when the app on the Tauri side cannot do something yet", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const mock = new MockBackend();

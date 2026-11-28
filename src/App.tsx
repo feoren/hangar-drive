@@ -4,8 +4,9 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { loadMockPanel } from "./backend";
-import type { Backend, Snapshot } from "./backend/types";
+import type { Backend, HandoverNotice, Snapshot } from "./backend/types";
 import { createI18n, detectLanguage, I18nContext, useT, type Language } from "./i18n";
+import { HandoverNoticeDialog } from "./main/HandoverNoticeDialog";
 import { MainWindow } from "./main/MainWindow";
 import { SetupFlow } from "./setup/SetupFlow";
 import { parseActionId, trayModel } from "./tray/trayModel";
@@ -46,6 +47,9 @@ export function App({ backend }: { readonly backend: Backend }) {
   const [choice, setChoice] = useState<Language | "system">("system");
   const [link, setLink] = useState<IncomingLink | null>(null);
   const [heads, setHeads] = useState<HeadsRequest | null>(null);
+  // Shown over the setup as over the main window: a device without an account learns from it
+  // that it has to be set up first.
+  const [handover, setHandover] = useState<HandoverNotice | null>(null);
   const language = choice === "system" ? systemLanguage() : choice;
 
   useEffect(() => {
@@ -59,6 +63,10 @@ export function App({ backend }: { readonly backend: Backend }) {
       }
       if (event.type === "removedHeads") {
         setHeads((last) => ({ folderId: event.folderId, at: (last?.at ?? 0) + 1 }));
+        backend.showWindow().catch(() => undefined);
+      }
+      if (event.type === "folderHandover") {
+        setHandover(event.notice);
         backend.showWindow().catch(() => undefined);
       }
     });
@@ -107,6 +115,14 @@ export function App({ backend }: { readonly backend: Backend }) {
           {snapshot ? (
             <SnapshotContext.Provider value={snapshot}>
               <Shell snapshot={snapshot} language={language} link={link} heads={heads} />
+              {handover && (
+                <HandoverNoticeDialog
+                  notice={handover}
+                  onClose={() => {
+                    setHandover(null);
+                  }}
+                />
+              )}
             </SnapshotContext.Provider>
           ) : (
             <div className="app-loading" aria-busy="true" />

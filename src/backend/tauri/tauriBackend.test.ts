@@ -412,6 +412,27 @@ describe("the sync engine's shapes", () => {
     box.handler?.({ type: "openLink", link: "hangar-drive://pair#x" });
     expect(events).toEqual([heads, { type: "openLink", link: "hangar-drive://pair#x" }]);
   });
+
+  it("delivers the notices of a proposed folder", async () => {
+    const box: { handler: ((payload: unknown) => void) | null } = { handler: null };
+    const listen: Listen = (_channel, next) => {
+      box.handler = next;
+      return Promise.resolve(() => undefined);
+    };
+    const { backend } = backendWith({}, listen);
+    const events: BackendEvent[] = [];
+    backend.subscribe((event) => events.push(event));
+    await Promise.resolve();
+    const notices = [
+      { kind: "notSetUp" },
+      { kind: "alreadySynced", folder: "Docs" },
+      { kind: "refused", reason: "nested", folder: "Docs" },
+      { kind: "refused", reason: "noAccess", folder: null },
+      { kind: "failed" },
+    ];
+    for (const notice of notices) box.handler?.({ type: "folderHandover", notice });
+    expect(events).toEqual(notices.map((notice) => ({ type: "folderHandover", notice })));
+  });
 });
 
 describe("pairing", () => {

@@ -1,7 +1,8 @@
 //! The one event channel to the window, `hangar-drive://event` (src/backend/tauri/
 //! tauriBackend.ts). The engine's events go out as they are (`BackendEvent`); the shell adds
-//! its own: a chosen tray item (`trayAction`) and an opened link (`openLink`). Every snapshot
-//! also feeds the notification policy.
+//! its own: a chosen tray item (`trayAction`), an opened link (`openLink`) and the notice of a
+//! proposed folder (`folderHandover`). Every snapshot also feeds the notification policy and
+//! the public folder list (`public_folders`).
 
 use std::sync::mpsc::Receiver;
 
@@ -33,6 +34,20 @@ pub fn emit_open_link(app: &AppHandle, link: &str) {
     );
 }
 
+/// A proposed folder (`hangar-drive://add-folder`) ended in a notice instead of a question; it
+/// waits until the window listens ([`crate::handover::WindowNotices`]).
+pub fn emit_folder_handover(app: &AppHandle, notice: crate::handover::Notice) {
+    let notices = app.state::<crate::handover::WindowNotices>();
+    if let Some(notice) = notices.deliver(notice) {
+        emit(app, ShellEvent::FolderHandover { notice });
+    }
+}
+
+/// Sends the notice that waited for the window to listen (`get_snapshot`).
+pub fn emit_held_folder_handover(app: &AppHandle, notice: crate::handover::Notice) {
+    emit(app, ShellEvent::FolderHandover { notice });
+}
+
 /// The shell's own events, in the window's `BackendEvent` shape.
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -41,6 +56,9 @@ enum ShellEvent {
     TrayAction { action_id: String },
     /// The OS handed the app a `hangar-drive://` link; the window decides what it opens.
     OpenLink { link: String },
+    /// What became of a folder another program proposed, when it is not a question. The path
+    /// itself never goes to the window.
+    FolderHandover { notice: crate::handover::Notice },
 }
 
 impl ShellEvent {
@@ -77,6 +95,8 @@ pub fn forward(app: AppHandle, events: Receiver<BackendEvent>) {
                         }
                     }
                     *lock(&shell.snapshot) = Some((**snapshot).clone());
+                    app.state::<crate::public_folders::Publisher>()
+                        .publish(snapshot, now);
                 }
                 if let Err(error) = app.emit(CHANNEL, &event) {
                     eprintln!("hangar-drive: event not sent: {error}");
@@ -112,6 +132,13 @@ mod tests {
             })
             .unwrap(),
             json!({ "type": "openLink", "link": "hangar-drive://pair#AQID" })
+        );
+        assert_eq!(
+            serde_json::to_value(ShellEvent::FolderHandover {
+                notice: crate::handover::Notice::NotSetUp
+            })
+            .unwrap(),
+            json!({ "type": "folderHandover", "notice": { "kind": "notSetUp" } })
         );
     }
 }

@@ -13,7 +13,7 @@ use hangar_drive_sync::api::{
     FixServerError, FolderRefusal, FolderRefusalView, InspectedLink, InviteCheck, InviteError,
     LinkProblem, NameError, NameIssue, NotSyncedEntry, NumberRows, PairError, PauseDuration,
     QrMatrix, RecoverError, RecoveryCodeView, RenameError, RestoreOutcome, ServerNumberView,
-    Snapshot, Timeline, TrashItem, VersionTree, Warning,
+    SetupState, Snapshot, Timeline, TrashItem, VersionTree, Warning,
 };
 use hangar_drive_sync::error::SyncError;
 use serde::{Deserialize, Serialize};
@@ -26,6 +26,7 @@ use zeroize::Zeroizing;
 use crate::clipboard::{Clipboard, ClipboardError};
 use crate::documents::{SheetDocument, ShownCode};
 use crate::error::CommandError;
+use crate::handover::{Notice, Outcome};
 use crate::state::{lock, DialogGuard, Shell};
 
 type Answer<T> = Result<T, CommandError>;
@@ -777,12 +778,21 @@ pub async fn get_snapshot(
     app: AppHandle,
     shell: State<'_, Shell>,
     links: State<'_, crate::deeplink::Pending>,
+    notices: State<'_, crate::handover::WindowNotices>,
 ) -> Answer<Snapshot> {
     if let Some(link) = links.take() {
         let app = app.clone();
         std::thread::spawn(move || {
             std::thread::sleep(LINK_DELAY);
             crate::events::emit_open_link(&app, &link.link);
+        });
+    }
+    // The same for the notice of a folder proposed before the window listened.
+    if let Some(notice) = notices.window_listens() {
+        let app = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(LINK_DELAY);
+            crate::events::emit_held_folder_handover(&app, notice);
         });
     }
     // The window asks for its first snapshot when it opens. While the engine works through a
@@ -1394,6 +1404,103 @@ pub async fn add_folder(shell: State<'_, Shell>, token: String) -> Answer<()> {
     shell
         .engine(move |core| core.add_folder(&path, &name).map(drop))
         .await
+}
+
+/// A folder another program proposed through `hangar-drive://add-folder` (ADR 0004), once its
+/// link passed `handover::parse`. Not a command: the path never comes from the window. The
+/// proposal is checked like a picked folder on its canonical path and added only after a native
+/// question; a device without an account, a folder that syncs already and a refused folder end
+/// in a notice for the window instead. An error of the engine ends in [`Notice::Failed`].
+pub async fn hand_over_folder(shell: &Shell, asker: &impl Ask, proposed: PathBuf) -> Outcome {
+    match hand_over(shell, asker, proposed).await {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            eprintln!("hangar-drive: a proposed folder was not added: {error:?}");
+            Outcome::Notice(Notice::Failed)
+        }
+    }
+}
+
+async fn hand_over(shell: &Shell, asker: &impl Ask, proposed: PathBuf) -> Answer<Outcome> {
+    let snapshot = fresh_snapshot(shell).await?;
+    if snapshot.setup != SetupState::Done {
+        return Ok(Outcome::Notice(Notice::NotSetUp));
+    }
+    let folders = snapshot.clone();
+    let resolved = blocking(move || {
+        Ok(resolve_proposed(&proposed).map(|path| {
+            let synced = synced_folder_holding(&path, &folders);
+            (path, synced)
+        }))
+    })
+    .await?;
+    let path = match resolved {
+        Ok((_, Some(folder))) => return Ok(Outcome::Notice(Notice::AlreadySynced { folder })),
+        Ok((path, None)) => path,
+        Err(reason) => {
+            return Ok(Outcome::Notice(Notice::Refused {
+                reason,
+                folder: None,
+            }))
+        }
+    };
+    let text = path_text(&path);
+    let probe = text.clone();
+    let refusal = shell
+        .engine(move |core| Ok(core.check_folder(&probe, None)))
+        .await?;
+    if let Some(view) = refusal {
+        return Ok(Outcome::Notice(Notice::Refused {
+            reason: view.reason,
+            folder: view.folder,
+        }));
+    }
+    let host = snapshot
+        .account
+        .as_ref()
+        .map(|a| a.host.clone())
+        .unwrap_or_default();
+    let confirm = crate::confirm::hand_over_folder(shell.language(), &text, &host);
+    // A dialog that cannot be shown (another one is open) is a "no": never an add unasked.
+    let yes = asker.ask(shell, confirm).await.unwrap_or_else(|error| {
+        eprintln!("hangar-drive: the question about a proposed folder was not shown: {error:?}");
+        false
+    });
+    if !yes {
+        return Ok(Outcome::Declined);
+    }
+    let name = folder_name_of(&text);
+    // The engine checks the root once more as it adds it, so a folder changed since the
+    // question is refused there.
+    shell
+        .engine(move |core| core.add_folder(&text, &name).map(drop))
+        .await?;
+    Ok(Outcome::Added)
+}
+
+/// The canonical, local form of a proposed folder (`handover::local_form`), which must exist and
+/// be a directory; a path that resolves to a network share is refused as one.
+fn resolve_proposed(proposed: &Path) -> Result<PathBuf, FolderRefusal> {
+    let canonical = std::fs::canonicalize(proposed).map_err(|_| FolderRefusal::NoAccess)?;
+    let local = crate::handover::local_form(&canonical).ok_or(FolderRefusal::Network)?;
+    if !local.is_dir() {
+        return Err(FolderRefusal::NoAccess);
+    }
+    Ok(local)
+}
+
+/// The name of the synced folder that is `path` or holds it.
+fn synced_folder_holding(path: &Path, snapshot: &Snapshot) -> Option<String> {
+    use hangar_drive_sync::roots::{key, within};
+    let target = key(path);
+    snapshot
+        .folders
+        .iter()
+        .find(|f| {
+            let root = std::fs::canonicalize(&f.path).unwrap_or_else(|_| PathBuf::from(&f.path));
+            within(&target, &key(&root))
+        })
+        .map(|f| f.name.clone())
 }
 
 #[tauri::command]
@@ -3648,6 +3755,121 @@ mod tests {
         assert!(shell.places.path(&token).is_ok(), "the token stays");
         assert!(place.join("letter.txt").exists());
         let _ = std::fs::remove_dir_all(place.parent().unwrap());
+    }
+
+    /// A fresh directory below tests/.tmp/handover.
+    fn handover_dir(name: &str) -> PathBuf {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join(".tmp")
+            .join("handover")
+            .join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Project").join("src")).unwrap();
+        dir
+    }
+
+    fn hand_over_now(
+        shell: &Shell,
+        yes: bool,
+        asked: &std::sync::Mutex<Vec<crate::confirm::Confirm>>,
+        path: PathBuf,
+    ) -> Outcome {
+        tauri::async_runtime::block_on(hand_over_folder(shell, &Fixed(yes, asked), path))
+    }
+
+    // ADR 0004: a device without an account asks nothing and tells the window to set up first.
+    #[test]
+    fn a_proposed_folder_on_a_device_without_an_account_is_only_a_notice() {
+        let dir = handover_dir("not-set-up");
+        let (shell, _events) = engine_shell();
+        let asked = std::sync::Mutex::new(Vec::new());
+        assert_eq!(
+            hand_over_now(&shell, true, &asked, dir.join("Project")),
+            Outcome::Notice(Notice::NotSetUp)
+        );
+        assert!(lock(&asked).is_empty(), "nothing was asked");
+        assert_eq!(setup_state(&shell), json!("needed"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ADR 0004: the question names the canonical path; "no" adds nothing, "yes" adds the folder,
+    // and a folder that syncs already (or lies in one) is a notice, not a second question.
+    #[test]
+    fn a_proposed_folder_is_added_only_after_a_yes() {
+        let dir = handover_dir("yes-no");
+        let (shell, _events) = set_up_shell();
+        let asked = std::sync::Mutex::new(Vec::new());
+        let canonical =
+            crate::handover::local_form(&std::fs::canonicalize(dir.join("Project")).unwrap())
+                .unwrap();
+        // Proposed with a trailing separator: asked about with the canonical form.
+        let mut proposed = dir.join("Project").into_os_string();
+        proposed.push(std::path::MAIN_SEPARATOR_STR);
+        assert_eq!(
+            hand_over_now(&shell, false, &asked, PathBuf::from(proposed)),
+            Outcome::Declined
+        );
+        {
+            let asked = lock(&asked);
+            assert_eq!(asked.len(), 1);
+            assert_eq!(
+                asked[0],
+                crate::confirm::hand_over_folder(
+                    shell.language(),
+                    &path_text(&canonical),
+                    "localhost:8080"
+                )
+            );
+        }
+        let folders = |shell: &Shell| {
+            tauri::async_runtime::block_on(fresh_snapshot(shell))
+                .unwrap()
+                .folders
+        };
+        assert!(folders(&shell).is_empty(), "a no adds nothing");
+
+        assert_eq!(
+            hand_over_now(&shell, true, &asked, dir.join("Project")),
+            Outcome::Added
+        );
+        let added = folders(&shell);
+        assert_eq!(added.len(), 1);
+        assert_eq!(added[0].path, path_text(&canonical));
+        assert_eq!(added[0].name, "Project");
+
+        for again in [dir.join("Project"), dir.join("Project").join("src")] {
+            assert_eq!(
+                hand_over_now(&shell, true, &asked, again),
+                Outcome::Notice(Notice::AlreadySynced {
+                    folder: "Project".into()
+                })
+            );
+        }
+        assert_eq!(lock(&asked).len(), 2, "no question for a synced folder");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ADR 0004: a folder that does not exist or is a file is refused like a picked one, with the
+    // window's own reasons, and nothing is asked.
+    #[test]
+    fn a_proposed_folder_that_cannot_be_synced_is_refused_without_a_question() {
+        let dir = handover_dir("refused");
+        std::fs::write(dir.join("notes.txt"), b"marker").unwrap();
+        let (shell, _events) = set_up_shell();
+        let asked = std::sync::Mutex::new(Vec::new());
+        for refused in [dir.join("Missing"), dir.join("notes.txt")] {
+            assert_eq!(
+                hand_over_now(&shell, true, &asked, refused.clone()),
+                Outcome::Notice(Notice::Refused {
+                    reason: FolderRefusal::NoAccess,
+                    folder: None
+                }),
+                "{refused:?}"
+            );
+        }
+        assert!(lock(&asked).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // Security review H1, N8: proposals are new folders below ~/Hangar Drive, never an existing
