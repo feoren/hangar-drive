@@ -1,5 +1,6 @@
-// App-wide state that is not backend data: the chosen language and the tray state with its
-// hysteresis, shared so the tray and the status heading never disagree.
+// App-wide state that is not backend data: the chosen language, whether the header shows the
+// network tiles, and the tray state with its hysteresis, shared so the tray and the status
+// heading never disagree.
 
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 
@@ -20,6 +21,21 @@ export const LanguageSettingContext = createContext<LanguageSetting>({
 
 export function useLanguageSetting(): LanguageSetting {
   return useContext(LanguageSettingContext);
+}
+
+/** Whether the header shows the network tiles; a change shows at once and is saved. */
+export interface TrafficSetting {
+  readonly shown: boolean;
+  readonly change: (shown: boolean) => void;
+}
+
+export const TrafficSettingContext = createContext<TrafficSetting>({
+  shown: true,
+  change: () => undefined,
+});
+
+export function useTrafficSetting(): TrafficSetting {
+  return useContext(TrafficSettingContext);
 }
 
 export const TrayStateContext = createContext<TrayState>({ kind: "upToDate", waiting: false });

@@ -105,6 +105,7 @@ const COMMANDS: &[&str] = &[
     "set_autostart",
     "set_language",
     "set_folder_view",
+    "set_show_traffic",
     "get_about",
     "update_tray",
     "show_window",

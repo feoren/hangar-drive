@@ -704,6 +704,8 @@ export interface Settings {
   readonly autostart: boolean;
   readonly language: Language | "system";
   readonly folderView: FolderView;
+  /** The network tiles in the main window's header (UX 6.3). */
+  readonly showTraffic: boolean;
 }
 
 export interface About {
@@ -1078,6 +1080,7 @@ export interface Backend {
   setAutostart(on: boolean): Promise<Confirmation>;
   setLanguage(language: Language | "system"): Promise<void>;
   setFolderView(view: FolderView): Promise<void>;
+  setShowTraffic(on: boolean): Promise<void>;
   getAbout(): Promise<About>;
 
   // Tray (6.1, 6.2): the window computes icon, tooltip and menu, the backend draws them.

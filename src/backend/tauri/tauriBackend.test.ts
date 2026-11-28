@@ -59,6 +59,7 @@ describe("tauri backend", () => {
       autostart: true,
       language: "system",
       folderView: "list",
+      showTraffic: true,
     });
     const grid = backendWith({
       get_settings: { autostart: true, language: "system", folderView: "grid" },
@@ -68,6 +69,14 @@ describe("tauri backend", () => {
       get_settings: { autostart: true, language: "system", folderView: "tiles" },
     });
     await expect(wrong.backend.getSettings()).rejects.toMatchObject({ code: "badResponse" });
+    const hidden = backendWith({
+      get_settings: { autostart: true, language: "system", showTraffic: false },
+    });
+    await expect(hidden.backend.getSettings()).resolves.toMatchObject({ showTraffic: false });
+    const odd = backendWith({
+      get_settings: { autostart: true, language: "system", showTraffic: "no" },
+    });
+    await expect(odd.backend.getSettings()).rejects.toMatchObject({ code: "badResponse" });
   });
 
   it("decodes a full snapshot from the mock unchanged", async () => {

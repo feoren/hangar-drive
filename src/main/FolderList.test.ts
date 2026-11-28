@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import type { Folder, FolderStatus } from "../backend/types";
-import { createTranslator, type Language } from "../i18n";
-import { folderContentText, folderTone, sameRowProps } from "./FolderList";
+import { createTranslator, LANGUAGES, type Language } from "../i18n";
+import {
+  folderContentText,
+  folderShortStatusText,
+  folderStatusText,
+  folderTone,
+  sameRowProps,
+} from "./FolderList";
 
 function folder(status: FolderStatus): Folder {
   return {
@@ -41,6 +47,58 @@ describe("folder tone", () => {
     expect(folderTone(folder({ kind: "uploading", count: 3 }), true)).toBe("is-active");
     expect(folderTone(folder({ kind: "downloading", count: 3 }), true)).toBe("is-active");
     expect(folderTone(folder({ kind: "paused" }), true)).toBe("is-quiet");
+  });
+});
+
+describe("folder status line", () => {
+  const de = createTranslator("de");
+
+  it("says the work and the files left in a few words, the sentence stays the long form", () => {
+    const up = folder({ kind: "uploading", count: 9222 });
+    expect(folderShortStatusText(up, de)).toBe("Lädt hoch · 9.222");
+    expect(folderStatusText(up, de)).toBe("9.222 Dateien werden hochgeladen");
+    const down = folder({ kind: "downloading", count: 1 });
+    expect(folderShortStatusText(down, de)).toBe("Lädt herunter · 1");
+    expect(folderShortStatusText(up, createTranslator("en"))).toBe("Uploading · 9,222");
+  });
+
+  it("keeps the states that are short already", () => {
+    for (const status of [{ kind: "upToDate" }, { kind: "paused" }] as const) {
+      expect(folderShortStatusText(folder(status), de)).toBe(folderStatusText(folder(status), de));
+    }
+  });
+
+  it("names a stopped folder's reason in a few words", () => {
+    const stopped = folder({ kind: "stopped", reason: "removedHeads" });
+    expect(folderShortStatusText(stopped, de)).toBe("Gerät entfernt");
+    expect(folderStatusText(stopped, de)).toBe("Angehalten: Änderungen eines entfernten Geräts");
+    expect(folderShortStatusText(folder({ kind: "stopped", reason: "missing" }), de)).toBe(
+      "Ordner fehlt",
+    );
+  });
+
+  it("is short in every language and state", () => {
+    const statuses = [
+      { kind: "uploading", count: 9222 },
+      { kind: "downloading", count: 9222 },
+      ...(["missing", "olderState", "removedHeads", "treeLimit", "tooLarge"] as const).map(
+        (reason) => ({ kind: "stopped", reason }) as const,
+      ),
+    ] as const;
+    for (const language of LANGUAGES) {
+      const t = createTranslator(language);
+      for (const status of statuses) {
+        const what = `${language} ${status.kind} ${"reason" in status ? status.reason : ""}`;
+        const short = folderShortStatusText(folder(status), t);
+        // A Chinese or Japanese sentence is about as short as its words; the others lose a word.
+        if (language !== "zh" && language !== "ja") {
+          expect(short.length, what).toBeLessThan(folderStatusText(folder(status), t).length);
+        }
+        // A card's status line holds about this many characters (styles.css .row-status); a
+        // browser measurement at 640 and 1100 px, list and grid, confirmed it.
+        expect(short.length, what).toBeLessThanOrEqual(22);
+      }
+    }
   });
 });
 

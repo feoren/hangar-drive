@@ -705,6 +705,12 @@
           "markdownDescription": "Enables the set_language command without any pre-configured scope."
         },
         {
+          "description": "Enables the set_show_traffic command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-show-traffic",
+          "markdownDescription": "Enables the set_show_traffic command without any pre-configured scope."
+        },
+        {
           "description": "Enables the show_window command without any pre-configured scope.",
           "type": "string",
           "const": "allow-show-window",
@@ -1273,6 +1279,12 @@
           "type": "string",
           "const": "deny-set-language",
           "markdownDescription": "Denies the set_language command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_show_traffic command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-show-traffic",
+          "markdownDescription": "Denies the set_show_traffic command without any pre-configured scope."
         },
         {
           "description": "Denies the show_window command without any pre-configured scope.",

@@ -138,7 +138,7 @@ export function baseState(now: Millis): MockState {
     recoveryCreated: now - 30 * fx.DAY,
     conflicts: fx.conflicts(now),
     nameIssues: fx.nameIssues(),
-    settings: { autostart: true, language: "system", folderView: "list" },
+    settings: { autostart: true, language: "system", folderView: "list", showTraffic: true },
     startLink: null,
     removedHeads: null,
     updates: true,

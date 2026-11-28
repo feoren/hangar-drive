@@ -700,14 +700,14 @@ code.command {
 
 /* Traffic: upload and download as two small tiles in the header, each with the sparkline of the
    last minute as its background and the arrow and the current rate on top, after the system bar
-   of the sister app. Minimum widths, so the header does not shift with every reading. */
+   of the sister app, at the right edge after the status. Minimum widths, so the header does not
+   shift with every reading. */
 .traffic {
   display: flex;
   flex: none;
   align-items: center;
   gap: 3px;
   height: 28px;
-  margin-right: 8px;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   color: var(--text);
@@ -780,12 +780,12 @@ code.command {
   color: var(--gauge-color);
 }
 
-/* Status: the tray's state as one compact item in the header, before the buttons; its details
-   open in a small panel below it. */
+/* Status: the tray's state as one compact item in the header, before the traffic tiles; its
+   details open in a small panel below it. */
 .status {
   position: relative;
   min-width: 0;
-  margin-right: 6px;
+  margin-right: 8px;
 }
 
 .status-button {
@@ -1059,10 +1059,15 @@ code.command {
   color: var(--muted);
 }
 
+/* One line, never wrapped: a folder row's end is two lines in every state and language. The short
+   forms fit; the ellipsis is only a fallback, the full sentence is the tooltip. */
 .row-status {
+  max-width: 20em;
+  overflow: hidden;
   font-size: var(--text-s);
   color: var(--muted);
   text-align: right;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -1114,12 +1119,13 @@ code.command {
 
 .is-grid .row-end {
   align-items: flex-start;
+  max-width: 100%;
 }
 
 .is-grid .row-status,
 .is-grid .row-size {
+  max-width: 100%;
   text-align: left;
-  white-space: normal;
 }
 
 .is-grid .row-menu-button {
@@ -1160,9 +1166,12 @@ code.command {
 }
 
 .row-size {
+  max-width: 100%;
+  overflow: hidden;
   font-size: var(--text-s);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -2615,9 +2624,9 @@ code.command {
     grid-column: 4;
   }
 
-  /* Narrower traffic tiles, so the brand and the status keep their words at the smallest
-     window (640 px). */
-  .traffic {
+  /* Narrower traffic tiles and a tighter gap before them, so the brand and the status keep their
+     words at the smallest window (640 px). */
+  .status {
     margin-right: 4px;
   }
 
@@ -2625,10 +2634,8 @@ code.command {
     min-width: 6rem;
   }
 
-  /* Wraps instead of cutting off: the status is the one word that must stay whole (UX 12). */
   .row-status {
     max-width: 14em;
-    white-space: normal;
   }
 }
 
@@ -2699,9 +2706,9 @@ code.command {
     display: none;
   }
 
-  /* A long status ("Angehalten: Ordner nicht gefunden") wraps further, so the name keeps room. */
+  /* A narrower status column, so the name keeps room. */
   .row-status {
-    max-width: 8em;
+    max-width: 10em;
   }
 }
 

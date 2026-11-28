@@ -10,6 +10,7 @@ import {
   field,
   openMenu,
   renderApp,
+  renderWith,
   text,
 } from "../test/harness";
 import { pinClock } from "../test/clock";
@@ -22,11 +23,11 @@ afterEach(() => {
 });
 
 describe("settings (UX 11)", () => {
-  it("has only autostart and language, then account and about", async () => {
+  it("has only autostart, the network tiles and the language, then account and about", async () => {
     await renderApp();
     await openMenu("Einstellungen");
     expect(dialogTitle()).toBe("Einstellungen");
-    expect(all('[role="dialog"] input[type="checkbox"], [role="dialog"] select')).toHaveLength(2);
+    expect(all('[role="dialog"] input[type="checkbox"], [role="dialog"] select')).toHaveLength(3);
     expect(text()).toContain("Server: drive.example.org");
     expect(text()).toContain("Versionen bleiben 30 Tage erhalten.");
     expect(text()).toContain("Version 0.1.0");
@@ -43,6 +44,26 @@ describe("settings (UX 11)", () => {
     await click(toggle);
     expect(mock.calls).toContain("setAutostart");
     expect(field("Beim Anmelden starten").checked).toBe(false);
+  });
+
+  it("shows or hides the network tiles in the header at once and keeps the choice", async () => {
+    const { mock } = await renderApp();
+    expect(document.querySelector(".topbar .traffic")).not.toBeNull();
+    await openMenu("Einstellungen");
+    const toggle = field("Netzwerkanzeige in der Kopfzeile");
+    expect(toggle.checked).toBe(true);
+    expect(toggle.getAttribute("role")).toBe("switch");
+    await click(toggle);
+    expect(mock.calls).toContain("setShowTraffic:false");
+    expect(field("Netzwerkanzeige in der Kopfzeile").checked).toBe(false);
+    expect(document.querySelector(".topbar .traffic")).toBeNull();
+    // Read again on the next start.
+    await renderWith(mock);
+    expect(document.querySelector(".topbar .traffic")).toBeNull();
+    await openMenu("Einstellungen");
+    await click(field("Netzwerkanzeige in der Kopfzeile"));
+    expect(mock.calls).toContain("setShowTraffic:true");
+    expect(document.querySelector(".topbar .traffic")).not.toBeNull();
   });
 
   it("lists every language by its own name, the system first", async () => {

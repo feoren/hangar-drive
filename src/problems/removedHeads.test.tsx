@@ -112,7 +112,11 @@ describe("changes from a removed device (UX 8.9)", () => {
     expect(dialog()).toBeNull();
     expect(banner()?.textContent).toContain("Änderungen von einem entfernten Gerät");
     expect(document.activeElement).toBe(banner());
-    expect(text()).toContain("Angehalten: Änderungen eines entfernten Geräts");
+    // The row says it short, the full sentence is its tooltip.
+    expect(
+      document.querySelector('.row-status[title="Angehalten: Änderungen eines entfernten Geräts"]')
+        ?.textContent,
+    ).toBe("Gerät entfernt");
     await click("Entscheiden");
     expect(dialogTitle()).toBe("Änderungen von einem entfernten Gerät");
   });

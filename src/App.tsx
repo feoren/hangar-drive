@@ -12,6 +12,7 @@ import { SetupFlow } from "./setup/SetupFlow";
 import { parseActionId, trayModel } from "./tray/trayModel";
 import {
   LanguageSettingContext,
+  TrafficSettingContext,
   TrayStateContext,
   useBackendEvent,
   useComputedTrayState,
@@ -45,6 +46,7 @@ function systemLanguage(): Language {
 export function App({ backend }: { readonly backend: Backend }) {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [choice, setChoice] = useState<Language | "system">("system");
+  const [showTraffic, setShowTraffic] = useState(true);
   const [link, setLink] = useState<IncomingLink | null>(null);
   const [heads, setHeads] = useState<HeadsRequest | null>(null);
   // Shown over the setup as over the main window: a device without an account learns from it
@@ -80,7 +82,9 @@ export function App({ backend }: { readonly backend: Backend }) {
     );
     backend.getSettings().then(
       (settings) => {
-        if (current) setChoice(settings.language);
+        if (!current) return;
+        setChoice(settings.language);
+        setShowTraffic(settings.showTraffic);
       },
       () => undefined,
     );
@@ -107,31 +111,45 @@ export function App({ backend }: { readonly backend: Backend }) {
     }),
     [backend, choice],
   );
+  const trafficSetting = useMemo(
+    () => ({
+      shown: showTraffic,
+      change: (next: boolean) => {
+        setShowTraffic(next);
+        backend.setShowTraffic(next).catch((error: unknown) => {
+          console.error("Hangar Drive: saving the traffic setting failed", error);
+        });
+      },
+    }),
+    [backend, showTraffic],
+  );
 
   return (
     <BackendContext.Provider value={backend}>
       <I18nContext.Provider value={i18n}>
         <LanguageSettingContext.Provider value={languageSetting}>
-          {snapshot ? (
-            <SnapshotContext.Provider value={snapshot}>
-              <Shell snapshot={snapshot} language={language} link={link} heads={heads} />
-              {handover && (
-                <HandoverNoticeDialog
-                  notice={handover}
-                  onClose={() => {
-                    setHandover(null);
-                  }}
-                />
-              )}
-            </SnapshotContext.Provider>
-          ) : (
-            <div className="app-loading" aria-busy="true" />
-          )}
-          {MockPanel && backend.kind === "mock" && (
-            <Suspense fallback={null}>
-              <MockPanel />
-            </Suspense>
-          )}
+          <TrafficSettingContext.Provider value={trafficSetting}>
+            {snapshot ? (
+              <SnapshotContext.Provider value={snapshot}>
+                <Shell snapshot={snapshot} language={language} link={link} heads={heads} />
+                {handover && (
+                  <HandoverNoticeDialog
+                    notice={handover}
+                    onClose={() => {
+                      setHandover(null);
+                    }}
+                  />
+                )}
+              </SnapshotContext.Provider>
+            ) : (
+              <div className="app-loading" aria-busy="true" />
+            )}
+            {MockPanel && backend.kind === "mock" && (
+              <Suspense fallback={null}>
+                <MockPanel />
+              </Suspense>
+            )}
+          </TrafficSettingContext.Provider>
         </LanguageSettingContext.Provider>
       </I18nContext.Provider>
     </BackendContext.Provider>

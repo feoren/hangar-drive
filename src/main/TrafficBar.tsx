@@ -1,10 +1,12 @@
 // The network traffic in the header (UX 6.3), after the system bar of the sister app: upload and
 // download each as a small tile whose background is the sparkline of the last minute, with the
-// arrow and the current rate on top of it; the totals since the start are in the tooltip. A quiet
-// minute hides the line, so an idle connection shows nothing at all.
+// arrow and the current rate on top of it; the totals since the start are in the tooltip. The tiles
+// stay in place on an idle connection, at the zero rate and without a line, so the header never
+// shifts when traffic starts or stops; only the setting in Settings hides them.
 
 import { formatSize } from "../format";
 import { useLanguage, useT } from "../i18n";
+import { useTrafficSetting } from "../ui/appContext";
 import { useBackend } from "../ui/backendContext";
 import {
   currentRate,
@@ -19,10 +21,16 @@ import {
 import { useTraffic } from "./trafficStore";
 
 export function TrafficBar() {
+  // Hidden, the tiles are not mounted, so the window does not listen to the readings either.
+  return useTrafficSetting().shown ? <TrafficTiles /> : null;
+}
+
+function TrafficTiles() {
   const t = useT();
   const language = useLanguage();
   const traffic = useTraffic(useBackend());
-  if (isQuiet(traffic)) return null;
+  // A quiet minute draws no line: the keep-alive's trickle would only be a hairline at the floor.
+  const quiet = isQuiet(traffic);
   const top = scaleTop(traffic);
   const upRate = formatRate(language, currentRate(traffic.up));
   const downRate = formatRate(language, currentRate(traffic.down));
@@ -44,7 +52,7 @@ export function TrafficBar() {
         arrow="↑"
         label={up}
         rate={upRate}
-        history={traffic.up}
+        history={quiet ? [] : traffic.up}
         top={top}
         tick={traffic.tick}
       />
@@ -53,7 +61,7 @@ export function TrafficBar() {
         arrow="↓"
         label={down}
         rate={downRate}
-        history={traffic.down}
+        history={quiet ? [] : traffic.down}
         top={top}
         tick={traffic.tick}
       />

@@ -524,9 +524,31 @@ describe("banners", () => {
   it("leads from an oversized server version to the earlier versions", async () => {
     await renderApp("treeLimit");
     expect(banner()?.textContent).toContain("Ein zu großer Stand von „Hangar Drive“");
-    expect(text()).toContain("Angehalten: zu großer Stand auf dem Server");
+    // The row says it short, the full sentence is its tooltip.
+    expect(
+      document.querySelector('.row-status[title="Angehalten: zu großer Stand auf dem Server"]')
+        ?.textContent,
+    ).toBe("Stand zu groß");
     await click("Frühere Versionen");
     expect(dialogTitle()).toBe("Frühere Versionen von „Hangar Drive“");
+  });
+
+  // UX 12: never color alone. The short status names only the reason, so the icon's shape says
+  // stopped.
+  it("marks a stopped folder with its own icon shape, a running one keeps the plain folder", async () => {
+    await renderApp("treeLimit");
+    const rows = Array.from(document.querySelectorAll(".folder-row"));
+    const stopped = rows.filter((row) => row.classList.contains("is-stopped"));
+    const others = rows.filter((row) => !row.classList.contains("is-stopped"));
+    expect(stopped.length).toBeGreaterThan(0);
+    expect(others.length).toBeGreaterThan(0);
+    for (const row of stopped) {
+      expect(row.querySelector(".row-icon svg.icon-alert[aria-hidden='true']")).not.toBeNull();
+    }
+    for (const row of others) {
+      expect(row.querySelector(".row-icon svg.icon-alert")).toBeNull();
+      expect(row.querySelector(".row-icon svg")).not.toBeNull();
+    }
   });
 
   // Security review "recovery" L1: an account without a valid recovery code says so until a new

@@ -140,6 +140,7 @@ pub struct SettingsView {
     autostart: bool,
     language: String,
     folder_view: String,
+    show_traffic: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -2610,6 +2611,7 @@ fn settings_view(shell: &Shell, autostart: bool) -> SettingsView {
         autostart,
         language: settings.language.clone(),
         folder_view: settings.folder_view.clone(),
+        show_traffic: settings.show_traffic,
     }
 }
 
@@ -2656,6 +2658,13 @@ pub async fn set_folder_view(shell: State<'_, Shell>, view: String) -> Answer<()
         return Err(CommandError::invalid("unknown folder view"));
     }
     lock(&shell.settings).folder_view = view;
+    shell.save_settings_off_thread().await
+}
+
+/// Whether the main window shows the network tiles in its header, kept across restarts.
+#[tauri::command]
+pub async fn set_show_traffic(shell: State<'_, Shell>, on: bool) -> Answer<()> {
+    lock(&shell.settings).show_traffic = on;
     shell.save_settings_off_thread().await
 }
 
@@ -2798,6 +2807,7 @@ macro_rules! command_handler {
             $crate::commands::set_autostart,
             $crate::commands::set_language,
             $crate::commands::set_folder_view,
+            $crate::commands::set_show_traffic,
             $crate::commands::get_about,
             $crate::commands::update_tray,
             $crate::commands::show_window,
@@ -2898,6 +2908,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "set_autostart",
     "set_language",
     "set_folder_view",
+    "set_show_traffic",
     "get_about",
     "update_tray",
     "show_window",
@@ -2930,6 +2941,18 @@ mod tests {
             answer.is_ok(),
             "reading the settings must not lock them for good"
         );
+    }
+
+    #[test]
+    fn the_settings_view_says_whether_the_traffic_tiles_show() {
+        let stored = crate::settings::Stored {
+            show_traffic: false,
+            ..crate::settings::Stored::default()
+        };
+        let shell = Shell::new(Err("not started".into()), 0, None, stored);
+        let view = serde_json::to_value(settings_view(&shell, true)).unwrap();
+        assert_eq!(view["showTraffic"], json!(false));
+        assert_eq!(view["folderView"], json!("list"));
     }
 
     #[test]

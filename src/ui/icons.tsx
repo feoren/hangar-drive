@@ -36,6 +36,19 @@ export function FolderIcon(props: IconProps) {
   );
 }
 
+/**
+ * The folder with an exclamation mark: a stopped folder's row, so the state has a shape of its own
+ * besides the red tone (UX 12: never color alone).
+ */
+export function FolderAlertIcon(props: IconProps) {
+  return (
+    <Svg {...props} className={props.className ? `icon-alert ${props.className}` : "icon-alert"}>
+      <path d="M2.75 5.5a1.75 1.75 0 0 1 1.75-1.75h3.1l1.9 2h6a1.75 1.75 0 0 1 1.75 1.75v6.75a1.75 1.75 0 0 1-1.75 1.75h-11a1.75 1.75 0 0 1-1.75-1.75z" />
+      <path d="M10 8.4v2.8M10 13.6v.01" />
+    </Svg>
+  );
+}
+
 export function PlusIcon(props: IconProps) {
   return (
     <Svg {...props}>

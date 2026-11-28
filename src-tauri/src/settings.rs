@@ -23,6 +23,9 @@ pub struct Stored {
     pub close_hint_shown: bool,
     /// How the main window lists the folders: `list` or `grid` (ux-concept 6.3).
     pub folder_view: String,
+    /// The network tiles in the main window's header (ux-concept 6.3); a file from before this
+    /// setting reads as shown.
+    pub show_traffic: bool,
 }
 
 impl Default for Stored {
@@ -32,6 +35,7 @@ impl Default for Stored {
             autostart_applied: false,
             close_hint_shown: false,
             folder_view: "list".into(),
+            show_traffic: true,
         }
     }
 }
@@ -121,6 +125,7 @@ mod tests {
             autostart_applied: true,
             close_hint_shown: true,
             folder_view: "grid".into(),
+            show_traffic: false,
         };
         stored.save(&path).unwrap();
         assert_eq!(Stored::load(&path), stored);
@@ -133,6 +138,10 @@ mod tests {
         assert_eq!(read.language, "system");
         assert!(read.close_hint_shown);
         assert_eq!(read.folder_view, "list");
+        // A file from before the traffic setting shows the tiles.
+        assert!(read.show_traffic);
+        std::fs::write(&path, b"{\"showTraffic\": false}").unwrap();
+        assert!(!Stored::load(&path).show_traffic);
         std::fs::write(&path, b"not json").unwrap();
         assert_eq!(Stored::load(&path), Stored::default());
         let _ = std::fs::remove_dir_all(&dir);

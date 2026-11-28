@@ -478,6 +478,9 @@ export class TauriBackend implements Backend {
   async setFolderView(view: FolderView) {
     await this.run("setFolderView", { view });
   }
+  async setShowTraffic(on: boolean) {
+    await this.run("setShowTraffic", { on });
+  }
   getAbout() {
     return this.call("getAbout", {}, d.about);
   }

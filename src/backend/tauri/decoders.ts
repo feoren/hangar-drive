@@ -398,11 +398,15 @@ const language: Decoder<Language | "system"> = (value, path) => {
   throw new DecodeError(path, "language");
 };
 
-/** `folderView` came later: a shell without it reads as the list. */
+/**
+ * `folderView` and `showTraffic` came later: a shell without them reads as the list with the
+ * network tiles shown.
+ */
 export const settings = object({
   autostart: bool,
   language,
   folderView: orDefault(literal("list", "grid"), "list"),
+  showTraffic: orDefault(bool, true),
 }) satisfies Decoder<Settings>;
 
 /**

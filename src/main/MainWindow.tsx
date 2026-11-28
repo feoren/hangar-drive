@@ -298,8 +298,8 @@ export function MainWindow({
           <Brand />
         </div>
         <div className="topbar-actions">
-          <TrafficBar />
           <StatusHeader danger={danger} />
+          <TrafficBar />
         </div>
       </header>
       {dialog && <DialogHost dialog={dialog} open={open} onClose={close} />}

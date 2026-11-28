@@ -1627,6 +1627,11 @@ export class MockBackend implements Backend {
     this.state.settings = { ...this.state.settings, folderView: view };
   }
 
+  async setShowTraffic(on: boolean): Promise<void> {
+    await this.call(`setShowTraffic:${String(on)}`);
+    this.state.settings = { ...this.state.settings, showTraffic: on };
+  }
+
   async getAbout(): Promise<About> {
     await this.call("getAbout");
     return { version: "0.1.0", build: null, updates: this.updatesOn() };

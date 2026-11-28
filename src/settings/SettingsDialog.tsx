@@ -1,6 +1,6 @@
-// Settings (UX 11): only "Start at sign-in" and the language. Below them, not settings but
-// information: the account and "About", with the error report and the two honest notes, and
-// "Help" with "Reset this device" for starting over.
+// Settings (UX 11): only "Start at sign-in", the network tiles in the header and the language.
+// Below them, not settings but information: the account and "About", with the error report and
+// the two honest notes, and "Help" with "Reset this device" for starting over.
 
 import { useId, useState } from "react";
 
@@ -8,7 +8,7 @@ import { HANGAR_DRIVE_BUILD } from "../buildInfo";
 import { formatSize } from "../format";
 import { isLanguage, LANGUAGE_NAMES, LANGUAGES, useLanguage, useT } from "../i18n";
 import { formatCombo, FIXED_KEYS, SHORTCUTS } from "../shortcuts";
-import { useLanguageSetting } from "../ui/appContext";
+import { useLanguageSetting, useTrafficSetting } from "../ui/appContext";
 import { useBackend, useSnapshot } from "../ui/backendContext";
 import { Dialog } from "../ui/Dialog";
 import { Feedback, Loading } from "../ui/parts";
@@ -22,9 +22,11 @@ export function SettingsDialog({ onClose }: { readonly onClose: () => void }) {
   const backend = useBackend();
   const snapshot = useSnapshot();
   const setting = useLanguageSetting();
+  const traffic = useTrafficSetting();
   const titleId = useId();
   const autostartId = useId();
   const autostartHelp = useId();
+  const trafficId = useId();
   const languageId = useId();
   const [settings, reload] = useLoad(() => backend.getSettings(), [backend]);
   const [about] = useLoad(() => backend.getAbout(), [backend]);
@@ -68,6 +70,21 @@ export function SettingsDialog({ onClose }: { readonly onClose: () => void }) {
               <p id={autostartHelp} className="setting-help">
                 {t("settings.autostartHelp")}
               </p>
+            </div>
+            <div className="setting">
+              <label className="switch" htmlFor={trafficId}>
+                <input
+                  id={trafficId}
+                  type="checkbox"
+                  role="switch"
+                  checked={traffic.shown}
+                  onChange={(event) => {
+                    traffic.change(event.target.checked);
+                  }}
+                />
+                <span className="switch-track" aria-hidden="true" />
+                <span className="setting-label">{t("settings.showTraffic")}</span>
+              </label>
             </div>
             <div className="setting">
               <label htmlFor={languageId} className="setting-label">

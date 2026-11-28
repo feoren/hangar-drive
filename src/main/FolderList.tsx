@@ -1,7 +1,7 @@
-// The folder rows (UX 6.3): name, full path truncated in the middle, status in words with the
-// number of files and the size on this disk below it, row menu. As a grid, the same rows are
-// cards (the path is the tooltip), and "Add folder" is a dashed card; the choice is kept in the
-// shell's settings.
+// The folder rows (UX 6.3): name, full path truncated in the middle, status in a few words with
+// the number of files and the size on this disk below it (two lines, never more), row menu. As a
+// grid, the same rows are cards (the path is the tooltip), and "Add folder" is a dashed card; the
+// choice is kept in the shell's settings.
 // One tab stop for the list; arrow keys move, Enter opens the folder, Shift+F10 the menu.
 
 import { memo, useEffect, useRef, useState } from "react";
@@ -17,7 +17,7 @@ import {
   type Translate,
 } from "../i18n";
 import { useBackend } from "../ui/backendContext";
-import { FolderIcon, GridIcon, ListIcon, PlusIcon } from "../ui/icons";
+import { FolderAlertIcon, FolderIcon, GridIcon, ListIcon, PlusIcon } from "../ui/icons";
 import { RowMenu, type MenuItem } from "../ui/Menu";
 import { Feedback, PathText } from "../ui/parts";
 import { isMenuKey, useRoving } from "../ui/roving";
@@ -31,6 +31,19 @@ const STOP_REASON_TEXT: Readonly<Record<StopReason, MessageKey>> = {
   removedHeads: "folder.reason.removedHeads",
   treeLimit: "folder.reason.treeLimit",
   tooLarge: "folder.reason.tooLarge",
+};
+
+/**
+ * A stopped folder on the row's one line: only the reason ("Ordner fehlt"). "Angehalten" in front
+ * of it would not fit a card at any width in Russian or Greek; the red tone and the icon say
+ * stopped, the full sentence stays the name and the tooltip.
+ */
+const STOP_SHORT_TEXT: Readonly<Record<StopReason, MessageKey>> = {
+  missing: "folder.short.stopped.missing",
+  olderState: "folder.short.stopped.olderState",
+  removedHeads: "folder.short.stopped.removedHeads",
+  treeLimit: "folder.short.stopped.treeLimit",
+  tooLarge: "folder.short.stopped.tooLarge",
 };
 
 export function folderStatusText(folder: Folder, t: Translate): string {
@@ -48,6 +61,26 @@ export function folderStatusText(folder: Folder, t: Translate): string {
       return t("folder.status.stopped", {
         reason: t(STOP_REASON_TEXT[status.reason]),
       });
+  }
+}
+
+/**
+ * The status on the row's first line: the work as a verb and the files left ("Lädt hoch · 9.222"),
+ * so it fits one line next to the content line, which names the files and the size. A stopped
+ * folder names only its reason; "Aktuell" and "Angehalten" are short already.
+ * The full sentence stays the row's accessible name and tooltip.
+ */
+export function folderShortStatusText(folder: Folder, t: Translate): string {
+  const status = folder.status;
+  switch (status.kind) {
+    case "uploading":
+      return t("folder.short.uploading", { count: status.count });
+    case "downloading":
+      return t("folder.short.downloading", { count: status.count });
+    case "stopped":
+      return t(STOP_SHORT_TEXT[status.reason]);
+    default:
+      return folderStatusText(folder, t);
   }
 }
 
@@ -249,6 +282,7 @@ function FolderRowView({
   const [menuOpen, setMenuOpen] = useState(false);
   const main = useRef<HTMLButtonElement>(null);
   const status = folderStatusText(folder, t);
+  const shortStatus = folderShortStatusText(folder, t);
   const size = folderContentText(folder, language, t);
   const paused = folder.status.kind === "paused";
 
@@ -340,14 +374,16 @@ function FolderRowView({
           }}
         >
           <span className="row-icon">
-            <FolderIcon />
+            {folder.status.kind === "stopped" ? <FolderAlertIcon /> : <FolderIcon />}
           </span>
           <span className="row-text">
             <span className="row-name">{folder.name}</span>
             <PathText path={folder.path} className="row-sub" />
           </span>
           <span className="row-end">
-            <span className="row-status">{status}</span>
+            <span className="row-status" title={status}>
+              {shortStatus}
+            </span>
             {size !== null && <span className="row-size">{size}</span>}
           </span>
         </button>

@@ -4,7 +4,7 @@ import { act } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { MockBackend } from "../backend/mock/mockBackend";
-import { cleanup, flush, renderApp } from "../test/harness";
+import { cleanup, flush, renderApp, renderWith } from "../test/harness";
 import { SPARK_WIDTH } from "./traffic";
 
 afterEach(() => {
@@ -27,10 +27,35 @@ function bar(): HTMLElement | null {
 }
 
 describe("the traffic line", () => {
-  it("stays hidden on an idle connection", async () => {
+  function rates(): (string | null)[] {
+    return Array.from(bar()?.querySelectorAll(".traffic-rate") ?? [], (rate) => rate.textContent);
+  }
+
+  it("keeps both tiles on an idle connection, at the zero rate and without a line", async () => {
     const { mock } = await renderApp("upToDate");
-    expect(bar()).toBeNull();
+    expect(rates()).toEqual(["0 Byte/s", "0 Byte/s"]);
+    expect(bar()?.querySelectorAll(".traffic-line")).toHaveLength(0);
+    // The keep-alive's trickle stays below the quiet rate: still no line.
     await readings(mock, [0, 20], [0, 0]);
+    expect(rates()).toEqual(["0 Byte/s", "0 Byte/s"]);
+    expect(bar()?.querySelectorAll(".traffic-line")).toHaveLength(0);
+  });
+
+  it("comes after the status, at the header's right edge", async () => {
+    await renderApp("upToDate");
+    const actions = document.querySelector(".topbar-actions");
+    expect(Array.from(actions?.children ?? [], (child) => child.className)).toEqual([
+      "status",
+      "traffic",
+    ]);
+  });
+
+  it("stays away while switched off in the settings", async () => {
+    const { mock } = await renderApp("upToDate");
+    await mock.setShowTraffic(false);
+    await renderWith(mock);
+    expect(bar()).toBeNull();
+    await readings(mock, [5_200_000, 300_000], [5_200_000, 300_000]);
     expect(bar()).toBeNull();
   });
 
@@ -69,7 +94,7 @@ describe("the traffic line", () => {
     expect(line.querySelectorAll("svg[aria-hidden='true']")).toHaveLength(2);
   });
 
-  it("moves on with every reading and hides after a quiet minute", async () => {
+  it("moves on with every reading and drops the line after a quiet minute", async () => {
     const { mock } = await renderApp("upToDate");
     await readings(mock, [0, 2_000_000], [0, 2_000_000]);
     expect(bar()).not.toBeNull();
@@ -80,7 +105,9 @@ describe("the traffic line", () => {
     });
     await flush();
     expect(bar()?.querySelector(".traffic-down .traffic-rate")?.textContent).toBe("0 Byte/s");
+    expect(bar()?.querySelectorAll(".traffic-line")).toHaveLength(2);
     await readings(mock, [0, 0]);
-    expect(bar()).toBeNull();
+    expect(rates()).toEqual(["0 Byte/s", "0 Byte/s"]);
+    expect(bar()?.querySelectorAll(".traffic-line")).toHaveLength(0);
   });
 });
