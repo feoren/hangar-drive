@@ -20,6 +20,7 @@ import type {
   DeviceId,
   FolderChoice,
   FolderId,
+  FolderGroup,
   FolderView,
   Millis,
   PairAnswer,
@@ -480,6 +481,9 @@ export class TauriBackend implements Backend {
   }
   async setShowTraffic(on: boolean) {
     await this.run("setShowTraffic", { on });
+  }
+  async setFolderGroups(groups: readonly FolderGroup[]) {
+    await this.run("setFolderGroups", { groups });
   }
   getAbout() {
     return this.call("getAbout", {}, d.about);

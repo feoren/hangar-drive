@@ -141,6 +141,7 @@ pub struct SettingsView {
     language: String,
     folder_view: String,
     show_traffic: bool,
+    folder_groups: Vec<crate::settings::FolderGroup>,
 }
 
 #[derive(Debug, Serialize)]
@@ -2612,6 +2613,7 @@ fn settings_view(shell: &Shell, autostart: bool) -> SettingsView {
         language: settings.language.clone(),
         folder_view: settings.folder_view.clone(),
         show_traffic: settings.show_traffic,
+        folder_groups: settings.folder_groups.clone(),
     }
 }
 
@@ -2658,6 +2660,18 @@ pub async fn set_folder_view(shell: State<'_, Shell>, view: String) -> Answer<()
         return Err(CommandError::invalid("unknown folder view"));
     }
     lock(&shell.settings).folder_view = view;
+    shell.save_settings_off_thread().await
+}
+
+/// The folder groups of the main window's tabs, kept across restarts. The window sends them whole;
+/// what breaks a rule is dropped (`settings::sanitize_groups`), so a bad list never lands in the
+/// file.
+#[tauri::command]
+pub async fn set_folder_groups(
+    shell: State<'_, Shell>,
+    groups: Vec<crate::settings::FolderGroup>,
+) -> Answer<()> {
+    lock(&shell.settings).folder_groups = crate::settings::sanitize_groups(groups);
     shell.save_settings_off_thread().await
 }
 
@@ -2808,6 +2822,7 @@ macro_rules! command_handler {
             $crate::commands::set_language,
             $crate::commands::set_folder_view,
             $crate::commands::set_show_traffic,
+            $crate::commands::set_folder_groups,
             $crate::commands::get_about,
             $crate::commands::update_tray,
             $crate::commands::show_window,
@@ -2909,6 +2924,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "set_language",
     "set_folder_view",
     "set_show_traffic",
+    "set_folder_groups",
     "get_about",
     "update_tray",
     "show_window",
@@ -2953,6 +2969,7 @@ mod tests {
         let view = serde_json::to_value(settings_view(&shell, true)).unwrap();
         assert_eq!(view["showTraffic"], json!(false));
         assert_eq!(view["folderView"], json!("list"));
+        assert_eq!(view["folderGroups"], json!([]));
     }
 
     #[test]

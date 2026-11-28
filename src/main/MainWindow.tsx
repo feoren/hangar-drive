@@ -1,12 +1,13 @@
-// The main window (UX 6.3): the one banner, the folders and the quiet lines at the bottom, below a
-// header with the main menu (File, View, Help), the logo with name and version, the network
-// traffic while there is any, and the status.
+// The main window (UX 6.3): the one banner, the folders (with their search, the view switch and the
+// person's groups as tabs) and the quiet lines at the bottom, below a header with the main menu
+// (File, View, Help), the logo with name and version, the status and the network traffic.
 // The header comes last in the tab order (UX 12), so it follows the content in the document and
 // is placed on top by the layout; the status sentence still opens the content as its heading.
 
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import type { FocusRequest, HeadsRequest, IncomingLink } from "../App";
+import type { FolderGroup } from "../backend/types";
 import { cleanLink, linkKind } from "../domain/links";
 import { shownWarnings, type ShownWarning } from "../domain/warnings";
 import { formatSize } from "../format";
@@ -28,7 +29,7 @@ import { Dialog } from "../ui/Dialog";
 import { Feedback } from "../ui/parts";
 import { useLoad } from "../ui/useAsync";
 import { AppMenu, type AppMenuGroup } from "../ui/AppMenu";
-import { PlusIcon } from "../ui/icons";
+import { GroupAddIcon, PlusIcon } from "../ui/icons";
 import { ActivityDialog } from "./ActivityList";
 import { BannerArea } from "./BannerArea";
 import { Brand } from "./Brand";
@@ -38,7 +39,25 @@ import {
   NotSyncedDialog,
   StopFolderDialog,
 } from "./FolderDialogs";
+import {
+  FolderSearch,
+  GroupNameDialog,
+  GroupTabs,
+  MoveToGroupDialog,
+  tabElementId,
+  useFolderGroups,
+  type FolderGroups,
+} from "./FolderGroups";
 import { FolderList, FolderViewSwitch, useFolderView } from "./FolderList";
+import {
+  addGroup,
+  ALL_TAB,
+  deleteGroup,
+  moveFolder,
+  newGroupId,
+  renameGroup,
+  visibleFolders,
+} from "./groupRules";
 import type { OpenDialog } from "./openDialog";
 import { StatusHeader, StatusHeading } from "./StatusHeader";
 import { TrafficBar } from "./TrafficBar";
@@ -81,12 +100,21 @@ export function MainWindow({
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
   /** The folder just deleted everywhere, for the line that says how to bring it back. */
   const [deleted, setDeleted] = useState<string | null>(null);
+  /**
+   * The group just deleted, for the line that says its folders stayed, with the groups as they
+   * were: a deletion asks nothing, so the line can take it back.
+   */
+  const [deletedGroup, setDeletedGroup] = useState<{
+    readonly group: FolderGroup;
+    readonly before: readonly FolderGroup[];
+  } | null>(null);
   const banner = useRef<HTMLDivElement>(null);
   // A dialog the window opened by itself gives the focus back to the banner, not to whatever had
   // it by chance (UX 8.1: Escape leaves the decision open, the banner stays).
   const focusBanner = useRef(false);
   const open = useCallback((next: OpenDialog) => {
     setDeleted(null);
+    setDeletedGroup(null);
     setDialog(next);
   }, []);
   const close = () => {
@@ -124,6 +152,14 @@ export function MainWindow({
   }, [dialog]);
 
   const [folderView, setFolderView] = useFolderView();
+  const groups = useFolderGroups(snapshot.folders);
+  const [query, setQuery] = useState("");
+  const tabsId = useId();
+  const panelId = useId();
+  const hasGroups = groups.groups.length > 0;
+  const shown = visibleFolders(snapshot.folders, groups.groups, groups.tab, query);
+  const searching = query.trim() !== "";
+  const inAll = groups.tab === ALL_TAB;
   const backend = useBackend();
   const shortcut = (id: ShortcutId) => {
     const combo = SHORTCUTS.find((entry) => entry.id === id)?.combo;
@@ -239,9 +275,70 @@ export function MainWindow({
                 {t("main.folders")}
               </h2>
               {snapshot.folders.length > 0 && (
-                <FolderViewSwitch view={folderView} onChange={setFolderView} />
+                <div className="folder-tools">
+                  <FolderSearch value={query} onChange={setQuery} />
+                  {!hasGroups && (
+                    <button
+                      type="button"
+                      className="tool-button"
+                      aria-label={t("groups.new")}
+                      title={t("groups.new")}
+                      onClick={() => {
+                        open({ kind: "groupName", groupId: null });
+                      }}
+                    >
+                      <GroupAddIcon size={18} />
+                    </button>
+                  )}
+                  <FolderViewSwitch view={folderView} onChange={setFolderView} />
+                </div>
               )}
             </div>
+            {snapshot.folders.length > 0 && hasGroups && (
+              <GroupTabs
+                idBase={tabsId}
+                panelId={panelId}
+                groups={groups.groups}
+                tab={groups.tab}
+                onTab={groups.setTab}
+                onNew={() => {
+                  open({ kind: "groupName", groupId: null });
+                }}
+                onRename={(group) => {
+                  open({ kind: "groupName", groupId: group.id });
+                }}
+                onDelete={(group) => {
+                  const before = groups.groups;
+                  groups.change(deleteGroup(before, group.id));
+                  groups.setTab(ALL_TAB);
+                  setDeletedGroup({ group, before });
+                }}
+              />
+            )}
+            {deletedGroup !== null && (
+              <Feedback
+                action={
+                  <button
+                    type="button"
+                    className="link-button inline"
+                    onClick={() => {
+                      const { group, before } = deletedGroup;
+                      groups.change(before);
+                      groups.setTab(group.id);
+                      setDeletedGroup(null);
+                      // The button goes away with the line: the focus lands on the group again.
+                      requestAnimationFrame(() => {
+                        document.getElementById(tabElementId(tabsId, group.id))?.focus();
+                      });
+                    }}
+                  >
+                    {t("common.undo")}
+                  </button>
+                }
+              >
+                {t("groups.deleted", { group: deletedGroup.group.name })}
+              </Feedback>
+            )}
             {snapshot.folders.length === 0 ? (
               <div className="empty">
                 <p className="empty-title">{t("main.empty.title")}</p>
@@ -258,13 +355,28 @@ export function MainWindow({
                 </button>
               </div>
             ) : (
-              <FolderList
-                folders={snapshot.folders}
-                view={folderView}
-                online={snapshot.sync.connection.kind === "online"}
-                open={open}
-                onDeleted={setDeleted}
-              />
+              <div
+                id={panelId}
+                role={hasGroups ? "tabpanel" : undefined}
+                aria-labelledby={hasGroups ? tabElementId(tabsId, groups.tab) : undefined}
+              >
+                {shown.length === 0 && (
+                  <p className="list-empty">
+                    {searching ? t("search.empty", { query: query.trim() }) : t("groups.empty")}
+                  </p>
+                )}
+                {(shown.length > 0 || (inAll && !searching)) && (
+                  <FolderList
+                    folders={shown}
+                    view={folderView}
+                    online={snapshot.sync.connection.kind === "online"}
+                    open={open}
+                    onDeleted={setDeleted}
+                    showAdd={inAll && !searching}
+                    hasGroups={hasGroups}
+                  />
+                )}
+              </div>
             )}
             {deleted !== null && (
               <Feedback>
@@ -302,7 +414,7 @@ export function MainWindow({
           <TrafficBar />
         </div>
       </header>
-      {dialog && <DialogHost dialog={dialog} open={open} onClose={close} />}
+      {dialog && <DialogHost dialog={dialog} open={open} onClose={close} groups={groups} />}
     </div>
   );
 }
@@ -311,12 +423,44 @@ function DialogHost({
   dialog,
   open,
   onClose,
+  groups,
 }: {
   readonly dialog: OpenDialog;
   readonly open: (dialog: OpenDialog) => void;
   readonly onClose: () => void;
+  readonly groups: FolderGroups;
 }) {
   switch (dialog.kind) {
+    case "groupName": {
+      const group = groups.groups.find((entry) => entry.id === dialog.groupId) ?? null;
+      return (
+        <GroupNameDialog
+          groups={groups.groups}
+          group={group}
+          onSubmit={(name) => {
+            if (group) {
+              groups.change(renameGroup(groups.groups, group.id, name));
+              return;
+            }
+            const id = newGroupId();
+            groups.change(addGroup(groups.groups, id, name));
+            groups.setTab(id);
+          }}
+          onClose={onClose}
+        />
+      );
+    }
+    case "moveToGroup":
+      return (
+        <MoveToGroupDialog
+          folder={dialog.folder}
+          groups={groups.groups}
+          onMove={(groupId) => {
+            groups.change(moveFolder(groups.groups, dialog.folder.id, groupId));
+          }}
+          onClose={onClose}
+        />
+      );
     case "devices":
       return <DevicesDialog onClose={onClose} />;
     case "activity":

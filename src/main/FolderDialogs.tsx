@@ -60,6 +60,10 @@ export function FolderNumberDialog({
           <p className="dialog-body">{t("folder.number.offline", { app: t("app.name") })}</p>
         ) : (
           <>
+            {folder.freezeDays !== null && (
+              // The row shows only "5 Tage ohne Neues"; the whole sentence is said here.
+              <p className="dialog-body">{t("freeze.line", { days: folder.freezeDays })}</p>
+            )}
             <p className="dialog-body">
               {folder.freezeDays !== null ? t("freeze.compareBody") : t("folder.number.body")}
             </p>

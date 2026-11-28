@@ -60,6 +60,7 @@ describe("tauri backend", () => {
       language: "system",
       folderView: "list",
       showTraffic: true,
+      folderGroups: [],
     });
     const grid = backendWith({
       get_settings: { autostart: true, language: "system", folderView: "grid" },
@@ -77,6 +78,16 @@ describe("tauri backend", () => {
       get_settings: { autostart: true, language: "system", showTraffic: "no" },
     });
     await expect(odd.backend.getSettings()).rejects.toMatchObject({ code: "badResponse" });
+    const grouped = backendWith({
+      get_settings: {
+        autostart: true,
+        language: "system",
+        folderGroups: [{ id: "g1", name: "Arbeit", folders: ["f-main"] }],
+      },
+    });
+    await expect(grouped.backend.getSettings()).resolves.toMatchObject({
+      folderGroups: [{ id: "g1", name: "Arbeit", folders: ["f-main"] }],
+    });
   });
 
   it("decodes a full snapshot from the mock unchanged", async () => {

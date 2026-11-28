@@ -174,3 +174,42 @@ export function HelpIcon(props: IconProps) {
     </Svg>
   );
 }
+
+export function CloseIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="m5.5 5.5 9 9M14.5 5.5l-9 9" />
+    </Svg>
+  );
+}
+
+export function InfoIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="10" cy="10" r="7.25" />
+      <path d="M10 9v4.5" />
+      <circle cx="10" cy="6.4" r="0.4" fill="currentColor" />
+    </Svg>
+  );
+}
+
+/** A clock: a folder without news from the other devices for days, apart from the "i" of a hint. */
+export function ClockIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="10" cy="10" r="7.25" />
+      <path d="M10 6v4l2.75 1.75" />
+    </Svg>
+  );
+}
+
+/** Two stacked tabs with a plus: a new folder group, apart from the plain plus of "Add folder". */
+export function GroupAddIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M3 7.25V5.5a1.5 1.5 0 0 1 1.5-1.5h4l1.5 1.75h5.5A1.5 1.5 0 0 1 17 7.25V9" />
+      <path d="M3 7.25v7.25A1.5 1.5 0 0 0 4.5 16H10" />
+      <path d="M14.5 11.5v5M12 14h5" />
+    </Svg>
+  );
+}

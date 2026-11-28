@@ -106,6 +106,7 @@ const COMMANDS: &[&str] = &[
     "set_language",
     "set_folder_view",
     "set_show_traffic",
+    "set_folder_groups",
     "get_about",
     "update_tray",
     "show_window",

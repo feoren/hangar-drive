@@ -1,7 +1,9 @@
 // The folder rows (UX 6.3): name, full path truncated in the middle, status in a few words with
-// the number of files and the size on this disk below it (two lines, never more), row menu. As a
-// grid, the same rows are cards (the path is the tooltip), and "Add folder" is a dashed card; the
-// choice is kept in the shell's settings.
+// the number of files and the size on this disk below it (two lines, never more), row menu. A
+// folder's hints (entries left out, no news from the other devices) sit in the row itself, after
+// the path, so they never float between rows. As a grid, the same rows are cards (the path is the
+// tooltip, the hints a badge), and "Add folder" is a dashed card; the choice is kept in the
+// shell's settings.
 // One tab stop for the list; arrow keys move, Enter opens the folder, Shift+F10 the menu.
 
 import { memo, useEffect, useRef, useState } from "react";
@@ -17,7 +19,15 @@ import {
   type Translate,
 } from "../i18n";
 import { useBackend } from "../ui/backendContext";
-import { FolderAlertIcon, FolderIcon, GridIcon, ListIcon, PlusIcon } from "../ui/icons";
+import {
+  ClockIcon,
+  FolderAlertIcon,
+  FolderIcon,
+  GridIcon,
+  InfoIcon,
+  ListIcon,
+  PlusIcon,
+} from "../ui/icons";
 import { RowMenu, type MenuItem } from "../ui/Menu";
 import { Feedback, PathText } from "../ui/parts";
 import { isMenuKey, useRoving } from "../ui/roving";
@@ -115,6 +125,44 @@ export function folderTone(folder: Folder, online: boolean): string {
   }
 }
 
+/** A hint in a folder's row: what it says in short, the sentence behind it, what it opens. */
+export interface FolderHint {
+  readonly kind: "freeze" | "notSynced";
+  readonly short: string;
+  readonly sentence: string;
+  /** The warning tone: no news from the other devices may mean a frozen server (UX 8.7). */
+  readonly warn: boolean;
+}
+
+/** The hints of a folder, most important first; none for most folders. */
+export function folderHints(folder: Folder, t: Translate): FolderHint[] {
+  const hints: FolderHint[] = [];
+  if (folder.freezeDays !== null) {
+    hints.push({
+      kind: "freeze",
+      short: t("freeze.short", { days: folder.freezeDays }),
+      sentence: t("freeze.line", { days: folder.freezeDays }),
+      warn: true,
+    });
+  }
+  if (folder.notSyncedCount > 0) {
+    hints.push({
+      kind: "notSynced",
+      short: t("names.notSynced.short", { count: folder.notSyncedCount }),
+      sentence: t("names.notSynced", { count: folder.notSyncedCount }),
+      warn: false,
+    });
+  }
+  return hints;
+}
+
+/** The hint a click inside a row landed on, if any. */
+function clickedHint(target: EventTarget): FolderHint["kind"] | null {
+  if (!(target instanceof Element)) return null;
+  const kind = target.closest<HTMLElement>("[data-hint]")?.dataset.hint;
+  return kind === "freeze" || kind === "notSynced" ? kind : null;
+}
+
 /** The folder view of the settings, "list" until they are read; a change is saved at once. */
 export function useFolderView(): [FolderView, (view: FolderView) => void] {
   const backend = useBackend();
@@ -183,6 +231,8 @@ export function FolderList({
   online,
   open,
   onDeleted,
+  showAdd = true,
+  hasGroups = false,
 }: {
   readonly folders: readonly Folder[];
   readonly view?: FolderView;
@@ -191,9 +241,13 @@ export function FolderList({
   readonly open: Open;
   /** A folder was deleted everywhere (the person said yes in the native question). */
   readonly onDeleted: (name: string) => void;
+  /** "Add folder" at the end; left out in a group's tab and while searching. */
+  readonly showAdd?: boolean;
+  /** The person has groups, so the row menu offers "In Gruppe verschieben". */
+  readonly hasGroups?: boolean;
 }) {
   const t = useT();
-  const roving = useRoving(folders.length + 1);
+  const roving = useRoving(folders.length + (showAdd ? 1 : 0));
   return (
     <div
       className={view === "grid" ? "folder-list is-grid" : "list folder-list"}
@@ -207,30 +261,33 @@ export function FolderList({
           online={online}
           open={open}
           onDeleted={onDeleted}
+          hasGroups={hasGroups}
           index={index}
           tabIndex={roving.tabIndex(index)}
           onItemFocus={roving.onItemFocus}
         />
       ))}
-      <div role="listitem" className="row add-row">
-        <button
-          type="button"
-          className="row-main add-folder"
-          data-roving
-          tabIndex={roving.tabIndex(folders.length)}
-          onFocus={() => {
-            roving.onItemFocus(folders.length);
-          }}
-          onClick={() => {
-            open({ kind: "addFolder" });
-          }}
-        >
-          <span className="row-icon">
-            <PlusIcon />
-          </span>
-          <span className="row-name">{t("main.addFolder")}</span>
-        </button>
-      </div>
+      {showAdd && (
+        <div role="listitem" className="row add-row">
+          <button
+            type="button"
+            className="row-main add-folder"
+            data-roving
+            tabIndex={roving.tabIndex(folders.length)}
+            onFocus={() => {
+              roving.onItemFocus(folders.length);
+            }}
+            onClick={() => {
+              open({ kind: "addFolder" });
+            }}
+          >
+            <span className="row-icon">
+              <PlusIcon />
+            </span>
+            <span className="row-name">{t("main.addFolder")}</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -240,6 +297,7 @@ interface FolderRowProps {
   readonly online: boolean;
   readonly open: Open;
   readonly onDeleted: (name: string) => void;
+  readonly hasGroups: boolean;
   readonly index: number;
   readonly tabIndex: 0 | -1;
   /** Stable (the roving list's state setter), so a row's props compare equal. */
@@ -255,6 +313,7 @@ export function sameRowProps(a: FolderRowProps, b: FolderRowProps): boolean {
     a.online === b.online &&
     a.open === b.open &&
     a.onDeleted === b.onDeleted &&
+    a.hasGroups === b.hasGroups &&
     a.index === b.index &&
     a.tabIndex === b.tabIndex &&
     a.onItemFocus === b.onItemFocus &&
@@ -271,6 +330,7 @@ function FolderRowView({
   online,
   open,
   onDeleted,
+  hasGroups,
   index,
   tabIndex,
   onItemFocus,
@@ -285,13 +345,29 @@ function FolderRowView({
   const shortStatus = folderShortStatusText(folder, t);
   const size = folderContentText(folder, language, t);
   const paused = folder.status.kind === "paused";
+  const hints = folderHints(folder, t);
 
   const openInExplorer = () => {
     void action.run(() => backend.openFolder(folder.id));
   };
 
+  const openHint = (kind: FolderHint["kind"]) => {
+    open(kind === "freeze" ? { kind: "folderNumber", folder } : { kind: "notSynced", folder });
+  };
+
   const items: MenuItem[] = [
     { id: "open", label: t("folder.menu.open"), onSelect: openInExplorer },
+    ...(hasGroups
+      ? [
+          {
+            id: "move",
+            label: t("folder.menu.move"),
+            onSelect: () => {
+              open({ kind: "moveToGroup", folder });
+            },
+          },
+        ]
+      : []),
     {
       id: "versions",
       label: t("folder.menu.versions"),
@@ -322,6 +398,18 @@ function FolderRowView({
         open({ kind: "folderNumber", folder });
       },
     },
+    // The hint in the row is for the mouse; the keyboard reaches the same list here.
+    ...(folder.notSyncedCount > 0
+      ? [
+          {
+            id: "notSynced",
+            label: t("names.notSynced", { count: folder.notSyncedCount }),
+            onSelect: () => {
+              openHint("notSynced");
+            },
+          },
+        ]
+      : []),
     {
       id: "stop",
       label: t("folder.menu.stop"),
@@ -354,15 +442,30 @@ function FolderRowView({
           className="row-main"
           data-roving
           tabIndex={tabIndex}
-          aria-label={[folder.name, displayName(folder.path), status, size]
+          aria-label={[
+            folder.name,
+            displayName(folder.path),
+            status,
+            size,
+            ...hints.map((hint) => hint.sentence),
+          ]
             .filter(Boolean)
             .join(", ")}
           title={displayName(folder.path)}
           onFocus={() => {
             onItemFocus(index);
           }}
-          onDoubleClick={openInExplorer}
+          onDoubleClick={(event) => {
+            if (clickedHint(event.target) === null) openInExplorer();
+          }}
           onClick={(event) => {
+            // A hint inside the row opens what it is about. It cannot be a button of its own
+            // inside the row's button; the row menu offers the same for the keyboard.
+            const hint = clickedHint(event.target);
+            if (hint !== null) {
+              openHint(hint);
+              return;
+            }
             // A single click only selects; Enter and a double click open (Explorer habit).
             if (event.detail === 0) openInExplorer();
           }}
@@ -378,7 +481,26 @@ function FolderRowView({
           </span>
           <span className="row-text">
             <span className="row-name">{folder.name}</span>
-            <PathText path={folder.path} className="row-sub" />
+            <span className="row-subline">
+              <PathText path={folder.path} className="row-sub" />
+              {hints.length > 0 && (
+                <span className="row-hints">
+                  {hints.map((hint) => (
+                    <span
+                      key={hint.kind}
+                      className={hint.warn ? "row-hint is-warn" : "row-hint"}
+                      data-hint={hint.kind}
+                      title={hint.sentence}
+                    >
+                      {/* Its own shape per hint, so the grid's badges differ by more than
+                          color (UX 12). */}
+                      {hint.kind === "freeze" ? <ClockIcon size={14} /> : <InfoIcon size={14} />}
+                      <span className="row-hint-text">{hint.short}</span>
+                    </span>
+                  ))}
+                </span>
+              )}
+            </span>
           </span>
           <span className="row-end">
             <span className="row-status" title={status}>
@@ -395,33 +517,6 @@ function FolderRowView({
           returnFocus={main}
         />
       </div>
-      {folder.freezeDays !== null && (
-        <p className="row-note">
-          {t("freeze.line", { days: folder.freezeDays })}{" "}
-          <button
-            type="button"
-            className="link-button"
-            onClick={() => {
-              open({ kind: "folderNumber", folder });
-            }}
-          >
-            {t("freeze.compare")}
-          </button>
-        </p>
-      )}
-      {folder.notSyncedCount > 0 && (
-        <p className="row-note">
-          <button
-            type="button"
-            className="link-button"
-            onClick={() => {
-              open({ kind: "notSynced", folder });
-            }}
-          >
-            {t("names.notSynced", { count: folder.notSyncedCount })}
-          </button>
-        </p>
-      )}
       {action.error !== null && <Feedback tone="error">{errorText(action.error, t)}</Feedback>}
     </div>
   );

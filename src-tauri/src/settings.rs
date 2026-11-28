@@ -9,8 +9,29 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 pub const FILE_NAME: &str = "settings.json";
-/// A settings file larger than this is not ours.
-const MAX_FILE_LEN: u64 = 64 * 1024;
+/// A settings file larger than this is not ours. The folder groups at their limits
+/// ([`MAX_GROUPS`], [`MAX_GROUPED_FOLDERS`]) stay well below it.
+const MAX_FILE_LEN: u64 = 256 * 1024;
+
+/// At most this many folder groups (ux-concept 6.3).
+pub const MAX_GROUPS: usize = 50;
+/// A group's name is at most this many characters; a longer one is cut.
+pub const MAX_GROUP_NAME_CHARS: usize = 40;
+/// At most this many folders in all groups together.
+pub const MAX_GROUPED_FOLDERS: usize = 2000;
+/// A group or folder id is at most this long (a folder id is 32 hex digits).
+const MAX_ID_LEN: usize = 64;
+
+/// A group of folders in the main window's tabs (ux-concept 6.3). Per device: the folders are
+/// this device's. A folder belongs to at most one group.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderGroup {
+    pub id: String,
+    pub name: String,
+    /// Folder ids, in no particular order.
+    pub folders: Vec<String>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -26,6 +47,10 @@ pub struct Stored {
     /// The network tiles in the main window's header (ux-concept 6.3); a file from before this
     /// setting reads as shown.
     pub show_traffic: bool,
+    /// The person's own folder groups, the tabs above the folders (ux-concept 6.3). A broken entry
+    /// is left out on its own, so it never costs the other settings.
+    #[serde(deserialize_with = "lenient_groups")]
+    pub folder_groups: Vec<FolderGroup>,
 }
 
 impl Default for Stored {
@@ -36,6 +61,7 @@ impl Default for Stored {
             close_hint_shown: false,
             folder_view: "list".into(),
             show_traffic: true,
+            folder_groups: Vec::new(),
         }
     }
 }
@@ -57,6 +83,7 @@ impl Stored {
         if !is_folder_view(&stored.folder_view) {
             stored.folder_view = "list".into();
         }
+        stored.folder_groups = sanitize_groups(std::mem::take(&mut stored.folder_groups));
         stored
     }
 
@@ -71,6 +98,97 @@ impl Stored {
         std::fs::write(&temp, bytes)?;
         std::fs::rename(&temp, path)
     }
+}
+
+/// Every entry that reads as a group; anything else in the list, or no list, is left out.
+fn lenient_groups<'de, D>(deserializer: D) -> Result<Vec<FolderGroup>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    let serde_json::Value::Array(items) = value else {
+        return Ok(Vec::new());
+    };
+    Ok(items
+        .into_iter()
+        .filter_map(|item| serde_json::from_value(item).ok())
+        .collect())
+}
+
+/// The groups as the window may show them: ids of the right form and unique, names trimmed, free
+/// of control characters, not empty and at most [`MAX_GROUP_NAME_CHARS`], each folder in the
+/// first group that names it, and the limits kept. What breaks a rule is dropped, never refused
+/// as a whole, so a damaged file keeps everything that is still sound. Folders that no longer
+/// exist are the window's to drop: the settings do not know the folders.
+pub fn sanitize_groups(groups: Vec<FolderGroup>) -> Vec<FolderGroup> {
+    let mut group_ids = std::collections::HashSet::new();
+    let mut folder_ids = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for group in groups {
+        if out.len() >= MAX_GROUPS {
+            break;
+        }
+        let name = group_name(&group.name);
+        if !is_id(&group.id) || name.is_empty() || !group_ids.insert(group.id.clone()) {
+            continue;
+        }
+        let mut folders = Vec::new();
+        for folder in group.folders {
+            if folder_ids.len() >= MAX_GROUPED_FOLDERS {
+                break;
+            }
+            if is_id(&folder) && folder_ids.insert(folder.clone()) {
+                folders.push(folder);
+            }
+        }
+        out.push(FolderGroup {
+            id: group.id,
+            name,
+            folders,
+        });
+    }
+    out
+}
+
+/// The name trimmed, without control characters and without the characters that change how text
+/// looks without being seen (the set of the handover's question, `handover::invisible`: bidi
+/// controls, zero width characters, line separators ...), cut to [`MAX_GROUP_NAME_CHARS`]. Two
+/// exceptions keep emoji whole: the zero width joiner and the emoji variation selectors stay,
+/// and a space that only looks like one (no-break, ideographic ...) becomes a plain space.
+/// `cleanGroupName` in src/main/groupRules.ts keeps the same rule.
+fn group_name(name: &str) -> String {
+    let clean: String = name.chars().filter_map(group_name_char).collect();
+    clean
+        .trim()
+        .chars()
+        .take(MAX_GROUP_NAME_CHARS)
+        .collect::<String>()
+        .trim_end()
+        .to_owned()
+}
+
+/// One character of a group name as it is kept, or none.
+fn group_name_char(c: char) -> Option<char> {
+    match c {
+        '\u{200D}' | '\u{FE0E}' | '\u{FE0F}' => Some(c),
+        '\u{00A0}'
+        | '\u{1680}'
+        | '\u{2000}'..='\u{200A}'
+        | '\u{202F}'
+        | '\u{205F}'
+        | '\u{3000}' => Some(' '),
+        c if c.is_control() || crate::handover::invisible(c) => None,
+        c => Some(c),
+    }
+}
+
+/// ASCII letters, digits, `-` and `_`, 1 to [`MAX_ID_LEN`] long.
+fn is_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= MAX_ID_LEN
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 /// `list` or `grid`.
@@ -126,6 +244,7 @@ mod tests {
             close_hint_shown: true,
             folder_view: "grid".into(),
             show_traffic: false,
+            folder_groups: vec![group("g1", "Arbeit", &["f-main"])],
         };
         stored.save(&path).unwrap();
         assert_eq!(Stored::load(&path), stored);
@@ -144,6 +263,118 @@ mod tests {
         assert!(!Stored::load(&path).show_traffic);
         std::fs::write(&path, b"not json").unwrap();
         assert_eq!(Stored::load(&path), Stored::default());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn group(id: &str, name: &str, folders: &[&str]) -> FolderGroup {
+        FolderGroup {
+            id: id.into(),
+            name: name.into(),
+            folders: folders.iter().map(|f| (*f).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn folder_groups_keep_what_is_sound_and_drop_the_rest() {
+        let long = "x".repeat(MAX_GROUP_NAME_CHARS + 10);
+        let groups = sanitize_groups(vec![
+            group("g1", "  Arbeit  ", &["a1", "a2", "a1"]),
+            // The same id again, an empty name, an id with a slash: dropped.
+            group("g1", "Again", &["b1"]),
+            group("g2", " \t ", &["c1"]),
+            group("g/3", "Bad id", &["d1"]),
+            // A folder already in "Arbeit" stays there; a broken folder id is left out.
+            group("g4", "Priv\u{7}at", &["a2", "e1", "../x"]),
+            group("g5", &long, &[]),
+        ]);
+        assert_eq!(
+            groups,
+            vec![
+                group("g1", "Arbeit", &["a1", "a2"]),
+                group("g4", "Privat", &["e1"]),
+                group("g5", &"x".repeat(MAX_GROUP_NAME_CHARS), &[]),
+            ]
+        );
+        let many: Vec<_> = (0..MAX_GROUPS + 5)
+            .map(|i| group(&format!("g{i}"), "G", &[]))
+            .collect();
+        assert_eq!(sanitize_groups(many).len(), MAX_GROUPS);
+        let folders: Vec<String> = (0..MAX_GROUPED_FOLDERS + 5)
+            .map(|i| format!("f{i}"))
+            .collect();
+        let crowded = vec![FolderGroup {
+            id: "g".into(),
+            name: "G".into(),
+            folders,
+        }];
+        assert_eq!(
+            sanitize_groups(crowded)[0].folders.len(),
+            MAX_GROUPED_FOLDERS
+        );
+    }
+
+    #[test]
+    fn a_group_name_loses_what_changes_its_look_unseen_but_keeps_emoji() {
+        // The bidi override would show "Arbeit" reversed, the zero width space and the line
+        // separator are unseen, the no-break space turns plain.
+        assert_eq!(
+            group_name("\u{202E}Arbeit\u{200B} 2026\u{2028}\u{00A0}Privat\u{2066}"),
+            "Arbeit 2026 Privat"
+        );
+        // A family emoji (joined by U+200D) and a red heart (with U+FE0F) stay whole.
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+        assert_eq!(
+            group_name(&format!("{family} \u{2764}\u{FE0F}")),
+            format!("{family} \u{2764}\u{FE0F}")
+        );
+        // A name of nothing but unseen characters is empty, so the group is dropped.
+        assert!(sanitize_groups(vec![group("g1", "\u{200B}\u{202E}", &[])]).is_empty());
+    }
+
+    #[test]
+    fn folder_groups_at_their_limits_still_fit_the_file() {
+        let dir = dir("settings-groups");
+        let path = dir.join(FILE_NAME);
+        let per_group = MAX_GROUPED_FOLDERS / MAX_GROUPS;
+        let groups = (0..MAX_GROUPS)
+            .map(|g| FolderGroup {
+                id: format!("{g:0>64}"),
+                name: "ü".repeat(MAX_GROUP_NAME_CHARS),
+                folders: (0..per_group)
+                    .map(|f| format!("{:0>32}", g * per_group + f))
+                    .collect(),
+            })
+            .collect();
+        let stored = Stored {
+            folder_groups: sanitize_groups(groups),
+            ..Stored::default()
+        };
+        stored.save(&path).unwrap();
+        assert!(std::fs::metadata(&path).unwrap().len() <= MAX_FILE_LEN);
+        assert_eq!(Stored::load(&path), stored);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_broken_group_entry_costs_only_itself() {
+        let dir = dir("settings-broken-group");
+        let path = dir.join(FILE_NAME);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            &path,
+            br#"{"language": "fr", "folderGroups": [{"id": "g1", "name": "A", "folders": ["f1"]}, {"id": 7}, "x"]}"#,
+        )
+        .unwrap();
+        let read = Stored::load(&path);
+        assert_eq!(read.language, "fr");
+        assert_eq!(read.folder_groups, vec![group("g1", "A", &["f1"])]);
+        std::fs::write(&path, br#"{"language": "fr", "folderGroups": "none"}"#).unwrap();
+        let read = Stored::load(&path);
+        assert_eq!(read.language, "fr");
+        assert!(read.folder_groups.is_empty());
+        // A file from before the groups has none.
+        std::fs::write(&path, br#"{"language": "fr"}"#).unwrap();
+        assert!(Stored::load(&path).folder_groups.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

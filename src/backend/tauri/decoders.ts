@@ -399,14 +399,15 @@ const language: Decoder<Language | "system"> = (value, path) => {
 };
 
 /**
- * `folderView` and `showTraffic` came later: a shell without them reads as the list with the
- * network tiles shown.
+ * `folderView`, `showTraffic` and `folderGroups` came later: a shell without them reads as the
+ * list with the network tiles shown and no groups.
  */
 export const settings = object({
   autostart: bool,
   language,
   folderView: orDefault(literal("list", "grid"), "list"),
   showTraffic: orDefault(bool, true),
+  folderGroups: orDefault(array(object({ id: str, name: str, folders: array(str) })), []),
 }) satisfies Decoder<Settings>;
 
 /**

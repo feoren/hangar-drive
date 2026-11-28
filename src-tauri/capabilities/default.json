@@ -98,6 +98,7 @@
     "allow-set-language",
     "allow-set-folder-view",
     "allow-set-show-traffic",
+    "allow-set-folder-groups",
     "allow-get-about",
     "allow-update-tray",
     "allow-show-window",

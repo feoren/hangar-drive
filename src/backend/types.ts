@@ -700,12 +700,23 @@ export interface AcceptedHeads {
 /** How the main window lists the folders (UX 6.3). */
 export type FolderView = "list" | "grid";
 
+/**
+ * One of the person's own folder groups, a tab above the folders (UX 6.3). Per device; a folder
+ * is in at most one group. The shell keeps only sound groups (`settings::sanitize_groups`).
+ */
+export interface FolderGroup {
+  readonly id: string;
+  readonly name: string;
+  readonly folders: readonly FolderId[];
+}
+
 export interface Settings {
   readonly autostart: boolean;
   readonly language: Language | "system";
   readonly folderView: FolderView;
   /** The network tiles in the main window's header (UX 6.3). */
   readonly showTraffic: boolean;
+  readonly folderGroups: readonly FolderGroup[];
 }
 
 export interface About {
@@ -1081,6 +1092,8 @@ export interface Backend {
   setLanguage(language: Language | "system"): Promise<void>;
   setFolderView(view: FolderView): Promise<void>;
   setShowTraffic(on: boolean): Promise<void>;
+  /** The whole list; the shell drops what breaks a rule. */
+  setFolderGroups(groups: readonly FolderGroup[]): Promise<void>;
   getAbout(): Promise<About>;
 
   // Tray (6.1, 6.2): the window computes icon, tooltip and menu, the backend draws them.

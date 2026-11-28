@@ -37,6 +37,9 @@ export type OpenDialog =
   | { readonly kind: "stopFolder"; readonly folder: Folder }
   | { readonly kind: "folderNumber"; readonly folder: Folder }
   | { readonly kind: "notSynced"; readonly folder: Folder }
+  /** A new folder group, or the name of one (UX 6.3). */
+  | { readonly kind: "groupName"; readonly groupId: string | null }
+  | { readonly kind: "moveToGroup"; readonly folder: Folder }
   | { readonly kind: "addFolder" }
   /** `link`: a pairing link the OS handed over, filled in. */
   | { readonly kind: "serverScan"; readonly link?: string }

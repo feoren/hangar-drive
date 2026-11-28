@@ -157,6 +157,7 @@ describe("folder row memo", () => {
     online: true,
     open,
     onDeleted,
+    hasGroups: false,
     index: 0,
     tabIndex: 0 as const,
     onItemFocus,
@@ -173,6 +174,13 @@ describe("folder row memo", () => {
     ).toBe(false);
     expect(
       sameRowProps(props({ kind: "upToDate" }), { ...props({ kind: "upToDate" }), tabIndex: -1 }),
+    ).toBe(false);
+    // The row menu offers "In Gruppe verschieben" once there are groups.
+    expect(
+      sameRowProps(props({ kind: "upToDate" }), {
+        ...props({ kind: "upToDate" }),
+        hasGroups: true,
+      }),
     ).toBe(false);
   });
 });

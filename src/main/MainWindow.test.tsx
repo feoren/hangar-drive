@@ -783,12 +783,44 @@ describe("folders", () => {
     expect(dialog()?.textContent).toContain("Gerade keine Verbindung zum Server.");
   });
 
-  it("shows the quiet lines of a folder: no news, and what is never synced", async () => {
+  it("puts a folder's hints into its row: no news, and what is never synced", async () => {
     await renderApp("freeze");
-    expect(text()).toContain("Seit 14 Tagen nichts Neues von deinen anderen Geräten.");
-    await click("3 Einträge werden nicht synchronisiert");
+    const hints = all(".folder-row .row-hint");
+    expect(hints.map((hint) => hint.textContent)).toEqual(["14 Tage ohne Neues", "3 ausgelassen"]);
+    // The whole sentences are the tooltips and part of the row's accessible name.
+    expect(hints[0]?.getAttribute("title")).toBe(
+      "Seit 14 Tagen nichts Neues von deinen anderen Geräten. Wenn du dort etwas geändert hast, vergleiche die Ordnernummer.",
+    );
+    expect(hints[1]?.getAttribute("title")).toBe("3 Einträge werden nicht synchronisiert");
+    const row = hints[1]?.closest(".row-main");
+    expect(row?.getAttribute("aria-label")).toContain("3 Einträge werden nicht synchronisiert");
+    // No loose line below the row any more.
+    expect(document.querySelector(".folder-row > .row-note")).toBeNull();
+    const hint = hints[1];
+    if (!hint) throw new Error("no hint");
+    await click(hint);
+    expect(dialogTitle()).toBe("3 Einträge werden nicht synchronisiert");
     expect(dialog()?.textContent).toContain("Verknüpfungen und Links werden nicht synchronisiert.");
     expect(dialog()?.textContent).toContain("desktop.ini");
+  });
+
+  it("opens the folder number with the whole no-news sentence from that hint", async () => {
+    await renderApp("freeze");
+    const hint = document.querySelector<HTMLElement>('.row-hint[data-hint="freeze"]');
+    if (!hint) throw new Error("no hint");
+    await click(hint);
+    expect(dialog()?.textContent).toContain(
+      "Seit 14 Tagen nichts Neues von deinen anderen Geräten.",
+    );
+  });
+
+  it("reaches the entries left out from the row menu too, for the keyboard", async () => {
+    await renderApp("freeze");
+    const hint = document.querySelector('.row-hint[data-hint="notSynced"]');
+    const name = hint?.closest(".folder-row")?.querySelector(".row-name")?.textContent ?? "";
+    await click(`Aktionen für „${name}“`);
+    await click("3 Einträge werden nicht synchronisiert");
+    expect(dialogTitle()).toBe("3 Einträge werden nicht synchronisiert");
   });
 
   it("invites to add the first folder", async () => {

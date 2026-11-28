@@ -147,7 +147,7 @@ fn hex(byte: u8) -> Option<u8> {
 /// every space separator but the plain space (Zs: the no-break space, the en and em spaces, the
 /// ideographic space ...), the line and paragraph separators, the variation selectors and the
 /// Hangul fillers. The question shows the path, so it must read as what it is.
-fn invisible(c: char) -> bool {
+pub(crate) fn invisible(c: char) -> bool {
     matches!(c,
         // Cf
         '\u{00AD}'

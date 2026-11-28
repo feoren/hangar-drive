@@ -29,6 +29,7 @@ import type {
   DeviceList,
   FolderChoice,
   FolderId,
+  FolderGroup,
   FolderView,
   FolderPlace,
   FolderRefusal,
@@ -1625,6 +1626,11 @@ export class MockBackend implements Backend {
   async setFolderView(view: FolderView): Promise<void> {
     await this.call(`setFolderView:${view}`);
     this.state.settings = { ...this.state.settings, folderView: view };
+  }
+
+  async setFolderGroups(groups: readonly FolderGroup[]): Promise<void> {
+    await this.call(`setFolderGroups:${groups.map((group) => group.name).join("|")}`);
+    this.state.settings = { ...this.state.settings, folderGroups: groups };
   }
 
   async setShowTraffic(on: boolean): Promise<void> {
