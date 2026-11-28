@@ -785,15 +785,74 @@ The tray shows one state for the whole app, the most urgent across all folders. 
   (`--ok`) when the folder is up to date and the server answers, red (`--error`) when it stopped
   (every reason of `folder.reason.*`), neutral while syncing, paused or offline. A segmented
   switch next to "Ordner" (`main.view`, "Liste" and "Kacheln", `aria-pressed`) shows the same rows
-  as cards: icon, name (wrapping, never cut off), status and size, the path as tooltip, the row
-  menu in the corner, and "Ordner hinzufügen" as a dashed card; the grid reflows from one column at
-  the minimum width. The choice is kept in the shell's `settings.json` (`folderView`,
-  `set_folder_view`). The row menu:
+  as cards; the choice is kept in the shell's `settings.json` (`folderView`, `set_folder_view`).
+- **Cards.** [Design, owner 2026-11-28: "absolut benutzerfreundlich, einfach und schön"] A card
+  holds the folder icon (the folder with "!" for a stopped folder), the name in at most two lines
+  with an ellipsis, and at its foot the one short status line and the quiet files and size line.
+  Every card has the height of the tallest (`grid-auto-rows: 1fr`), so the grid reads as calm
+  rows; the path is the card's tooltip only, since a card has no room for a path that is cut
+  twice. With a mouse the card's "…" appears on hover and while the card has the focus; touch and
+  pen (`hover: none` or `pointer: coarse`) always see it, and the keyboard opens it with Shift+F10
+  on the card as in the list. "Ordner hinzufügen" is a dashed card; the grid reflows from one
+  column at the minimum width.
+- **Hints in the row.** [Design, owner 2026-11-28] A folder's two quiet notes no longer float as
+  loose lines under the row, where they read as belonging to no folder. They sit in the row
+  itself, after the path on the path line: a mark and a few words, "3 ausgelassen"
+  (`names.notSynced.short`, entries that are never synced, 7.2) and "14 Tage ohne Neues"
+  (`freeze.short`, 8.7, in the warning tone). The path gives up its parent folders first, so the
+  row keeps its height with or without them. The whole sentences (`names.notSynced`,
+  `freeze.line`) are their tooltips and part of the row's accessible name. A click opens what the
+  hint is about: the list of entries, or the folder number with the whole no-news sentence above
+  it. The row is one button, and a button cannot hold another, so the hint is a part of it that
+  the row's click handler recognizes; the keyboard reaches the same list through the row menu
+  ("3 Einträge werden nicht synchronisiert") and the folder number through "Ordnernummer
+  anzeigen". On a card the hints are small round badges on the corner of the folder icon, without
+  words. Each hint has its own mark, an "i" for the entries left out and a clock for no news, so
+  the badges differ by shape and not by color alone (UX 12).
+- **Search.** [Design, owner 2026-11-28] A field "Ordner suchen" left of the view switch, exactly
+  as high (32 px), filters the folders of the shown tab by name and path, without case and
+  accents ("muller" finds "Müller"). Its ✕ and Escape clear it. While a search runs, "Ordner
+  hinzufügen" leaves the list, and with no hit a short line says "Kein Ordner passt zu „…“."
+  (`search.*`). The search is not kept: a new window starts with all folders.
+- **Folder groups as tabs.** [Design, owner 2026-11-28] The person may sort folders into own
+  groups, shown as tabs above the list: "Alle" first, then the groups in the order they were made;
+  a tab shows only its folders. Before the first group there is no tab bar, only a quiet button
+  "Neue Gruppe" next to the search, so the window stays as calm as before for everyone who never
+  groups. Afterwards "+" at the end of the tab bar makes another (up to 50). A small dialog asks
+  for the name (at most 40 characters; an empty name or one another group has, compared without
+  case and accents, is refused in words). The shown group has its own "…" after the tabs, also
+  opened by a right click or Shift+F10 on its tab, with "Umbenennen" and "Gruppe löschen".
+  Deleting asks nothing, since it removes only the group: its folders stay under "Alle", and a
+  line says so with "Rückgängig" (`common.undo`), which brings the group back with its folders
+  and shows it again. A folder's row menu gets "In Gruppe verschieben …" once a group exists; a small
+  dialog lists "Keine Gruppe" and the groups, the current one checked, and one click moves the
+  folder. A folder is in at most one group. "Ordner hinzufügen" belongs to "Alle"; an empty group
+  says how to fill it. The tabs are an ARIA tablist (arrow keys, Home and End move and show a
+  tab, one tab stop), the list below is its tab panel. More tabs than fit scroll sideways: a thin
+  scrollbar, the mouse wheel turned sideways while there is room (at either end it scrolls the
+  page), and the shown tab always brought into sight after a click, a key and a restart, instantly
+  and never animated (`revealScroll`, `wheelScroll` in `src/main/FolderGroups.tsx`). Groups are per device, since the folders
+  are this device's paths: they live in the shell's `settings.json` (`folderGroups`, written whole
+  by `set_folder_groups`). The shell checks them on every load and save
+  (`settings::sanitize_groups`): ids of letters, digits, `-` and `_`, unique; names trimmed,
+  without control characters and without the characters that change how text looks unseen (the
+  set of `handover::invisible`: bidi controls, zero width characters, line separators; the zero
+  width joiner and the emoji variation selectors stay, a look-alike space becomes a plain one),
+  not empty, cut at 40 characters; each folder in the first group
+  that names it; at most 50 groups and 2000 grouped folders. A broken entry is dropped on its own
+  and never costs the other settings. The window drops folders that no longer exist when it saves
+  (the shell does not know the folders when it loads). The shown tab is a convenience of this
+  window, kept in its local storage; a tab whose group is gone falls back to "Alle". The rules
+  (which folders a tab shows, the search, names, moves) are one pure module,
+  `src/main/groupRules.ts`, with its own tests.
+- **Row menu.**
   - Im Explorer öffnen (also on double click and Enter)
+  - In Gruppe verschieben … (once a group exists)
   - Frühere Versionen
   - Papierkorb
   - Pausieren / Fortsetzen (this folder only)
   - Ordnernummer anzeigen (for comparing with another device, 8.6 and 8.7)
+  - "{count} Einträge werden nicht synchronisiert" (only with such entries; the hint's list)
   - Auf diesem Gerät nicht mehr synchronisieren
 - **"Ordner hinzufügen"** offers the folder picker with the rules of setup step 3, or, if the
   account has folders that are not on this device, first a list of those ("Auf deinen anderen
@@ -937,9 +996,10 @@ with the matching banner focused.
   as a symbolic link under the same name, appear in the same list with
   `names.cannotCreate` and only "Ignorieren".
 - **What is never synced** [ADR 7: links, junctions, system files, the built-in ignore list] is
-  not a problem and raises no banner. The folder details show one quiet line, "{count} Einträge
-  werden nicht synchronisiert", which opens the list with the reason per entry, so nobody wonders
-  why a shortcut is missing on the other computer. [Design]
+  not a problem and raises no banner. The folder's row shows a quiet hint after its path, "{count}
+  ausgelassen" (the sentence "{count} Einträge werden nicht synchronisiert" is its tooltip), which
+  opens the list with the reason per entry, so nobody wonders why a shortcut is missing on the
+  other computer (6.3, "Hints in the row"). [Design]
 
 ## 8. Problems
 
@@ -1251,10 +1311,11 @@ The dialog has one decision per screen. [ADR 4 "Re-anchor" step 1, Design]
 
 - **Trigger.** [ADR 4] This device has seen no new commit from any sibling device for 14 days
   while it was online, and the account has more than one device. [Design for the threshold]
-- **Presentation.** Not a problem state, a quiet line in the folder's details: "Seit 14 Tagen
-  nichts Neues von deinen anderen Geräten. Wenn du dort etwas geändert hast, vergleiche die
-  Ordnernummer." with "Ordnernummer vergleichen", which shows the folder safety number in the same
-  six groups of five as the pairing screen. [Design]
+- **Presentation.** Not a problem state, a quiet hint in the folder's row, after its path and in
+  the warning tone: "14 Tage ohne Neues" (`freeze.short`), with the sentence "Seit 14 Tagen nichts
+  Neues von deinen anderen Geräten. Wenn du dort etwas geändert hast, vergleiche die Ordnernummer."
+  as its tooltip. A click opens the folder number with that sentence above it, in the same six
+  groups of five as the pairing screen (6.3, "Hints in the row"). [Design]
 
 ### 8.9 Changes from a removed device
 
@@ -1879,6 +1940,23 @@ is the kind of small mistake that makes an app feel careless. [Design]
 | `main.view` | Ansicht | View |
 | `main.view.list` | Liste | List |
 | `main.view.grid` | Kacheln | Grid |
+| `search.placeholder` | Ordner suchen | Search folders |
+| `search.clear` | Suche leeren | Clear search |
+| `search.empty` | Kein Ordner passt zu „{query}“. | No folder matches “{query}”. |
+| `groups.all` | Alle | All |
+| `groups.label` | Ordnergruppen | Folder groups |
+| `groups.new` | Neue Gruppe | New group |
+| `groups.name` | Name | Name |
+| `groups.create` | Anlegen | Create |
+| `groups.rename` | Umbenennen | Rename |
+| `groups.renameTitle` | Gruppe umbenennen | Rename group |
+| `groups.delete` | Gruppe löschen | Delete group |
+| `groups.deleted` | „{group}“ ist gelöscht. Die Ordner bleiben unter „Alle“. | “{group}” is deleted. Its folders stay under “All”. |
+| `groups.empty` | In dieser Gruppe ist noch kein Ordner. Verschiebe einen über sein Menü „…“ hierher. | No folder in this group yet. Move one here from its “…” menu. |
+| `groups.nameEmpty` | Gib einen Namen ein. | Enter a name. |
+| `groups.nameTaken` | Eine Gruppe mit diesem Namen gibt es schon. | A group with this name already exists. |
+| `groups.moveTitle` | „{folder}“ verschieben | Move “{folder}” |
+| `groups.none` | Keine Gruppe | No group |
 | `main.moreNotices.one` | Noch {count} weiterer Hinweis | {count} more notice |
 | `main.moreNotices.other` | Noch {count} weitere Hinweise | {count} more notices |
 | `main.storage` | {used} von {quota} auf deinem Server belegt | {used} of {quota} used on your server |
@@ -1900,6 +1978,7 @@ is the kind of small mistake that makes an app feel careless. [Design]
 | `folder.short.stopped.treeLimit` | Stand zu groß | Version too large |
 | `folder.short.stopped.tooLarge` | Ordner zu groß | Folder too large |
 | `folder.menu.open` | Im Explorer öffnen | Show in Explorer |
+| `folder.menu.move` | In Gruppe verschieben … | Move to group … |
 | `folder.menu.versions` | Frühere Versionen | Earlier versions |
 | `folder.menu.trash` | Papierkorb | Trash |
 | `folder.menu.pause` | Pausieren | Pause |
@@ -1985,6 +2064,8 @@ is the kind of small mistake that makes an app feel careless. [Design]
 | `names.cannotCreate` | Das lässt sich hier nicht anlegen, weil an dieser Stelle schon eine Verknüpfung oder Systemdatei liegt. | This cannot be created here because a shortcut or system file is already in its place. |
 | `names.notSynced.one` | {count} Eintrag wird nicht synchronisiert | {count} entry is not synced |
 | `names.notSynced.other` | {count} Einträge werden nicht synchronisiert | {count} entries are not synced |
+| `names.notSynced.short.one` | {count} ausgelassen | {count} skipped |
+| `names.notSynced.short.other` | {count} ausgelassen | {count} skipped |
 | `names.notSynced.link` | Verknüpfungen und Links werden nicht synchronisiert. | Shortcuts and links are not synced. |
 | `names.notSynced.system` | Systemdateien werden nicht synchronisiert. | System files are not synced. |
 | `names.ignore` | Ignorieren | Ignore |
@@ -2088,7 +2169,8 @@ is the kind of small mistake that makes an app feel careless. [Design]
 | `older.donePerDevice` | Ist der Ordner auf einem anderen Gerät auch angehalten, bestätige es dort genauso. | If the folder is paused on another device too, confirm there the same way. |
 | `freeze.line.one` | Seit {days} Tag nichts Neues von deinen anderen Geräten. Wenn du dort etwas geändert hast, vergleiche die Ordnernummer. | Nothing new from your other devices for {days} day. If you changed something there, compare the folder number. |
 | `freeze.line.other` | Seit {days} Tagen nichts Neues von deinen anderen Geräten. Wenn du dort etwas geändert hast, vergleiche die Ordnernummer. | Nothing new from your other devices for {days} days. If you changed something there, compare the folder number. |
-| `freeze.compare` | Ordnernummer vergleichen | Compare folder number |
+| `freeze.short.one` | {days} Tag ohne Neues | No news for {days} day |
+| `freeze.short.other` | {days} Tage ohne Neues | No news for {days} days |
 | `freeze.compareBody` | Öffne diesen Ordner auf einem anderen Gerät und vergleiche die Zahlen. Sind sie gleich, ist alles in Ordnung. | Open this folder on another device and compare the numbers. If they are the same, everything is fine. |
 | `removed.body` | Dieses Gerät wurde von „{device}“ entfernt. Deine Dateien bleiben hier, werden aber nicht mehr synchronisiert. | This device was removed by “{device}”. Your files stay here but no longer sync. |
 | `removed.repair` | Wieder koppeln | Pair again |
