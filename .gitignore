@@ -27,3 +27,6 @@ src-tauri/tests/.tmp/
 # Data folder of a local server run (HANGAR_DRIVE_DATA_DIR defaults to ./data)
 /data/
 !.env.example
+
+# Hangar Drive's own reserved folder (root marker, downloads in progress) in a synced working copy
+.hangar-drive/
