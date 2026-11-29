@@ -18,6 +18,7 @@
 //! | `GET`, `PUT /api/v1/account/records/{kind}[/{folder}]` | [`RecordPut`] | [`RecordResponse`] |
 //! | `GET /api/v1/account/feed?after=N` | | [`FeedPage`] |
 //! | `GET /api/v1/account/events` (SSE) | | [`SequenceEvent`] per event |
+//! | `GET /api/v1/account/devices` | | [`DevicesSeen`] |
 //! | `PUT /api/v1/pairing/{pairing id}` | | [`PairingReservation`] |
 //! | `POST /api/v1/pairing/{pairing id}` | [`PairingRequest`] | `204` |
 //! | `GET /api/v1/pairing/{pairing id}` | | [`PairingRequest`] |
@@ -73,6 +74,8 @@ pub const LOG_PATH: &str = "/api/v1/account/log";
 pub const FEED_PATH: &str = "/api/v1/account/feed";
 /// `GET`: the account's SSE stream of [`SequenceEvent`].
 pub const EVENTS_PATH: &str = "/api/v1/account/events";
+/// `GET`: when the server last saw each current device of the account ([`DevicesSeen`]).
+pub const DEVICES_PATH: &str = "/api/v1/account/devices";
 
 /// Path of this device's wrapped secret of `epoch`.
 pub fn epoch_key_path(epoch: Epoch) -> String {
@@ -248,6 +251,32 @@ pub struct SessionResponse {
     pub expires_in_secs: u32,
 }
 
+/// Milliseconds the server rounds a last seen time down to: one hour.
+pub const LAST_SEEN_PRECISION_MS: u64 = 3_600_000;
+
+/// When the server last saw one device: the start of the UTC hour of its last admitted call
+/// with a session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceSeen {
+    /// The device.
+    pub device: DeviceId,
+    /// Unix milliseconds, a multiple of [`LAST_SEEN_PRECISION_MS`].
+    pub last_seen_ms: u64,
+}
+
+/// The reply of [`DEVICES_PATH`]: the current devices of the session's own account that the
+/// server has seen since it keeps these times, in no particular order. A current device without
+/// an entry was not seen since then; a removed device never has one.
+///
+/// Only for the display ("last seen ... ago", the hint about a device not seen for long): the
+/// server's word, which a malicious server can make up. No sync, retention or removal rule may
+/// depend on it (ADR 0001, amendment 2026-11-29).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct DevicesSeen {
+    /// One entry per seen device.
+    pub devices: Vec<DeviceSeen>,
+}
+
 // ------------------------------------------------------------------------------------------
 // Device log, epochs, records
 // ------------------------------------------------------------------------------------------
@@ -355,6 +384,8 @@ pub enum ApiCall {
     GetFeed,
     /// `GET /api/v1/account/events`.
     Events,
+    /// `GET /api/v1/account/devices`: when the server last saw each device of the account.
+    GetDevices,
     /// `PUT /api/v1/pairing/{pairing id}`: the inviting device reserves the slot before it
     /// shows the offer; a new device can post only into a reserved, empty slot.
     ReservePairing,
@@ -1112,6 +1143,31 @@ mod tests {
     }
 
     #[test]
+    fn last_seen_times_travel_as_hour_multiples_per_device() {
+        assert_eq!(DEVICES_PATH, "/api/v1/account/devices");
+        let device = DeviceId::from_bytes([2; 16]);
+        let reply = DevicesSeen {
+            devices: vec![DeviceSeen {
+                device,
+                last_seen_ms: 5 * LAST_SEEN_PRECISION_MS,
+            }],
+        };
+        let value = serde_json::to_value(&reply).unwrap();
+        assert_eq!(
+            value,
+            json!({ "devices": [{ "device": "02".repeat(16), "last_seen_ms": 18_000_000 }] })
+        );
+        assert_eq!(serde_json::from_value::<DevicesSeen>(value).unwrap(), reply);
+        // A newer server may add fields; an older app still reads the list.
+        let newer = json!({ "devices": [], "note": 1 });
+        assert_eq!(
+            serde_json::from_value::<DevicesSeen>(newer).unwrap(),
+            DevicesSeen::default()
+        );
+        assert!(SessionScope::Device.allows(ApiCall::GetDevices));
+    }
+
+    #[test]
     fn record_keys_match_their_kind() {
         assert!(RecordKey::new(RecordKind::FolderKeys, None).is_none());
         assert!(RecordKey::new(RecordKind::Folders, Some(folder())).is_none());
@@ -1345,6 +1401,7 @@ mod tests {
             ApiCall::PutRecord,
             ApiCall::GetFeed,
             ApiCall::Events,
+            ApiCall::GetDevices,
             ApiCall::ReservePairing,
             ApiCall::GetPairing,
             ApiCall::ClosePairing,

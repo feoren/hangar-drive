@@ -5,6 +5,7 @@ pub mod accounts;
 pub mod admin;
 pub mod commits;
 pub mod devicelog;
+pub mod devices;
 pub mod feed;
 pub mod folders;
 pub mod notices;

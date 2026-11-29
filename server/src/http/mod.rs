@@ -18,7 +18,7 @@ use hangar_drive_protocol::api::ErrorCode;
 
 use crate::app::AppState;
 use crate::error::ApiError;
-use crate::service::sessions;
+use crate::service::{devices, sessions};
 use access::{Access, Handler};
 
 fn method_router(handler: Handler, filter: MethodFilter) -> MethodRouter<AppState> {
@@ -37,6 +37,7 @@ fn method_router(handler: Handler, filter: MethodFilter) -> MethodRouter<AppStat
         Handler::PutFolderRecord => on(filter, h::put_folder_record),
         Handler::Feed => on(filter, h::feed_page),
         Handler::Events => on(filter, h::events),
+        Handler::Devices => on(filter, h::devices),
         Handler::ReservePairing => on(filter, h::reserve_pairing),
         Handler::PostPairing => on(filter, h::post_pairing),
         Handler::GetPairing => on(filter, h::get_pairing),
@@ -223,6 +224,8 @@ async fn authorize_inner(
             ) {
                 return ApiError::from(denied).into_response();
             }
+            // An admitted call: its device was seen. Writes at most once an hour, beside the call.
+            devices::note_call(&app, &session);
             request.extensions_mut().insert(session);
             next.run(request).await
         }

@@ -30,7 +30,7 @@ use crate::http::extract::{
 };
 use crate::service::objects::{self, Precheck, Staged};
 use crate::service::sessions::{self, Session};
-use crate::service::{accounts, commits, devicelog, feed, folders, pairing, records};
+use crate::service::{accounts, commits, devicelog, devices, feed, folders, pairing, records};
 
 /// The session the authorization layer put on the request.
 pub struct Authed(pub Session);
@@ -248,6 +248,11 @@ pub async fn feed_page(
     After(after): After,
 ) -> ApiResult<Response> {
     Ok(Json(feed::page(&app, s.account_pk, after).await?).into_response())
+}
+
+/// `GET /account/devices`: the last seen times of the session's own account.
+pub async fn devices(State(app): State<AppState>, Authed(s): Authed) -> ApiResult<Response> {
+    Ok(Json(devices::list(&app, &s).await?).into_response())
 }
 
 /// SSE keepalive comments; below the 60 s read timeouts of common proxies.

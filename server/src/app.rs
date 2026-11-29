@@ -58,6 +58,8 @@ pub struct App {
     pub shutdown: watch::Receiver<bool>,
     /// Points where tests stop a call ([`Hooks`]); empty in a serving process.
     pub hooks: Hooks,
+    /// Last seen writes under way (`service::devices`).
+    pub seen_writes: crate::service::devices::SeenWrites,
 }
 
 /// A test hook: awaited at a fixed point of a call.

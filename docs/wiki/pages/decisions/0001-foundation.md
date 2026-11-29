@@ -4775,3 +4775,38 @@ check.
   further work; then they hold again. Small files and metadata always go. Limits: transfers
   under way are never stopped (a started hash, a download in parts, an upload already
   planned), and a join that the synced or the remote tree needs is hashed in any case.
+
+## Amendment 2026-11-29: last seen per device
+
+UX concept 10.1 shows each device's last contact ("zuletzt vor ...") and, after 90 days, the
+hint "Lange nicht gesehen". Before this amendment the server kept no such time, so the engine's
+`Device::last_seen` was always empty.
+
+- **What the server keeps** (`server/migrations/0007_device_seen.sql`, `service/devices.rs`):
+  one row per device of an account (account and device ID, as in `sessions`) with the start of
+  the UTC hour of the device's last call that passed the session check, its scope and its rate
+  limits. A sign-in alone does not count. No address, no user agent, no exact time.
+- **Write load:** the session check reads the stored hour in the query it makes anyway (a
+  `LEFT JOIN` on the table's primary key). Only a call in a later hour than the stored one
+  starts a write, which runs beside the call in the writer queue, so the call never waits for
+  it; while it is under way, further calls of the same device start none, and the statement
+  changes the row only to a later hour. That is at most one write per device and hour. Test
+  `a_device_is_written_at_most_once_an_hour` (`server/tests/device_seen.rs`).
+- **Route:** `GET /api/v1/account/devices` (`ApiCall::GetDevices`, reply `DevicesSeen` of
+  `hangar-drive-protocol`), only for a regular device's session and only for the session's own
+  account, which comes from the session alone; the route takes no account or device. It lists
+  only devices the verified log lists as current, with `last_seen_ms` a multiple of
+  `LAST_SEEN_PRECISION_MS` (one hour). Rate limits as for the other account calls (per token,
+  per device). Recovery sessions are refused.
+- **Removed devices:** the removal deletes the row in its own transaction. A write already
+  under way inserts only while the call's session still exists, and the removal deletes the
+  sessions in the same transaction, so no row comes back. The row goes with its account
+  (`ON DELETE CASCADE`).
+- **Trust:** only the display depends on it, as for the conflict marker in section 3. No sync,
+  retention, removal or recovery rule reads it. A malicious server can only suppress the hint
+  about a device not seen for long (by reporting a recent time) or show it falsely (by reporting
+  an old one or none); it learns nothing from it that its own request handling does not already
+  show it, and the person decides about removing a device in any case.
+- **Rounding:** one hour is enough for "zuletzt vor ..." beyond the first hour and for a 90 day
+  hint, and keeps the stored data, its copies in backups and the write load small. The app words
+  a time within the current hour without minutes, since the server never knows them.

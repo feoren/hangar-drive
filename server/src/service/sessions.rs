@@ -72,6 +72,9 @@ pub struct Session {
     pub scope: SessionScope,
     pub token_hash: [u8; 32],
     pub expires_ms: u64,
+    /// The device's stored last seen hour when the session was checked (`service::devices`),
+    /// read in the same query, so the check needs no second one to decide whether to write.
+    pub last_seen_ms: Option<u64>,
 }
 
 /// The challenge MAC: HMAC-SHA-256 (RFC 2104, the `hmac` crate the crypto crate uses) under the
@@ -376,15 +379,20 @@ async fn use_challenge(
 pub async fn authenticate(app: &App, token: &SessionToken) -> ApiResult<Session> {
     let hash = sha256(token.expose());
     let mut conn = app.db.acquire().await?;
-    type Row = (i64, Vec<u8>, i64, i64, i64, Vec<u8>, i64);
+    type Row = (i64, Vec<u8>, i64, i64, i64, Vec<u8>, i64, Option<i64>);
+    // The last seen hour comes along by the primary key of `device_seen` (service::devices).
     let row: Option<Row> = sqlx::query_as(
-        "SELECT s.account_pk, s.device, s.recovery, s.appended, s.expires_ms, a.id, a.log_length \
-         FROM sessions s JOIN accounts a ON a.pk = s.account_pk WHERE s.token_hash = ?",
+        "SELECT s.account_pk, s.device, s.recovery, s.appended, s.expires_ms, a.id, \
+         a.log_length, d.seen_ms \
+         FROM sessions s JOIN accounts a ON a.pk = s.account_pk \
+         LEFT JOIN device_seen d ON d.account_pk = s.account_pk AND d.device = s.device \
+         WHERE s.token_hash = ?",
     )
     .bind(hash.as_slice())
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((account_pk, device, recovery, appended, expires, account, log_length)) = row else {
+    let Some((account_pk, device, recovery, appended, expires, account, log_length, seen)) = row
+    else {
         return Err(ErrorCode::Unauthorized.into());
     };
     let expires_ms = u64_of(expires);
@@ -418,6 +426,7 @@ pub async fn authenticate(app: &App, token: &SessionToken) -> ApiResult<Session>
         scope,
         token_hash: hash,
         expires_ms,
+        last_seen_ms: seen.map(u64_of),
     })
 }
 

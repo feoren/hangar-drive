@@ -263,6 +263,7 @@ pub async fn open_app(
         concurrency: config.concurrency,
         shutdown: shutdown_rx,
         hooks: deps.hooks,
+        seen_writes: Default::default(),
     });
     Ok((app, shutdown))
 }

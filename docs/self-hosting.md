@@ -593,11 +593,13 @@ confidential, but keep them away from the people who should not delete them.
 A copy holds the whole data folder, not only the objects:
 
 - `drive.sqlite3` (with `drive.sqlite3-wal` and `drive.sqlite3-shm` while the server runs): the
-  metadata, that is accounts, device logs, commits, reference lists, pins, sealed records and
-  the change feed. Without it the objects cannot be told apart or restored. It holds no file
-  content and no names in the clear, but it does show which device wrote what and when, so
-  treat it like the objects. Deleted rows are overwritten in the file (`secure_delete`), so an
-  old copy holds only what was in the database when it was taken.
+  metadata, that is accounts, device logs, commits, reference lists, pins, sealed records, the
+  change feed and the hour each device was last seen (for the device list in the app, rounded
+  to the hour, without addresses, deleted when the device is removed). Without it the objects
+  cannot be told apart or restored. It holds no file content and no names in the clear, but it
+  does show which device wrote what and when, so treat it like the objects. Deleted rows are
+  overwritten in the file (`secure_delete`), so an old copy holds only what was in the database
+  when it was taken.
 - `server.secret`: the 32 byte key of the sign-in challenges and of the tags on session
   tokens. Without it the server makes a new one. That invalidates challenges in flight and
   signs out every device; each one signs in again on its next request without any action by

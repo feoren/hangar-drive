@@ -37,7 +37,7 @@ use crate::db::{begin_write, i64_of, u64_of};
 use crate::error::{ApiError, ApiResult};
 use crate::http::ratelimit::{RateLimiter, Scope};
 use crate::service::sessions::Session;
-use crate::service::{feed, objects, retention};
+use crate::service::{devices, feed, objects, retention};
 
 /// `GET /account/log?after=N`.
 pub async fn page(app: &App, session: &Session, after: u64) -> ApiResult<LogPage> {
@@ -171,6 +171,8 @@ pub async fn append(
                     .bind(device.as_bytes().as_slice())
                     .execute(&mut *tx)
                     .await?;
+                // Its last seen time goes with it (amendment 2026-11-29).
+                devices::forget(&mut tx, account.pk, device).await?;
                 // Its uncommitted uploads go now, not 24 hours later (security review MEDIUM 3).
                 let keys =
                     objects::drop_uploads_of(&mut tx, account.pk, account.id, device, now).await?;
