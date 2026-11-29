@@ -14,6 +14,7 @@ import type {
   DeleteOutcome,
   Device,
   DeviceList,
+  FamilyMember,
   FolderPlace,
   HeadsAnswer,
   InspectedLink,
@@ -421,6 +422,13 @@ export const about = object({
   build: nullable(num),
   updates: orDefault(bool, true),
 }) satisfies Decoder<About>;
+
+/** A sister a newer shell knows and this window does not is left out. */
+export const family = knownArray(
+  "app",
+  ["hangar", "hangar-note"],
+  object({ app: literal("hangar", "hangar-note"), installed: bool }),
+) satisfies Decoder<readonly FamilyMember[]>;
 
 export const updateCheck = union("kind", {
   upToDate: {},

@@ -1,10 +1,12 @@
-// Settings (UX 11), as cards of rows in four groups: what people change most on top, what
+// Settings (UX 11), as cards of rows in five groups: what people change most on top, what
 // starts over at the bottom and set apart.
 //   General: "Start at sign-in", the network tiles in the header, the language.
 //   Updates: the version with the update status and its one button, then the "on its own" switch
 //            (update/UpdateViews.tsx).
 //   Account: server, storage and how long earlier versions are kept, the account's notices and
 //            the two honest notes about encryption.
+//   Hangar family: the sister apps Hangar and Hangar Note, each with "Open" or "Learn more"
+//                  (FamilySection.tsx). Not a setting, so below the app's own groups.
 //   Troubleshooting: "Save error report", and "Reset this device" in a card of its own.
 // Every control saves at once; its state is the feedback, an error shows right below it. The
 // title and "Close" stay in place while the groups scroll between them.
@@ -23,6 +25,7 @@ import { errorText, useAction, useLoad } from "../ui/useAsync";
 import { formatVersion, withBuild } from "../version";
 import { PendingResetWarning } from "../setup/PendingReset";
 import { UpdatesSection } from "../update/UpdateViews";
+import { FamilySection } from "./FamilySection";
 import { SettingsGroup, SwitchRow } from "./SettingRows";
 
 export function SettingsDialog({ onClose }: { readonly onClose: () => void }) {
@@ -47,6 +50,7 @@ export function SettingsDialog({ onClose }: { readonly onClose: () => void }) {
         <GeneralSection />
         <UpdatesSection version={version} />
         <AccountSection />
+        <FamilySection />
         <ProblemsSection />
       </div>
       <div className="dialog-actions">

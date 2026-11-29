@@ -2777,6 +2777,20 @@ label.setting-text {
   max-width: 100%;
 }
 
+/* A sister app of the Hangar family: its logo, on its own dark tile, before its name. */
+.family-logo {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+}
+
+/* Logo and text together take the width other rows give their text, so the button wraps at the
+   same point; on a narrow screen the text shrinks beside the logo instead of falling below it. */
+.family-row .setting-text {
+  flex-basis: min(calc(16rem - 28px - var(--space-2)), calc(100% - 28px - var(--space-2)));
+}
+
 /* What appears below a row: an error, a saved path, the report preview, the download bar. */
 .setting-feedback {
   display: flex;

@@ -1620,7 +1620,7 @@ As few as possible; every entry needs a reason that holds against "just pick a g
 | **Netzwerkanzeige in der Kopfzeile** / Network activity in the header | on | The tiles move every second; someone who finds that distracting, or who works on a metered or watched connection and does not want to be reminded, can switch them off. Off, the header holds only the status. [Design, owner 2026-11-28] |
 | **Sprache** / Language | System | Twelve languages [project rules]; the system language is not always the one a person reads best, and the sister app has the same picker. [Design] |
 
-Plus one switch for updates (below). The window shows four groups, each a card of rows with the
+Plus one switch for updates (below). The window shows five groups, each a card of rows with the
 name and at most one line of help on the left and the control on the right; title and "Schließen"
 stay in place while only the groups scroll. A narrow window or large text puts the control under
 its text. [Design, owner 2026-11-29: "absolut benutzerfreundlich, einfach und schön"]
@@ -1634,7 +1634,23 @@ its text. [Design, owner 2026-11-29: "absolut benutzerfreundlich, einfach und sc
    ("30 Tage aufbewahrt"); below them the account notes and the two honest notes "Auf dem Server
    sind deine Dateien verschlüsselt." and "Deine Dateien liegen auf diesem Computer
    unverschlüsselt. Schalte die Laufwerksverschlüsselung deines Systems ein." [ADR Consequences]
-4. **Bei Problemen:** "Fehlerbericht" with the button "Speichern …" (a text file with versions,
+4. **Hangar-Familie:** the sister apps Hangar and Hangar Note, each a row with its logo (28 px,
+   decoration), its name, one line on what it is for, and one button: "Öffnen" when it is
+   installed, else "Mehr erfahren", which opens its product page in the browser. The button's
+   accessible name carries the app's name ("Hangar öffnen", "Mehr erfahren über Hangar Note"); a
+   failure shows under its row, and the row then turns to "Mehr erfahren" if the app is gone.
+   Whether an app is installed is read anew when the settings open and when the window gets the
+   focus back, from the sister's own `install.json` alone (no registry, no search); the window
+   names an app, never a path or an address, and the product pages are fixed in the shell.
+   A sister whose program lies in a synced folder, or on a path that other users of the computer
+   may change (the program or any folder above it, such as a data drive where Authenticated
+   Users have Modify), counts as not installed and shows "Mehr erfahren"; the default per-user
+   install in the local app data folder passes. [Security review MEDIUM]
+   Placed after Konto and before Bei Problemen: it is no setting of this app and is used rarely,
+   so it follows the app's own groups, and starting over stays the last thing, set apart. Without
+   an answer from the shell the group is left out. [Design, owner 2026-11-29: every app of the
+   family introduces its sisters]
+5. **Bei Problemen:** "Fehlerbericht" with the button "Speichern …" (a text file with versions,
    states and error codes, never file names or keys, previewed in the row before saving); set
    apart below it in a red-edged card "Dieses Gerät zurücksetzen" (security review L1): the
    account is forgotten on this device, the files stay; the native question with "Abbrechen" as
@@ -2392,6 +2408,15 @@ is the kind of small mistake that makes an app feel careless. [Design]
 | `settings.keptFor.one` | {days} Tag aufbewahrt | Kept for {days} day |
 | `settings.keptFor.other` | {days} Tage aufbewahrt | Kept for {days} days |
 | `settings.problems` | Bei Problemen | Troubleshooting |
+| `settings.family` | Hangar-Familie | Hangar family |
+| `family.hangar` | Hangar | Hangar |
+| `family.hangarNote` | Hangar Note | Hangar Note |
+| `family.hangar.line` | Lass KI-Coding-Agenten Seite an Seite arbeiten, als ein Team. | Run AI coding agents side by side, as one team. |
+| `family.hangarNote.line` | Deine Hangar-Notizen in einer eigenen App und auf deinem Desktop. | Your Hangar notes, in their own app and on your desktop. |
+| `family.open` | Öffnen | Open |
+| `family.learnMore` | Mehr erfahren | Learn more |
+| `family.openApp` | {name} öffnen | Open {name} |
+| `family.learnMoreApp` | Mehr erfahren über {name} | Learn more about {name} |
 | `settings.version` | Version {version} | Version {version} |
 | `settings.saveReport` | Fehlerbericht speichern | Save error report |
 | `settings.report` | Fehlerbericht | Error report |

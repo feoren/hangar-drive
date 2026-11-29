@@ -731,6 +731,15 @@ export interface About {
   readonly updates: boolean;
 }
 
+/** A sister app of the Hangar family, as the window names it to the shell. */
+export type FamilyApp = "hangar" | "hangar-note";
+
+/** Whether a sister is installed for this user; the shell never tells where. */
+export interface FamilyMember {
+  readonly app: FamilyApp;
+  readonly installed: boolean;
+}
+
 /** What `checkUpdate` found; nothing is downloaded yet. */
 export type UpdateCheck =
   | { readonly kind: "upToDate" }
@@ -1121,6 +1130,14 @@ export interface Backend {
   /** The whole list; the shell drops what breaks a rule. */
   setFolderGroups(groups: readonly FolderGroup[]): Promise<void>;
   getAbout(): Promise<About>;
+
+  // The Hangar family (11): the shell reads each sister's install.json anew; the window names an
+  // app only, never a path or an address.
+  getFamily(): Promise<readonly FamilyMember[]>;
+  /** Starts the sister; a running one comes to the front. */
+  openSibling(app: FamilyApp): Promise<void>;
+  /** Opens the sister's fixed product page in the browser. */
+  openSiblingPage(app: FamilyApp): Promise<void>;
 
   // Tray (6.1, 6.2): the window computes icon, tooltip and menu, the backend draws them.
   updateTray(model: TrayModel): Promise<void>;

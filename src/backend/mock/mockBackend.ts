@@ -27,6 +27,8 @@ import type {
   Device,
   DeviceId,
   DeviceList,
+  FamilyApp,
+  FamilyMember,
   FolderChoice,
   FolderId,
   FolderGroup,
@@ -130,6 +132,8 @@ export interface MockControls {
   clipboard: string;
   /** Files already at a place an account folder comes to (merge question, UX 6.5). */
   localFiles: number;
+  /** The sister apps installed for this user (the Hangar family in the settings). */
+  family: readonly FamilyApp[];
   /** The next call of any method fails with this code. */
   failNext: BackendErrorCode | null;
 }
@@ -158,6 +162,7 @@ const DEFAULT_CONTROLS: MockControls = {
   olderCheck: "stillOlder",
   clipboard: MOCK_INPUTS.invite,
   localFiles: 0,
+  family: ["hangar"],
   failNext: null,
 };
 
@@ -1667,6 +1672,26 @@ export class MockBackend implements Backend {
   async getAbout(): Promise<About> {
     await this.call("getAbout");
     return { version: "0.1.0", build: null, updates: this.updatesOn() };
+  }
+
+  // Hangar family
+
+  async getFamily(): Promise<readonly FamilyMember[]> {
+    await this.call("getFamily");
+    return (["hangar", "hangar-note"] as const).map((app) => ({
+      app,
+      installed: this.controls.family.includes(app),
+    }));
+  }
+
+  async openSibling(app: FamilyApp): Promise<void> {
+    await this.call(`openSibling:${app}`);
+    // As the shell: the program is looked up again right before the start.
+    if (!this.controls.family.includes(app)) throw new BackendError("unexpected", "openSibling");
+  }
+
+  async openSiblingPage(app: FamilyApp): Promise<void> {
+    await this.call(`openSiblingPage:${app}`);
   }
 
   // Tray

@@ -545,6 +545,31 @@ describe("tauri backend after the security review (L2, M2)", () => {
     await expect(old.backend.defaultFolderPlace()).rejects.toMatchObject({ code: "badResponse" });
   });
 
+  // The window names a sister by its word only; a sister a newer shell knows is left out.
+  it("reads the Hangar family and names a sister by its word only", async () => {
+    const { backend, calls } = backendWith({
+      get_family: [
+        { app: "hangar", installed: true },
+        { app: "hangar-note", installed: false },
+        { app: "hangar-later", installed: true },
+      ],
+      open_sibling: null,
+      open_sibling_page: null,
+    });
+    await expect(backend.getFamily()).resolves.toEqual([
+      { app: "hangar", installed: true },
+      { app: "hangar-note", installed: false },
+    ]);
+    await backend.openSibling("hangar");
+    await backend.openSiblingPage("hangar-note");
+    expect(calls.slice(1)).toEqual([
+      { command: "open_sibling", args: { app: "hangar" } },
+      { command: "open_sibling_page", args: { app: "hangar-note" } },
+    ]);
+    const broken = backendWith({ get_family: [{ app: "hangar", installed: "yes" }] });
+    await expect(broken.backend.getFamily()).rejects.toMatchObject({ code: "badResponse" });
+  });
+
   it("reads a refused place in a cloud folder", async () => {
     const { backend } = backendWith({ save_recovery_file: { kind: "inCloudFolder" } });
     await expect(backend.saveRecoveryFile(SHEET)).resolves.toEqual({ kind: "inCloudFolder" });

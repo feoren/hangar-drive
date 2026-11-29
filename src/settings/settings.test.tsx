@@ -9,6 +9,7 @@ import {
   dialogTitle,
   button,
   field,
+  flush,
   maybeButton,
   openMenu,
   renderApp,
@@ -34,7 +35,7 @@ function accountFacts(): [string, string][] {
 }
 
 describe("settings (UX 11)", () => {
-  it("has only autostart, the network tiles, the language and updates, then account and help", async () => {
+  it("has only autostart, the network tiles, the language and updates, then account, the family and help", async () => {
     await renderApp();
     await openMenu("Einstellungen");
     expect(dialogTitle()).toBe("Einstellungen");
@@ -44,6 +45,7 @@ describe("settings (UX 11)", () => {
       "Allgemein",
       "Updates",
       "Konto",
+      "Hangar-Familie",
       "Bei Problemen",
     ]);
     expect(accountFacts()).toEqual([
@@ -215,6 +217,89 @@ describe("settings (UX 11)", () => {
       .map((element) => element.textContent)
       .find((content) => content.startsWith("Version "));
     expect(line).toBe("Version 0.1.0-12");
+  });
+});
+
+/** The rows of the Hangar family: name, line and the button's text and accessible name. */
+function familyRows(): { name: string; line: string; button: string; label: string }[] {
+  return all('[role="dialog"] .family-row').map((row) => {
+    const control = row.querySelector("button");
+    return {
+      name: row.querySelector(".setting-title")?.textContent ?? "",
+      line: row.querySelector(".setting-help")?.textContent ?? "",
+      button: control?.textContent ?? "",
+      label: control?.getAttribute("aria-label") ?? "",
+    };
+  });
+}
+
+describe("Hangar family (UX 11)", () => {
+  it("introduces Hangar and Hangar Note with Open when installed and Learn more otherwise", async () => {
+    await renderApp();
+    await openMenu("Einstellungen");
+    expect(familyRows()).toEqual([
+      {
+        name: "Hangar",
+        line: "Lass KI-Coding-Agenten Seite an Seite arbeiten, als ein Team.",
+        button: "Öffnen",
+        label: "Hangar öffnen",
+      },
+      {
+        name: "Hangar Note",
+        line: "Deine Hangar-Notizen in einer eigenen App und auf deinem Desktop.",
+        button: "Mehr erfahren",
+        label: "Mehr erfahren über Hangar Note",
+      },
+    ]);
+    // The logos are decoration beside the name, at a small fixed size.
+    const logos = all('[role="dialog"] .family-row img');
+    expect(logos).toHaveLength(2);
+    for (const logo of logos) {
+      expect(logo.getAttribute("alt")).toBe("");
+      expect(logo.getAttribute("width")).toBe("28");
+    }
+  });
+
+  it("opens an installed sister and the product page of the other, by name only", async () => {
+    const { mock } = await renderApp();
+    await openMenu("Einstellungen");
+    await click("Hangar öffnen");
+    expect(mock.calls).toContain("openSibling:hangar");
+    await click("Mehr erfahren über Hangar Note");
+    expect(mock.calls).toContain("openSiblingPage:hangar-note");
+    expect(mock.calls).not.toContain("openSibling:hangar-note");
+    expect(document.querySelector('[role="dialog"] .family-row .feedback')).toBeNull();
+  });
+
+  it("asks again when the window gets the focus back", async () => {
+    const { mock } = await renderApp();
+    await openMenu("Einstellungen");
+    expect(familyRows().map((row) => row.button)).toEqual(["Öffnen", "Mehr erfahren"]);
+    mock.controls.family = ["hangar", "hangar-note"];
+    window.dispatchEvent(new Event("focus"));
+    await flush();
+    expect(familyRows().map((row) => row.button)).toEqual(["Öffnen", "Öffnen"]);
+  });
+
+  it("says under the row when a sister does not start and then offers its page", async () => {
+    const { mock } = await renderApp();
+    await openMenu("Einstellungen");
+    // Uninstalled since the settings opened.
+    mock.controls.family = [];
+    await click("Hangar öffnen");
+    await flush();
+    const row = all('[role="dialog"] .family-row')[0];
+    expect(row?.querySelector(".feedback")?.textContent).toBeTruthy();
+    expect(familyRows()[0]?.button).toBe("Mehr erfahren");
+  });
+
+  it("leaves the group out while the shell does not answer", async () => {
+    const { mock } = await renderApp();
+    mock.getFamily = () => Promise.reject(new Error("not found"));
+    await openMenu("Einstellungen");
+    expect(all('[role="dialog"] h3').map((heading) => heading.textContent)).not.toContain(
+      "Hangar-Familie",
+    );
   });
 });
 

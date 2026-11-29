@@ -18,6 +18,7 @@ import type {
   BackendEvent,
   DeleteOutcome,
   DeviceId,
+  FamilyApp,
   FolderChoice,
   FolderId,
   FolderGroup,
@@ -493,6 +494,16 @@ export class TauriBackend implements Backend {
   }
   getAbout() {
     return this.call("getAbout", {}, d.about);
+  }
+
+  getFamily() {
+    return this.call("getFamily", {}, d.family);
+  }
+  async openSibling(app: FamilyApp) {
+    await this.run("openSibling", { app });
+  }
+  async openSiblingPage(app: FamilyApp) {
+    await this.run("openSiblingPage", { app });
   }
 
   async updateTray(model: TrayModel) {

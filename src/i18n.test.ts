@@ -109,6 +109,23 @@ describe("dictionaries", () => {
     }
   });
 
+  // WCAG 2.5.3 (label in name): a person who says the button's visible text, or a screen reader
+  // that reads it, must find it in the name the button carries with the app's name.
+  it("keep the visible family button text inside the button's accessible name", () => {
+    const pairs = [
+      ["family.open", "family.openApp"],
+      ["family.learnMore", "family.learnMoreApp"],
+    ] as const;
+    for (const language of LANGUAGES) {
+      const words = DICTIONARIES[language];
+      for (const [shown, named] of pairs) {
+        expect(words[named].toLocaleLowerCase(LOCALES[language]), `${language}:${named}`).toContain(
+          words[shown].toLocaleLowerCase(LOCALES[language]),
+        );
+      }
+    }
+  });
+
   it("contain no empty texts", () => {
     for (const language of LANGUAGES) {
       for (const [key, value] of entries(language)) {
