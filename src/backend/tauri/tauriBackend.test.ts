@@ -105,6 +105,21 @@ describe("tauri backend", () => {
     }
   });
 
+  it("sends the cursor of the recent changes and decodes their page", async () => {
+    const page = await new MockBackend().getChanges("f-main", null);
+    const { backend, calls } = backendWith({ get_changes: JSON.parse(JSON.stringify(page)) });
+    await expect(backend.getChanges("f-main", "ab:3")).resolves.toEqual(page);
+    expect(calls).toEqual([
+      { command: "get_changes", args: { folderId: "f-main", cursor: "ab:3" } },
+    ]);
+    const odd = backendWith({
+      get_changes: { ...page, entries: [{ ...page.entries[0], change: "touched" }] },
+    });
+    await expect(odd.backend.getChanges("f-main", null)).rejects.toMatchObject({
+      code: "badResponse",
+    });
+  });
+
   // Security review "recovery" H1 and L1: both recovery banners come through exactly as the
   // engine writes them (serde tag "kind", camelCase).
   it("decodes the two recovery warnings", async () => {

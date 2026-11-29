@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { BackendError } from "../errors";
 import type { BackendEvent, PairInput } from "../types";
-import { MOCK_INPUTS, MockBackend, readableClipboard } from "./mockBackend";
+import { MOCK_CHANGES_PAGE, MOCK_INPUTS, MockBackend, readableClipboard } from "./mockBackend";
 import { SCENARIOS, scenarioState } from "./scenarios";
 
 describe("mock scenarios", () => {
@@ -411,6 +411,23 @@ describe("mock recovery reminder", () => {
     await periodic.confirmRecoveryReminder();
     expect(await periodic.getRecoveryReminder()).toEqual({ due: false, reason: null });
     expect(periodic.calls).toContain("confirmRecoveryReminder");
+  });
+
+  it("pages the recent changes and drops the restore of a file that came back", async () => {
+    const mock = new MockBackend();
+    const first = await mock.getChanges("f-main", null);
+    expect(first.entries).toHaveLength(MOCK_CHANGES_PAGE);
+    expect(first.next).toBe(String(MOCK_CHANGES_PAGE));
+    const second = await mock.getChanges("f-main", first.next);
+    expect(second.next).toBeNull();
+    expect(new Set([...first.entries, ...second.entries].map((e) => e.id)).size).toBe(8);
+    const deleted = first.entries.find((e) => e.trashId !== null);
+    await mock.restoreTrash("f-main", [deleted?.trashId ?? ""]);
+    const again = await mock.getChanges("f-main", null);
+    expect(again.entries.find((e) => e.id === deleted?.id)?.trashId).toBeNull();
+    await expect(mock.getChanges("f-main", "nonsense")).rejects.toMatchObject({
+      code: "unexpected",
+    });
   });
 
   it("ends once a renewed code is confirmed", async () => {

@@ -469,6 +469,13 @@ function FolderRowView({
         ]
       : []),
     {
+      id: "changes",
+      label: t("folder.menu.changes"),
+      onSelect: () => {
+        open({ kind: "restore", folderId: folder.id, tab: "changes" });
+      },
+    },
+    {
       id: "versions",
       label: t("folder.menu.versions"),
       onSelect: () => {

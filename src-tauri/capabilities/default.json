@@ -71,6 +71,7 @@
     "allow-reset-folder",
     "allow-find-before-device",
     "allow-get-trash",
+    "allow-get-changes",
     "allow-restore-trash",
     "allow-list-devices",
     "allow-rename-device",

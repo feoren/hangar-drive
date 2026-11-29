@@ -633,6 +633,37 @@ export interface TrashItem {
   readonly device: string;
 }
 
+export type ChangeKind = "added" | "changed" | "deleted" | "renamed" | "moved";
+
+/** One row of a folder's recent changes (UX 9.5). */
+export interface ChangeEntry {
+  readonly id: string;
+  /** Path inside the folder, "/" separated; a deleted item's last path. */
+  readonly path: string;
+  readonly name: string;
+  readonly kind: "file" | "dir";
+  readonly change: ChangeKind;
+  /** The old name of a renamed item, the old parent path of a moved one ("" for the top). */
+  readonly from: string | null;
+  /** The old name of a moved item that was renamed in the same step, else null. */
+  readonly fromName: string | null;
+  /** From the verified device list; "" for a device no longer in the account. */
+  readonly device: string;
+  readonly at: Millis;
+  /** The timeline entry before the change, for "earlier version". */
+  readonly beforeId: string;
+  /** A deleted file that is still gone: its trash item, for `restoreTrash`. */
+  readonly trashId: string | null;
+}
+
+export interface ChangePage {
+  readonly entries: readonly ChangeEntry[];
+  /** The cursor of the next page, null at the end. */
+  readonly next: string | null;
+  /** Versions on this page whose trees the server no longer holds. */
+  readonly expiredCount: number;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Devices
 
@@ -1120,6 +1151,11 @@ export interface Backend {
   /** The entry for "state before changes from ..." (9.4), null when there is none. */
   findBeforeDevice(folderId: FolderId, deviceId: DeviceId, from: Millis): Promise<string | null>;
   getTrash(folderId: FolderId): Promise<readonly TrashItem[]>;
+  /**
+   * A page of the folder's recent changes, newest first, at most 100 rows; `cursor` is the
+   * `next` of the page before, null for the first page.
+   */
+  getChanges(folderId: FolderId, cursor: string | null): Promise<ChangePage>;
   restoreTrash(folderId: FolderId, itemIds: readonly string[]): Promise<RestoreOutcome>;
 
   // Devices (10)

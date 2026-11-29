@@ -778,6 +778,7 @@ describe("folders", () => {
     const items = all('[role="menuitem"]').map((item) => item.textContent);
     expect(items).toEqual([
       "Im Explorer öffnen",
+      "Letzte Änderungen",
       "Frühere Versionen",
       "Papierkorb",
       "Pausieren",
@@ -787,7 +788,7 @@ describe("folders", () => {
     ]);
     expect(document.activeElement?.textContent).toBe("Im Explorer öffnen");
     await key(document.activeElement ?? document.body, "ArrowDown");
-    expect(document.activeElement?.textContent).toBe("Frühere Versionen");
+    expect(document.activeElement?.textContent).toBe("Letzte Änderungen");
     await key(document.activeElement ?? document.body, "Escape");
     expect(all('[role="menu"]')).toHaveLength(0);
     expect(document.activeElement).toBe(row);

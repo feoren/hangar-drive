@@ -22,6 +22,7 @@ import type {
   ActivityEntry,
   Backend,
   BackendEvent,
+  ChangePage,
   ConflictGroup,
   DeleteOutcome,
   Device,
@@ -105,6 +106,12 @@ export const MOCK_INPUTS = {
     "any 32 characters; starting with H: other app, 0000…: unknown, 1111…: used; at the last step 2222…: used meanwhile, 3333…: offline once, 4444…: the list changes once",
 } as const;
 
+/**
+ * Rows of one page of recent changes; the engine's 100, small here so the eight example rows
+ * need a second page and "load older" can be tried.
+ */
+export const MOCK_CHANGES_PAGE = 5;
+
 /** The version "Update now" and the update check find (the mock app is 0.1.0). */
 const MOCK_UPDATE_VERSION = "0.2.0";
 
@@ -138,6 +145,11 @@ export interface MockControls {
   family: readonly FamilyApp[];
   /** The next call of any method fails with this code. */
   failNext: BackendErrorCode | null;
+  /**
+   * The first page of recent changes holds no rows but has more, as the engine answers when
+   * its first pairs of versions changed nothing a person sees.
+   */
+  changesEmptyFirstPage: boolean;
 }
 
 export interface MockOptions {
@@ -166,6 +178,7 @@ const DEFAULT_CONTROLS: MockControls = {
   localFiles: 0,
   family: ["hangar"],
   failNext: null,
+  changesEmptyFirstPage: false,
 };
 
 export class MockBackend implements Backend {
@@ -1509,6 +1522,28 @@ export class MockBackend implements Backend {
   async getTrash(folderId: FolderId): Promise<readonly TrashItem[]> {
     await this.call(`getTrash:${folderId}`);
     return fx.trash(this.now()).filter((item) => !this.hiddenTrash.has(`${folderId}:${item.id}`));
+  }
+
+  async getChanges(folderId: FolderId, cursor: string | null): Promise<ChangePage> {
+    await this.call(`getChanges:${folderId}:${cursor ?? ""}`);
+    if (cursor === null && this.controls.changesEmptyFirstPage) {
+      return { entries: [], next: "0", expiredCount: 0 };
+    }
+    const start = cursor === null ? 0 : Number(cursor);
+    if (!Number.isInteger(start) || start < 0) throw new BackendError("unexpected", "getChanges");
+    const rows = fx
+      .changes(this.now())
+      .map((row) =>
+        row.trashId !== null && this.hiddenTrash.has(`${folderId}:${row.trashId}`)
+          ? { ...row, trashId: null }
+          : row,
+      );
+    const end = start + MOCK_CHANGES_PAGE;
+    return {
+      entries: rows.slice(start, end),
+      next: end < rows.length ? String(end) : null,
+      expiredCount: end < rows.length ? 0 : 2,
+    };
   }
 
   async restoreTrash(folderId: FolderId, itemIds: readonly string[]): Promise<RestoreOutcome> {

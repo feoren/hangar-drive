@@ -433,6 +433,9 @@ export class TauriBackend implements Backend {
   getTrash(folderId: FolderId) {
     return this.call("getTrash", { folderId }, d.trash);
   }
+  getChanges(folderId: FolderId, cursor: string | null) {
+    return this.call("getChanges", { folderId, cursor }, d.changePage);
+  }
   restoreTrash(folderId: FolderId, itemIds: readonly string[]) {
     return this.call("restoreTrash", { folderId, itemIds }, d.restoreOutcome);
   }

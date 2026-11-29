@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import type { TimelineEntry } from "../backend/types";
+import type { ChangeEntry, TimelineEntry } from "../backend/types";
 import { createTranslator } from "../i18n";
 import {
+  changeDir,
+  changeLine,
+  changeWhat,
   dayHeading,
   diffText,
   entrySummary,
@@ -95,5 +98,59 @@ describe("restore texts", () => {
     expect(outcomeView({ kind: "noSpace" }, de, done).text).toContain("kein Platz");
     expect(outcomeView({ kind: "expired" }, de, done).text).toContain("nicht mehr verfügbar");
     expect(outcomeView({ kind: "failed" }, de, done).text).toContain("nicht geklappt");
+  });
+});
+
+describe("change texts (UX 9.5)", () => {
+  function change(patch: Partial<ChangeEntry>): ChangeEntry {
+    return {
+      id: "c",
+      path: "Projekte/Alt/Plan.xlsx",
+      name: "Plan.xlsx",
+      kind: "file",
+      change: "changed",
+      from: null,
+      fromName: null,
+      device: "Laptop",
+      at: NOW - 60_000,
+      beforeId: "t",
+      trashId: null,
+      ...patch,
+    };
+  }
+
+  it("names what happened in the words of the list", () => {
+    expect(changeWhat(change({ change: "added" }), de)).toBe("neu");
+    expect(changeWhat(change({ change: "deleted" }), de)).toBe("gelöscht");
+    expect(changeWhat(change({ change: "renamed", from: "Plan alt.xlsx" }), de)).toBe(
+      "umbenannt, vorher „Plan alt.xlsx“",
+    );
+    expect(changeWhat(change({ change: "moved", from: "Kunden/2025" }), de)).toBe(
+      "verschoben, vorher in Kunden\\2025",
+    );
+    expect(changeWhat(change({ change: "moved", from: "" }), de)).toBe(
+      "verschoben, vorher ganz oben",
+    );
+  });
+
+  it("keeps the old name of a file that was moved and renamed at once", () => {
+    expect(
+      changeWhat(change({ change: "moved", from: "Kunden/2025", fromName: "Plan alt.xlsx" }), de),
+    ).toBe("verschoben und umbenannt, vorher „Plan alt.xlsx“ in Kunden\\2025");
+    expect(changeWhat(change({ change: "moved", from: "", fromName: "Plan alt.xlsx" }), de)).toBe(
+      "verschoben und umbenannt, vorher „Plan alt.xlsx“ ganz oben",
+    );
+  });
+
+  it("puts what, when and the device in one line, with a word for a device that left", () => {
+    expect(changeLine(change({}), "de", de, NOW)).toBe("geändert · heute, 13:59 · Laptop");
+    expect(changeLine(change({ device: "" }), "de", de, NOW)).toBe(
+      "geändert · heute, 13:59 · unbekanntes Gerät",
+    );
+  });
+
+  it("shows the folder a row sits in, nothing at the top", () => {
+    expect(changeDir(change({}))).toBe("Projekte\\Alt");
+    expect(changeDir(change({ path: "Plan.xlsx" }))).toBe("");
   });
 });

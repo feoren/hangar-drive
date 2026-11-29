@@ -13,7 +13,7 @@ export type OpenDialog =
   | {
       readonly kind: "restore";
       readonly folderId: string;
-      readonly tab: "versions" | "trash";
+      readonly tab: "changes" | "versions" | "trash";
       /** Preselected entry (suspected attack) or a file to filter by. */
       readonly entryId?: string;
       readonly path?: string;

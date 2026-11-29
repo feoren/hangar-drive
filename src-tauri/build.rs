@@ -79,6 +79,7 @@ const COMMANDS: &[&str] = &[
     "reset_folder",
     "find_before_device",
     "get_trash",
+    "get_changes",
     "restore_trash",
     "list_devices",
     "rename_device",

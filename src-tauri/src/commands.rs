@@ -9,11 +9,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hangar_drive_sync::api::{
-    AcceptedHeads, ApiResult, BeginError, ConflictGroup, Device, DeviceList, DeviceNameError,
-    FixServerError, FolderRefusal, FolderRefusalView, InspectedLink, InviteCheck, InviteError,
-    LinkProblem, NameError, NameIssue, NotSyncedEntry, NumberRows, PairError, PauseDuration,
-    QrMatrix, RecoverError, RecoveryCodeView, RecoveryReminder, RenameError, RestoreOutcome,
-    ServerNumberView, SetupState, Snapshot, Timeline, TrashItem, VersionTree, Warning,
+    AcceptedHeads, ApiResult, BeginError, ChangePage, ConflictGroup, Device, DeviceList,
+    DeviceNameError, FixServerError, FolderRefusal, FolderRefusalView, InspectedLink, InviteCheck,
+    InviteError, LinkProblem, NameError, NameIssue, NotSyncedEntry, NumberRows, PairError,
+    PauseDuration, QrMatrix, RecoverError, RecoveryCodeView, RecoveryReminder, RenameError,
+    RestoreOutcome, ServerNumberView, SetupState, Snapshot, Timeline, TrashItem, VersionTree,
+    Warning,
 };
 use hangar_drive_sync::error::SyncError;
 use serde::{Deserialize, Serialize};
@@ -2245,6 +2246,24 @@ pub async fn get_trash(shell: State<'_, Shell>, folder_id: String) -> Answer<Vec
         .await
 }
 
+/// A page of the folder's recent changes (UX 9.5); `cursor` is the `next` of the page before.
+#[tauri::command]
+pub async fn get_changes(
+    shell: State<'_, Shell>,
+    folder_id: String,
+    cursor: Option<String>,
+) -> Answer<ChangePage> {
+    shell
+        .engine(move |core| {
+            core.get_changes(
+                &folder_id,
+                cursor.as_deref(),
+                hangar_drive_sync::changes::PAGE,
+            )
+        })
+        .await
+}
+
 #[tauri::command]
 pub async fn restore_trash(
     shell: State<'_, Shell>,
@@ -2931,6 +2950,7 @@ macro_rules! command_handler {
             $crate::commands::reset_folder,
             $crate::commands::find_before_device,
             $crate::commands::get_trash,
+            $crate::commands::get_changes,
             $crate::commands::restore_trash,
             $crate::commands::list_devices,
             $crate::commands::rename_device,
@@ -3040,6 +3060,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "reset_folder",
     "find_before_device",
     "get_trash",
+    "get_changes",
     "restore_trash",
     "list_devices",
     "rename_device",

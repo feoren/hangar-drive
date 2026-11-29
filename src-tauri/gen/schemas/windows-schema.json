@@ -363,6 +363,12 @@
           "markdownDescription": "Enables the get_about command without any pre-configured scope."
         },
         {
+          "description": "Enables the get_changes command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-changes",
+          "markdownDescription": "Enables the get_changes command without any pre-configured scope."
+        },
+        {
           "description": "Enables the get_family command without any pre-configured scope.",
           "type": "string",
           "const": "allow-get-family",
@@ -985,6 +991,12 @@
           "type": "string",
           "const": "deny-get-about",
           "markdownDescription": "Denies the get_about command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_changes command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-changes",
+          "markdownDescription": "Denies the get_changes command without any pre-configured scope."
         },
         {
           "description": "Denies the get_family command without any pre-configured scope.",

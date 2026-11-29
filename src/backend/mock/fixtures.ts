@@ -3,6 +3,7 @@
 
 import type {
   ActivityEntry,
+  ChangeEntry,
   ConflictGroup,
   Device,
   Folder,
@@ -419,6 +420,53 @@ export function trash(now: Millis): TrashItem[] {
       deletedAt: now - 15 * DAY,
       device: THIS_DEVICE,
     },
+  ];
+}
+
+/**
+ * A week of changes, newest first, matching the timeline's entries; the deleted ones that are
+ * still gone carry the trash items of `trash`, so restoring in one place shows in the other.
+ */
+export function changes(now: Millis): ChangeEntry[] {
+  const row = (
+    n: number,
+    path: string,
+    change: ChangeEntry["change"],
+    at: Millis,
+    device: string,
+    beforeId: string,
+    extra: Partial<ChangeEntry> = {},
+  ): ChangeEntry => ({
+    id: `c${String(n)}`,
+    path,
+    name: path.split("/").pop() ?? path,
+    kind: "file",
+    change,
+    from: null,
+    fromName: null,
+    device,
+    at,
+    beforeId,
+    trashId: null,
+    ...extra,
+  });
+  return [
+    row(1, "Projekte/Bericht.docx", "changed", now - 25 * MINUTE, THIS_DEVICE, "t2"),
+    row(2, "Projekte/Skizze.png", "added", now - 3 * HOUR, OTHER_DEVICE, "t3"),
+    row(3, "Projekte/Plan 2.xlsx", "renamed", now - 3 * HOUR, OTHER_DEVICE, "t3", {
+      from: "Plan.xlsx",
+    }),
+    row(4, "Notizen.txt", "deleted", now - DAY - 2 * HOUR, THIS_DEVICE, "t5", { trashId: "x1" }),
+    row(5, "Archiv", "moved", now - DAY - 9 * HOUR, THIS_DEVICE, "t6", {
+      kind: "dir",
+      from: "Projekte",
+    }),
+    row(6, "Kunden/Angebot Müller.pdf", "deleted", now - 3 * DAY, "", "t7"),
+    row(7, "Projekte/Alt.pdf", "deleted", now - 6 * DAY, OTHER_DEVICE, "t7", { trashId: "x2" }),
+    row(8, "Kunden/Einkauf 2025.md", "moved", now - 6 * DAY, THIS_DEVICE, "t7", {
+      from: "",
+      fromName: "Einkauf.md",
+    }),
   ];
 }
 

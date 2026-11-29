@@ -1,8 +1,61 @@
 // Texts of the restore views that depend on dates and outcomes, as pure functions with tests.
 
-import type { RestoreOutcome, TimelineEntry } from "../backend/types";
+import type { ChangeEntry, RestoreOutcome, TimelineEntry } from "../backend/types";
 import { calendarDaysBetween, formatDate, formatDayHeading, formatTime } from "../format";
-import type { Language, Translate } from "../i18n";
+import { displayName, type Language, type Translate } from "../i18n";
+
+/** A folder path as the window shows it, with the platform's separator of the trash view. */
+export function shownDir(path: string): string {
+  return displayName(path).replaceAll("/", "\\");
+}
+
+/**
+ * "geändert", "umbenannt, vorher „Plan.xlsx“", "verschoben, vorher in Projekte", and for both at
+ * once "verschoben und umbenannt, vorher „Plan.xlsx“ in Projekte".
+ */
+export function changeWhat(entry: ChangeEntry, t: Translate): string {
+  switch (entry.change) {
+    case "added":
+      return t("changes.added");
+    case "changed":
+      return t("changes.changed");
+    case "deleted":
+      return t("changes.deleted");
+    case "renamed":
+      return t("changes.renamed", { name: displayName(entry.from ?? "") });
+    case "moved": {
+      if (entry.fromName !== null) {
+        const name = displayName(entry.fromName);
+        return entry.from
+          ? t("changes.movedRenamed", { name, dir: shownDir(entry.from) })
+          : t("changes.movedRenamedFromTop", { name });
+      }
+      return entry.from
+        ? t("changes.moved", { dir: shownDir(entry.from) })
+        : t("changes.movedFromTop");
+    }
+  }
+}
+
+/** The second line of a change: what, when and on which device. */
+export function changeLine(
+  entry: ChangeEntry,
+  language: Language,
+  t: Translate,
+  now: number,
+): string {
+  return t("changes.line", {
+    what: changeWhat(entry, t),
+    when: whenText(language, t, entry.at, now),
+    device: entry.device || t("changes.unknownDevice"),
+  });
+}
+
+/** The folder a row sits in, "" at the top. */
+export function changeDir(entry: ChangeEntry): string {
+  const cut = entry.path.lastIndexOf("/");
+  return cut < 0 ? "" : shownDir(entry.path.slice(0, cut));
+}
 
 /** "heute, 11:20", "gestern, 18:02" or "23. Nov., 09:12". */
 export function whenText(language: Language, t: Translate, at: number, now: number): string {

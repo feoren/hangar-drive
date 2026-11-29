@@ -1,31 +1,63 @@
-// Earlier versions and trash of a folder (UX 9): one view with two tabs, so there is one place to
-// learn. The timeline is a listbox grouped by day; arrow keys move and the right side updates at
-// once. In a narrow window the timeline folds to the chosen entry (UX 12).
+// Recent changes, earlier versions and trash of a folder (UX 9): one view with three tabs, so
+// there is one place to learn. The timeline is a listbox grouped by day; arrow keys move and the
+// right side updates at once. In a narrow window the timeline folds to the chosen entry (UX 12).
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
-import type { FolderId, RestoreOutcome, Timeline, TimelineEntry, TreeNode } from "../backend/types";
+import type { FolderId, Timeline, TimelineEntry, TreeNode } from "../backend/types";
 import { formatRelative, formatTime } from "../format";
-import { displayName, useLanguage, useT } from "../i18n";
+import { displayName, useLanguage, useT, type Translate } from "../i18n";
 import { useBackend, useNow, useSnapshot } from "../ui/backendContext";
 import { Dialog } from "../ui/Dialog";
 import { FileIcon, FolderIcon, SearchIcon } from "../ui/icons";
 import { RowMenu } from "../ui/Menu";
 import { Feedback, Loading } from "../ui/parts";
 import { errorText, useAction, useLoad } from "../ui/useAsync";
-import {
-  dayHeading,
-  diffText,
-  entrySummary,
-  groupByDay,
-  outcomeView,
-  whenText,
-  type OutcomeView,
-} from "./restoreText";
+import { ChangesTab } from "./ChangesTab";
+import { useOutcome } from "./outcome";
+import { dayHeading, diffText, entrySummary, groupByDay, whenText } from "./restoreText";
+
+type Tab = "changes" | "versions" | "trash";
+const TABS: readonly Tab[] = ["changes", "versions", "trash"];
+
+/** The tab a key leads to from `tab`: Left and Right wrap around, Home and End jump. */
+export function tabAfterKey(tab: Tab, key: string): Tab | null {
+  const index = TABS.indexOf(tab);
+  const to: Record<string, number> = {
+    ArrowRight: (index + 1) % TABS.length,
+    ArrowLeft: (index - 1 + TABS.length) % TABS.length,
+    Home: 0,
+    End: TABS.length - 1,
+  };
+  const next = to[key];
+  return next === undefined ? null : (TABS[next] ?? null);
+}
+
+function tabTitle(tab: Tab, folder: string, t: Translate): string {
+  switch (tab) {
+    case "changes":
+      return t("changes.title", { folder });
+    case "versions":
+      return t("restore.title", { folder });
+    case "trash":
+      return t("trash.title", { folder });
+  }
+}
+
+function tabLabel(tab: Tab, t: Translate): string {
+  switch (tab) {
+    case "changes":
+      return t("restore.tab.changes");
+    case "versions":
+      return t("restore.tab.versions");
+    case "trash":
+      return t("restore.tab.trash");
+  }
+}
 
 interface Props {
   readonly folderId: FolderId;
-  readonly tab: "versions" | "trash";
+  readonly tab: Tab;
   readonly entryId?: string | undefined;
   readonly path?: string | undefined;
   readonly beforeDevice?: string | undefined;
@@ -61,32 +93,32 @@ export function RestoreDialog({
   const snapshot = useSnapshot();
   const titleId = useId();
   const [tab, setTab] = useState(initialTab);
+  // The version the changes tab leads to ("Frühere Fassung"); a new one remounts the versions
+  // tab on it.
+  const [versionsAt, setVersionsAt] = useState<{ entryId: string; seq: number } | null>(null);
   const folderName = snapshot.folders.find((folder) => folder.id === folderId)?.name ?? "";
-  const tabs = ["versions", "trash"] as const;
-  const tabIds = { versions: useId(), trash: useId() };
+  const tabIds = { changes: useId(), versions: useId(), trash: useId() };
   const panelId = useId();
 
   return (
     <Dialog labelledBy={titleId} size="large" onClose={onClose} closeOnOutside={false}>
       <div className="view-head">
         <h2 id={titleId} className="dialog-title">
-          {tab === "versions"
-            ? t("restore.title", { folder: folderName })
-            : t("trash.title", { folder: folderName })}
+          {tabTitle(tab, folderName, t)}
         </h2>
         <div
           className="tabs"
           role="tablist"
           aria-label={t("restore.title", { folder: folderName })}
           onKeyDown={(event) => {
-            if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+            const next = tabAfterKey(tab, event.key);
+            if (next === null) return;
             event.preventDefault();
-            const next = tab === "versions" ? "trash" : "versions";
             setTab(next);
             document.getElementById(tabIds[next])?.focus();
           }}
         >
-          {tabs.map((name) => (
+          {TABS.map((name) => (
             <button
               key={name}
               id={tabIds[name]}
@@ -100,23 +132,33 @@ export function RestoreDialog({
                 setTab(name);
               }}
             >
-              {name === "versions" ? t("restore.tab.versions") : t("restore.tab.trash")}
+              {tabLabel(name, t)}
             </button>
           ))}
         </div>
       </div>
       <div id={panelId} role="tabpanel" aria-labelledby={tabIds[tab]} className="view-body">
-        {tab === "versions" ? (
+        {tab === "changes" && (
+          <ChangesTab
+            folderId={folderId}
+            onEarlier={(beforeId) => {
+              setVersionsAt((at) => ({ entryId: beforeId, seq: (at?.seq ?? 0) + 1 }));
+              setTab("versions");
+              document.getElementById(tabIds.versions)?.focus();
+            }}
+          />
+        )}
+        {tab === "versions" && (
           <VersionsTab
+            key={versionsAt?.seq ?? 0}
             folderId={folderId}
             folderName={folderName}
-            initialEntry={entryId}
-            initialPath={path}
-            beforeDevice={beforeDevice}
+            initialEntry={versionsAt?.entryId ?? entryId}
+            initialPath={versionsAt ? undefined : path}
+            beforeDevice={versionsAt ? undefined : beforeDevice}
           />
-        ) : (
-          <TrashTab folderId={folderId} />
         )}
+        {tab === "trash" && <TrashTab folderId={folderId} />}
       </div>
       <div className="dialog-actions">
         <button type="button" className="button secondary" onClick={onClose}>
@@ -361,84 +403,6 @@ function TimelineList({
       </div>
     </div>
   );
-}
-
-function OutcomeLine({
-  view,
-  onUndo,
-  onCancelJob,
-}: {
-  readonly view: OutcomeView;
-  readonly onUndo: (token: string) => void;
-  readonly onCancelJob: (jobId: string) => void;
-}) {
-  const t = useT();
-  const { undoToken, jobId } = view;
-  return (
-    <Feedback
-      tone={view.tone}
-      action={
-        undoToken ? (
-          <button
-            type="button"
-            className="link-button inline"
-            onClick={() => {
-              onUndo(undoToken);
-            }}
-          >
-            {t("common.undo")}
-          </button>
-        ) : jobId ? (
-          <button
-            type="button"
-            className="link-button inline"
-            onClick={() => {
-              onCancelJob(jobId);
-            }}
-          >
-            {t("common.cancel")}
-          </button>
-        ) : undefined
-      }
-    >
-      {view.text}
-    </Feedback>
-  );
-}
-
-function useOutcome() {
-  const backend = useBackend();
-  const t = useT();
-  const [view, setView] = useState<OutcomeView | null>(null);
-  const action = useAction();
-  const show = (outcome: RestoreOutcome, doneText: (count: number) => string) => {
-    setView(outcomeView(outcome, t, doneText));
-  };
-  const line = view && (
-    <OutcomeLine
-      view={view}
-      onUndo={(token) => {
-        void action.run(async () => {
-          await backend.undo(token);
-          setView({ tone: "ok", text: t("common.undone"), undoToken: null, jobId: null });
-        });
-      }}
-      onCancelJob={(jobId) => {
-        void action.run(async () => {
-          await backend.cancelRestore(jobId);
-          setView(null);
-        });
-      }}
-    />
-  );
-  return {
-    show,
-    line,
-    clear: () => {
-      setView(null);
-    },
-    action,
-  };
 }
 
 function VersionTreeView({

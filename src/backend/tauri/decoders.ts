@@ -8,6 +8,8 @@ import type {
   ActivityEntry,
   AcceptedHeads,
   BackendEvent,
+  ChangeEntry,
+  ChangePage,
   Confirmation,
   ResetOutcome,
   ConflictGroup,
@@ -392,6 +394,26 @@ export const trash = array(
     device: str,
   }) satisfies Decoder<TrashItem>,
 );
+
+export const changePage = object({
+  entries: array(
+    object({
+      id: str,
+      path: str,
+      name: str,
+      kind: literal("file", "dir"),
+      change: literal("added", "changed", "deleted", "renamed", "moved"),
+      from: nullable(str),
+      fromName: nullable(str),
+      device: str,
+      at: num,
+      beforeId: str,
+      trashId: nullable(str),
+    }) satisfies Decoder<ChangeEntry>,
+  ),
+  next: nullable(str),
+  expiredCount: num,
+}) satisfies Decoder<ChangePage>;
 
 export const pairingOffer = object({
   id: str,
