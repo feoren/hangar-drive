@@ -4696,3 +4696,82 @@ format of M2; its reasoning about picking the limit by the tag stays.
   `the_disk_reserve_warning_is_logged_at_most_once_a_minute`.
 - **Known:** a server clock set back makes `expires <= now + SESSION` fail once, so every device
   signs in again once; harmless.
+
+## Amendment 2026-11-29: recovery sheet version 4, chunk IDs after a rotation, permissions on replace, held large transfers
+
+Four changes to the sync crate after the deep security review of 2026-11-29 and its follow-up
+check.
+
+- **Recovery sheet version 4** (`hangar_drive_crypto::recovery::VersionedSheet`, wired in
+  `links.rs`, `engine.rs` and `recovery.rs` of the sync crate):
+  - **Format:** the sheet bytes keep the layout of version 3 with version byte `0x04`. The tag
+    is HKDF-SHA256 of the code's entropy with the label `hangar-drive/v1/recovery-sheet-tag`
+    over account ID, genesis anchor, server ID, origin, pin flag and pin. The origin is the
+    server URL as the sign-in binds it (`session::base_url`), so a base path with or without
+    its last `/` is one origin.
+  - **Bound fields:** account ID, genesis anchor, server ID, origin and pin (or its absence).
+    New sheets are version 4. `recover_account` checks the tag with the version the sheet
+    carries (`VersionedSheet::verify`) right after the code is typed and answers `wrongSheet`
+    before any request; only the checked fields are read afterwards. A server that moves to
+    another address or certificate needs a new sheet.
+  - **Version 3 stays readable** so that a sheet printed with 0.2.x still recovers its account.
+    Its tag binds account and genesis anchor only. The remaining risk: whoever holds a backup of
+    the server's database, an old sheet and the old code can run a mirror with the real log and
+    server ID under a domain and certificate of their own. The engine reports the version a
+    recovery started from (`EngineCore::recovery_sheet_needs_reprint`); a reminder to print a
+    new sheet follows in the window.
+  - The sentence "Server URL, server ID and pin are not bound" of the amendment "recovery link
+    bound to the code" (2026-11-26) holds for version 3 sheets only.
+- **Chunk IDs after a rotation** (`folder.rs`, `chunker.rs`):
+  - A changed file and a join are always hashed under the newest generation. Whether the bytes
+    are still those of the previous version (or of the remote file) is told locally from the
+    same read, under that version's generation (`HashJob::compare`); those IDs never leave the
+    device. One read per changed file instead of two.
+  - An upload never asks the server about chunk IDs of a content whose chunk list names an
+    older generation unless a commit named that content (`FolderSync::stale_contents`): such a
+    content (an edit made offline before this device learnt of the rotation) is hashed again
+    under the writable generation. Asking would hand the server, and a removed device that knows
+    the older keys, an ID to check guesses of the content against.
+  - **Committed marker:** the store notes the contents a commit named (`Store::mark_committed`,
+    table `committed` of the index): the contents of new manifests once their commit is in, and
+    every content with a generation that a decoded commit names, and the contents an undo puts
+    back (they were in the remote tree). Restoring an old version, restoring items or the
+    folder, and undoing an action stay possible after a rotation on the device that hashed the
+    content, also with an index written before the notes existed (a restore reads the old commit
+    first, an undo notes its own contents). The notes cost no measurable time: the download of
+    5000 files took 10751 ms with them and 10985 ms without (`perf_paths`, release, run alone).
+    The table is added without a schema version bump, so an older build still opens the index;
+    chunk lists keep their generation (the scan's comparison and `mark_rehash` need it).
+  - **Cost:** a content hashed under an older generation and never committed goes up again in
+    full under the new one after a rotation.
+- **Permissions on replace** (`localfs.rs`, `localfs/unix.rs`, `localfs/windows.rs`): a file
+  another device's version replaces keeps the permissions the person gave it here; a new file
+  gets the defaults.
+  - **Unix:** the permission bits `mode & 0o777`, never setuid, setgid or sticky; the execute
+    flag follows the version (`0o100` set, or every execute bit cleared). Owner and group of the
+    file are not carried over. Before the new file becomes visible it gets the old bits as read
+    from the name, limited to the defaults it was made with; the exact bits follow through its
+    still open handle once the file moved aside by the exchange proves to be the one checked
+    (its file ID, read in the same stat as its mode). Without a known file ID, or with a file
+    swapped in after the check, the new file gets nothing wider than the defaults.
+  - **Windows:** the DACL of the old file when it is one the person set: automatic inheritance
+    on and an entry of its own. A DACL of inherited entries only, or of a file this app made
+    by handle (no automatic inheritance, no inherited flags), is left alone; a NULL DACL is
+    never copied. It is read and written as stored (`GetKernelObjectSecurity`,
+    `SetKernelObjectSecurity`), through the handle of the old file after it was moved aside and
+    only when that handle's file ID is the one the replace checked, so a file swapped in after
+    the check gives the new file neither rights nor its creation time and attributes; without a
+    known file ID nothing is copied. The new file is opened with `WRITE_DAC`, which its
+    creator holds. A DACL that cannot be kept does not stop the replace; it is counted
+    (`localfs::permissions_not_kept`) without a path, for the shell to log.
+- **Held large transfers** (`ports.rs`, `folder.rs`, `engine.rs`; UX 9, point 6): through the
+  port `TransferConditions` (`hold_large`, reasons `MeteredNetwork` and `EnergySaver`; the
+  default `NeverHold`) files larger than `LARGE_TRANSFER_BYTES` (50 MiB) wait before they start
+  to go up (the scan keeps the known version) or come down (the apply step leaves the item for
+  a later round). They count in `SyncSummary::waiting_metered`, with the reason in
+  `EngineCore::transfer_hold`, and not as work under way: `pending_files` and `bytes_left` leave
+  them out, so a folder with only held files left shows as up to date with the line about the
+  held files. "Sync now" (`release_held_transfers`) lets them go until a pass ends without
+  further work; then they hold again. Small files and metadata always go. Limits: transfers
+  under way are never stopped (a started hash, a download in parts, an upload already
+  planned), and a join that the synced or the remote tree needs is hashed in any case.
