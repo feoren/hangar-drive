@@ -162,8 +162,11 @@ for your user only. The installer is not code-signed yet, so Windows SmartScreen
 start; check the file against `SHA256SUMS.txt` first, for example with `Get-FileHash` in PowerShell.
 You can also [build Hangar Drive from source](#build-from-source).
 
-New versions are not delivered automatically yet: download them from the releases page. The app
-installs an update only with a valid signature.
+From version 0.2.1 on, the app looks for new versions itself, shortly after it starts and every six
+hours, and shows a quiet hint in its header; you can also check under Help, and turn the automatic
+check off in the settings. An update installs only after you say yes, only when its signature is
+valid, and only when it is newer than the installed version. Version 0.2.0 and older do not know
+about updates yet: install 0.2.1 once by hand from the releases page.
 
 ### First steps
 
@@ -291,8 +294,8 @@ These parts are not built yet. Design decisions and their reasons are recorded i
 [`docs/wiki`](docs/wiki/index.md).
 
 - **macOS 13 or later and Linux x64.** CI already builds and tests the code on both.
-- **A code-signed installer and update delivery.** The app already installs an update only with a
-  valid signature.
+- **A code-signed installer.** Updates are already signed and checked before they install; the
+  installer itself is not code-signed for Windows yet.
 - **An external review of the cryptography.**
 
 Not in version 1: sharing folders with other people (the formats are ready for it) and files on
