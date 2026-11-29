@@ -7,7 +7,7 @@ Catalog of all wiki pages. Updated on every ingest.
 
 ## Decisions
 - [[0001-foundation]]: scope, non-goals, sync model (one head per folder, merge commits, conflict rules, change feed), server, end-to-end encryption, backup, restore and quota rules, name policy and synced file types of version 1, performance under load (sources: 6, updated: 2026-11-28)
-- [[0002-version-scheme]]: version scheme X.Y.Z-B of the Hangar family, internal X.Y.Z+B, build number from the commit count, the code carries the upcoming version, changelog and version tests, signed updates, the manual release checklist (sources: 3, updated: 2026-11-27)
+- [[0002-version-scheme]]: version scheme X.Y.Z-B of the Hangar family, internal X.Y.Z+B, build number from the commit count, the code carries the upcoming version, changelog and version tests, signed updates and their delivery through the public GitHub release, the manual release checklist (sources: 3, updated: 2026-11-29)
 - [[0004-hangar-folder-handover]]: folder handover from Hangar: the `hangar-drive://add-folder` link (strict parsing, same checks as the picker, always a native question, one open proposal and a pause), the public folder list `public/folders.json` (contract `drive-folders 1`, written atomically and only on change, readable by the same user by the owner's decision) (sources: 0, updated: 2026-11-28)
 
 ## Syntheses
