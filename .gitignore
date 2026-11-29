@@ -30,3 +30,7 @@ src-tauri/tests/.tmp/
 
 # Hangar Drive's own reserved folder (root marker, downloads in progress) in a synced working copy
 .hangar-drive/
+
+# Tauri writes a schema per build platform; only the desktop and Windows ones are kept.
+src-tauri/gen/schemas/linux-schema.json
+src-tauri/gen/schemas/macOS-schema.json
