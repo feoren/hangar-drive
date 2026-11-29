@@ -16,10 +16,19 @@
 //!
 //! `cargo test` runs a fixed set of seeds. More seeds: `HANGAR_DRIVE_SIM_SEEDS=5000 cargo test
 //! --release --test simulation`; one seed: `HANGAR_DRIVE_SIM_SEED=1234`.
+//!
+//! The fault run (`seeded_simulation_with_crashes_and_edits_during_rounds`) adds what the plain
+//! run never does: a person changes the disk in the middle of a round (between the scan, the
+//! hashing, the publish and the apply), and the process dies at an engine write to the disk or
+//! before a save to the local index (a panic caught here, then a restart from the index). The
+//! same invariants hold, and no content ever sits on two paths: every write is unique, so a
+//! second copy of one content is a duplicate the engine made.
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
+use std::panic::AssertUnwindSafe;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex, Once};
 
 use hangar_drive_crypto::devicelog::LogDevice;
 use hangar_drive_crypto::identity::DeviceIdentity;
@@ -28,7 +37,7 @@ use hangar_drive_sync::account::Account;
 use hangar_drive_sync::chunker::DynEntropy;
 use hangar_drive_sync::folder::{Ctx, FolderSettings, FolderState, FolderSync};
 use hangar_drive_sync::memory::{
-    ManualClock, MemFs, MemKeychain, MemServer, MemStore, SeededRandom, ServerState,
+    FsCall, ManualClock, MemFs, MemKeychain, MemServer, MemStore, SeededRandom, ServerState,
 };
 use hangar_drive_sync::ports::{Clock, ServerApi};
 
@@ -58,6 +67,106 @@ struct World {
     written: BTreeSet<Vec<u8>>,
     counter: u64,
     log: Vec<String>,
+    /// Crashes and edits in the middle of rounds (module docs).
+    faults: bool,
+    /// Rounds catch a simulated crash and restart the device, for tests that arm their own
+    /// crash point.
+    catch: bool,
+}
+
+/// The payload of a simulated crash, with where it hit; any other panic is a real failure.
+struct SimCrash(&'static str);
+
+/// What the person did during a round, from the call hook, for the invariants.
+#[derive(Default)]
+struct MidRound {
+    written: Vec<Vec<u8>>,
+    /// Changes of the required contents in the order they happened: `true` adds, `false`
+    /// removes.
+    required: Vec<(bool, Vec<u8>)>,
+    notes: Vec<String>,
+}
+
+/// Keeps the panic message of simulated crashes out of the test output; every other panic is
+/// reported as before.
+fn quiet_crashes() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let default = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            if info.payload().downcast_ref::<SimCrash>().is_none() {
+                default(info);
+            }
+        }));
+    });
+}
+
+/// One change of the person on `fs` in the middle of a round: write a new file, edit, move or
+/// delete an existing entry. Contents are unique per seed through `tag`.
+fn mid_round_op(fs: &MemFs, rng: &mut SeededRandom, tag: &str, out: &mut MidRound) {
+    let snap = fs.snapshot();
+    let pick = |rng: &mut SeededRandom| -> Option<Vec<String>> {
+        if snap.is_empty() {
+            return None;
+        }
+        let i = rng.below(snap.len() as u64) as usize;
+        snap.keys().nth(i).cloned()
+    };
+    let dir = |rng: &mut SeededRandom| -> Vec<String> {
+        let dirs: Vec<&Vec<String>> = snap
+            .iter()
+            .filter(|(k, v)| v.is_none() && k.len() < 3)
+            .map(|(k, _)| k)
+            .collect();
+        if dirs.is_empty() || rng.chance(40) {
+            return Vec::new();
+        }
+        dirs[rng.below(dirs.len() as u64) as usize].clone()
+    };
+    let name = |rng: &mut SeededRandom| NAMES[rng.below(NAMES.len() as u64) as usize].to_owned();
+    match rng.below(100) {
+        0..=49 => {
+            // Write a new file or overwrite one, or edit an existing file.
+            let path = match pick(rng) {
+                Some(path) if rng.chance(50) && snap.get(&path).is_some_and(Option::is_some) => {
+                    path
+                }
+                _ => {
+                    let mut path = dir(rng);
+                    path.push(name(rng));
+                    path
+                }
+            };
+            let old = fs.read_all(&path);
+            let data = format!("mid {tag}").into_bytes();
+            out.written.push(data.clone());
+            if fs.user_write(&path, &data) {
+                if let Some(old) = old {
+                    out.required.push((false, old));
+                }
+                out.required.push((true, data));
+                out.notes.push(format!("mid write {path:?} {tag}"));
+            }
+        }
+        50..=74 => {
+            if let Some(from) = pick(rng) {
+                let mut to = dir(rng);
+                to.push(name(rng));
+                if fs.user_rename(&from, &to) {
+                    out.notes.push(format!("mid move {from:?} -> {to:?}"));
+                }
+            }
+        }
+        _ => {
+            if let Some(path) = pick(rng) {
+                let gone: Vec<Vec<u8>> = World::contents_below(fs, &path);
+                if fs.user_delete(&path) {
+                    out.required.extend(gone.into_iter().map(|c| (false, c)));
+                    out.notes.push(format!("mid delete {path:?}"));
+                }
+            }
+        }
+    }
 }
 
 fn p(names: &[&str]) -> Vec<String> {
@@ -112,6 +221,8 @@ impl World {
             written: BTreeSet::new(),
             counter: 0,
             log: Vec::new(),
+            faults: false,
+            catch: false,
         };
         world.setup();
         world
@@ -227,7 +338,13 @@ impl World {
                 f.view().frontier(),
                 f.in_sync(),
                 f.state(),
-                d.fs.snapshot().keys().collect::<Vec<_>>(),
+                d.fs.snapshot()
+                    .into_iter()
+                    .map(|(k, v)| match v {
+                        Some(c) => format!("{k:?}={}", String::from_utf8_lossy(&c)),
+                        None => format!("{k:?}/"),
+                    })
+                    .collect::<Vec<_>>(),
                 paths(f.remote()),
                 paths(f.synced()),
                 paths(f.local()),
@@ -384,7 +501,27 @@ impl World {
             0..=4 => folder.request_full_scan(),
             _ => folder.note_changes(events),
         }
-        match account.refresh(&mut d.server, &mut d.keychain, &mut d.store) {
+        let refreshed = if self.faults || self.catch {
+            std::panic::catch_unwind(AssertUnwindSafe(|| {
+                account.refresh(&mut d.server, &mut d.keychain, &mut d.store)
+            }))
+        } else {
+            Ok(account.refresh(&mut d.server, &mut d.keychain, &mut d.store))
+        };
+        let refreshed = match refreshed {
+            Ok(refreshed) => refreshed,
+            Err(payload) if payload.downcast_ref::<SimCrash>().is_none() => {
+                std::panic::resume_unwind(payload)
+            }
+            Err(_) => {
+                d.fs.set_call_hook(None);
+                d.store.set_write_hook(None);
+                self.note(format!("dev{device} crashed in the refresh"));
+                self.restart(device);
+                return;
+            }
+        };
+        match refreshed {
             Ok(_) => {}
             Err(e) if e.is_offline() => return,
             Err(e) => {
@@ -392,17 +529,62 @@ impl World {
                 self.fail(&msg);
             }
         }
-        let mut cx = Ctx {
-            account,
-            server: &mut d.server,
-            keychain: &mut d.keychain,
-            fs: &d.fs,
-            store: &mut d.store,
-            clock: &clock,
-            entropy: &mut d.rng,
-            settings: &settings,
+        let mid = if self.faults {
+            Self::arm_faults(&mut self.rng, &d.fs, &d.store, device, self.seed)
+        } else {
+            None
         };
-        match folder.round(&mut cx) {
+        let catch = self.faults || self.catch;
+        let result = {
+            let mut cx = Ctx {
+                account,
+                server: &mut d.server,
+                keychain: &mut d.keychain,
+                fs: &d.fs,
+                store: &mut d.store,
+                clock: &clock,
+                entropy: &mut d.rng,
+                settings: &settings,
+            };
+            if catch {
+                std::panic::catch_unwind(AssertUnwindSafe(|| folder.round(&mut cx)))
+            } else {
+                Ok(folder.round(&mut cx))
+            }
+        };
+        d.fs.set_call_hook(None);
+        d.store.set_write_hook(None);
+        if let Some(mid) = mid {
+            let mid = std::mem::take(&mut *mid.lock().unwrap_or_else(|e| e.into_inner()));
+            self.counter += mid.written.len() as u64;
+            self.written.extend(mid.written);
+            for (add, c) in mid.required {
+                if add {
+                    self.required.insert(c);
+                } else {
+                    self.required.remove(&c);
+                }
+            }
+            for n in mid.notes {
+                self.note(format!("dev{device} {n}"));
+            }
+        }
+        let result = match result {
+            Ok(result) => result,
+            Err(payload) => {
+                let Some(SimCrash(at)) = payload.downcast_ref::<SimCrash>() else {
+                    std::panic::resume_unwind(payload);
+                };
+                self.note(format!("dev{device} crashed in the round at a {at} write"));
+                self.restart(device);
+                if std::env::var("HANGAR_DRIVE_SIM_TRACE").is_ok() {
+                    let dump = self.dump();
+                    self.note(dump);
+                }
+                return;
+            }
+        };
+        match result {
             Ok(r) => {
                 let line = format!(
                     "dev{device} round: pulled {} published {} applied {} failed {:?} offline {} copies {}",
@@ -424,12 +606,76 @@ impl World {
                 self.fail(&msg);
             }
         }
+        if self.faults {
+            self.check_no_duplicates_on(device);
+        }
         if let Some(f) = self.devices[device].folder.as_ref() {
             if f.state() != FolderState::Active {
                 let msg = format!("dev{device} folder stopped: {:?}", f.state());
                 self.fail(&msg);
             }
         }
+    }
+
+    /// Arms this round's faults on a device: now and then a person's change at a random engine
+    /// call, and now and then a crash at a random engine write to the disk or save to the
+    /// index. Returns what the person did, filled in by the hook.
+    fn arm_faults(
+        rng: &mut SeededRandom,
+        fs: &MemFs,
+        store: &MemStore,
+        device: usize,
+        seed: u64,
+    ) -> Option<Arc<Mutex<MidRound>>> {
+        quiet_crashes();
+        if rng.chance(35) {
+            let log = Arc::new(Mutex::new(MidRound::default()));
+            let at = 1 + rng.below(80);
+            let mut hook_rng = SeededRandom::new(rng.next_u64());
+            let crash_at = rng.chance(20).then(|| 1 + rng.below(8));
+            let shared = Arc::clone(&log);
+            let mut calls = 0u64;
+            let mut writes = 0u64;
+            let mut done = 0u64;
+            fs.set_call_hook(Some(Box::new(move |fs: &MemFs, call: FsCall| {
+                calls += 1;
+                if call.mutates() {
+                    writes += 1;
+                    if crash_at == Some(writes) {
+                        std::panic::panic_any(SimCrash("disk"));
+                    }
+                }
+                if calls == at || (calls > at && done < 3 && hook_rng.chance(5)) {
+                    done += 1;
+                    let tag = format!("{:016x} dev{device} seed {seed}", hook_rng.next_u64());
+                    let mut out = shared.lock().unwrap_or_else(|e| e.into_inner());
+                    mid_round_op(fs, &mut hook_rng, &tag, &mut out);
+                }
+            })));
+            return Some(log);
+        }
+        if rng.chance(25) {
+            let crash_at = 1 + rng.below(12);
+            let mut writes = 0u64;
+            fs.set_call_hook(Some(Box::new(move |_: &MemFs, call: FsCall| {
+                if call.mutates() {
+                    writes += 1;
+                    if writes == crash_at {
+                        std::panic::panic_any(SimCrash("disk"));
+                    }
+                }
+            })));
+        } else if rng.chance(20) {
+            let crash_at = 1 + rng.below(6);
+            let mut saves = 0u64;
+            store.set_write_hook(Some(Box::new(move || {
+                saves += 1;
+                if saves == crash_at {
+                    std::panic::panic_any(SimCrash("index"));
+                }
+            })));
+        }
+        None
     }
 
     fn restart(&mut self, device: usize) {
@@ -442,8 +688,56 @@ impl World {
         let folder = FolderSync::load(&account, FOLDER, &d.store)
             .expect("load folder")
             .unwrap_or_else(|| FolderSync::new(&account, FOLDER, "Docs"));
+        // What the index holds mirrors the disk and the server, however the last run ended:
+        // no disk holds one name twice, and the remote tree is a head's tree. A disk that tells
+        // case apart (the odd devices) may hold names that share a comparison key. The synced
+        // tree is a base per item, not a folder tree: an operation that failed leaves its item
+        // there as it was (`apply`), so it is not checked.
+        // An entry a crash left in the park keeps its row at its old place, where the next scan
+        // puts it back (or next to it, when another item took the name meanwhile); the check
+        // leaves parked entries out.
+        let case_insensitive = device.is_multiple_of(2);
+        let parked: Vec<hangar_drive_protocol::ids::ItemId> = {
+            use hangar_drive_sync::ports::FileSystem;
+            d.fs.list(&p(&[".hangar-drive", "park"]))
+                .map(|entries| {
+                    entries
+                        .into_iter()
+                        .filter_map(|e| e.name)
+                        .filter_map(|n| hangar_drive_protocol::ids::ItemId::from_hex(&n).ok())
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let mut local = folder.local().clone();
+        for id in &parked {
+            for member in local.subtree(id) {
+                local.remove(&member);
+            }
+        }
+        let twice = local.iter().find_map(|(id, n)| {
+            local
+                .children(&n.parent)
+                .filter(|other| *other != id)
+                .any(|other| local.get(other).is_some_and(|o| o.name == n.name))
+                .then(|| format!("local: {:?} twice", n.name))
+        });
+        let invalid = twice.or_else(|| {
+            [
+                ("local", &local, case_insensitive),
+                ("remote", folder.remote(), true),
+            ]
+            .into_iter()
+            .filter(|(_, _, keyed)| *keyed)
+            .find_map(|(which, tree, _)| tree.check().err().map(|e| format!("{which}: {e}")))
+        });
         d.account = Some(account);
         d.folder = Some(folder);
+        if let Some(invalid) = invalid {
+            self.fail(&format!(
+                "dev{device} restart: a stored tree is invalid, {invalid}"
+            ));
+        }
         self.note(format!("dev{device} restart"));
     }
 
@@ -496,6 +790,14 @@ impl World {
         self.fail("no convergence after 40 quiet rounds")
     }
 
+    /// The quiet phase of a fault run: the faults stop, then the world quiesces as usual.
+    fn quiesce_with_faults(&mut self) -> usize {
+        self.faults = false;
+        let rounds = self.quiesce();
+        self.faults = true;
+        rounds
+    }
+
     fn converged(&self) -> bool {
         let first = self.devices[0].fs.snapshot();
         let head_root = self.devices[0]
@@ -506,6 +808,42 @@ impl World {
             let f = d.folder.as_ref().expect("folder");
             f.in_sync() && d.fs.snapshot() == first && f.meta().remote_root == head_root
         })
+    }
+
+    /// No content sits on two paths: every write is unique, so a second copy is one the engine
+    /// made (a conflict copy of identical content, or a file restored next to itself).
+    fn check_no_duplicates(&self) {
+        for device in 0..self.devices.len() {
+            self.check_no_duplicates_on(device);
+        }
+    }
+
+    fn check_no_duplicates_on(&self, device: usize) {
+        let snap = self.devices[device].fs.snapshot();
+        let mut seen = std::collections::BTreeMap::new();
+        for (path, c) in snap.iter().filter_map(|(k, v)| v.as_ref().map(|v| (k, v))) {
+            if let Some(first) = seen.insert(c, path) {
+                self.fail(&format!(
+                    "duplicate on dev{device}: {first:?} and {path:?} both hold content {:?}",
+                    String::from_utf8_lossy(c)
+                ));
+            }
+        }
+    }
+
+    /// Writes a file as the person on `device` and records it for the invariants.
+    fn write(&mut self, device: usize, path: &[&str], data: &str) {
+        let path = p(path);
+        let old = self.devices[device].fs.read_all(&path);
+        assert!(
+            self.devices[device].fs.user_write(&path, data.as_bytes()),
+            "write {path:?}"
+        );
+        if let Some(old) = old {
+            self.required.remove(&old);
+        }
+        self.written.insert(data.as_bytes().to_vec());
+        self.required.insert(data.as_bytes().to_vec());
     }
 
     fn check(&self) {
@@ -523,6 +861,9 @@ impl World {
             if !self.written.contains(c) {
                 self.fail(&format!("unknown content {:?}", String::from_utf8_lossy(c)));
             }
+        }
+        if self.faults {
+            self.check_no_duplicates();
         }
         // The server holds the same tree.
         let head = self.server.borrow().head(&FOLDER);
@@ -550,6 +891,20 @@ fn run(seed: u64) {
     world.check();
 }
 
+fn run_with_faults(seed: u64) {
+    let mut rng = SeededRandom::new(seed ^ 0xfa17);
+    let devices = 2 + rng.below(2) as usize;
+    let steps = 40 + rng.below(80) as usize;
+    let mut world = World::new(seed, devices);
+    world.faults = true;
+    world.random_phase(steps);
+    world.quiesce_with_faults();
+    world.check();
+    world.random_phase(steps / 2);
+    world.quiesce_with_faults();
+    world.check();
+}
+
 fn seeds() -> Vec<u64> {
     if let Ok(one) = std::env::var("HANGAR_DRIVE_SIM_SEED") {
         if let Ok(seed) = one.parse() {
@@ -567,6 +922,13 @@ fn seeds() -> Vec<u64> {
 fn seeded_simulation_converges_without_data_loss() {
     for seed in seeds() {
         run(seed);
+    }
+}
+
+#[test]
+fn seeded_simulation_with_crashes_and_edits_during_rounds() {
+    for seed in seeds() {
+        run_with_faults(seed);
     }
 }
 
@@ -1035,4 +1397,827 @@ fn intermediate_trees_count_the_directories_they_change_above_new_files() {
     w.sync(0);
     w.quiesce();
     w.check();
+}
+
+/// Where a crash hits in [`a_crash_at_any_point_of_a_round_loses_and_duplicates_nothing`].
+#[derive(Debug, Clone, Copy)]
+enum CrashPoint {
+    /// Before the n-th write of the engine to the disk.
+    Disk(u64),
+    /// Before the n-th save to the local index.
+    Index(u64),
+}
+
+/// One run of the crash scenario: both devices share a folder, device 1 publishes edits, a
+/// rename, a delete and a new file, device 0 has its own edits (one on the renamed file and a
+/// new file under the same name), and device 0's round dies at `point`. Returns whether the
+/// crash happened.
+fn crash_scenario(seed: u64, point: CrashPoint) -> bool {
+    quiet_crashes();
+    let mut w = World::new(seed, 2);
+    w.devices[0].fs.user_mkdir(&p(&["dir"]));
+    w.write(0, &["a.txt"], "a base");
+    w.write(0, &["b.txt"], "b base");
+    w.write(0, &["dir", "c.txt"], "c base");
+    w.write(0, &["keep.txt"], "keep base");
+    w.sync(0);
+    w.sync(1);
+    // Device 1: edit, rename, delete, add.
+    w.write(1, &["a.txt"], "a from 1");
+    assert!(w.devices[1].fs.user_rename(&p(&["b.txt"]), &p(&["b2.txt"])));
+    let gone = w.devices[1].fs.read_all(&p(&["dir", "c.txt"]));
+    assert!(w.devices[1].fs.user_delete(&p(&["dir", "c.txt"])));
+    if let Some(gone) = gone {
+        w.required.remove(&gone);
+    }
+    w.write(1, &["new.txt"], "new from 1");
+    w.sync(1);
+    // Device 0: its own changes, unpublished.
+    w.write(0, &["b.txt"], "b from 0");
+    w.write(0, &["new.txt"], "new from 0");
+    w.write(0, &["mine.txt"], "mine from 0");
+    // Device 0's round dies at the point.
+    {
+        let d = &w.devices[0];
+        match point {
+            CrashPoint::Disk(n) => {
+                let mut writes = 0u64;
+                d.fs.set_call_hook(Some(Box::new(move |_: &MemFs, call: FsCall| {
+                    if call.mutates() {
+                        writes += 1;
+                        if writes == n {
+                            std::panic::panic_any(SimCrash("disk"));
+                        }
+                    }
+                })));
+            }
+            CrashPoint::Index(n) => {
+                let mut saves = 0u64;
+                d.store.set_write_hook(Some(Box::new(move || {
+                    saves += 1;
+                    if saves == n {
+                        std::panic::panic_any(SimCrash("index"));
+                    }
+                })));
+            }
+        }
+    }
+    w.catch = true;
+    let before = w.log.len();
+    w.sync(0);
+    w.catch = false;
+    let did_crash = w.log[before..].iter().any(|l| l.contains("crashed"));
+    w.quiesce();
+    w.check();
+    w.check_no_duplicates();
+    // Both sides' changes are there: device 1's rename carries device 0's edit.
+    let snap = w.devices[0].fs.snapshot();
+    assert_eq!(
+        snap.get(&p(&["b2.txt"])).cloned().flatten().as_deref(),
+        Some(&b"b from 0"[..]),
+        "seed {seed} {point:?}: {snap:?}"
+    );
+    assert_eq!(
+        snap.get(&p(&["a.txt"])).cloned().flatten().as_deref(),
+        Some(&b"a from 1"[..]),
+        "seed {seed} {point:?}: {snap:?}"
+    );
+    assert!(
+        !snap.contains_key(&p(&["dir", "c.txt"])),
+        "{point:?}: {snap:?}"
+    );
+    did_crash
+}
+
+#[test]
+fn a_crash_at_any_point_of_a_round_loses_and_duplicates_nothing() {
+    for make in [CrashPoint::Disk as fn(u64) -> CrashPoint, CrashPoint::Index] {
+        let mut n = 1;
+        while crash_scenario(2000, make(n)) {
+            n += 1;
+            assert!(n < 200, "the round never ends without a crash");
+        }
+        // The scenario reaches several points of each kind, or it tests nothing.
+        assert!(n > 4, "{:?}: only {} crash points", make(n), n - 1);
+    }
+}
+
+/// A lost reply to a commit that made a conflict copy: the commit is the head, so the next
+/// round must take its own merge as done, not merge the local version once more into a second
+/// copy of the same content (found by the fault run, seed 4).
+fn lost_reply_after_a_conflict(restart: bool) {
+    let mut w = World::new(1013, 2);
+    w.write(0, &["x.txt"], "base");
+    w.sync(0);
+    w.sync(1);
+    w.write(0, &["x.txt"], "from 0");
+    w.sync(0);
+    w.write(1, &["x.txt"], "from 1");
+    w.server.borrow_mut().lose_next_commit_reply = true;
+    w.sync(1);
+    assert_eq!(
+        w.server.borrow().folder_sequence(&FOLDER),
+        3,
+        "the merge reached the server"
+    );
+    if restart {
+        w.restart(1);
+    }
+    w.quiesce();
+    w.check();
+    w.check_no_duplicates();
+    let snap = w.devices[1].fs.snapshot();
+    assert_eq!(snap.len(), 2, "{snap:?}");
+}
+
+#[test]
+fn a_lost_reply_to_a_merge_with_a_conflict_copy_makes_no_second_copy() {
+    lost_reply_after_a_conflict(false);
+}
+
+#[test]
+fn a_lost_reply_to_a_merge_with_a_conflict_copy_makes_no_second_copy_after_a_restart() {
+    lost_reply_after_a_conflict(true);
+}
+
+/// What the person does on device 0 right after the crash in [`crash_in_apply_then`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AfterCrash {
+    /// Moves the three files into a new directory.
+    Move,
+    /// Writes new content into each of them.
+    Edit,
+}
+
+/// Device 1 changes three files (or adds them, with `new_files`); device 0's apply dies at its
+/// `n`-th write to the disk, and after the restart the person on device 0 acts on what the disk
+/// holds before the next round. Returns whether the crash happened.
+fn crash_in_apply_then(n: u64, new_files: bool, after: AfterCrash) -> bool {
+    quiet_crashes();
+    let mut w = World::new(1014, 2);
+    let names = ["a.txt", "b.txt", "c.txt"];
+    if !new_files {
+        for name in names {
+            w.write(0, &[name], &format!("{name} base"));
+        }
+    }
+    w.write(0, &["other.txt"], "other");
+    w.sync(0);
+    w.sync(1);
+    for name in names {
+        w.write(1, &[name], &format!("{name} from 1"));
+    }
+    w.sync(1);
+    let mut writes = 0u64;
+    w.devices[0]
+        .fs
+        .set_call_hook(Some(Box::new(move |_: &MemFs, call: FsCall| {
+            if call.mutates() {
+                writes += 1;
+                if writes == n {
+                    std::panic::panic_any(SimCrash("disk"));
+                }
+            }
+        })));
+    w.catch = true;
+    let before = w.log.len();
+    w.sync(0);
+    w.catch = false;
+    let crashed = w.log[before..].iter().any(|l| l.contains("crashed"));
+    // The person acts on what is on the disk now: only the files that came in.
+    let present: Vec<&str> = names
+        .into_iter()
+        .filter(|name| {
+            w.devices[0].fs.read_all(&p(&[name])) == Some(format!("{name} from 1").into_bytes())
+        })
+        .collect();
+    match after {
+        AfterCrash::Move => {
+            assert!(w.devices[0].fs.user_mkdir(&p(&["moved"])));
+            for name in &present {
+                assert!(w.devices[0]
+                    .fs
+                    .user_rename(&p(&[name]), &p(&["moved", name])));
+            }
+        }
+        AfterCrash::Edit => {
+            for name in &present {
+                w.write(0, &[name], &format!("{name} edited on 0"));
+            }
+        }
+    }
+    w.quiesce();
+    w.check();
+    w.check_no_duplicates();
+    let snap = w.devices[1].fs.snapshot();
+    let ctx = format!("n {n} new {new_files} {after:?} present {present:?}: {snap:?}");
+    for name in names {
+        let moved = after == AfterCrash::Move && present.contains(&name);
+        let edited = after == AfterCrash::Edit && present.contains(&name);
+        let (at, content) = match (moved, edited) {
+            (true, _) => (p(&["moved", name]), format!("{name} from 1")),
+            (_, true) => (p(&[name]), format!("{name} edited on 0")),
+            _ => (p(&[name]), format!("{name} from 1")),
+        };
+        assert_eq!(
+            snap.get(&at).cloned().flatten(),
+            Some(content.into_bytes()),
+            "{ctx}"
+        );
+        if moved {
+            assert!(!snap.contains_key(&p(&[name])), "{ctx}");
+        }
+    }
+    // A move or an edit of a file that came in is no conflict.
+    assert_eq!(
+        snap.len(),
+        4 + usize::from(after == AfterCrash::Move),
+        "{ctx}"
+    );
+    crashed
+}
+
+#[test]
+fn a_crash_after_a_download_landed_keeps_the_file_known() {
+    for new_files in [false, true] {
+        for after in [AfterCrash::Move, AfterCrash::Edit] {
+            let mut n = 1;
+            while crash_in_apply_then(n, new_files, after) {
+                n += 1;
+                assert!(n < 50, "the apply never ends without a crash");
+            }
+            assert!(n > 3, "only {} crash points", n - 1);
+        }
+    }
+}
+
+/// The person creates a file under the name of a file that is coming in, while the engine
+/// downloads it: the write meets the new file (`Exists`). That is a change on the disk, not a
+/// name this device cannot hold: both versions reach every device, and nothing stays in the
+/// "cannot sync" list (found by the fault run, seed 38).
+#[test]
+fn a_file_the_person_creates_under_an_incoming_name_during_the_download_is_kept() {
+    let mut w = World::new(1015, 2);
+    w.write(0, &["other.txt"], "other");
+    w.sync(0);
+    w.sync(1);
+    w.write(1, &["x.txt"], "x from 1");
+    w.sync(1);
+    let mine = b"x made on 0".to_vec();
+    w.written.insert(mine.clone());
+    w.required.insert(mine.clone());
+    let mut armed = true;
+    w.devices[0]
+        .fs
+        .set_call_hook(Some(Box::new(move |fs: &MemFs, call: FsCall| {
+            if armed && call == FsCall::Write {
+                armed = false;
+                assert!(fs.user_write(&p(&["x.txt"]), &mine));
+            }
+        })));
+    w.sync(0);
+    w.devices[0].fs.set_call_hook(None);
+    w.quiesce();
+    w.check();
+    w.check_no_duplicates();
+    for d in &w.devices {
+        let f = d.folder.as_ref().expect("folder");
+        assert!(f.cannot_sync().is_empty(), "{:?}", f.cannot_sync());
+        let contents: BTreeSet<Vec<u8>> = d.fs.snapshot().into_values().flatten().collect();
+        assert!(contents.contains(&b"x from 1"[..]), "{:?}", d.fs.snapshot());
+        assert!(
+            contents.contains(&b"x made on 0"[..]),
+            "{:?}",
+            d.fs.snapshot()
+        );
+    }
+}
+
+/// The person moves a file while the scan reads the folder, so this scan sees it at neither
+/// place and takes it as deleted (the delete waits for its delay). The next scan finds it at
+/// its new place under its file ID: that is the same item moved, not a delete plus a new file
+/// that every other device would download again and hold twice until the delete went out
+/// (found by the fault run, seed 58).
+///
+/// Moves `d/f.txt` to `g.txt` (`outward`) or `g.txt` to `d/f.txt` right before the
+/// `at_list`-th listing of a round. The scan may then see the file at neither place or at both;
+/// either way the next scans find it as the item moved. Returns whether the move happened (the
+/// round lists fewer directories than `at_list` otherwise).
+fn move_during_the_scan(at_list: u64, outward: bool) -> bool {
+    let mut w = World::new(1016, 2);
+    let (from, to): (&[&str], &[&str]) = if outward {
+        (&["d", "f.txt"], &["g.txt"])
+    } else {
+        (&["g.txt"], &["d", "f.txt"])
+    };
+    assert!(w.devices[0].fs.user_mkdir(&p(&["d"])));
+    w.write(0, from, "f content");
+    w.write(0, &["keep.txt"], "keep");
+    w.sync(0);
+    w.sync(1);
+    let id_of = |w: &World, device: usize, path: &[&str]| {
+        let f = w.devices[device].folder.as_ref().expect("folder");
+        f.remote().lookup(&p(path))
+    };
+    let original = id_of(&w, 1, from).expect("synced");
+    let (from, to) = (p(from), p(to));
+    let target = to.clone();
+    // The move lands right before the `at_list`-th listing of the round.
+    let mut lists = 0u64;
+    let moved = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = Arc::clone(&moved);
+    w.devices[0]
+        .fs
+        .set_call_hook(Some(Box::new(move |fs: &MemFs, call: FsCall| {
+            if call == FsCall::List {
+                lists += 1;
+                if lists == at_list {
+                    assert!(fs.user_rename(&from, &to));
+                    flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+            }
+        })));
+    w.devices[0]
+        .folder
+        .as_mut()
+        .expect("folder")
+        .request_full_scan();
+    w.sync(0);
+    w.devices[0].fs.set_call_hook(None);
+    if !moved.load(std::sync::atomic::Ordering::SeqCst) {
+        return false;
+    }
+    for _ in 0..6 {
+        w.clock.advance(20_000);
+        w.sync(0);
+        w.sync(1);
+        w.check_no_duplicates_on(1);
+    }
+    w.quiesce();
+    w.check();
+    w.check_no_duplicates();
+    let target: Vec<&str> = target.iter().map(String::as_str).collect();
+    assert_eq!(
+        id_of(&w, 1, &target),
+        Some(original),
+        "listing {at_list}: the move kept the item: {:?}",
+        w.devices[1].fs.snapshot()
+    );
+    true
+}
+
+#[test]
+fn a_move_during_the_scan_stays_a_move() {
+    for outward in [true, false] {
+        let mut at_list = 1;
+        while move_during_the_scan(at_list, outward) {
+            at_list += 1;
+            assert!(at_list < 50, "the round never ends its listings");
+        }
+        // The root and `d` are listed, so the move lands before, between and after them.
+        assert!(at_list > 3, "only {} listings", at_list - 1);
+    }
+}
+
+/// The clock goes back a day right after the scan saw a delete (a wrong time corrected, a
+/// dead clock battery): the delete still goes out after its delay from then, not only once the
+/// clock has caught up a day later.
+#[test]
+fn a_clock_set_back_does_not_hold_a_local_delete_until_it_catches_up() {
+    let mut w = World::new(1017, 2);
+    w.write(0, &["gone.txt"], "gone");
+    w.write(0, &["keep.txt"], "keep");
+    w.sync(0);
+    w.sync(1);
+    assert!(w.devices[0].fs.user_delete(&p(&["gone.txt"])));
+    w.required.remove(&b"gone"[..]);
+    // The scan sees the delete; it waits for its delay.
+    w.sync(0);
+    assert!(w.devices[1].fs.read_all(&p(&["gone.txt"])).is_some());
+    w.clock.advance(-86_400_000);
+    for _ in 0..3 {
+        w.clock.advance(20_000);
+        w.sync(0);
+        w.sync(1);
+    }
+    assert!(
+        w.devices[1].fs.read_all(&p(&["gone.txt"])).is_none(),
+        "the delete went out within its delay"
+    );
+    w.quiesce();
+    w.check();
+}
+
+/// A file that was locked waits a few seconds before the next try; the clock going back a day
+/// in between does not make it wait a day.
+#[test]
+fn a_clock_set_back_does_not_stretch_the_wait_of_a_locked_file() {
+    let mut w = World::new(1018, 2);
+    w.write(0, &["locked.txt"], "one");
+    w.sync(0);
+    w.sync(1);
+    w.write(0, &["locked.txt"], "two");
+    w.sync(0);
+    w.devices[1].fs.set_locked(&p(&["locked.txt"]), true);
+    w.sync(1);
+    assert_eq!(
+        w.devices[1].fs.read_all(&p(&["locked.txt"])).unwrap(),
+        b"one"
+    );
+    w.devices[1].fs.set_locked(&p(&["locked.txt"]), false);
+    w.clock.advance(-86_400_000);
+    w.clock.advance(20_000);
+    w.sync(1);
+    assert_eq!(
+        w.devices[1].fs.read_all(&p(&["locked.txt"])).unwrap(),
+        b"two",
+        "tried again after its wait"
+    );
+}
+
+/// A device that was away longer than the server keeps old trees: its side commit is refused
+/// with "base expired", and the merge commit goes out alone (ADR 0001, "One head per folder",
+/// step 5). Both versions of the file and the device's new file reach every device.
+#[test]
+fn a_merge_on_an_expired_base_goes_out_without_its_side_commit() {
+    let mut w = World::new(1019, 2);
+    w.write(0, &["x.txt"], "base");
+    w.sync(0);
+    w.sync(1);
+    w.write(0, &["x.txt"], "x from 0");
+    w.sync(0);
+    w.write(1, &["x.txt"], "x from 1");
+    w.write(1, &["y.txt"], "y from 1");
+    w.server.borrow_mut().expire_bases = true;
+    let before = w.server.borrow().folder_sequence(&FOLDER);
+    w.sync(1);
+    assert_eq!(
+        w.server.borrow().folder_sequence(&FOLDER),
+        before + 1,
+        "the merge went out in its round"
+    );
+    w.quiesce();
+    w.check();
+    w.check_no_duplicates();
+    let snap = w.devices[0].fs.snapshot();
+    assert_eq!(snap.len(), 3, "{snap:?}");
+    assert_eq!(
+        snap.get(&p(&["x.txt"])).cloned().flatten().as_deref(),
+        Some(&b"x from 0"[..])
+    );
+}
+
+/// The person renames a file and writes a new one under the old name before the next scan (how
+/// many editors keep a backup). The renamed file keeps its file ID, so it is the item moved and
+/// the file under the old name is new (ADR 0001, section 3: "a known file ID at a new path is a
+/// move"), whichever of the two names the scan reads first (found by the fault run, seed 79).
+#[test]
+fn a_rename_with_a_new_file_under_the_old_name_is_a_move_and_an_add() {
+    for (old, new) in [("a.txt", "z.txt"), ("z.txt", "a.txt")] {
+        let mut w = World::new(1020, 2);
+        w.write(0, &[old], "first");
+        w.sync(0);
+        w.sync(1);
+        let original = w.devices[1]
+            .folder
+            .as_ref()
+            .expect("folder")
+            .remote()
+            .lookup(&p(&[old]))
+            .expect("synced");
+        assert!(w.devices[0].fs.user_rename(&p(&[old]), &p(&[new])));
+        w.write(0, &[old], "second");
+        w.sync(0);
+        w.sync(1);
+        w.quiesce();
+        w.check();
+        w.check_no_duplicates();
+        let remote = w.devices[1].folder.as_ref().expect("folder").remote();
+        assert_eq!(remote.lookup(&p(&[new])), Some(original), "{old} -> {new}");
+        assert_ne!(remote.lookup(&p(&[old])), Some(original), "{old} -> {new}");
+    }
+}
+
+/// A device's first commits lose their replies, so its synced tree is still empty when its
+/// merge makes a conflict copy. The apply of that merge dies at its `n`-th write to the disk
+/// (after the rename of the local version to the copy's name, before its metadata, say), and the
+/// person then edits and deletes the copy. The index the device restarts from is valid, nothing
+/// comes back twice and the server's version lands under its name (found by the fault run, seed
+/// 575). Returns whether the crash happened.
+fn crash_in_an_unsynced_merge(n: u64) -> bool {
+    quiet_crashes();
+    let mut w = World::new(1021, 2);
+    w.write(0, &["other.txt"], "other");
+    w.sync(0);
+    w.server.borrow_mut().lose_next_commit_reply = true;
+    w.write(1, &["a.txt"], "a first");
+    w.sync(1);
+    w.write(1, &["a.txt"], "a second");
+    w.server.borrow_mut().lose_next_commit_reply = true;
+    w.sync(1);
+    let mut writes = 0u64;
+    w.devices[1]
+        .fs
+        .set_call_hook(Some(Box::new(move |_: &MemFs, call: FsCall| {
+            if call.mutates() {
+                writes += 1;
+                if writes == n {
+                    std::panic::panic_any(SimCrash("disk"));
+                }
+            }
+        })));
+    w.catch = true;
+    let before = w.log.len();
+    w.sync(1);
+    w.catch = false;
+    w.devices[1].fs.set_call_hook(None);
+    let crashed = w.log[before..].iter().any(|l| l.contains("crashed"));
+    let copy = w.devices[1]
+        .fs
+        .snapshot()
+        .into_keys()
+        .find(|k| k[0].contains("conflict"));
+    if let Some(copy) = copy {
+        w.write(1, &[copy[0].as_str()], "copy edited");
+        let gone = w.devices[1].fs.read_all(&copy);
+        assert!(w.devices[1].fs.user_delete(&copy));
+        if let Some(gone) = gone {
+            w.required.remove(&gone);
+        }
+    }
+    w.quiesce();
+    w.check();
+    w.check_no_duplicates();
+    crashed
+}
+
+#[test]
+fn a_crash_in_the_apply_of_an_unsynced_merge_leaves_a_valid_index() {
+    let mut n = 1;
+    while crash_in_an_unsynced_merge(n) {
+        n += 1;
+        assert!(n < 50, "the apply never ends without a crash");
+    }
+    assert!(n > 2, "only {} crash points", n - 1);
+}
+
+/// The process dies right after a download landed, at the index write that would record it,
+/// and another device moves the file before this one comes back. The index knew the file's
+/// place before it landed, so it is the item moved, not a new file next to the moved one
+/// (found by the fault run, seed 619).
+#[test]
+fn a_crash_between_a_landed_download_and_its_index_row_keeps_the_file_known() {
+    quiet_crashes();
+    let mut w = World::new(1022, 2);
+    w.write(0, &["keep.txt"], "keep");
+    w.sync(0);
+    w.sync(1);
+    w.write(1, &["x.txt"], "x from 1");
+    w.sync(1);
+    let landed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = Arc::clone(&landed);
+    w.devices[0]
+        .fs
+        .set_call_hook(Some(Box::new(move |_: &MemFs, call: FsCall| {
+            if call == FsCall::Write {
+                flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        })));
+    let seen = Arc::clone(&landed);
+    w.devices[0].store.set_write_hook(Some(Box::new(move || {
+        if seen.load(std::sync::atomic::Ordering::SeqCst) {
+            std::panic::panic_any(SimCrash("index"));
+        }
+    })));
+    w.catch = true;
+    let before = w.log.len();
+    w.sync(0);
+    w.catch = false;
+    assert!(
+        w.log[before..].iter().any(|l| l.contains("crashed")),
+        "the crash happened"
+    );
+    assert_eq!(
+        w.devices[0].fs.read_all(&p(&["x.txt"])).as_deref(),
+        Some(&b"x from 1"[..]),
+        "the file landed before the crash"
+    );
+    assert!(w.devices[1]
+        .fs
+        .user_rename(&p(&["x.txt"]), &p(&["moved.txt"])));
+    w.sync(1);
+    w.quiesce();
+    w.check();
+    w.check_no_duplicates();
+    let snap = w.devices[0].fs.snapshot();
+    assert!(!snap.contains_key(&p(&["x.txt"])), "{snap:?}");
+    assert_eq!(snap.len(), 2, "{snap:?}");
+}
+
+/// One device restructures `sub/sub/x` into `sub/x/dir1`: the outer directory goes below the
+/// inner one's child, and the inner one takes its name. The other device gets there too,
+/// instead of leaving both directories blocked for good (found by the fault run, seed 765).
+#[test]
+fn a_directory_moved_below_its_grandchild_that_takes_its_name_syncs() {
+    let mut w = World::new(1023, 2);
+    for dir in [&["sub"][..], &["sub", "sub"], &["sub", "sub", "x"]] {
+        assert!(w.devices[0].fs.user_mkdir(&p(dir)));
+    }
+    w.write(0, &["sub", "sub", "x", "f.txt"], "deep");
+    w.write(0, &["sub", "top.txt"], "top");
+    w.sync(0);
+    w.sync(1);
+    // Device 1: the outer `sub` out of the way, the inner one up, the outer one into `x`.
+    let fs = &w.devices[1].fs;
+    assert!(fs.user_rename(&p(&["sub"]), &p(&["tmp"])));
+    assert!(fs.user_rename(&p(&["tmp", "sub"]), &p(&["sub"])));
+    assert!(fs.user_rename(&p(&["tmp"]), &p(&["sub", "x", "dir1"])));
+    w.sync(1);
+    w.quiesce();
+    w.check();
+    w.check_no_duplicates();
+    let snap = w.devices[0].fs.snapshot();
+    assert_eq!(
+        snap.get(&p(&["sub", "x", "f.txt"]))
+            .cloned()
+            .flatten()
+            .as_deref(),
+        Some(&b"deep"[..]),
+        "{snap:?}"
+    );
+    assert_eq!(
+        snap.get(&p(&["sub", "x", "dir1", "top.txt"]))
+            .cloned()
+            .flatten()
+            .as_deref(),
+        Some(&b"top"[..]),
+        "{snap:?}"
+    );
+}
+
+/// On a disk that tells normalization apart (Linux), the person writes `é.txt` in NFD next to
+/// the synced `é.txt` in NFC. The synced file keeps its item, its name and its content; the new
+/// one becomes the conflict copy. Before, the new name took the item by its comparison key,
+/// and the synced file became a new item: its content went out as a copy, and with a lost
+/// reply on another device, twice (found by the fault run, seed 1098).
+#[test]
+fn a_name_differing_only_in_normalization_does_not_take_the_synced_item() {
+    let mut w = World::new(1024, 2);
+    w.write(0, &["\u{e9}.txt"], "nfc");
+    w.sync(0);
+    w.sync(1);
+    let item = |w: &World| {
+        w.devices[1]
+            .folder
+            .as_ref()
+            .expect("folder")
+            .remote()
+            .lookup_exact(&p(&["\u{e9}.txt"]))
+    };
+    let original = item(&w).expect("synced");
+    // Device 1 is case and normalization sensitive (odd devices).
+    w.write(1, &["e\u{301}.txt"], "nfd");
+    w.sync(1);
+    w.quiesce();
+    w.check();
+    w.check_no_duplicates();
+    let remote = w.devices[1].folder.as_ref().expect("folder").remote();
+    let node = remote.get(&original).expect("the original item stays");
+    assert_eq!(node.name, "\u{e9}.txt");
+    assert_eq!(
+        w.devices[0].fs.read_all(&p(&["\u{e9}.txt"])).as_deref(),
+        Some(&b"nfc"[..])
+    );
+}
+
+/// A directory the person made joins the server's directory of the same name, and nothing needs
+/// publishing. The process dies at the first write into it: the index it restarts from is a
+/// valid tree, since the join's new item ID was stored before the files below it (found by the
+/// fault run, seed 4385).
+#[test]
+fn a_crash_in_a_join_that_publishes_nothing_leaves_a_valid_index() {
+    quiet_crashes();
+    let mut w = World::new(1025, 2);
+    assert!(w.devices[1].fs.user_mkdir(&p(&["sub"])));
+    w.write(1, &["sub", "a.txt"], "a");
+    w.sync(1);
+    assert!(w.devices[0].fs.user_mkdir(&p(&["sub"])));
+    let mut writes = 0u64;
+    w.devices[0]
+        .fs
+        .set_call_hook(Some(Box::new(move |_: &MemFs, call: FsCall| {
+            if call.mutates() {
+                writes += 1;
+                if writes == 1 {
+                    std::panic::panic_any(SimCrash("disk"));
+                }
+            }
+        })));
+    w.catch = true;
+    let before = w.log.len();
+    w.sync(0);
+    w.catch = false;
+    assert!(w.log[before..].iter().any(|l| l.contains("crashed")));
+    w.quiesce();
+    w.check();
+    w.check_no_duplicates();
+}
+
+/// A download run cut short (a waiting command, the budget) leaves the files still to come for
+/// the next round without writing anything for them to the index: a cut run with many files
+/// open costs a few saves, not two per file (acceptance review of the crash fixes).
+#[test]
+fn a_cut_download_run_writes_nothing_for_the_files_it_leaves() {
+    let mut w = World::new(1026, 2);
+    w.settings.work_budget_ms = Some(600_000);
+    let n = 200;
+    for i in 0..n {
+        w.write(1, &[&format!("f{i:03}.txt")], &format!("file {i}"));
+    }
+    w.sync(1);
+    // A command arrives while the first file lands: the run stops starting new downloads.
+    let waiting = Arc::new(Mutex::new(None));
+    let slot = Arc::clone(&waiting);
+    let interrupt = w.settings.interrupt.clone();
+    w.devices[0]
+        .fs
+        .set_call_hook(Some(Box::new(move |_: &MemFs, call: FsCall| {
+            if call == FsCall::Write {
+                let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
+                if slot.is_none() {
+                    *slot = Some(interrupt.raise());
+                }
+            }
+        })));
+    let saves = w.devices[0].store.saves();
+    w.sync(0);
+    let made = w.devices[0].store.saves() - saves;
+    w.devices[0].fs.set_call_hook(None);
+    drop(waiting.lock().unwrap_or_else(|e| e.into_inner()).take());
+    let landed = w.devices[0].fs.snapshot().len();
+    assert!(landed < n / 2, "the run was cut: {landed} files landed");
+    assert!(
+        made <= 3 * landed as u64 + 10,
+        "{made} saves for {landed} landed files of {n}"
+    );
+    w.quiesce();
+    w.check();
+    assert_eq!(w.devices[0].fs.snapshot().len(), n);
+}
+
+/// A file deleted on this device waits for its delete delay and keeps its file ID in the index;
+/// the file system then gives that ID to a file that comes in from the other device (a freed
+/// inode). When the person moves the new file, it is the new item moved: the item of the local
+/// tree wins the file ID over the deleted one (acceptance review of the scan fixes).
+#[test]
+fn a_file_id_given_again_belongs_to_the_item_on_disk() {
+    use hangar_drive_sync::ports::FileSystem;
+    let mut w = World::new(1027, 2);
+    w.write(0, &["x.txt"], "x, longer than the new file");
+    w.sync(0);
+    w.sync(1);
+    let freed = w.devices[0]
+        .fs
+        .stat(&p(&["x.txt"]))
+        .expect("stat")
+        .and_then(|s| s.file_id)
+        .expect("file id");
+    let gone = w.devices[0].fs.read_all(&p(&["x.txt"]));
+    assert!(w.devices[0].fs.user_delete(&p(&["x.txt"])));
+    if let Some(gone) = gone {
+        w.required.remove(&gone);
+    }
+    // The scan sees the delete; it waits for its delay (the clock stands still).
+    w.sync(0);
+    w.write(1, &["z.txt"], "z");
+    w.sync(1);
+    let original = w.devices[1]
+        .folder
+        .as_ref()
+        .expect("folder")
+        .remote()
+        .lookup(&p(&["z.txt"]))
+        .expect("published");
+    w.devices[0].fs.reuse_file_id(freed);
+    w.sync(0);
+    assert_eq!(
+        w.devices[0]
+            .fs
+            .stat(&p(&["z.txt"]))
+            .expect("stat")
+            .and_then(|s| s.file_id),
+        Some(freed),
+        "the download got the freed file ID"
+    );
+    assert!(w.devices[0].fs.user_rename(&p(&["z.txt"]), &p(&["w.txt"])));
+    w.sync(0);
+    w.quiesce();
+    w.check();
+    w.check_no_duplicates();
+    let remote = w.devices[1].folder.as_ref().expect("folder").remote();
+    assert_eq!(
+        remote.lookup(&p(&["w.txt"])),
+        Some(original),
+        "moved, not new"
+    );
 }

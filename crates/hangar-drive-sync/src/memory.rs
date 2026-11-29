@@ -260,6 +260,58 @@ struct MemFsState {
     /// The part files of downloads in parts ([`FileSystem::partial_write`]) with their file
     /// IDs, by name.
     partials: BTreeMap<String, (Vec<u8>, u128)>,
+    /// The file ID the next new file gets ([`MemFs::reuse_file_id`]).
+    reuse: Option<u128>,
+}
+
+/// An engine call on a [`MemFs`], as a call hook sees it ([`MemFs::set_call_hook`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FsCall {
+    /// [`FileSystem::stat`].
+    Stat,
+    /// [`FileSystem::list`].
+    List,
+    /// [`FileSystem::read_at`].
+    Read,
+    /// [`FileSystem::create_dir`].
+    CreateDir,
+    /// [`FileSystem::write_atomic`], after the content is filled and before it lands.
+    Write,
+    /// [`FileSystem::rename`].
+    Rename,
+    /// [`FileSystem::remove_file`].
+    RemoveFile,
+    /// [`FileSystem::remove_dir`].
+    RemoveDir,
+    /// [`FileSystem::set_meta`].
+    SetMeta,
+    /// [`FileSystem::partial_write`].
+    PartialWrite,
+    /// [`FileSystem::partial_finish`], before the file lands.
+    PartialFinish,
+    /// [`FileSystem::partial_remove`].
+    PartialRemove,
+}
+
+impl FsCall {
+    /// Whether the call changes the disk.
+    pub fn mutates(self) -> bool {
+        !matches!(self, FsCall::Stat | FsCall::List | FsCall::Read)
+    }
+}
+
+/// What a test runs at the start of every engine call on a [`MemFs`]: a person's change in the
+/// middle of a round, or a panic that stands for the process dying there. Changes the hook
+/// makes through the `MemFs` it gets do not call it again.
+pub type CallHook = Box<dyn FnMut(&MemFs, FsCall) + Send>;
+
+#[derive(Default)]
+struct HookSlot(Mutex<Option<CallHook>>);
+
+impl std::fmt::Debug for HookSlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("HookSlot")
+    }
 }
 
 /// A sync root in memory (module docs).
@@ -271,6 +323,8 @@ pub struct MemFs {
     read_cost: Mutex<Option<WorkCost>>,
     /// Rung on every change a simulated person makes, like the real watcher's callback.
     waker: Mutex<Option<crate::watch::Waker>>,
+    /// Run at the start of every engine call ([`Self::set_call_hook`]).
+    hook: HookSlot,
 }
 
 impl MemFs {
@@ -314,6 +368,12 @@ impl MemFs {
         }
     }
 
+    /// Gives the next new file the file ID `id` again, as a Linux file system without birth
+    /// times gives a freed inode to the next new file (ADR 0001, section 7), for tests.
+    pub fn reuse_file_id(&self, id: u128) {
+        self.lock().reuse = Some(id);
+    }
+
     /// An empty root. `case_insensitive` behaves like NTFS and APFS by default.
     pub fn new(case_insensitive: bool) -> Self {
         Self {
@@ -327,6 +387,38 @@ impl MemFs {
             case_insensitive,
             read_cost: Mutex::new(None),
             waker: Mutex::new(None),
+            hook: HookSlot::default(),
+        }
+    }
+
+    /// Runs `hook` at the start of every later engine call (`None` removes it), for tests that
+    /// change the disk in the middle of a round or let the process die there.
+    pub fn set_call_hook(&self, hook: Option<CallHook>) {
+        match self.hook.0.lock() {
+            Ok(mut guard) => *guard = hook,
+            Err(poisoned) => *poisoned.into_inner() = hook,
+        }
+    }
+
+    /// Runs the call hook, if any. It is taken out while it runs, so the changes it makes
+    /// through this `MemFs` do not call it again, and a hook that panics is gone afterwards,
+    /// as a dead process runs nothing more.
+    fn call(&self, call: FsCall) {
+        let taken = match self.hook.0.lock() {
+            Ok(mut guard) => guard.take(),
+            Err(poisoned) => poisoned.into_inner().take(),
+        };
+        let Some(mut hook) = taken else {
+            return;
+        };
+        hook(self, call);
+        let mut guard = match self.hook.0.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        // A hook the test set while this one ran wins.
+        if guard.is_none() {
+            *guard = Some(hook);
         }
     }
 
@@ -436,7 +528,7 @@ impl MemFs {
 
     /// Creates a directory.
     pub fn user_mkdir(&self, path: &[String]) -> bool {
-        let ok = self.create_dir(path).is_ok();
+        let ok = self.create_dir_inner(path).is_ok();
         if ok {
             self.ring();
         }
@@ -445,7 +537,7 @@ impl MemFs {
 
     /// Renames or moves an entry with everything below it.
     pub fn user_rename(&self, from: &[String], to: &[String]) -> bool {
-        let ok = self.rename(from, to).is_ok();
+        let ok = self.rename_inner(from, to).is_ok();
         if ok {
             self.ring();
         }
@@ -526,77 +618,7 @@ impl MemFs {
             .map(|e| e.data.clone())
     }
 
-    fn stat_of(e: &MemEntry) -> Stat {
-        Stat {
-            kind: if e.dir {
-                EntryType::Directory
-            } else {
-                EntryType::File
-            },
-            size: if e.dir { 0 } else { e.data.len() as u64 },
-            mtime_ms: e.mtime_ms,
-            file_id: Some(e.file_id),
-            executable: e.executable,
-        }
-    }
-
-    fn matches(e: &MemEntry, expect: Expect) -> bool {
-        !e.dir && e.data.len() as u64 == expect.size && e.mtime_ms == expect.mtime_ms
-    }
-}
-
-impl FileSystem for MemFs {
-    fn stat(&self, path: &[String]) -> Result<Option<Stat>, FsError> {
-        let s = self.lock();
-        Ok(s.entries.get(&self.key(path)).map(Self::stat_of))
-    }
-
-    fn list(&self, path: &[String]) -> Result<Vec<ListEntry>, FsError> {
-        let s = self.lock();
-        let key = self.key(path);
-        if !path.is_empty() && !s.entries.get(&key).is_some_and(|e| e.dir) {
-            return Err(FsError::NotFound);
-        }
-        Ok(s.entries
-            .iter()
-            .filter(|(k, _)| k.len() == key.len() + 1 && k.starts_with(&key))
-            .map(|(_, e)| ListEntry {
-                name: Some(e.name.clone()),
-                display: e.name.clone(),
-                stat: Self::stat_of(e),
-            })
-            .collect())
-    }
-
-    fn read_at(&self, path: &[String], offset: u64, buf: &mut [u8]) -> Result<usize, FsError> {
-        let cost = match self.read_cost.lock() {
-            Ok(guard) => guard.clone(),
-            Err(poisoned) => poisoned.into_inner().clone(),
-        };
-        if let Some(cost) = cost {
-            cost.pay();
-        }
-        let mut s = self.lock();
-        let key = self.key(path);
-        if s.locked.contains(&key) {
-            return Err(FsError::Locked);
-        }
-        let e = s
-            .entries
-            .get(&key)
-            .filter(|e| !e.dir)
-            .ok_or(FsError::NotFound)?;
-        let start = usize::try_from(offset).map_err(|_| FsError::Io("offset".into()))?;
-        if start >= e.data.len() {
-            return Ok(0);
-        }
-        let n = buf.len().min(e.data.len() - start);
-        buf[..n].copy_from_slice(&e.data[start..start + n]);
-        s.bytes_read = s.bytes_read.saturating_add(n as u64);
-        Ok(n)
-    }
-
-    fn create_dir(&self, path: &[String]) -> Result<(), FsError> {
+    fn create_dir_inner(&self, path: &[String]) -> Result<(), FsError> {
         let mut s = self.lock();
         if !self.parent_ok(&s, path) {
             return Err(FsError::NotFound);
@@ -623,16 +645,16 @@ impl FileSystem for MemFs {
         Ok(())
     }
 
-    fn write_atomic(
+    /// Puts `data` at `path` as [`FileSystem::write_atomic`] does once its temporary file is
+    /// filled.
+    fn land(
         &self,
         path: &[String],
-        fill: &mut dyn FnMut(&mut dyn std::io::Write) -> Result<(), FsError>,
+        data: Vec<u8>,
         mtime_ms: i64,
         executable: bool,
         replace: Option<Expect>,
     ) -> Result<Stat, FsError> {
-        let mut data = Vec::new();
-        fill(&mut data)?;
         let mut s = self.lock();
         if s.full {
             return Err(FsError::DiskFull);
@@ -649,10 +671,13 @@ impl FileSystem for MemFs {
             (None, Some(_)) => return Err(FsError::Changed),
             (Some(e), Some(expect)) if !Self::matches(e, expect) => return Err(FsError::Changed),
             // An atomic rename over the target gives the file the temporary file's ID.
-            _ => {
-                s.next_id += 1;
-                s.next_id
-            }
+            _ => match s.reuse.take() {
+                Some(id) => id,
+                None => {
+                    s.next_id += 1;
+                    s.next_id
+                }
+            },
         };
         let entry = MemEntry {
             name: path.last().cloned().unwrap_or_default(),
@@ -672,7 +697,7 @@ impl FileSystem for MemFs {
         Ok(stat)
     }
 
-    fn rename(&self, from: &[String], to: &[String]) -> Result<(), FsError> {
+    fn rename_inner(&self, from: &[String], to: &[String]) -> Result<(), FsError> {
         let mut s = self.lock();
         let (fk, tk) = (self.key(from), self.key(to));
         if !s.entries.contains_key(&fk) {
@@ -712,7 +737,105 @@ impl FileSystem for MemFs {
         Ok(())
     }
 
+    fn stat_of(e: &MemEntry) -> Stat {
+        Stat {
+            kind: if e.dir {
+                EntryType::Directory
+            } else {
+                EntryType::File
+            },
+            size: if e.dir { 0 } else { e.data.len() as u64 },
+            mtime_ms: e.mtime_ms,
+            file_id: Some(e.file_id),
+            executable: e.executable,
+        }
+    }
+
+    fn matches(e: &MemEntry, expect: Expect) -> bool {
+        !e.dir && e.data.len() as u64 == expect.size && e.mtime_ms == expect.mtime_ms
+    }
+}
+
+impl FileSystem for MemFs {
+    fn stat(&self, path: &[String]) -> Result<Option<Stat>, FsError> {
+        self.call(FsCall::Stat);
+        let s = self.lock();
+        Ok(s.entries.get(&self.key(path)).map(Self::stat_of))
+    }
+
+    fn list(&self, path: &[String]) -> Result<Vec<ListEntry>, FsError> {
+        self.call(FsCall::List);
+        let s = self.lock();
+        let key = self.key(path);
+        if !path.is_empty() && !s.entries.get(&key).is_some_and(|e| e.dir) {
+            return Err(FsError::NotFound);
+        }
+        Ok(s.entries
+            .iter()
+            .filter(|(k, _)| k.len() == key.len() + 1 && k.starts_with(&key))
+            .map(|(_, e)| ListEntry {
+                name: Some(e.name.clone()),
+                display: e.name.clone(),
+                stat: Self::stat_of(e),
+            })
+            .collect())
+    }
+
+    fn read_at(&self, path: &[String], offset: u64, buf: &mut [u8]) -> Result<usize, FsError> {
+        self.call(FsCall::Read);
+        let cost = match self.read_cost.lock() {
+            Ok(guard) => guard.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        };
+        if let Some(cost) = cost {
+            cost.pay();
+        }
+        let mut s = self.lock();
+        let key = self.key(path);
+        if s.locked.contains(&key) {
+            return Err(FsError::Locked);
+        }
+        let e = s
+            .entries
+            .get(&key)
+            .filter(|e| !e.dir)
+            .ok_or(FsError::NotFound)?;
+        let start = usize::try_from(offset).map_err(|_| FsError::Io("offset".into()))?;
+        if start >= e.data.len() {
+            return Ok(0);
+        }
+        let n = buf.len().min(e.data.len() - start);
+        buf[..n].copy_from_slice(&e.data[start..start + n]);
+        s.bytes_read = s.bytes_read.saturating_add(n as u64);
+        Ok(n)
+    }
+
+    fn create_dir(&self, path: &[String]) -> Result<(), FsError> {
+        self.call(FsCall::CreateDir);
+        self.create_dir_inner(path)
+    }
+
+    fn write_atomic(
+        &self,
+        path: &[String],
+        fill: &mut dyn FnMut(&mut dyn std::io::Write) -> Result<(), FsError>,
+        mtime_ms: i64,
+        executable: bool,
+        replace: Option<Expect>,
+    ) -> Result<Stat, FsError> {
+        let mut data = Vec::new();
+        fill(&mut data)?;
+        self.call(FsCall::Write);
+        self.land(path, data, mtime_ms, executable, replace)
+    }
+
+    fn rename(&self, from: &[String], to: &[String]) -> Result<(), FsError> {
+        self.call(FsCall::Rename);
+        self.rename_inner(from, to)
+    }
+
     fn remove_file(&self, path: &[String], expect: Expect) -> Result<(), FsError> {
+        self.call(FsCall::RemoveFile);
         let mut s = self.lock();
         let key = self.key(path);
         if s.locked.contains(&key) {
@@ -732,6 +855,7 @@ impl FileSystem for MemFs {
     }
 
     fn remove_dir(&self, path: &[String]) -> Result<(), FsError> {
+        self.call(FsCall::RemoveDir);
         let mut s = self.lock();
         let key = self.key(path);
         if !s.entries.get(&key).is_some_and(|e| e.dir) {
@@ -755,6 +879,7 @@ impl FileSystem for MemFs {
         executable: bool,
         expect: Expect,
     ) -> Result<(), FsError> {
+        self.call(FsCall::SetMeta);
         let mut s = self.lock();
         let key = self.key(path);
         match s.entries.get_mut(&key) {
@@ -787,6 +912,7 @@ impl FileSystem for MemFs {
         offset: u64,
         data: &[u8],
     ) -> Result<(), FsError> {
+        self.call(FsCall::PartialWrite);
         let mut s = self.lock();
         if s.full {
             return Err(FsError::DiskFull);
@@ -826,13 +952,8 @@ impl FileSystem for MemFs {
             return Err(FsError::Io("the part file is not the one written".into()));
         }
         check(&mut data.as_slice())?;
-        let result = self.write_atomic(
-            path,
-            &mut |w| w.write_all(&data).map_err(|e| FsError::Io(e.to_string())),
-            mtime_ms,
-            executable,
-            replace,
-        );
+        self.call(FsCall::PartialFinish);
+        let result = self.land(path, data, mtime_ms, executable, replace);
         if result.is_ok() {
             self.lock().partials.remove(&part.name);
         }
@@ -850,6 +971,7 @@ impl FileSystem for MemFs {
     }
 
     fn partial_remove(&self, name: &str) -> Result<(), FsError> {
+        self.call(FsCall::PartialRemove);
         self.lock().partials.remove(name);
         Ok(())
     }
@@ -878,14 +1000,44 @@ struct MemStoreInner {
     saves: u64,
 }
 
+/// What a test runs before every write to a [`MemStore`] ([`MemStore::set_write_hook`]).
+pub type StoreHook = Box<dyn FnMut()>;
+
 /// The local index in memory; clones share it (module docs).
 #[derive(Debug, Default, Clone)]
-pub struct MemStore(Rc<RefCell<MemStoreInner>>);
+pub struct MemStore(Rc<RefCell<MemStoreInner>>, Rc<StoreHookSlot>);
+
+#[derive(Default)]
+struct StoreHookSlot(RefCell<Option<StoreHook>>);
+
+impl std::fmt::Debug for StoreHookSlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("StoreHookSlot")
+    }
+}
 
 impl MemStore {
     /// An empty index.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Runs `hook` before every later write of a folder or an account value (`None` removes
+    /// it), for tests that let the process die before a save lands. The write runs only once
+    /// the hook returns, so a panicking hook leaves the index as it was.
+    pub fn set_write_hook(&self, hook: Option<StoreHook>) {
+        *self.1 .0.borrow_mut() = hook;
+    }
+
+    fn before_write(&self) {
+        let taken = self.1 .0.borrow_mut().take();
+        if let Some(mut hook) = taken {
+            hook();
+            let mut slot = self.1 .0.borrow_mut();
+            if slot.is_none() {
+                *slot = Some(hook);
+            }
+        }
     }
 
     /// Number of folder saves so far.
@@ -929,6 +1081,7 @@ impl Store for MemStore {
     }
 
     fn save_folder(&mut self, folder: &FolderId, batch: &SaveBatch) -> Result<(), StoreError> {
+        self.before_write();
         let mut inner = self.0.borrow_mut();
         inner.saves += 1;
         let rows = inner.folders.entry(*folder).or_default();
@@ -1043,6 +1196,7 @@ impl Store for MemStore {
     }
 
     fn put_account_value(&mut self, key: &str, value: &[u8]) -> Result<(), StoreError> {
+        self.before_write();
         self.0
             .borrow_mut()
             .account
@@ -1051,6 +1205,7 @@ impl Store for MemStore {
     }
 
     fn delete_account_value(&mut self, key: &str) -> Result<(), StoreError> {
+        self.before_write();
         self.0.borrow_mut().account.remove(key);
         Ok(())
     }

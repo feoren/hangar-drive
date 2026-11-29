@@ -877,3 +877,137 @@ fn a_linked_quarantine_takes_nothing_out_of_the_root() {
     assert!(fs.stat(&path).unwrap().is_some(), "the file stays in place");
     assert_eq!(std::fs::read_dir(&*outside).unwrap().count(), 0);
 }
+
+/// A device whose file system takes every name (Linux) adds files whose names Windows refuses.
+/// The Windows device marks them "cannot sync on this device", writes nothing for them, and its
+/// own later commits keep them in the folder for the other device, also after they changed
+/// there (ADR 0001, section 7).
+#[cfg(windows)]
+#[test]
+fn names_windows_refuses_stay_in_the_folder_for_the_other_device() {
+    use hangar_drive_sync::memory::MemFs;
+    let a_dir = tmp("refused-a");
+    let a_fs = LocalFs::new(&a_dir).unwrap();
+    // Case sensitive, like ext4.
+    let b_fs = MemFs::new(false);
+    let account_id = AccountId::from_bytes([0xac; 16]);
+    let folder = FolderId::from_bytes([0xf0; 16]);
+    let (a_id, b_id) = (DeviceId::from_bytes([1; 16]), DeviceId::from_bytes([2; 16]));
+    let shared = MemServer::new_shared();
+    let mut a_server = MemServer::connect(&shared, a_id);
+    let mut b_server = MemServer::connect(&shared, b_id);
+    let (mut a_store, mut b_store) = (MemStore::new(), MemStore::new());
+    let (mut a_keys, mut b_keys) = (MemKeychain::default(), MemKeychain::default());
+    let (mut a_rng, mut b_rng) = (SeededRandom::new(1), SeededRandom::new(2));
+    let mut a = Account::create(
+        &mut a_server,
+        &mut a_keys,
+        &mut a_store,
+        &mut a_rng,
+        0,
+        InviteToken::from_bytes([9; 16]),
+        account_id,
+        a_id,
+        "Laptop",
+        None,
+    )
+    .unwrap();
+    a.create_folder(&mut a_server, &mut a_store, folder, "Docs", &mut a_rng)
+        .unwrap();
+    let b_identity = DeviceIdentity::generate(&mut DynEntropy(&mut b_rng)).unwrap();
+    a.add_device(
+        &mut a_server,
+        &mut a_store,
+        LogDevice::of(&b_identity, &account_id, b_id, false),
+        "Linux",
+        0,
+        &mut a_rng,
+    )
+    .unwrap();
+    let mut b = Account::join(
+        &mut b_server,
+        &mut b_keys,
+        &mut b_store,
+        b_identity,
+        account_id,
+        b_id,
+        "Linux",
+        &[],
+    )
+    .unwrap();
+    a.refresh(&mut a_server, &mut a_keys, &mut a_store).unwrap();
+    let mut a_folder = FolderSync::new(&a, folder, "Docs");
+    let mut b_folder = FolderSync::new(&b, folder, "Docs");
+    a_folder.write_marker(&a_fs).unwrap();
+    b_folder.write_marker(&b_fs).unwrap();
+    let refused = ["CON.txt", "a:b.txt", "trailing.", "COM\u{b9}"];
+    for name in refused {
+        assert!(b_fs.user_write(&p(&[name]), name.as_bytes()));
+    }
+    assert!(b_fs.user_write(&p(&["ok.txt"]), b"ok"));
+    let clock = ManualClock::at(1_795_651_200_000);
+    let settings = FolderSettings::default();
+    let mut run_b = |b_folder: &mut FolderSync| {
+        b.refresh(&mut b_server, &mut b_keys, &mut b_store).unwrap();
+        let mut cx = Ctx {
+            account: &mut b,
+            server: &mut b_server,
+            keychain: &mut b_keys,
+            fs: &b_fs,
+            store: &mut b_store,
+            clock: &clock,
+            entropy: &mut b_rng,
+            settings: &settings,
+        };
+        b_folder.request_full_scan();
+        b_folder.round(&mut cx).unwrap();
+    };
+    let mut run_a = |a_folder: &mut FolderSync| {
+        a.refresh(&mut a_server, &mut a_keys, &mut a_store).unwrap();
+        let mut cx = Ctx {
+            account: &mut a,
+            server: &mut a_server,
+            keychain: &mut a_keys,
+            fs: &a_fs,
+            store: &mut a_store,
+            clock: &clock,
+            entropy: &mut a_rng,
+            settings: &settings,
+        };
+        a_folder.request_full_scan();
+        a_folder.round(&mut cx).unwrap();
+    };
+    run_b(&mut b_folder);
+    run_a(&mut a_folder);
+    assert_eq!(std::fs::read(a_dir.join("ok.txt")).unwrap(), b"ok");
+    let names: Vec<String> = std::fs::read_dir(&a_dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(a_folder.cannot_sync().len(), refused.len(), "{names:?}");
+    // The Windows device changes its own files; its commits keep the refused ones.
+    std::fs::write(a_dir.join("ok.txt"), b"ok from windows").unwrap();
+    std::fs::write(a_dir.join("new.txt"), b"new").unwrap();
+    run_a(&mut a_folder);
+    assert!(b_fs.user_write(&p(&["CON.txt"]), b"changed on linux"));
+    run_b(&mut b_folder);
+    run_a(&mut a_folder);
+    run_b(&mut b_folder);
+    for name in refused {
+        assert!(
+            b_fs.read_all(&p(&[name])).is_some(),
+            "{name} is still on the other device"
+        );
+    }
+    assert_eq!(
+        b_fs.read_all(&p(&["CON.txt"])).unwrap(),
+        b"changed on linux".to_vec()
+    );
+    assert_eq!(
+        b_fs.read_all(&p(&["ok.txt"])).unwrap(),
+        b"ok from windows".to_vec()
+    );
+    assert_eq!(b_fs.read_all(&p(&["new.txt"])).unwrap(), b"new".to_vec());
+    assert_eq!(a_folder.cannot_sync().len(), refused.len());
+    assert!(b_folder.in_sync());
+}

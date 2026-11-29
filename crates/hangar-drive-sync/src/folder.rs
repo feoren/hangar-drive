@@ -58,7 +58,7 @@ use crate::ports::{
     random_item_id, ChunkList, Clock, EntryType, Expect, FileSystem, FsError, Keychain, NetError,
     PartialFile, SaveBatch, ServerApi, Stat, Store,
 };
-use crate::tree::{ContentKey, FileVersion, NameIndex, Node, NodeKind, Tree, ROOT};
+use crate::tree::{ContentKey, FileVersion, NameIndex, Node, NodeKind, Tree, TreeDelta, ROOT};
 use crate::upload::{
     draw_nonce, Done, Lane, Next, Outcome, Payload, Sealers, Work, UPLOAD_WORKERS,
 };
@@ -355,6 +355,103 @@ pub struct SyncBase {
     pub root: ObjectId,
 }
 
+/// A node as the index stores it inside [`InFlightRec`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodeRec {
+    /// The parent's item ID.
+    pub parent: ItemId,
+    /// The name.
+    pub name: String,
+    /// The file version; `None` for a directory.
+    pub file: Option<FileRec>,
+    /// The conflict link.
+    pub conflict_of: Option<ItemId>,
+}
+
+/// A file version inside [`NodeRec`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileRec {
+    /// Bytes.
+    pub size: u64,
+    /// Modification time in milliseconds.
+    pub mtime_ms: i64,
+    /// The execute flag.
+    pub executable: bool,
+    /// The content key.
+    pub content: [u8; 32],
+}
+
+impl From<&Node> for NodeRec {
+    fn from(n: &Node) -> Self {
+        Self {
+            parent: n.parent,
+            name: n.name.clone(),
+            file: n.kind.file().map(|v| FileRec {
+                size: v.size,
+                mtime_ms: v.mtime_ms,
+                executable: v.executable,
+                content: v.content.0,
+            }),
+            conflict_of: n.conflict_of,
+        }
+    }
+}
+
+impl From<&NodeRec> for Node {
+    fn from(r: &NodeRec) -> Self {
+        Self {
+            parent: r.parent,
+            name: r.name.clone(),
+            kind: match r.file {
+                Some(f) => NodeKind::File(FileVersion {
+                    size: f.size,
+                    mtime_ms: f.mtime_ms,
+                    executable: f.executable,
+                    content: ContentKey(f.content),
+                }),
+                None => NodeKind::Directory,
+            },
+            conflict_of: r.conflict_of,
+        }
+    }
+}
+
+/// One rekey of a publish's plan: the local item `from` is item `to` of the merged tree (a
+/// conflict copy of the local version, or a local item joined with the server's).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RekeyRec {
+    /// The local item ID.
+    pub from: ItemId,
+    /// The merged item ID.
+    pub to: ItemId,
+    /// Whether the merged tree holds `to`.
+    pub merged: bool,
+    /// What the disk held under `to` when the plan was made: the synced tree takes it as the
+    /// base of `to`, so the copy's move to its new name is the only change left to apply.
+    pub disk: Option<NodeRec>,
+}
+
+/// A publish whose plan rekeyed local items, sent but not yet known to have landed: the reply
+/// can be lost after the server took the commit, or the process can die before it stores the
+/// answer. The rekeys are what the device must take over once its own commit is the folder's
+/// history; without them, the next merge takes the local version as a change once more and
+/// makes a second conflict copy of the same content (fault simulation, seed 4).
+///
+/// The record is stored before the first commit call goes out. A pull settles it: one of
+/// `commits` among the pulled commits takes the rekeys over; any other commit at the sequence
+/// after `base_sequence` means none of them can land any more (compare-and-swap), and the record
+/// goes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InFlightRec {
+    /// The folder sequence of the head the commits were built on, 0 for the first commit.
+    pub base_sequence: u64,
+    /// The head commits sent for this publish (a retry without the side commit or with a full
+    /// delta signs another one).
+    pub commits: Vec<CommitId>,
+    /// The plan's rekeys.
+    pub rekeys: Vec<RekeyRec>,
+}
+
 /// The folder's stored metadata.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct FolderMeta {
@@ -442,6 +539,9 @@ pub struct FolderMeta {
     /// behind a barrier (ADR 0001, amendment "reference deltas bound to the tree").
     #[serde(default)]
     pub full_next: bool,
+    /// Publishes with rekeys whose answer this device has not seen ([`InFlightRec`]).
+    #[serde(default)]
+    pub in_flight: Vec<InFlightRec>,
 }
 
 /// A local change propagated or a remote change applied in a round.
@@ -720,6 +820,9 @@ pub struct FolderSync {
     quiet: bool,
     /// A round runs: its own saves are no change by the person. Not stored.
     in_round: bool,
+    /// The commit calls of the publish now under way belong to the last [`InFlightRec`]: each
+    /// one is noted there and stored before it goes out. Not stored.
+    sending_in_flight: bool,
     /// The metadata as last written, so a save without a change writes nothing. Not stored.
     saved_meta: Option<Vec<u8>>,
     /// The last scan hashed at least one file: a round that leaves remote items alone for files
@@ -734,6 +837,9 @@ pub struct FolderSync {
     /// A held publish waits until then; the folder's rounds wait as well, unless a pull is due.
     /// Not stored.
     hold_until: Option<i64>,
+    /// When [`Self::hold_until`] was set: a clock now before it went back, and the hold is
+    /// over. Not stored.
+    hold_set_ms: i64,
     /// The running round holds publishes by the interval and the allowance (a round of the
     /// loop, not one the person's undo runs). Not stored.
     gated: bool,
@@ -914,6 +1020,37 @@ fn action_error(e: FsError) -> ActionError {
     }
 }
 
+/// The first wait of a locked file, doubled per failed try up to [`LOCKED_MAX_SHIFT`] times.
+const LOCKED_BASE_MS: i64 = 1_000;
+const LOCKED_MAX_SHIFT: u32 = 10;
+/// The first wait of a file that met a full disk, doubled up to [`DISK_FULL_MAX_SHIFT`] times:
+/// from one minute up to 32 minutes.
+const DISK_FULL_BASE_MS: i64 = 60_000;
+const DISK_FULL_MAX_SHIFT: u32 = 5;
+/// The longest wait of an item that failed ([`backoff_wait`]); a wait ending further ahead was
+/// set before the clock went back.
+const BACKOFF_MAX_MS: i64 = {
+    let locked = LOCKED_BASE_MS << LOCKED_MAX_SHIFT;
+    let full = DISK_FULL_BASE_MS << DISK_FULL_MAX_SHIFT;
+    if locked > full {
+        locked
+    } else {
+        full
+    }
+};
+
+/// How long an item waits after its `attempts`-th failed try (from 1) with `error`, `None` for
+/// an error that is not retried by waiting.
+fn backoff_wait(error: &ActionError, attempts: u32) -> Option<i64> {
+    match error {
+        ActionError::Locked => Some(LOCKED_BASE_MS << attempts.min(LOCKED_MAX_SHIFT)),
+        ActionError::DiskFull => {
+            Some(DISK_FULL_BASE_MS << attempts.saturating_sub(1).min(DISK_FULL_MAX_SHIFT))
+        }
+        _ => None,
+    }
+}
+
 /// Free space a download leaves on the sync root's volume at least, on top of the file itself:
 /// room for the operating system, the local index and other programs, so a burst of files from
 /// another device never fills this device's disk (security review M2 of the download path).
@@ -974,7 +1111,9 @@ const CHUNK_CACHE_BYTES: u64 = 64 * 1024 * 1024;
 struct FsDisk<'a> {
     fs: &'a dyn FileSystem,
     server: &'a mut dyn ServerApi,
-    store: &'a dyn Store,
+    /// Read for chunk lists and plaintexts; written with every finished operation
+    /// ([`DiskActions::settled`]).
+    store: &'a mut dyn Store,
     crypto: &'a FolderCrypto,
     file_ids: &'a mut BTreeMap<ItemId, u128>,
     dirty: &'a mut BTreeMap<ItemId, Option<u128>>,
@@ -994,9 +1133,222 @@ struct FsDisk<'a> {
     partials: &'a mut BTreeMap<ContentKey, PartialDownload>,
     /// Where written bytes are reported, for live progress.
     progress: &'a crate::progress::Progress,
+    /// The local row [`DiskActions::landing`] announced for the file about to be written,
+    /// stored only once the write passed its checks ([`FsDisk::store_landing`]).
+    landing: Option<(ItemId, Node)>,
+    /// A landing row was stored for the current step ([`DiskActions::took_landing`]).
+    landing_stored: bool,
+}
+
+/// Whether the directory listing `entries` holds an entry the scan will see under `name` or a
+/// name colliding with it ([`FsDisk::taken`]): a regular file or directory, not ignored, with a
+/// UTF-8 name. `at_root` says the directory is the sync root (for the ignore list).
+fn exists_is_newcomer(entries: &[crate::ports::ListEntry], name: &str, at_root: bool) -> bool {
+    let keys = crate::names::case_keys(name);
+    entries.iter().any(|e| {
+        matches!(e.stat.kind, EntryType::File | EntryType::Directory)
+            && e.name.as_deref().is_some_and(|n| {
+                !is_ignored(n, at_root) && crate::names::case_keys(n).collides(&keys)
+            })
+    })
 }
 
 impl FsDisk<'_> {
+    /// What an [`ActionError::Exists`] at `path` means. The working tree said the name was
+    /// free, so either the file system takes it for another name it holds (by case or an 8.3
+    /// alias: "cannot sync on this device", security review N3), or an entry the scan will see
+    /// came under that very name since the scan: the person saved a file there while it came
+    /// in. That is a change on the disk ([`ActionError::Changed`]): the next scan finds it and
+    /// the merge keeps both. Before, it was marked "cannot sync" for good, so the incoming file
+    /// never reached this device while the folder said it was in sync (fault simulation, seed
+    /// 38). An entry that is never synced (a link, a system file, an ignored or a non UTF-8
+    /// name) keeps the name taken for good and stays `Exists`.
+    fn taken(&self, path: &[String], error: ActionError) -> ActionError {
+        if error != ActionError::Exists {
+            return error;
+        }
+        let Some((name, parent)) = path.split_last() else {
+            return error;
+        };
+        let Ok(entries) = self.fs.list(parent) else {
+            return error;
+        };
+        if exists_is_newcomer(&entries, name, parent.is_empty()) {
+            ActionError::Changed
+        } else {
+            error
+        }
+    }
+
+    /// [`DiskActions::write_file`] before [`Self::taken`] reads its `Exists`.
+    fn write_file_at(
+        &mut self,
+        item: &ItemId,
+        path: &[String],
+        version: &FileVersion,
+        expect: Option<&FileVersion>,
+    ) -> Result<(), ActionError> {
+        refuse_ignored(path)?;
+        // The run was cut (budget, a waiting command): no other download starts in it, so the
+        // files still to come do not each wait for their content.
+        if self.cut {
+            return Err(ActionError::Unavailable);
+        }
+        let folder = *self.crypto.folder();
+        let list = self
+            .store
+            .chunk_list(&folder, &version.content)
+            .map_err(|_| ActionError::Unavailable)?
+            .ok_or(ActionError::Unavailable)?;
+        if list.chunks.len() as u64
+            != version
+                .size
+                .div_ceil(hangar_drive_protocol::object::CHUNK_SIZE)
+        {
+            return Err(ActionError::Unavailable);
+        }
+        let size = version.size;
+        let count = list.chunks.len() as u64;
+        // A file of more than one chunk arrives in parts where the root keeps them, so a large
+        // file goes on where it stopped instead of holding the round for its whole length.
+        let in_parts = count > 1 && self.fs.partial_supported();
+        let done = if in_parts {
+            self.partials
+                .get(&version.content)
+                .map_or(0, |s| s.chunks)
+                .min(count)
+        } else {
+            0
+        };
+        let written = done.saturating_mul(hangar_drive_protocol::object::CHUNK_SIZE);
+        // Checked before anything is fetched: a manifest may name the same chunk up to its
+        // limit, so the file can be far larger than what the server stores and the quota
+        // counts. Without room the file waits (the caller backs off) and nothing is written.
+        if !room_for(
+            size.saturating_sub(written),
+            self.fs.free_bytes(),
+            self.fs.volume_bytes(),
+        ) {
+            return Err(ActionError::DiskFull);
+        }
+        // At least one file per run, so every round moves the download on.
+        let over_bytes = self.downloaded.saturating_add(size) > ROUND_DOWNLOAD_BYTES;
+        if self.downloaded > 0 && (over_bytes || self.spent()) {
+            self.cut = true;
+            return Err(ActionError::Unavailable);
+        }
+        if in_parts {
+            self.store_landing(item);
+            return self.write_in_parts(item, path, version, expect, &list.chunks);
+        }
+        // A file of one chunk: fetched first, so the wait for it gives way to the budget and to
+        // waiting commands, then written in one go.
+        let single = match list.chunks.first() {
+            Some(id) if count == 1 => Some(self.fetch_plain(id, size, true)?),
+            _ => None,
+        };
+        self.store_landing(item);
+        // How often each chunk is still to come, so a repeated one is kept until its last use.
+        let mut left: BTreeMap<ObjectId, u64> = BTreeMap::new();
+        for id in &list.chunks {
+            *left.entry(*id).or_default() += 1;
+        }
+        let mut failure: Option<ActionError> = None;
+        let known = self.file_ids.get(item).copied();
+        let fs = self.fs;
+        let mut fill = |out: &mut dyn std::io::Write| -> Result<(), FsError> {
+            if let Some(plain) = &single {
+                out.write_all(plain)
+                    .map_err(|e| FsError::Io(e.to_string()))?;
+                return Ok(());
+            }
+            // Several chunks on a root without parts: the whole file within this write.
+            let mut written = 0u64;
+            let mut cache: BTreeMap<ObjectId, zeroize::Zeroizing<Vec<u8>>> = BTreeMap::new();
+            let mut cached = 0u64;
+            for (index, id) in list.chunks.iter().enumerate() {
+                let remaining = left.get_mut(id).map_or(0, |n| {
+                    *n = n.saturating_sub(1);
+                    *n
+                });
+                let expected = chunk_len(size, index as u64);
+                let plain = match cache.remove(id) {
+                    Some(p) => {
+                        cached = cached.saturating_sub(p.len() as u64);
+                        p
+                    }
+                    None => match self.fetch_plain(id, expected, false) {
+                        Ok(p) => p,
+                        Err(e) => {
+                            failure = Some(e);
+                            return Err(FsError::Io("content unavailable".into()));
+                        }
+                    },
+                };
+                out.write_all(&plain)
+                    .map_err(|e| FsError::Io(e.to_string()))?;
+                written += plain.len() as u64;
+                if remaining > 0 && cached.saturating_add(plain.len() as u64) <= CHUNK_CACHE_BYTES {
+                    cached += plain.len() as u64;
+                    cache.insert(*id, plain);
+                }
+            }
+            if written != size {
+                failure = Some(ActionError::Unavailable);
+                return Err(FsError::Io("size".into()));
+            }
+            Ok(())
+        };
+        let result = fs.write_atomic(
+            path,
+            &mut fill,
+            version.mtime_ms,
+            version.executable,
+            expect.map(|e| expect_of(e, known)),
+        );
+        match result {
+            Ok(stat) => {
+                if let Some(id) = stat.file_id {
+                    self.landed(item, id);
+                }
+                if single.is_some() {
+                    self.progress.moved(size);
+                }
+                Ok(())
+            }
+            Err(e) => Err(failure.unwrap_or_else(|| action_error(e))),
+        }
+    }
+
+    /// Stores the local row announced for `item` ([`DiskActions::landing`]) now that the write
+    /// passed its checks and is about to land. A write cut or refused before (the budget, a
+    /// missing chunk list, a full disk) stores nothing, so a run cut short costs no index write
+    /// per file it leaves. Best effort, as [`DiskActions::settled`].
+    fn store_landing(&mut self, item: &ItemId) {
+        let Some((id, node)) = self.landing.take() else {
+            return;
+        };
+        if id != *item {
+            return;
+        }
+        let folder = *self.crypto.folder();
+        let batch = SaveBatch {
+            local: TreeDelta {
+                upsert: vec![(id, node)],
+                remove: Vec::new(),
+            },
+            ..SaveBatch::default()
+        };
+        let _ = self.store.save_folder(&folder, &batch);
+        self.landing_stored = true;
+    }
+
+    /// Notes the file ID of a file this run wrote; [`DiskActions::settled`] stores it.
+    fn landed(&mut self, item: &ItemId, id: u128) {
+        self.file_ids.insert(*item, id);
+        self.dirty.insert(*item, Some(id));
+    }
+
     fn park_path(item: &ItemId) -> Vec<String> {
         vec![
             RESERVED_ROOT_DIR.to_owned(),
@@ -1196,8 +1548,7 @@ impl FsDisk<'_> {
         match result {
             Ok(stat) => {
                 if let Some(id) = stat.file_id {
-                    self.file_ids.insert(*item, id);
-                    self.dirty.insert(*item, Some(id));
+                    self.landed(item, id);
                 }
                 Ok(())
             }
@@ -1316,9 +1667,61 @@ fn refuse_ignored(path: &[String]) -> Result<(), ActionError> {
 }
 
 impl DiskActions for FsDisk<'_> {
+    /// Stores the item's synced and local rows and its file ID at once, in one transaction.
+    /// The round stores its trees only when the apply ends; a process that died in between
+    /// left a disk ahead of the index: a file that came in had a file ID the index did not know
+    /// and no row in the local tree, so a move of it before the next scan read as a delete plus
+    /// a new file, and the other device's version came back at the old place next to the moved
+    /// one (fault simulation, seed 16); an edit of it read as a conflict with the version it
+    /// came from. The round's own save writes the same rows once more, so a failed write here
+    /// only leaves the old window open.
+    fn settled(&mut self, item: &ItemId, synced: Option<&Node>, work: Option<&Node>) {
+        let folder = *self.crypto.folder();
+        let row = |node: Option<&Node>| match node {
+            Some(node) => TreeDelta {
+                upsert: vec![(*item, node.clone())],
+                remove: Vec::new(),
+            },
+            None => TreeDelta {
+                upsert: Vec::new(),
+                remove: vec![*item],
+            },
+        };
+        let file_id = match work {
+            Some(_) => self.file_ids.get(item).copied(),
+            None => None,
+        };
+        let batch = SaveBatch {
+            synced: row(synced),
+            local: row(work),
+            file_ids: vec![(*item, file_id)],
+            ..SaveBatch::default()
+        };
+        // Best effort by design (see above).
+        let _ = self.store.save_folder(&folder, &batch);
+    }
+
+    /// Notes the local row of a file about to land (see [`DiskActions::landing`]); it is stored
+    /// right before the file lands ([`FsDisk::store_landing`]). A crash between the rename and
+    /// [`DiskActions::settled`] left a file the index did not know at all, and when another
+    /// device then moved it, the scan took it for a new file next to the moved one (fault
+    /// simulation, seed 619). With the row stored first, the scan finds the file as the item
+    /// it is.
+    fn landing(&mut self, item: &ItemId, node: &Node) {
+        self.landing = Some((*item, node.clone()));
+        self.landing_stored = false;
+    }
+
+    fn took_landing(&mut self) -> bool {
+        self.landing = None;
+        std::mem::take(&mut self.landing_stored)
+    }
+
     fn create_dir(&mut self, path: &[String]) -> Result<(), ActionError> {
         refuse_ignored(path)?;
-        self.fs.create_dir(path).map_err(action_error)
+        self.fs
+            .create_dir(path)
+            .map_err(|e| self.taken(path, action_error(e)))
     }
 
     fn write_file(
@@ -1328,135 +1731,8 @@ impl DiskActions for FsDisk<'_> {
         version: &FileVersion,
         expect: Option<&FileVersion>,
     ) -> Result<(), ActionError> {
-        refuse_ignored(path)?;
-        // The run was cut (budget, a waiting command): no other download starts in it, so the
-        // files still to come do not each wait for their content.
-        if self.cut {
-            return Err(ActionError::Unavailable);
-        }
-        let folder = *self.crypto.folder();
-        let list = self
-            .store
-            .chunk_list(&folder, &version.content)
-            .map_err(|_| ActionError::Unavailable)?
-            .ok_or(ActionError::Unavailable)?;
-        if list.chunks.len() as u64
-            != version
-                .size
-                .div_ceil(hangar_drive_protocol::object::CHUNK_SIZE)
-        {
-            return Err(ActionError::Unavailable);
-        }
-        let size = version.size;
-        let count = list.chunks.len() as u64;
-        // A file of more than one chunk arrives in parts where the root keeps them, so a large
-        // file goes on where it stopped instead of holding the round for its whole length.
-        let in_parts = count > 1 && self.fs.partial_supported();
-        let done = if in_parts {
-            self.partials
-                .get(&version.content)
-                .map_or(0, |s| s.chunks)
-                .min(count)
-        } else {
-            0
-        };
-        let written = done.saturating_mul(hangar_drive_protocol::object::CHUNK_SIZE);
-        // Checked before anything is fetched: a manifest may name the same chunk up to its
-        // limit, so the file can be far larger than what the server stores and the quota
-        // counts. Without room the file waits (the caller backs off) and nothing is written.
-        if !room_for(
-            size.saturating_sub(written),
-            self.fs.free_bytes(),
-            self.fs.volume_bytes(),
-        ) {
-            return Err(ActionError::DiskFull);
-        }
-        // At least one file per run, so every round moves the download on.
-        let over_bytes = self.downloaded.saturating_add(size) > ROUND_DOWNLOAD_BYTES;
-        if self.downloaded > 0 && (over_bytes || self.spent()) {
-            self.cut = true;
-            return Err(ActionError::Unavailable);
-        }
-        if in_parts {
-            return self.write_in_parts(item, path, version, expect, &list.chunks);
-        }
-        // A file of one chunk: fetched first, so the wait for it gives way to the budget and to
-        // waiting commands, then written in one go.
-        let single = match list.chunks.first() {
-            Some(id) if count == 1 => Some(self.fetch_plain(id, size, true)?),
-            _ => None,
-        };
-        // How often each chunk is still to come, so a repeated one is kept until its last use.
-        let mut left: BTreeMap<ObjectId, u64> = BTreeMap::new();
-        for id in &list.chunks {
-            *left.entry(*id).or_default() += 1;
-        }
-        let mut failure: Option<ActionError> = None;
-        let known = self.file_ids.get(item).copied();
-        let fs = self.fs;
-        let mut fill = |out: &mut dyn std::io::Write| -> Result<(), FsError> {
-            if let Some(plain) = &single {
-                out.write_all(plain)
-                    .map_err(|e| FsError::Io(e.to_string()))?;
-                return Ok(());
-            }
-            // Several chunks on a root without parts: the whole file within this write.
-            let mut written = 0u64;
-            let mut cache: BTreeMap<ObjectId, zeroize::Zeroizing<Vec<u8>>> = BTreeMap::new();
-            let mut cached = 0u64;
-            for (index, id) in list.chunks.iter().enumerate() {
-                let remaining = left.get_mut(id).map_or(0, |n| {
-                    *n = n.saturating_sub(1);
-                    *n
-                });
-                let expected = chunk_len(size, index as u64);
-                let plain = match cache.remove(id) {
-                    Some(p) => {
-                        cached = cached.saturating_sub(p.len() as u64);
-                        p
-                    }
-                    None => match self.fetch_plain(id, expected, false) {
-                        Ok(p) => p,
-                        Err(e) => {
-                            failure = Some(e);
-                            return Err(FsError::Io("content unavailable".into()));
-                        }
-                    },
-                };
-                out.write_all(&plain)
-                    .map_err(|e| FsError::Io(e.to_string()))?;
-                written += plain.len() as u64;
-                if remaining > 0 && cached.saturating_add(plain.len() as u64) <= CHUNK_CACHE_BYTES {
-                    cached += plain.len() as u64;
-                    cache.insert(*id, plain);
-                }
-            }
-            if written != size {
-                failure = Some(ActionError::Unavailable);
-                return Err(FsError::Io("size".into()));
-            }
-            Ok(())
-        };
-        let result = fs.write_atomic(
-            path,
-            &mut fill,
-            version.mtime_ms,
-            version.executable,
-            expect.map(|e| expect_of(e, known)),
-        );
-        match result {
-            Ok(stat) => {
-                if let Some(id) = stat.file_id {
-                    self.file_ids.insert(*item, id);
-                    self.dirty.insert(*item, Some(id));
-                }
-                if single.is_some() {
-                    self.progress.moved(size);
-                }
-                Ok(())
-            }
-            Err(e) => Err(failure.unwrap_or_else(|| action_error(e))),
-        }
+        self.write_file_at(item, path, version, expect)
+            .map_err(|e| self.taken(path, e))
     }
 
     fn set_meta(
@@ -1480,7 +1756,9 @@ impl DiskActions for FsDisk<'_> {
     fn rename(&mut self, from: &[String], to: &[String]) -> Result<(), ActionError> {
         refuse_ignored(from)?;
         refuse_ignored(to)?;
-        self.fs.rename(from, to).map_err(action_error)
+        self.fs
+            .rename(from, to)
+            .map_err(|e| self.taken(to, action_error(e)))
     }
 
     fn remove_file(
@@ -1526,7 +1804,7 @@ impl DiskActions for FsDisk<'_> {
         refuse_ignored(path)?;
         self.fs
             .rename(&Self::park_path(item), path)
-            .map_err(action_error)
+            .map_err(|e| self.taken(path, action_error(e)))
     }
 }
 
@@ -1605,11 +1883,13 @@ impl FolderSync {
             pull_due: true,
             quiet: false,
             in_round: false,
+            sending_in_flight: false,
             saved_meta: None,
             hashed_in_scan: false,
             publish_tokens: PUBLISH_BURST,
             publish_filled_ms: None,
             hold_until: None,
+            hold_set_ms: 0,
             gated: false,
             commits_left: None,
             commits_sent: 0,
@@ -1682,11 +1962,13 @@ impl FolderSync {
             pull_due: true,
             quiet: false,
             in_round: false,
+            sending_in_flight: false,
             saved_meta,
             hashed_in_scan: false,
             publish_tokens: PUBLISH_BURST,
             publish_filled_ms: None,
             hold_until: None,
+            hold_set_ms: 0,
             gated: false,
             commits_left: None,
             commits_sent: 0,
@@ -1934,7 +2216,9 @@ impl FolderSync {
     pub fn wants_round(&self, fs: &dyn FileSystem, now: i64) -> bool {
         // A held commit waits for its time; a head to pull, or files still waiting for their
         // hash, come in between (the scan goes on while the commit waits).
-        if self.hold_until.is_some_and(|at| now < at)
+        if self
+            .hold_until
+            .is_some_and(|at| now < at && now >= self.hold_set_ms)
             && !self.pull_due
             && self.deferred.is_empty()
             && self.recheck.is_empty()
@@ -2267,7 +2551,9 @@ impl FolderSync {
         }
         // With pulls on demand, a round pulls only when the change feed named a new head (or
         // at start, after an error, hourly); a missed feed entry is caught by the hourly pull.
-        if !cx.settings.pull_on_demand || self.pull_due {
+        // A publish whose answer this device has not seen is settled by the pull before anything
+        // is planned again ([`InFlightRec`]).
+        if !cx.settings.pull_on_demand || self.pull_due || !self.meta.in_flight.is_empty() {
             match self.pull(cx) {
                 Ok(n) => {
                     report.pulled = n;
@@ -2399,6 +2685,13 @@ impl FolderSync {
             self.save(cx.store)?;
             return Ok(report);
         };
+        // The apply stores each finished item on its own ([`DiskActions::settled`]), on top of
+        // what is stored now. The plan's rekeys go first: its items' rows name the merged IDs,
+        // so a file stored below a joined directory before the directory's own new ID left the
+        // index with a file whose parent it did not hold (fault simulation, seed 4385). After a
+        // publish they are taken over already, and taking them again changes nothing.
+        self.take_rekeys(&rekey_recs(&p));
+        self.save(cx.store)?;
         self.apply_plan(cx, p, &mut report)?;
         if same_without_ignored(&self.remote, &self.synced) {
             if let Some(frontier) = self.view.frontier() {
@@ -2957,16 +3250,74 @@ impl FolderSync {
             return Ok(());
         }
         found.sort_by(|a, b| a.0.len().cmp(&b.0.len()).then(a.0.cmp(&b.0)));
+        // One file ID at several paths is a hard link, or an entry the person moved while the
+        // walk read the folder: listed at its old place before the move and at its new one
+        // after it. Read again, a path that no longer holds the ID is left out. Before, both
+        // were kept as hard links, and the moved file went out twice, as a new item next to
+        // the old one (fault simulation, seed 779).
+        let mut by_id: BTreeMap<u128, Vec<usize>> = BTreeMap::new();
+        for (i, (_, stat)) in found.iter().enumerate() {
+            if let Some(f) = stat.file_id {
+                by_id.entry(f).or_default().push(i);
+            }
+        }
+        let mut stale: BTreeSet<usize> = BTreeSet::new();
+        for (f, at) in by_id.iter().filter(|(_, at)| at.len() > 1) {
+            for &i in at {
+                let holds = cx
+                    .fs
+                    .stat(&found[i].0)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|s| s.file_id == Some(*f));
+                if !holds {
+                    stale.insert(i);
+                }
+            }
+        }
+        if !stale.is_empty() {
+            found = found
+                .into_iter()
+                .enumerate()
+                .filter(|(i, _)| !stale.contains(i))
+                .map(|(_, e)| e)
+                .collect();
+        }
         not_synced.sort();
         not_synced.dedup();
         self.meta.not_synced = not_synced;
 
         // 2. Identify items: a known file ID at a new path is a move, unless the old path
         // still holds the same file ID (a second hard link).
+        //
+        // An item the synced tree holds and the local tree lost counts as well: a scan that
+        // read the folder while the person moved an entry saw it at neither place and took it
+        // as deleted (the delete waits for its delay). Found again under its file ID, it is the
+        // same item moved; before, it became a delete plus a new item, so every other device
+        // downloaded it again, held it twice until the delete went out and then put the old one
+        // in its recycle bin (fault simulation, seed 58). A file counts only with the size and
+        // modification time of its synced version, which a move keeps: a file ID the file
+        // system gave to a new file after the delete (ADR 0001, section 7, "File IDs on Unix")
+        // does not take over the old item's history.
+        let lost_node = |item: &ItemId| -> Option<&Node> {
+            if self.local.contains(item) {
+                None
+            } else {
+                self.synced.get(item)
+            }
+        };
+        // Lost items first, so an item of the local tree wins a file ID both hold: one the file
+        // system gave again to a file that came in after the loss is that file's, not the lost
+        // item's (map order by item ID would otherwise decide).
         let by_file_id: BTreeMap<u128, ItemId> = self
             .file_ids
             .iter()
-            .filter(|(item, _)| self.local.contains(item))
+            .filter(|(item, _)| lost_node(item).is_some())
+            .chain(
+                self.file_ids
+                    .iter()
+                    .filter(|(item, _)| self.local.contains(item)),
+            )
             .map(|(item, id)| (*id, *item))
             .collect();
         let found_ids: BTreeMap<Vec<String>, Option<u128>> =
@@ -2974,29 +3325,73 @@ impl FolderSync {
         let mut claimed: BTreeSet<ItemId> = BTreeSet::new();
         let mut by_path: BTreeMap<Vec<String>, ItemId> = BTreeMap::new();
         let mut items: Vec<(ItemId, Vec<String>, Stat)> = Vec::new();
+        // Per found entry: the item it moved from, the item at its path, the item of its ID.
+        type Candidates = (Option<ItemId>, Option<ItemId>, Option<ItemId>);
+        let mut candidates: Vec<Candidates> = Vec::with_capacity(found.len());
         for (path, stat) in &found {
             let is_dir = stat.kind == EntryType::Directory;
             let at_path = local_index
                 .lookup_exact(path)
                 .filter(|id| self.local.get(id).is_some_and(|n| n.is_dir() == is_dir));
+            let same_kind = |id: &ItemId| match (self.local.get(id), lost_node(id)) {
+                (Some(n), _) => n.is_dir() == is_dir,
+                (None, Some(n)) => match n.kind.file() {
+                    None => is_dir,
+                    Some(v) => {
+                        !is_dir
+                            && v.size == stat.size
+                            && (v.mtime_ms - stat.mtime_ms).abs() <= tolerance
+                    }
+                },
+                (None, None) => false,
+            };
             let by_id = stat
                 .file_id
                 .and_then(|f| by_file_id.get(&f))
                 .copied()
-                .filter(|id| self.local.get(id).is_some_and(|n| n.is_dir() == is_dir));
+                .filter(same_kind);
             let moved = by_id.filter(|x| {
                 let old = self.local.path(x).unwrap_or_default();
                 old != *path && found_ids.get(&old).copied().flatten() != stat.file_id
             });
-            let chosen = [moved, at_path, by_id]
-                .into_iter()
-                .flatten()
-                .find(|id| !claimed.contains(id));
-            let item = match chosen {
+            candidates.push((moved, at_path, by_id));
+        }
+        // Moves claim their items first, before any entry takes one by its path: a file
+        // renamed with a new file written under its old name (how many editors keep a backup)
+        // is the item moved plus a new item, whichever name comes first in the walk. Taken in
+        // path order, the old name took the item by its path when it came first, and the moved
+        // file became a new item: against the rule above, and together with a lost reply the
+        // next merge held the moved content twice (fault simulation, seed 79).
+        let mut chosen: Vec<Option<ItemId>> = Vec::with_capacity(found.len());
+        for (moved, _, _) in &candidates {
+            let take = moved.filter(|id| claimed.insert(*id));
+            chosen.push(take);
+        }
+        // Then an entry that its path and its file ID both name: the path lookup falls back to
+        // the comparison key, so on a disk that tells case or normalization apart a new name
+        // (`é.txt` in NFD next to the synced one in NFC) took the synced item when it came first
+        // in the walk, and the synced file became a new item (fault simulation, seed 1098).
+        for (pick, (_, at_path, by_id)) in chosen.iter_mut().zip(&candidates) {
+            if pick.is_none() && at_path.is_some() && at_path == by_id {
+                *pick = at_path.filter(|id| claimed.insert(*id));
+            }
+        }
+        for ((path, stat), (pick, (_, at_path, by_id))) in
+            found.iter().zip(chosen.into_iter().zip(&candidates))
+        {
+            let item = match pick.or_else(|| {
+                [*at_path, *by_id]
+                    .into_iter()
+                    .flatten()
+                    .find(|id| claimed.insert(*id))
+            }) {
                 Some(id) => id,
-                None => random_item_id(cx.entropy)?,
+                None => {
+                    let id = random_item_id(cx.entropy)?;
+                    claimed.insert(id);
+                    id
+                }
             };
-            claimed.insert(item);
             by_path.insert(path.clone(), item);
             items.push((item, path.clone(), *stat));
         }
@@ -3335,6 +3730,15 @@ impl FolderSync {
                 self.local.insert(*id, node.clone());
             }
         }
+        // A synced item this scan did not find keeps its file ID while its delete waits, so
+        // the next scan still knows it when it turns up at another place (step 2), unless an
+        // entry found now holds that ID.
+        let taken: BTreeSet<u128> = file_ids.values().copied().collect();
+        for (id, f) in &self.file_ids {
+            if !tree.contains(id) && self.synced.contains(id) && !taken.contains(f) {
+                file_ids.insert(*id, *f);
+            }
+        }
         for (id, f) in &file_ids {
             if self.file_ids.get(id) != Some(f) {
                 self.file_ids_dirty.insert(*id, Some(*f));
@@ -3364,7 +3768,12 @@ impl FolderSync {
             .collect();
         self.meta.deleted_seen.retain(|id, _| deleted.contains(id));
         for id in deleted {
-            self.meta.deleted_seen.entry(id).or_insert(now);
+            let seen = self.meta.deleted_seen.entry(id).or_insert(now);
+            // The clock went back: the delay counts from now, so the delete does not wait
+            // until the clock has caught up with the time it was first seen.
+            if *seen > now {
+                *seen = now;
+            }
         }
     }
 
@@ -3437,12 +3846,13 @@ impl FolderSync {
             }
             Err(e) => return Err(e.into()),
         };
-        self.meta.timeline.extend(pulled.timeline);
         self.meta.full_next |= pulled.unchecked;
         self.view = pulled.view;
         self.set_remote(tree);
         self.meta.remote_root = Some(head.commit.root);
         self.meta.frontier_wire = Some(Blob(head.wire.clone()));
+        self.settle_in_flight(&pulled.timeline);
+        self.meta.timeline.extend(pulled.timeline);
         Ok(n)
     }
 
@@ -4514,6 +4924,7 @@ impl FolderSync {
         self.upload_in_stages(cx, crypto, p, encoded, &mut parent)?;
         if let Some(due) = self.publish_hold(cx) {
             self.hold_until = Some(due);
+            self.hold_set_ms = cx.clock.now_ms();
             return Err(PublishFailure::Held);
         }
 
@@ -4549,7 +4960,16 @@ impl FolderSync {
                 }
             }
         }
-        let root = self.commit_encoded(
+        let rekeys = rekey_recs(p);
+        if !rekeys.is_empty() {
+            self.meta.in_flight.push(InFlightRec {
+                base_sequence: frontier.map_or(0, |f| f.sequence),
+                commits: Vec::new(),
+                rekeys: rekeys.clone(),
+            });
+            self.sending_in_flight = true;
+        }
+        let sent = self.commit_encoded(
             cx,
             crypto,
             &p.merged,
@@ -4558,11 +4978,40 @@ impl FolderSync {
             frontier,
             side.as_ref(),
             &p.disk,
-        )?;
+        );
+        let in_flight = std::mem::take(&mut self.sending_in_flight);
+        let root = match sent {
+            Ok(root) => root,
+            Err(e) => {
+                // A refused swap is final, and a failure before the first commit call sent
+                // nothing: none of the commits landed. Any other failure may have come after
+                // the server took one, so the record stays for the pull.
+                let sent = self
+                    .meta
+                    .in_flight
+                    .last()
+                    .is_some_and(|r| !r.commits.is_empty());
+                if in_flight && (matches!(e, PublishFailure::HeadMoved) || !sent) {
+                    self.meta.in_flight.pop();
+                }
+                return Err(e);
+            }
+        };
+        if in_flight {
+            self.meta.in_flight.pop();
+        }
         self.set_remote(p.merged.clone());
         self.meta.remote_root = Some(root);
-        // Rekeys: the local items are known under their merged IDs from now on.
-        for rekey in &p.rekeys {
+        self.take_rekeys(&rekeys);
+        self.save(cx.store)?;
+        Ok(())
+    }
+
+    /// Takes over the rekeys of a publish that landed, or of a plan that publishes nothing (a
+    /// join of a directory the server already has): the local items are known under their
+    /// merged IDs from now on, in the file IDs, the synced tree and the local tree.
+    fn take_rekeys(&mut self, rekeys: &[RekeyRec]) {
+        for rekey in rekeys {
             if let Some(f) = self.file_ids.remove(&rekey.from) {
                 self.file_ids.insert(rekey.to, f);
                 self.file_ids_dirty.insert(rekey.to, Some(f));
@@ -4570,14 +5019,34 @@ impl FolderSync {
             }
             if let Some(node) = self.synced.remove(&rekey.from) {
                 // The local version of a content conflict copy was synced at its old place.
-                if p.merged.contains(&rekey.to) && !self.synced.contains(&rekey.to) {
-                    let disk_node = p.disk.get(&rekey.to).cloned().unwrap_or(node);
+                if rekey.merged && !self.synced.contains(&rekey.to) {
+                    let disk_node = rekey.disk.as_ref().map(Node::from).unwrap_or(node);
                     self.synced.insert(rekey.to, disk_node);
                 }
             }
+            // A no-op after a publish in the same round, whose apply rebuilds the local tree
+            // from the plan's disk; after a lost reply the scan has the old IDs.
+            self.local.rekey(&rekey.from, rekey.to);
         }
-        self.save(cx.store)?;
-        Ok(())
+    }
+
+    /// Settles the publishes in flight against the commits a pull took in ([`InFlightRec`]).
+    fn settle_in_flight(&mut self, pulled: &[TimelineRec]) {
+        let Some(frontier) = self.view.frontier().map(|f| f.sequence) else {
+            return;
+        };
+        let records = std::mem::take(&mut self.meta.in_flight);
+        for rec in records {
+            let landed = pulled
+                .iter()
+                .any(|t| !t.side && rec.commits.contains(&t.commit));
+            if landed {
+                self.take_rekeys(&rec.rekeys);
+            } else if frontier <= rec.base_sequence {
+                // The server is still at the base: a commit may land yet.
+                self.meta.in_flight.push(rec);
+            }
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -4612,6 +5081,14 @@ impl FolderSync {
                 delta: d.clone(),
             }),
         };
+        // The publish's record learns this commit before it goes out, so a reply lost after the
+        // server took it, or a crash right after, still finds its rekeys ([`InFlightRec`]).
+        if self.sending_in_flight {
+            if let Some(rec) = self.meta.in_flight.last_mut() {
+                rec.commits.push(signed.id);
+            }
+            self.save(cx.store)?;
+        }
         // Every call counts against the server's limit, also one it refuses.
         self.commits_sent = self.commits_sent.saturating_add(1);
         if let Some(left) = &mut self.commits_left {
@@ -4743,11 +5220,13 @@ impl FolderSync {
             }
         }
         self.expect_directories(cx.fs);
+        // A wait that ends further ahead than any wait is long was set before the clock went
+        // back: it is over, so the item is not left alone until the clock catches up.
         skip.extend(
             self.meta
                 .backoff
                 .iter()
-                .filter(|(_, (_, until))| *until > now)
+                .filter(|(_, (_, until))| *until > now && *until - now <= BACKOFF_MAX_MS)
                 .map(|(id, _)| *id),
         );
         let reader = cx.account.folder_reader(&self.folder)?;
@@ -4845,7 +5324,7 @@ impl FolderSync {
         let mut disk = FsDisk {
             fs: cx.fs,
             server: &mut *cx.server,
-            store: &*cx.store,
+            store: &mut *cx.store,
             crypto: &reader,
             file_ids: &mut self.file_ids,
             dirty: &mut self.file_ids_dirty,
@@ -4857,6 +5336,8 @@ impl FolderSync {
             lane: &mut lane,
             partials: &mut self.partial_downloads,
             progress: &cx.settings.progress,
+            landing: None,
+            landing_stored: false,
         };
         let result = apply(&target, &mut work, &mut self.synced, &skip, &mut disk);
         let cut = disk.cut;
@@ -4916,19 +5397,14 @@ impl FolderSync {
                 ActionError::Exists | ActionError::CannotSync(_) => {
                     self.meta.cannot_sync.insert(*id, error.to_string());
                 }
-                ActionError::Locked => {
+                // A locked file, and a full disk, which waits for space instead of being tried
+                // every round; the wait ends once the file is written ([`backoff_wait`]).
+                ActionError::Locked | ActionError::DiskFull => {
                     let entry = self.meta.backoff.entry(*id).or_insert((0, 0));
                     entry.0 = entry.0.saturating_add(1);
-                    let wait = 1_000i64 << entry.0.min(10);
-                    entry.1 = now + wait;
-                }
-                // Waits for space instead of being tried every round: from one minute,
-                // doubling up to 32 minutes; the wait ends once the file is written.
-                ActionError::DiskFull => {
-                    let entry = self.meta.backoff.entry(*id).or_insert((0, 0));
-                    entry.0 = entry.0.saturating_add(1);
-                    let wait = 60_000i64 << entry.0.saturating_sub(1).min(5);
-                    entry.1 = now + wait;
+                    if let Some(wait) = backoff_wait(error, entry.0) {
+                        entry.1 = now + wait;
+                    }
                 }
                 _ => {}
             }
@@ -5170,6 +5646,8 @@ impl FolderSync {
         self.meta.fresh_files.clear();
         self.meta.backoff.clear();
         self.meta.not_synced.clear();
+        // Rekeys of a publish in flight name items of the disk it forgets.
+        self.meta.in_flight.clear();
         if self.meta.state == FolderState::Stopped(StopReason::MarkerMissing) {
             self.meta.state = FolderState::Active;
         }
@@ -5295,6 +5773,9 @@ impl FolderSync {
         self.meta.remote_root = Some(encoded.root);
         self.meta.frontier_wire = Some(Blob(signed.wire.clone()));
         self.meta.sync_base = None;
+        // The re-anchor replaced the synced tree: rekeys of a publish in flight against the
+        // older state no longer fit it.
+        self.meta.in_flight.clear();
         self.meta.timeline.push(TimelineRec {
             commit: signed.id,
             sequence: response.sequence,
@@ -5505,8 +5986,19 @@ fn needs_refresh(e: &SyncError) -> bool {
     )
 }
 
-/// The IDs one commit's delta may list: the setting, at least 1 and at most
-/// `hangar_drive_protocol::api::MAX_REFERENCE_DELTA_IDS`.
+/// The rekeys of `p` as the index stores them ([`RekeyRec`]).
+fn rekey_recs(p: &Plan) -> Vec<RekeyRec> {
+    p.rekeys
+        .iter()
+        .map(|r| RekeyRec {
+            from: r.from,
+            to: r.to,
+            merged: p.merged.contains(&r.to),
+            disk: p.disk.get(&r.to).map(NodeRec::from),
+        })
+        .collect()
+}
+
 /// The sum of `records` within `window` before `now`; older records go.
 fn window_sum(records: &mut Vec<(i64, u64)>, now: i64, window: i64) -> u64 {
     // A record from the future (the clock went back) counts until it is a window ahead.
@@ -5514,6 +6006,8 @@ fn window_sum(records: &mut Vec<(i64, u64)>, now: i64, window: i64) -> u64 {
     records.iter().map(|(_, n)| *n).sum()
 }
 
+/// The IDs one commit's delta may list: the setting, at least 1 and at most
+/// `hangar_drive_protocol::api::MAX_REFERENCE_DELTA_IDS`.
 fn delta_limit(setting: usize) -> usize {
     setting.clamp(1, hangar_drive_protocol::api::MAX_REFERENCE_DELTA_IDS)
 }
@@ -6111,6 +6605,98 @@ pub fn graft(
 
 #[cfg(test)]
 mod tests {
+    fn entry(name: Option<&str>, kind: EntryType) -> crate::ports::ListEntry {
+        crate::ports::ListEntry {
+            name: name.map(str::to_owned),
+            display: name.unwrap_or("?").to_owned(),
+            stat: Stat {
+                kind,
+                size: 1,
+                mtime_ms: 0,
+                file_id: Some(1),
+                executable: false,
+            },
+        }
+    }
+
+    #[test]
+    fn an_exists_is_a_newcomer_only_for_an_entry_the_scan_will_see() {
+        use super::exists_is_newcomer;
+        // A file the person saved under the name, or in another case on a case-blind disk.
+        assert!(exists_is_newcomer(
+            &[entry(Some("x.txt"), EntryType::File)],
+            "x.txt",
+            false
+        ));
+        assert!(exists_is_newcomer(
+            &[entry(Some("X.TXT"), EntryType::File)],
+            "x.txt",
+            false
+        ));
+        assert!(exists_is_newcomer(
+            &[entry(Some("x.txt"), EntryType::Directory)],
+            "x.txt",
+            false
+        ));
+        // A link, a system file, an ignored or a non UTF-8 name never syncs: the name stays
+        // taken (`Exists`, "cannot sync on this device").
+        for kind in [
+            EntryType::Symlink,
+            EntryType::Reparse,
+            EntryType::System,
+            EntryType::Other,
+        ] {
+            assert!(!exists_is_newcomer(
+                &[entry(Some("x.txt"), kind)],
+                "x.txt",
+                false
+            ));
+        }
+        assert!(!exists_is_newcomer(
+            &[entry(Some("Thumbs.db"), EntryType::File)],
+            "thumbs.db",
+            false
+        ));
+        assert!(!exists_is_newcomer(
+            &[entry(None, EntryType::File)],
+            "x.txt",
+            false
+        ));
+        // An 8.3 alias: the file system takes the name for another entry, none collides by
+        // name.
+        assert!(!exists_is_newcomer(
+            &[entry(Some(".hangar-drive"), EntryType::Directory)],
+            "HANGAR~1",
+            true
+        ));
+        assert!(!exists_is_newcomer(
+            &[entry(Some("other.txt"), EntryType::File)],
+            "x.txt",
+            false
+        ));
+    }
+
+    #[test]
+    fn no_backoff_waits_longer_than_its_bound() {
+        use super::{backoff_wait, BACKOFF_MAX_MS};
+        use crate::apply::ActionError;
+        let mut longest = 0;
+        for error in [ActionError::Locked, ActionError::DiskFull] {
+            for attempts in 1..=200 {
+                let wait = backoff_wait(&error, attempts).expect("waits");
+                assert!(
+                    wait > 0 && wait <= BACKOFF_MAX_MS,
+                    "{error:?} {attempts}: {wait}"
+                );
+                longest = longest.max(wait);
+            }
+        }
+        assert_eq!(longest, BACKOFF_MAX_MS, "the bound is the longest wait");
+        assert_eq!(backoff_wait(&ActionError::Changed, 1), None);
+        assert_eq!(backoff_wait(&ActionError::DiskFull, 1), Some(60_000));
+        assert_eq!(backoff_wait(&ActionError::Locked, 1), Some(2_000));
+    }
+
     use super::*;
 
     struct Broken;

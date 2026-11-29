@@ -98,6 +98,28 @@ pub trait DiskActions {
     fn park(&mut self, item: &ItemId, path: &[String]) -> Result<(), ActionError>;
     /// Moves a parked item to `path`.
     fn unpark(&mut self, item: &ItemId, path: &[String]) -> Result<(), ActionError>;
+    /// An operation on item `item` changed the disk, or the item is finished: the disk holds
+    /// `work` for it, and `synced` is its synced version now (`None`: gone from the tree). The
+    /// real disk stores both at once, so a crash later in the run does not leave the index
+    /// behind the disk. The default does nothing.
+    fn settled(&mut self, item: &ItemId, synced: Option<&Node>, work: Option<&Node>) {
+        let _ = (item, synced, work);
+    }
+    /// A file is about to be written as `node` of item `item`: the real disk notes the item's
+    /// local row as `node` and stores it once the write has passed its checks, right before
+    /// the bytes go to disk, so a crash right after the file lands, before [`Self::settled`],
+    /// leaves the index knowing the file at its place. If the write fails, `settled` puts the
+    /// row back. The default does nothing.
+    fn landing(&mut self, item: &ItemId, node: &Node) {
+        let _ = (item, node);
+    }
+    /// Whether the step that just ran stored a row announced by [`Self::landing`] (a write
+    /// that passed its checks); it is reset by this call. Only then does a failed step store
+    /// its rows again, so a write refused before it began (a cut run) costs no index write.
+    /// The default stores nothing and returns `false`.
+    fn took_landing(&mut self) -> bool {
+        false
+    }
 }
 
 /// What a run of the executor did.
@@ -414,16 +436,31 @@ pub fn apply(
         ready.remove(&id);
         cursor = Some(id);
         steps += 1;
-        match step(&id, target, work, &mut names, &mut parked, disk) {
+        let before = work.get(&id).cloned();
+        let outcome = step(&id, target, work, &mut names, &mut parked, disk);
+        if let Step::Done = outcome {
+            if let Some(node) = target.get(&id) {
+                if work.get(&id) == Some(node) {
+                    synced.insert(id, node.clone());
+                }
+            } else {
+                synced.remove(&id);
+            }
+        }
+        // Every change of the disk is stored with the item, also a rename whose metadata
+        // follows in a later pass: stored only once the item was done, a crash in between left
+        // the index with the item at its old place while the file written there next was
+        // stored, two items under one name (fault simulation, seed 575).
+        // A failed step whose write stored its landing row stores its rows as well, which puts
+        // back the row [`DiskActions::landing`] stored ahead of a write that did not land.
+        let landed = disk.took_landing();
+        let failed = matches!(outcome, Step::Failed(_));
+        if matches!(outcome, Step::Done) || (failed && landed) || work.get(&id) != before.as_ref() {
+            disk.settled(&id, synced.get(&id), work.get(&id));
+        }
+        match outcome {
             Step::Done => {
                 pending.remove(&id);
-                if let Some(node) = target.get(&id) {
-                    if work.get(&id) == Some(node) {
-                        synced.insert(id, node.clone());
-                    }
-                } else {
-                    synced.remove(&id);
-                }
                 report.done.push(id);
             }
             Step::Wait(reason) => waits.register(id, reason, work),
@@ -617,7 +654,10 @@ fn step(
             }
             let result = match &want.kind {
                 NodeKind::Directory => disk.create_dir(&path),
-                NodeKind::File(version) => disk.write_file(id, &path, version, None),
+                NodeKind::File(version) => {
+                    disk.landing(id, &want);
+                    disk.write_file(id, &path, version, None)
+                }
             };
             match result {
                 Ok(()) => {
@@ -664,6 +704,7 @@ fn step(
                     let result = if h.same_content(w) {
                         disk.set_meta(id, &path, w, h)
                     } else {
+                        disk.landing(id, &want);
                         disk.write_file(id, &path, w, Some(h))
                     };
                     match result {

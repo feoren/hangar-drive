@@ -340,6 +340,38 @@ fn a_file_rewritten_all_the_time_makes_few_commits() {
     assert_eq!(world.disk(DOCS).read_all(&log).unwrap(), b"line 59");
 }
 
+/// A commit held back by the publish interval while the clock goes back a day (a wrong time
+/// corrected): it goes out one interval after the next pass, not once the clock has caught up.
+#[test]
+fn a_held_commit_does_not_wait_for_a_clock_set_back() {
+    let world = World::new(SharedClock::at(START_MS));
+    let mut core = world.device(1, &SharedKeychain::default(), &MemStore::new());
+    let folder = account_with_files(&world, &mut core, 3);
+    sync_up(&world, &mut core);
+    world.clock.advance(60_000);
+    core.tick();
+    let disk = world.disk(DOCS);
+    let log = vec!["app.log".to_owned()];
+    // A burst spends the commits of the interval, so the last version is held.
+    for i in 0..10 {
+        assert!(disk.user_write(&log, format!("line {i}").as_bytes()));
+        world.clock.advance(100);
+        core.tick();
+    }
+    let held = world.shared.borrow().folder_sequence(&folder);
+    assert_ne!(core.snapshot().folders[0].status, FolderStatus::UpToDate);
+    world.clock.advance(-86_400_000);
+    core.tick();
+    world
+        .clock
+        .advance(hangar_drive_sync::folder::PUBLISH_INTERVAL_MS);
+    core.tick();
+    core.tick();
+    assert!(world.shared.borrow().folder_sequence(&folder) > held);
+    assert_eq!(core.snapshot().folders[0].status, FolderStatus::UpToDate);
+    assert_eq!(world.disk(DOCS).read_all(&log).unwrap(), b"line 9");
+}
+
 // MEDIUM 1: the commits of all folders of the device stay within its budget per minute, well
 // below the server's limit of 30.
 #[test]
