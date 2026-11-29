@@ -266,3 +266,6 @@ pages/decisions/0002-version-scheme.md: the owner made the signing key; its publ
 
 ## [2026-11-29] update | Updater key replaced before its first use
 pages/decisions/0002-version-scheme.md: the first signing key (key id `DD750AEB8F6B370F`) had lain for a while in the repository folder, which this device syncs with Hangar Drive, so it reached the owner's server and devices (end-to-end encrypted, password protected). No release was signed with it and no installed app trusted it, so the owner made a new key outside every synced folder; its public key (key id `8DB3D376289EFC71`) replaces the first one in `plugins.updater.pubkey`.
+
+## [2026-11-29] update | The settings window in four calm groups
+pages/syntheses/ux-concept.md 11 and 13.10: on the owner's request for a settings window that is user-friendly, simple and beautiful, it shows four groups as cards of rows (Allgemein, Updates, Konto, Bei Problemen) with a fixed title and close button; the version sits next to the update check, the account as label and value pairs with a storage bar, the error report and the reset as rows with a title and a short button, the reset set apart at the bottom. "Über Hangar Drive" and the heading "Hilfe" over the reset are gone; the text catalog names the new keys.

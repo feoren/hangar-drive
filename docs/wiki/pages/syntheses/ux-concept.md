@@ -4,7 +4,7 @@ type: synthesis
 tags: [ux, ui, onboarding, tray, conflicts, restore, devices, settings, accessibility, i18n, plurals, re-anchor]
 sources: ["[[threat-model-and-crypto-design]]", "[[sync-prior-art-research]]", "[[recycle-bin-measurement]]"]
 created: 2026-11-26
-updated: 2026-11-28
+updated: 2026-11-29
 ---
 
 # UX concept of the desktop app
@@ -1620,17 +1620,28 @@ As few as possible; every entry needs a reason that holds against "just pick a g
 | **Netzwerkanzeige in der Kopfzeile** / Network activity in the header | on | The tiles move every second; someone who finds that distracting, or who works on a metered or watched connection and does not want to be reminded, can switch them off. Off, the header holds only the status. [Design, owner 2026-11-28] |
 | **Sprache** / Language | System | Twelve languages [project rules]; the system language is not always the one a person reads best, and the sister app has the same picker. [Design] |
 
-That is all: three entries. Below them, not settings but information:
+Plus one switch for updates (below). The window shows four groups, each a card of rows with the
+name and at most one line of help on the left and the control on the right; title and "Schließen"
+stay in place while only the groups scroll. A narrow window or large text puts the control under
+its text. [Design, owner 2026-11-29: "absolut benutzerfreundlich, einfach und schön"]
 
-- **Konto:** server address, used storage, retention ("Versionen bleiben 30 Tage erhalten").
-- **Hilfe:** "Dieses Gerät zurücksetzen" (security review L1): the account is forgotten on this
-  device, the files stay. The question is asked once, in place, with "Abbrechen" focused and
-  "Zurücksetzen" in the danger style; afterwards the window shows the welcome (4.1), from where
-  the person sets up a new account or pairs again. [Design]
-- **Über Hangar Drive:** version, "Fehlerbericht speichern" (a text file with versions, states and
-  error codes, never file names or keys, shown before saving), the honest notes "Deine Dateien
-  liegen auf diesem Computer unverschlüsselt. Schalte die Laufwerksverschlüsselung deines
-  Systems ein." [ADR Consequences] and "Auf dem Server sind deine Dateien verschlüsselt."
+1. **Allgemein:** the three settings above.
+2. **Updates:** "Version X.Y.Z-B" with the update status below it and one button ("Nach Updates
+   suchen", or "Jetzt aktualisieren" when an update waits, with its progress in the same row), and
+   the switch "Automatisch nach Updates suchen" (on). Without an updater key only the version and
+   where new versions come from.
+3. **Konto:** label and value pairs: Server, Speicherplatz (with a thin bar), Frühere Versionen
+   ("30 Tage aufbewahrt"); below them the account notes and the two honest notes "Auf dem Server
+   sind deine Dateien verschlüsselt." and "Deine Dateien liegen auf diesem Computer
+   unverschlüsselt. Schalte die Laufwerksverschlüsselung deines Systems ein." [ADR Consequences]
+4. **Bei Problemen:** "Fehlerbericht" with the button "Speichern …" (a text file with versions,
+   states and error codes, never file names or keys, previewed in the row before saving); set
+   apart below it in a red-edged card "Dieses Gerät zurücksetzen" (security review L1): the
+   account is forgotten on this device, the files stay; the native question with "Abbrechen" as
+   default comes first, then the welcome (4.1). [Design]
+
+The former groups "Über Hangar Drive" (the version moved to Updates, the notes to Konto) and the
+heading "Hilfe" over the reset (it read as if reset were help) are gone. [Design, 2026-11-29]
 
 Deliberately left out, with the default that replaces them: [Design]
 
@@ -1643,7 +1654,7 @@ Deliberately left out, with the default that replaces them: [Design]
 | Mass deletion threshold | fixed at 100 [ADR 5] |
 | Device name | Devices, where it belongs |
 | Folder location | row menu of the folder |
-| Updates | automatic and signed [project rules], no switch |
+| Update channel | one stable channel; signed updates, the automatic check is a switch (ADR 0002) |
 
 ## 12. Accessibility
 
@@ -2374,17 +2385,23 @@ is the kind of small mistake that makes an app feel careless. [Design]
 | `settings.language` | Sprache | Language |
 | `settings.languageSystem` | Wie das System | Same as system |
 | `settings.account` | Konto | Account |
-| `settings.server` | Server: {host} | Server: {host} |
-| `settings.retention.one` | Versionen bleiben {days} Tag erhalten. | Versions are kept for {days} day. |
-| `settings.retention.other` | Versionen bleiben {days} Tage erhalten. | Versions are kept for {days} days. |
-| `settings.about` | Über {app} | About {app} |
+| `settings.general` | Allgemein | General |
+| `settings.serverLabel` | Server | Server |
+| `settings.storageLabel` | Speicherplatz | Storage |
+| `settings.storageValue` | {used} von {quota} belegt | {used} of {quota} used |
+| `settings.keptFor.one` | {days} Tag aufbewahrt | Kept for {days} day |
+| `settings.keptFor.other` | {days} Tage aufbewahrt | Kept for {days} days |
+| `settings.problems` | Bei Problemen | Troubleshooting |
 | `settings.version` | Version {version} | Version {version} |
 | `settings.saveReport` | Fehlerbericht speichern | Save error report |
+| `settings.report` | Fehlerbericht | Error report |
+| `settings.reportButton` | Speichern … | Save … |
 | `settings.reportHelp` | Enthält Versionen, Zustände und Fehlercodes. Keine Dateinamen, keine Inhalte, keine Schlüssel. | Contains versions, states and error codes. No file names, no contents, no keys. |
 | `settings.localNote` | Deine Dateien liegen auf diesem Computer unverschlüsselt. Schalte die Laufwerksverschlüsselung deines Systems ein. | Your files are stored unencrypted on this computer. Turn on your system’s drive encryption. |
 | `settings.serverNote` | Auf dem Server sind deine Dateien verschlüsselt. Der Betreiber sieht weder Namen noch Inhalte. | On the server your files are encrypted. The operator sees neither names nor contents. |
 | `settings.reportPreview` | Das steht im Fehlerbericht | What the error report contains |
 | `reset.action` | Dieses Gerät zurücksetzen | Reset this device |
+| `reset.button` | Zurücksetzen | Reset |
 | `reset.help` | Für einen Neuanfang: {app} vergisst dein Konto auf diesem Gerät. Deine Dateien bleiben hier. | To start over: {app} forgets your account on this device. Your files stay here. |
 | `reset.question` | Dieses Gerät wirklich zurücksetzen? | Really reset this device? |
 | `reset.body` | {app} hört hier auf zu synchronisieren und vergisst das Konto. Danach kannst du ein neues Konto einrichten oder dieses Gerät wieder hinzufügen. | {app} stops syncing here and forgets the account. Afterwards you can set up a new account or add this device again. |
