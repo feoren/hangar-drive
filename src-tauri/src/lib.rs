@@ -340,16 +340,80 @@ fn start_engine(
 /// development build never registers itself to start at sign-in. It writes to the registry and
 /// the settings file, so it runs on the opener thread, not on the setup path.
 fn apply_autostart_default(app: &AppHandle) {
-    let shell = app.state::<Shell>();
-    if cfg!(debug_assertions) || lock(&shell.settings).autostart_applied {
+    if cfg!(debug_assertions) {
         return;
     }
-    if let Err(error) = app.autolaunch().enable() {
+    let shell = app.state::<Shell>();
+    if lock(&shell.settings).autostart_applied {
+        // Repairs the unquoted entry an earlier version left behind; an entry turned off stays off.
+        quote_autostart_entry(app);
+        return;
+    }
+    if let Err(error) = enable_autostart(app) {
         eprintln!("hangar-drive: autostart not enabled: {error}");
     }
     lock(&shell.settings).autostart_applied = true;
     let _ = shell.save_settings();
 }
+
+/// Turns the start at sign-in on, with the program path quoted in the Run value.
+pub(crate) fn enable_autostart(app: &AppHandle) -> Result<(), String> {
+    app.autolaunch().enable().map_err(|e| e.to_string())?;
+    quote_autostart_entry(app);
+    Ok(())
+}
+
+/// The quoted Run value for `current`, when it is exactly the unquoted
+/// `<exe> <args>` that auto-launch 0.6.0 writes; None for every other value.
+///
+/// Unquoted, a path with a space (`C:\Users\A B\...`) lets Windows try `C:\Users\A.exe`
+/// first (CWE-428). A Windows path cannot hold `"`, so wrapping it is enough.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn quoted_autostart_value(current: &str, exe: &str, args: &[&str]) -> Option<String> {
+    let rest = args.join(" ");
+    if current != format!("{exe} {rest}") || exe.contains('"') {
+        return None;
+    }
+    Some(format!("\"{exe}\" {rest}"))
+}
+
+/// Rewrites the Run value auto-launch just wrote (same name, under the same root) in its
+/// quoted form. auto-launch reports the entry as on whenever the value exists, whatever its
+/// text, so `is_enabled` keeps answering correctly (auto-launch 0.6.0, `is_registered`).
+#[cfg(windows)]
+fn quote_autostart_entry(app: &AppHandle) {
+    use windows_registry::{CURRENT_USER, LOCAL_MACHINE};
+    const RUN: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
+    // The plugin names the value after the package and points it at `current_exe` as shown.
+    let name = &app.package_info().name;
+    let exe = match std::env::current_exe() {
+        Ok(path) => path.display().to_string(),
+        Err(error) => {
+            eprintln!("hangar-drive: autostart entry not checked: {error}");
+            return;
+        }
+    };
+    // HKLM too: auto-launch writes there first when the app runs with admin rights.
+    for root in [CURRENT_USER, LOCAL_MACHINE] {
+        let Ok(key) = root.options().read().write().open(RUN) else {
+            continue;
+        };
+        let Ok(current) = key.get_string(name) else {
+            continue;
+        };
+        if let Some(quoted) = quoted_autostart_value(&current, &exe, &[AUTOSTART_ARG]) {
+            if let Err(error) = key.set_string(name, quoted) {
+                eprintln!("hangar-drive: autostart entry not quoted: {error}");
+            }
+        }
+    }
+}
+
+/// Windows only so far. The macOS launch agent stores program and arguments apart; the Linux
+/// `.desktop` entry of auto-launch 0.6.0 has the same unquoted `Exec=` line, to be handled once
+/// Linux ships a bundle.
+#[cfg(not(windows))]
+fn quote_autostart_entry(_app: &AppHandle) {}
 
 /// Starts the app and returns once it quits. With [`cleanup::ARG`] (the uninstaller) it only
 /// forgets the account on this device and exits.
@@ -659,5 +723,78 @@ mod tests {
             highest,
             "changelog.json"
         );
+    }
+
+    // CWE-428 (security review, low): auto-launch 0.6.0 writes the Run value as
+    // `<exe> --autostart` without quotes. With a space in the path Windows may start
+    // `C:\Program.exe` or `C:\Users\A.exe` first. Only that exact unquoted form of this exe is
+    // replaced by its quoted form; anything else in the value is left alone.
+    #[test]
+    fn the_autostart_value_quotes_the_path() {
+        let exe = r"C:\Users\A B\AppData\Local\Hangar Drive\hangar-drive.exe";
+        let unquoted = format!("{exe} --autostart");
+        let quoted = format!("\"{exe}\" --autostart");
+        assert_eq!(
+            super::quoted_autostart_value(&unquoted, exe, &["--autostart"]),
+            Some(quoted.clone())
+        );
+        // Already quoted, written by someone else, or for another exe: nothing to rewrite.
+        for other in [
+            quoted.as_str(),
+            r"C:\Other\tool.exe --autostart",
+            r"C:\Users\A B\AppData\Local\Hangar Drive\hangar-drive.exe",
+            "",
+        ] {
+            assert_eq!(
+                super::quoted_autostart_value(other, exe, &["--autostart"]),
+                None,
+                "{other}"
+            );
+        }
+        // A path without spaces is quoted too, so the value has one form only.
+        assert_eq!(
+            super::quoted_autostart_value(
+                r"C:\HD\hd.exe --autostart",
+                r"C:\HD\hd.exe",
+                &["--autostart"]
+            ),
+            Some(r#""C:\HD\hd.exe" --autostart"#.to_string())
+        );
+    }
+
+    // How Windows splits the value into program and arguments (`CommandLineToArgvW`, the
+    // rules of the C runtime): the quoted value names the whole path and the one argument;
+    // the unquoted one, as auto-launch writes it, breaks the path at its first space. Builds
+    // the value only, the registry is not touched.
+    #[cfg(windows)]
+    #[test]
+    fn windows_reads_the_quoted_autostart_value_as_one_program_and_its_argument() {
+        fn split(command: &str) -> Vec<String> {
+            use windows_sys::Win32::Foundation::LocalFree;
+            use windows_sys::Win32::UI::Shell::CommandLineToArgvW;
+            let wide: Vec<u16> = command.encode_utf16().chain(Some(0)).collect();
+            let mut count = 0;
+            // SAFETY: `wide` is NUL-terminated and outlives the call; the returned array holds
+            // `count` NUL-terminated strings and is freed once with `LocalFree`.
+            unsafe {
+                let argv = CommandLineToArgvW(wide.as_ptr(), &mut count);
+                assert!(!argv.is_null());
+                let parts = (0..usize::try_from(count).unwrap())
+                    .map(|i| {
+                        let arg = *argv.add(i);
+                        let len = (0..).take_while(|&n| *arg.add(n) != 0).count();
+                        String::from_utf16(std::slice::from_raw_parts(arg, len)).unwrap()
+                    })
+                    .collect();
+                LocalFree(argv.cast());
+                parts
+            }
+        }
+        let exe = r"C:\Users\A B\AppData\Local\Hangar Drive\hangar-drive.exe";
+        let unquoted = format!("{exe} --autostart");
+        let quoted =
+            super::quoted_autostart_value(&unquoted, exe, &[super::AUTOSTART_ARG]).unwrap();
+        assert_eq!(split(&quoted), [exe, "--autostart"]);
+        assert_eq!(split(&unquoted)[0], r"C:\Users\A");
     }
 }

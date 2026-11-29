@@ -2663,9 +2663,7 @@ pub async fn set_autostart(
 ) -> Answer<Confirmation> {
     let launcher = app.autolaunch();
     if on {
-        launcher
-            .enable()
-            .map_err(|e| CommandError::unexpected(e.to_string()))?;
+        crate::enable_autostart(&app).map_err(CommandError::unexpected)?;
         return Ok(Confirmation::Confirmed);
     }
     let confirm = crate::confirm::autostart_off(shell.language());

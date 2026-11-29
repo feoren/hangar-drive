@@ -95,6 +95,10 @@ qrcode = { version = "0.15", default-features = false, features = ["std", "svg"]
 tauri-plugin-updater = { version = "2.14", default-features = false, features = ["rustls-tls", "zip"] }
 
 [target.'cfg(windows)'.dependencies]
+# Rewrites the autostart Run value with the program path quoted (CWE-428): auto-launch 0.6.0
+# writes it unquoted. MIT/Apache-2.0, Microsoft; already in the tree at 0.6.1 through
+# auto-launch, so no new crate is built.
+windows-registry = "0.6"
 # Free disk space and volume labels, the user's locale, the time zone
 # offset, the file manager through the shell API (`SHOpenFolderAndSelectItems`,
 # `ShellExecuteW` with COM, security review L5) and the native questions with "no" as the
