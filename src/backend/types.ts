@@ -48,6 +48,9 @@ export type Connection =
   /** The server has not answered for at least two minutes. */
   | { readonly kind: "serverSilent"; readonly since: Millis };
 
+/** Why large files (above 50 MiB) wait before they go up or come down. */
+export type HoldReason = "meteredNetwork" | "energySaver";
+
 export interface SyncSummary {
   readonly connection: Connection;
   /** Set while the person paused syncing; `until` null means "until I resume". */
@@ -57,8 +60,10 @@ export interface SyncSummary {
   readonly bytesLeft: Bytes;
   readonly lastSync: Millis | null;
   readonly lastFile: { readonly name: string; readonly at: Millis } | null;
-  /** Large files held back by a metered network. */
+  /** Large files held back by a metered network or the energy saver (see `waitingReason`). */
   readonly waitingMetered: number;
+  /** Why the files of `waitingMetered` wait; null while none does. */
+  readonly waitingReason: HoldReason | null;
   /** Files held back by the server's daily upload budget. */
   readonly waitingBudget: number;
 }
@@ -643,6 +648,23 @@ export interface Device {
 export interface DeviceList {
   readonly devices: readonly Device[];
   readonly recoveryCreated: Millis;
+  /**
+   * The other devices whose `lastSeen` is at least `notSeenDays` days ago, for a calm hint. A
+   * device the server has no time for is not in it; the server's word, for the display only.
+   */
+  readonly notSeenForLong: readonly DeviceId[];
+  readonly notSeenDays: number;
+}
+
+/**
+ * Whether to remind the person of the recovery sheet (UX 10.3): `oldSheet` for a sheet printed
+ * before version 4 (it does not bind the server address; after "I still have it" it comes back
+ * in 30 days, until a new sheet is printed), `periodic` every six months since the last reminder
+ * or new code. Never in the first seven days after this device joined the account.
+ */
+export interface RecoveryReminder {
+  readonly due: boolean;
+  readonly reason: "oldSheet" | "periodic" | null;
 }
 
 export interface PairingOffer {
@@ -1001,7 +1023,7 @@ export interface Backend {
   openFolder(folderId: FolderId | null, path?: string): Promise<void>;
   pause(duration: PauseDuration): Promise<void>;
   resume(): Promise<void>;
-  /** Lets the files waiting for an unmetered network go once. */
+  /** Runs a pass now and lets the large files go that wait (`waitingReason`), once. */
   syncNow(): Promise<void>;
   retryConnection(): Promise<void>;
   pauseFolder(folderId: FolderId): Promise<void>;
@@ -1118,6 +1140,10 @@ export interface Backend {
   answerPairRequest(offerId: string, accept: boolean): Promise<PairAnswer>;
   /** Starts a new recovery code; the old one stays valid until the group check succeeds. */
   renewRecoveryCode(): Promise<RecoveryCode>;
+  /** Whether the reminder of the recovery sheet is due; "print again" is `renewRecoveryCode`. */
+  getRecoveryReminder(): Promise<RecoveryReminder>;
+  /** "I still have it": the reminder counts from now (six months; 30 days for an old sheet). */
+  confirmRecoveryReminder(): Promise<void>;
 
   // Settings (11)
   getSettings(): Promise<Settings>;

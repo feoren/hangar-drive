@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-recovery-reminder"
+description = "Enables the get_recovery_reminder command without any pre-configured scope."
+commands.allow = ["get_recovery_reminder"]
+
+[[permission]]
+identifier = "deny-get-recovery-reminder"
+description = "Denies the get_recovery_reminder command without any pre-configured scope."
+commands.deny = ["get_recovery_reminder"]

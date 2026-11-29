@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-confirm-recovery-reminder"
+description = "Enables the confirm_recovery_reminder command without any pre-configured scope."
+commands.allow = ["confirm_recovery_reminder"]
+
+[[permission]]
+identifier = "deny-confirm-recovery-reminder"
+description = "Denies the confirm_recovery_reminder command without any pre-configured scope."
+commands.deny = ["confirm_recovery_reminder"]

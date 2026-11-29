@@ -469,6 +469,12 @@ export class TauriBackend implements Backend {
   renewRecoveryCode() {
     return this.call("renewRecoveryCode", {}, d.recoveryCode);
   }
+  getRecoveryReminder() {
+    return this.call("getRecoveryReminder", {}, d.recoveryReminder);
+  }
+  async confirmRecoveryReminder() {
+    await this.run("confirmRecoveryReminder");
+  }
 
   getSettings() {
     return this.call("getSettings", {}, d.settings);

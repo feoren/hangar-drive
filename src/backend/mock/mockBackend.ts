@@ -27,6 +27,7 @@ import type {
   Device,
   DeviceId,
   DeviceList,
+  HoldReason,
   FamilyApp,
   FamilyMember,
   FolderChoice,
@@ -57,6 +58,7 @@ import type {
   PickResult,
   RecoverError,
   RecoveryCode,
+  RecoveryReminder,
   RecoveryCleanupError,
   RecoverySheetDocument,
   RenameError,
@@ -251,6 +253,22 @@ export class MockBackend implements Backend {
   /** Simulates a folder another program proposed that the shell answers with a notice. */
   handOverFolder(notice: HandoverNotice): void {
     this.emit({ type: "folderHandover", notice });
+  }
+
+  /**
+   * Simulates the network and the energy saver: `files` large files wait for `reason`; null lets
+   * them go (they count as work under way then).
+   */
+  setTransferHold(reason: HoldReason | null, files = 3): void {
+    if (reason) {
+      this.state.sync.waitingMetered = files;
+      this.state.sync.waitingReason = reason;
+    } else {
+      this.state.sync.pendingFiles += this.state.sync.waitingMetered;
+      this.state.sync.waitingMetered = 0;
+      this.state.sync.waitingReason = null;
+    }
+    this.emitSnapshot();
   }
 
   setCamera(on: boolean): void {
@@ -605,6 +623,7 @@ export class MockBackend implements Backend {
     // A renewed code of a set-up account asks natively before it replaces the old one.
     if (this.state.setup === "done" && this.controls.nativeConfirm === "no") return "declined";
     this.state.recoveryCreated = this.now();
+    this.state.recoveryReminder = { due: false, reason: null };
     // As the engine: a confirmed code ends "no valid recovery code".
     if (this.state.warnings.some((warning) => warning.kind === "noRecoveryCode")) {
       this.state.warnings = this.state.warnings.filter(
@@ -926,6 +945,7 @@ export class MockBackend implements Backend {
     await this.call("syncNow");
     const waiting = this.state.sync.waitingMetered;
     this.state.sync.waitingMetered = 0;
+    this.state.sync.waitingReason = null;
     this.state.sync.pendingFiles += waiting;
     this.emitSnapshot();
   }
@@ -1505,7 +1525,18 @@ export class MockBackend implements Backend {
 
   async listDevices(): Promise<DeviceList> {
     await this.call("listDevices");
-    return { devices: [...this.state.devices], recoveryCreated: this.state.recoveryCreated };
+    // As the engine: at most the retention window, at most 30 days.
+    const notSeenDays = Math.min(this.state.account?.retentionDays ?? 30, 30);
+    const since = this.now() - notSeenDays * fx.DAY;
+    const notSeenForLong = this.state.devices
+      .filter((d) => !d.isThis && d.lastSeen !== null && d.lastSeen <= since)
+      .map((d) => d.id);
+    return {
+      devices: [...this.state.devices],
+      recoveryCreated: this.state.recoveryCreated,
+      notSeenForLong,
+      notSeenDays,
+    };
   }
 
   async renameDevice(deviceId: DeviceId, name: string): Promise<Result<null, DeviceNameError>> {
@@ -1628,6 +1659,16 @@ export class MockBackend implements Backend {
     await this.call("renewRecoveryCode");
     this.recovery = this.newRecoveryCode();
     return this.recovery;
+  }
+
+  async getRecoveryReminder(): Promise<RecoveryReminder> {
+    await this.call("getRecoveryReminder");
+    return this.state.recoveryReminder;
+  }
+
+  async confirmRecoveryReminder(): Promise<void> {
+    await this.call("confirmRecoveryReminder");
+    this.state.recoveryReminder = { due: false, reason: null };
   }
 
   // Settings

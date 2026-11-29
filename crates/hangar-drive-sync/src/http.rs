@@ -1189,6 +1189,15 @@ impl ServerApi for HttpServer {
         self.call(Method::GET, api::FEED_PATH, Some(after), Body::None, true)
     }
 
+    fn devices_seen(&mut self) -> Result<Option<api::DevicesSeen>, NetError> {
+        match self.call(Method::GET, api::DEVICES_PATH, None, Body::None, true) {
+            Ok(seen) => Ok(Some(seen)),
+            // A server older than the route answers its fallback `not_found`.
+            Err(e) if e.code() == Some(api::ErrorCode::NotFound) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
     fn reserve_pairing(&mut self, id: &PairingId) -> Result<api::PairingReservation, NetError> {
         self.call(Method::PUT, &api::pairing_path(id), None, Body::None, true)
     }

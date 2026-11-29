@@ -539,6 +539,7 @@ mod tests {
                     at: 1,
                 }),
                 waiting_metered: 0,
+                waiting_reason: None,
                 waiting_budget: 0,
             },
             folders: vec![Folder {

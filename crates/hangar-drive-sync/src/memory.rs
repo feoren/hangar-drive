@@ -1305,6 +1305,13 @@ pub struct ServerState {
     pub calls: u64,
     /// Reads of the account feed served, for the tests.
     pub feed_calls: u64,
+    /// When the server last saw each device (`GET /account/devices`), set by the tests in
+    /// multiples of an hour as the real server keeps them.
+    pub seen: BTreeMap<DeviceId, u64>,
+    /// While false the route is missing, as on a server older than it.
+    pub devices_route: bool,
+    /// Reads of `GET /account/devices` served, for the tests.
+    pub devices_calls: u64,
     /// How often `get_object` served each object, for the tests.
     pub object_gets: BTreeMap<ObjectId, u64>,
     /// How often `put_object` was called for each object, for the tests.
@@ -1525,6 +1532,9 @@ impl ServerState {
             pairing: BTreeMap::new(),
             calls: 0,
             feed_calls: 0,
+            seen: BTreeMap::new(),
+            devices_route: true,
+            devices_calls: 0,
             object_gets: BTreeMap::new(),
             object_puts: BTreeMap::new(),
             put_log: Vec::new(),
@@ -1994,6 +2004,32 @@ impl ServerApi for MemServer {
             sequence: s.sequence,
             more,
         })
+    }
+
+    fn devices_seen(
+        &mut self,
+    ) -> Result<Option<hangar_drive_protocol::api::DevicesSeen>, NetError> {
+        let mut s = self.enter()?;
+        if !s.devices_route {
+            return Ok(None);
+        }
+        s.devices_calls += 1;
+        // As the real server: only the current devices of the log, in no particular order.
+        let devices = s
+            .seen
+            .iter()
+            .filter(|(device, _)| {
+                s.state
+                    .as_ref()
+                    .and_then(|state| state.device(device))
+                    .is_some_and(|d| d.is_current())
+            })
+            .map(|(device, at)| hangar_drive_protocol::api::DeviceSeen {
+                device: *device,
+                last_seen_ms: *at,
+            })
+            .collect();
+        Ok(Some(hangar_drive_protocol::api::DevicesSeen { devices }))
     }
 
     fn reserve_pairing(

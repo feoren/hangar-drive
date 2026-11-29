@@ -485,6 +485,10 @@ impl ServerApi for Recorded {
         let result = self.inner.feed(after);
         self.note("feed", result)
     }
+    fn devices_seen(&mut self) -> Result<Option<api::DevicesSeen>, NetError> {
+        let result = self.inner.devices_seen();
+        self.note("devices_seen", result)
+    }
     fn reserve_pairing(&mut self, id: &PairingId) -> Result<api::PairingReservation, NetError> {
         let result = self.inner.reserve_pairing(id);
         self.note("reserve_pairing", result)
@@ -741,7 +745,7 @@ impl Peer {
 
     fn device_id(&self, name: &str) -> String {
         self.core
-            .list_devices()
+            .device_list()
             .expect("devices")
             .devices
             .into_iter()
@@ -1998,4 +2002,50 @@ fn the_core_flow_works_against_the_real_server() {
         leaks.join("\n")
     );
     steps.done("11 plaintext search");
+}
+
+/// Last seen per device against the real server (ADR 0001, amendment "last seen per device"):
+/// B's calls leave the start of their hour on the server, and A's device list shows it for B,
+/// a whole hour not later than now; A itself shows its own clock.
+#[test]
+fn the_device_list_shows_when_the_real_server_last_saw_the_other_device() {
+    let scratch = Scratch::new("seen");
+    let clock = TestClock::default();
+    let server = TestServer::start(scratch.0.join("server"));
+    let mut a = Peer::open(&scratch.0, "a", &clock);
+    create_account(&mut a, &server, "Laptop A");
+    let mut b = Peer::open(&scratch.0, "b", &clock);
+    pair(&mut a, &mut b, "Desktop B", &clock);
+    let b_id = a.device_id("Desktop B");
+    let hour = i64::try_from(api::LAST_SEEN_PRECISION_MS).expect("an hour fits");
+    let before = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("after 1970")
+        .as_millis();
+    let before = i64::try_from(before).expect("milliseconds fit");
+    let seen = wait_for(&mut [&mut a, &mut b], &clock, "B's last seen time", |p| {
+        let list = p[0].core.list_devices().ok()?;
+        let seen = list.devices.iter().find(|d| d.id == b_id)?.last_seen;
+        if seen.is_none() {
+            // The server writes the time beside the call; A reads again after its hour.
+            clock.skip(hour);
+        }
+        seen
+    });
+    assert_eq!(seen % hour, 0, "the start of an hour: {seen}");
+    assert!(
+        seen <= before && seen > before - 2 * hour,
+        "{seen} vs {before}"
+    );
+    let list = a.core.device_list().expect("devices");
+    let own = list
+        .devices
+        .iter()
+        .find(|d| d.is_this)
+        .expect("this device");
+    assert!(
+        own.last_seen.is_some_and(|at| at >= before),
+        "its own clock"
+    );
+    assert!(list.not_seen_for_long.is_empty());
 }

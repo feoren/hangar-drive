@@ -54,6 +54,9 @@ pub struct Stored {
     /// The window looks for a new version on its own (shortly after the start, then every few
     /// hours); a file from before this setting reads as on. Installing always asks first.
     pub auto_update_check: bool,
+    /// When the person last answered the reminder of the recovery sheet with "I still have it"
+    /// (Unix ms); the engine's rule (`hangar_drive_sync::reminder`) counts from it.
+    pub recovery_reminded_ms: Option<i64>,
 }
 
 impl Default for Stored {
@@ -66,6 +69,7 @@ impl Default for Stored {
             show_traffic: true,
             folder_groups: Vec::new(),
             auto_update_check: true,
+            recovery_reminded_ms: None,
         }
     }
 }
@@ -250,6 +254,7 @@ mod tests {
             show_traffic: false,
             folder_groups: vec![group("g1", "Arbeit", &["f-main"])],
             auto_update_check: false,
+            recovery_reminded_ms: Some(1_795_651_200_000),
         };
         stored.save(&path).unwrap();
         assert_eq!(Stored::load(&path), stored);
@@ -270,6 +275,8 @@ mod tests {
         assert!(Stored::load(&path).auto_update_check);
         std::fs::write(&path, b"{\"autoUpdateCheck\": false}").unwrap();
         assert!(!Stored::load(&path).auto_update_check);
+        // A file from before the reminder of the recovery sheet has never reminded.
+        assert_eq!(Stored::load(&path).recovery_reminded_ms, None);
         std::fs::write(&path, b"not json").unwrap();
         assert_eq!(Stored::load(&path), Stored::default());
         let _ = std::fs::remove_dir_all(&dir);

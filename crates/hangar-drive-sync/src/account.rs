@@ -1758,6 +1758,14 @@ impl Account {
         Some(entry.issued_at_ms)
     }
 
+    /// The device that issued the entry which added `device`.
+    pub fn device_added_by(&self, device: &DeviceId) -> Option<DeviceId> {
+        let record = self.state.device(device)?;
+        let index = usize::try_from(record.added_at.checked_sub(1)?).ok()?;
+        let entry = hangar_drive_crypto::devicelog::LogEntry::decode(self.log.get(index)?).ok()?;
+        Some(entry.issuer)
+    }
+
     /// Whether a removal is not yet followed by the re-seal: some ring's newest generation was
     /// made before the log's last removal (N1: any current device then completes the step).
     pub fn reseal_due(&self) -> bool {

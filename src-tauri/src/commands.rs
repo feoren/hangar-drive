@@ -12,8 +12,8 @@ use hangar_drive_sync::api::{
     AcceptedHeads, ApiResult, BeginError, ConflictGroup, Device, DeviceList, DeviceNameError,
     FixServerError, FolderRefusal, FolderRefusalView, InspectedLink, InviteCheck, InviteError,
     LinkProblem, NameError, NameIssue, NotSyncedEntry, NumberRows, PairError, PauseDuration,
-    QrMatrix, RecoverError, RecoveryCodeView, RenameError, RestoreOutcome, ServerNumberView,
-    SetupState, Snapshot, Timeline, TrashItem, VersionTree, Warning,
+    QrMatrix, RecoverError, RecoveryCodeView, RecoveryReminder, RenameError, RestoreOutcome,
+    ServerNumberView, SetupState, Snapshot, Timeline, TrashItem, VersionTree, Warning,
 };
 use hangar_drive_sync::error::SyncError;
 use serde::{Deserialize, Serialize};
@@ -1240,7 +1240,7 @@ pub async fn set_device_name(
     }
     let this = shell
         .engine(|core| {
-            core.list_devices()?
+            core.device_list()?
                 .devices
                 .into_iter()
                 .find(|d| d.is_this)
@@ -1366,12 +1366,12 @@ pub async fn resume(shell: State<'_, Shell>) -> Answer<()> {
     shell.engine(|core| core.resume()).await
 }
 
-/// Runs a round now: every command is followed by one pass of the control loop. Version 1
-/// holds no files back for a metered network, so there is nothing else to let go. Returns at
-/// once; the outcome arrives as snapshots ([`Shell::nudge`]).
+/// Runs a round now and lets the large files go that a metered network or the energy saver
+/// holds back, until a pass ends with nothing left to do. Returns at once; the outcome arrives
+/// as snapshots ([`Shell::sync_now`]).
 #[tauri::command]
 pub async fn sync_now(shell: State<'_, Shell>) -> Answer<()> {
-    shell.nudge()
+    shell.sync_now()
 }
 
 #[tauri::command]
@@ -2326,7 +2326,7 @@ async fn remove_one_device(
     asker: &impl Ask,
     device_id: String,
 ) -> Answer<Confirmation> {
-    let devices = shell.engine(|core| core.list_devices()).await?;
+    let devices = shell.engine(|core| core.device_list()).await?;
     let name = devices
         .devices
         .iter()
@@ -2535,7 +2535,7 @@ async fn disconnect(shell: &Shell, asker: &impl Ask) -> Answer<Confirmation> {
     // The last device unless the list names another regular one; a list that cannot be read
     // (no connection) asks the plain question.
     let last_one = shell
-        .engine(|core| core.list_devices())
+        .engine(|core| core.device_list())
         .await
         .is_ok_and(|list| list.devices.iter().all(|d| d.is_this));
     let confirm = crate::confirm::disconnect(shell.language(), last_one);
@@ -2625,6 +2625,31 @@ pub async fn renew_recovery_code(shell: State<'_, Shell>) -> Answer<RecoveryCode
     let view = shell.engine(|core| core.renew_recovery_code()).await?;
     remember_code(&shell, &view, true);
     Ok(view)
+}
+
+/// Whether the window reminds the person of the recovery sheet (UX 10.3). "Print again" is
+/// `renew_recovery_code`; the new code ends the reminder.
+#[tauri::command]
+pub async fn get_recovery_reminder(shell: State<'_, Shell>) -> Answer<RecoveryReminder> {
+    recovery_reminder_of(&shell).await
+}
+
+async fn recovery_reminder_of(shell: &Shell) -> Answer<RecoveryReminder> {
+    let last = lock(&shell.settings).recovery_reminded_ms;
+    shell
+        .engine(move |core| Ok(core.recovery_reminder(last)))
+        .await
+}
+
+/// "I still have it": the reminder counts from now.
+#[tauri::command]
+pub async fn confirm_recovery_reminder(shell: State<'_, Shell>) -> Answer<()> {
+    confirm_reminder(&shell).await
+}
+
+async fn confirm_reminder(shell: &Shell) -> Answer<()> {
+    lock(&shell.settings).recovery_reminded_ms = Some(crate::events::now_ms());
+    shell.save_settings_off_thread().await
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2915,6 +2940,8 @@ macro_rules! command_handler {
             $crate::commands::copy_pairing_link,
             $crate::commands::answer_pair_request,
             $crate::commands::renew_recovery_code,
+            $crate::commands::get_recovery_reminder,
+            $crate::commands::confirm_recovery_reminder,
             $crate::commands::reset_device,
             $crate::commands::reset_device_discarding_recovery,
             $crate::commands::disconnect_this_device,
@@ -3022,6 +3049,8 @@ pub const COMMAND_NAMES: &[&str] = &[
     "copy_pairing_link",
     "answer_pair_request",
     "renew_recovery_code",
+    "get_recovery_reminder",
+    "confirm_recovery_reminder",
     "reset_device",
     "reset_device_discarding_recovery",
     "disconnect_this_device",
@@ -3328,6 +3357,67 @@ mod tests {
             Shell::new(Ok(handle), 0, None, crate::settings::Stored::default()),
             events,
         )
+    }
+
+    // The reminder of the recovery sheet: "I still have it" notes the time in the settings file,
+    // which the next question hands to the engine's rule.
+    #[test]
+    fn confirming_the_recovery_reminder_keeps_its_time_in_the_settings() {
+        let (running, _events) = engine_shell();
+        let handle = running.engine_slot().wait().unwrap();
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join(".tmp")
+            .join("reminder");
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join(crate::settings::FILE_NAME);
+        let shell = Shell::new(
+            Ok(handle),
+            0,
+            Some(path.clone()),
+            crate::settings::Stored::default(),
+        );
+        let before = crate::events::now_ms();
+        let quiet = tauri::async_runtime::block_on(recovery_reminder_of(&shell)).unwrap();
+        assert!(!quiet.due, "no account, nothing to remind of");
+        tauri::async_runtime::block_on(confirm_reminder(&shell)).unwrap();
+        let noted = lock(&shell.settings).recovery_reminded_ms.expect("noted");
+        assert!(noted >= before);
+        assert_eq!(
+            crate::settings::Stored::load(&path).recovery_reminded_ms,
+            Some(noted),
+            "kept across restarts"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // "Sync now" lets held large files go (ADR 0001, amendment 2026-11-29): the release reaches
+    // the engine in a call of its own, also when the click came while a nudge still waited.
+    #[test]
+    fn sync_now_hands_the_release_to_the_engine_also_behind_a_waiting_nudge() {
+        let (running, _events) = engine_shell();
+        let handle = running.engine_slot().wait().unwrap();
+        let shell = Shell::starting(0, None, crate::settings::Stored::default());
+        shell.nudge().unwrap();
+        assert!(shell.nudge_pending());
+        shell.sync_now().unwrap();
+        assert!(shell.release_pending(), "waits with the nudge");
+        shell.engine_slot().set(Ok(handle));
+        let started = std::time::Instant::now();
+        while (shell.nudge_pending() || shell.release_pending())
+            && started.elapsed() < Duration::from_secs(5)
+        {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!shell.release_pending(), "the engine took the release");
+        assert!(!shell.nudge_pending());
+        // Once more with the engine there.
+        shell.sync_now().unwrap();
+        let started = std::time::Instant::now();
+        while shell.release_pending() && started.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!shell.release_pending());
     }
 
     // A blank window waited minutes for its first snapshot while the engine uploaded

@@ -142,6 +142,8 @@ pub struct SyncSummary {
     /// Large files held back by the device's conditions (a metered network or the energy
     /// saver, [`crate::engine::EngineCore::transfer_hold`] tells which).
     pub waiting_metered: u64,
+    /// Why the files of [`Self::waiting_metered`] wait; `None` while none does.
+    pub waiting_reason: Option<crate::ports::HoldReason>,
     /// Files held back by the server's upload budget.
     pub waiting_budget: u64,
 }
@@ -964,6 +966,31 @@ pub struct DeviceList {
     pub devices: Vec<Device>,
     /// When the recovery code was made.
     pub recovery_created: Millis,
+    /// The other devices whose [`Device::last_seen`] is at least [`Self::not_seen_days`] days
+    /// ago, for a calm hint in the window. A device without a time is not in it.
+    pub not_seen_for_long: Vec<String>,
+    /// The days of [`Self::not_seen_for_long`].
+    pub not_seen_days: u32,
+}
+
+/// Why the reminder of the recovery sheet is due ([`crate::reminder`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ReminderReason {
+    /// The sheet is of version 3 and does not bind the server address, server ID and pin.
+    OldSheet,
+    /// Six months since the code was made or the person last confirmed the sheet.
+    Periodic,
+}
+
+/// Whether the window reminds the person of the recovery sheet (`getRecoveryReminder`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecoveryReminder {
+    /// The reminder is due.
+    pub due: bool,
+    /// Why; `None` while it is not due.
+    pub reason: Option<ReminderReason>,
 }
 
 /// A pairing offer of this device.

@@ -741,7 +741,7 @@ fn a_rename_to_a_look_alike_needs_the_confirmation() {
         ApiResult::Err(DeviceNameError::LooksLike)
     );
     let names = |a: &EngineCore| {
-        a.list_devices()
+        a.device_list()
             .unwrap()
             .devices
             .into_iter()

@@ -31,6 +31,7 @@ mod texts;
 mod traffic;
 mod tray;
 mod updater;
+mod upkeep;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -58,6 +59,7 @@ const AUTOSTART_ARG: &str = "--autostart";
 fn open_engine(
     settings: EngineSettings,
     traffic: Arc<TrafficCounter>,
+    conditions: conditions::ConditionsWatch,
 ) -> Result<EngineCore, SyncError> {
     let index =
         settings::index_path().ok_or(SyncError::NotSetUp("no config folder on this system"))?;
@@ -71,7 +73,10 @@ fn open_engine(
         server: counted_server_factory(traffic),
         roots: real_root_check(),
     };
-    EngineCore::open(ports, settings)
+    let mut core = EngineCore::open(ports, settings)?;
+    // Before the first pass, so no large file starts on a metered network.
+    core.set_transfer_conditions(Arc::new(conditions));
+    Ok(core)
 }
 
 /// Hands an opened link to the window and brings it to the front. A link the app was started
@@ -245,6 +250,10 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     };
     let traffic = traffic::Traffic::default();
     let counter = traffic.counter();
+    // Once for the life of the app; it ends its thread when the state drops at exit.
+    let monitor = conditions::ConditionsMonitor::start();
+    let watch = monitor.watch();
+    app.manage(monitor);
     let shell = Shell::starting(tz, settings_path, stored);
     let slot = shell.engine_slot();
     app.manage(shell);
@@ -292,7 +301,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     if shown {
         tray::show_main_window(&handle);
     }
-    start_engine(handle, slot, engine_settings, counter, !shown);
+    start_engine(handle, slot, engine_settings, counter, watch, !shown);
     Ok(())
 }
 
@@ -305,6 +314,7 @@ fn start_engine(
     slot: Arc<state::EngineSlot>,
     settings: EngineSettings,
     counter: Arc<TrafficCounter>,
+    watch: conditions::ConditionsWatch,
     show_unless_set_up: bool,
 ) {
     let fallback = Arc::clone(&slot);
@@ -313,7 +323,11 @@ fn start_engine(
         .spawn(move || {
             let guard = state::OpenGuard(Arc::clone(&slot));
             apply_autostart_default(&app);
-            match Engine::spawn(move || open_engine(settings, counter), ENGINE_TICK) {
+            let for_engine = watch.clone();
+            match Engine::spawn(
+                move || open_engine(settings, counter, for_engine),
+                ENGINE_TICK,
+            ) {
                 Ok((engine, receiver)) => {
                     // The forwarder listens before a command can make the engine send.
                     events::forward(app.clone(), receiver);
@@ -332,6 +346,7 @@ fn start_engine(
                             eprintln!("hangar-drive: install.json not written: {error}");
                         }
                     }
+                    upkeep::spawn(watch, engine.clone());
                     slot.set(Ok(engine));
                     if show_unless_set_up && !set_up {
                         tray::show_main_window(&app);

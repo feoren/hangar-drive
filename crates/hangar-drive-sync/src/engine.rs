@@ -83,6 +83,20 @@ pub const RESTORE_RETRY_MS: i64 = 15 * 60 * 1000;
 /// say it (ADR 0001, section 5: 30 days by default).
 const RETENTION_DAYS: i64 = 30;
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+/// A device the server has not seen for this many days is named for the hint in the window
+/// ([`DeviceList::not_seen_for_long`]): the retention window, at most 30 days. A device away
+/// longer than the window has missed versions and deleted items the server no longer keeps,
+/// and a lost device keeps its keys until it is removed; the person decides.
+const NOT_SEEN_DAYS: i64 = if RETENTION_DAYS < 30 {
+    RETENTION_DAYS
+} else {
+    30
+};
+/// The server's last seen times are read again after this long: they are hours anyway
+/// (`LAST_SEEN_PRECISION_MS`).
+const SEEN_REFRESH_MS: i64 = 60 * 60 * 1000;
+/// After a failed read of the times the next one waits this long.
+const SEEN_RETRY_MS: i64 = 5 * 60 * 1000;
 /// Anomaly pins kept (ADR 0001, section 5): the server pins at most one commit per folder in its
 /// cooldown, so a device sees few; the bound keeps a server that floods the feed with made up
 /// pins from growing the settings file. The oldest fall out first.
@@ -232,6 +246,19 @@ struct Persisted {
     /// (ADR 0001, section 5; UX 9.4). Kept across restarts: the feed tells each pin only once.
     #[serde(default)]
     pins: Vec<PinNotice>,
+    /// The recovery code whose sheet this device issued in version 4 (ADR 0001, amendment
+    /// "recovery sheet version 4"): set at the setup, at a confirmed renewal and at the end of
+    /// a recovery. A code this device issued without it was printed on a version 3 sheet
+    /// ([`crate::reminder::SheetKnown::Old`]).
+    #[serde(default)]
+    sheet_v4: Option<SheetIssued>,
+}
+
+/// The account and the recovery device of a code whose sheet was issued in version 4.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct SheetIssued {
+    account: AccountId,
+    recovery: DeviceId,
 }
 
 /// An anomaly pin from the change feed: the server pinned `commit`, the last commit of `folder`
@@ -535,6 +562,17 @@ pub struct EngineCore {
     pull_all: bool,
     /// When the rounds of the last minute sent their commits ([`DEVICE_COMMITS_PER_MINUTE`]).
     commit_times: VecDeque<i64>,
+    /// The server's last answer of `GET /account/devices`, for the display only.
+    seen: Option<SeenTimes>,
+    /// The times are read again from this clock time on.
+    seen_next_ms: i64,
+}
+
+/// When the server last saw each device of `account` (ADR 0001, amendment "last seen per
+/// device"): the server's word. No sync, retention, removal or recovery rule reads it.
+struct SeenTimes {
+    account: AccountId,
+    by_device: BTreeMap<DeviceId, u64>,
 }
 
 fn hex_id<T: std::fmt::Display>(id: &T) -> String {
@@ -670,6 +708,8 @@ impl EngineCore {
             waker: None,
             pull_all: true,
             commit_times: VecDeque::new(),
+            seen: None,
+            seen_next_ms: 0,
         };
         core.folder_settings.pull_on_demand = true;
         core.folder_settings.publish_interval_ms = crate::folder::PUBLISH_INTERVAL_MS;
@@ -1814,6 +1854,7 @@ impl EngineCore {
                     .collect()
             })
             .unwrap_or_default();
+        let (waiting_metered, waiting_reason) = self.held_transfers();
         Snapshot {
             setup: if self.account.is_some() {
                 SetupState::Done
@@ -1827,7 +1868,8 @@ impl EngineCore {
                 bytes_left,
                 last_sync: self.last_sync,
                 last_file: self.last_file.clone(),
-                waiting_metered: self.held_transfers().0,
+                waiting_metered,
+                waiting_reason,
                 waiting_budget: 0,
             },
             folders,
@@ -2025,6 +2067,12 @@ impl EngineCore {
                 "the server ID changed".into(),
             )));
         }
+        // The account exists on the server now, so nothing may fail before it is kept: without
+        // the recovery device only the note of the sheet is missing (one reminder too many).
+        self.persisted.sheet_v4 = pending.code.device_id().ok().map(|recovery| SheetIssued {
+            account: *account.id(),
+            recovery,
+        });
         self.account = Some(account);
         self.persisted.server_url = Some(pending.url);
         self.persisted.pin = pending.pin;
@@ -2089,10 +2137,68 @@ impl EngineCore {
             now,
             &mut *self.ports.entropy,
         )?;
+        self.note_sheet_v4(recovery_id);
         if !old.is_empty() {
             self.remove_with_barriers(&old)?;
         }
         Ok(true)
+    }
+
+    /// Notes that the code of the recovery device `recovery` came with a version 4 sheet. The
+    /// code is in the log already, so a failed write is not the caller's error: it costs at most
+    /// one reminder of an old sheet too many.
+    fn note_sheet_v4(&mut self, recovery: DeviceId) {
+        let Some(account) = self.account.as_ref() else {
+            return;
+        };
+        self.persisted.sheet_v4 = Some(SheetIssued {
+            account: *account.id(),
+            recovery,
+        });
+        let _ = self.save();
+    }
+
+    /// Whether the window reminds the person of the recovery sheet (`getRecoveryReminder`,
+    /// [`crate::reminder`]), with the shell's time of the last "I still have it".
+    pub fn recovery_reminder(&self, last_reminded_ms: Option<i64>) -> RecoveryReminder {
+        crate::reminder::recovery_reminder(self.sheet_facts(), last_reminded_ms, self.now())
+    }
+
+    /// What the rule of [`crate::reminder`] reads: the newest recovery device of the verified
+    /// log, who issued it, and when this device joined. None without an account, during its
+    /// setup or a recovery, and without a recovery code.
+    fn sheet_facts(&self) -> Option<crate::reminder::SheetFacts> {
+        use crate::reminder::{SheetFacts, SheetKnown};
+        let account = self.account.as_ref()?;
+        if account.setup_pending() || self.recovering.is_some() || self.recovery_pending {
+            return None;
+        }
+        let code = account
+            .state()
+            .current_devices()
+            .filter(|d| d.recovery)
+            .max_by_key(|d| d.added_at)?;
+        let noted = self
+            .persisted
+            .sheet_v4
+            .is_some_and(|issued| issued.account == *account.id() && issued.recovery == code.id);
+        let sheet = if noted {
+            SheetKnown::Current
+        } else if account.device_added_by(&code.id) == Some(*account.device()) {
+            SheetKnown::Old
+        } else {
+            SheetKnown::Unknown
+        };
+        let ms = |device: &DeviceId| {
+            account
+                .device_added_ms(device)
+                .and_then(|ms| i64::try_from(ms).ok())
+        };
+        Some(SheetFacts {
+            sheet,
+            code_created_ms: ms(&code.id)?,
+            joined_ms: ms(account.device())?,
+        })
     }
 
     /// A new recovery code for this account (`renewRecoveryCode`, ux-concept 10.3). Nothing
@@ -2643,7 +2749,7 @@ impl EngineCore {
                 })
                 .collect());
         }
-        let list = self.list_devices()?;
+        let list = self.device_list()?;
         Ok(list.devices.into_iter().filter(|d| !d.is_this).collect())
     }
 
@@ -2744,6 +2850,8 @@ impl EngineCore {
             now,
             &mut *self.ports.entropy,
         )?;
+        // The new code always comes with a version 4 sheet.
+        self.note_sheet_v4(recovery_id);
         let account = self
             .account
             .as_ref()
@@ -3127,6 +3235,8 @@ impl EngineCore {
         self.undo.clear();
         self.remote_deletes.clear();
         self.server_candidate = None;
+        self.seen = None;
+        self.seen_next_ms = 0;
         self.persisted = Persisted {
             removed_by,
             ..Persisted::default()
@@ -3256,7 +3366,7 @@ impl EngineCore {
         let _ = self.save();
         // The account's devices, for the person to confirm these are their own (N2).
         let devices = self
-            .list_devices()
+            .device_list()
             .map(|list| list.devices)
             .unwrap_or_default();
         self.events.push(BackendEvent::PairResult {
@@ -4597,27 +4707,87 @@ impl EngineCore {
 
     // -- Devices ----------------------------------------------------------------------------
 
-    /// The devices of the account (`listDevices`).
-    pub fn list_devices(&self) -> Result<DeviceList, SyncError> {
+    /// The devices of the account (`listDevices`), with the server's last seen times read
+    /// again when the last read is an hour old ([`Self::device_list`] for the list alone).
+    pub fn list_devices(&mut self) -> Result<DeviceList, SyncError> {
+        self.refresh_seen();
+        self.device_list()
+    }
+
+    /// Reads the server's last seen times when they are due: only with this device's own
+    /// session (never during a setup or a recovery) and while the server answers. A failed
+    /// read keeps the last answer and is tried again later; an older server without the route
+    /// has none.
+    fn refresh_seen(&mut self) {
+        let now = self.now();
+        let busy = self.recovering.is_some() || self.recovery_pending || self.pending.is_some();
+        // A clock set back after a read must not postpone the next one by the jump.
+        let waiting =
+            now < self.seen_next_ms && self.seen_next_ms.saturating_sub(now) <= SEEN_REFRESH_MS;
+        if waiting || busy || self.connection != Connection::Online {
+            return;
+        }
+        let (Some(account), Some(server)) = (self.account.as_ref(), self.server.as_mut()) else {
+            return;
+        };
+        let account = *account.id();
+        match server.devices_seen() {
+            Ok(times) => {
+                self.seen = times.map(|times| SeenTimes {
+                    account,
+                    by_device: times
+                        .devices
+                        .into_iter()
+                        .map(|d| (d.device, d.last_seen_ms))
+                        .collect(),
+                });
+                self.seen_next_ms = now.saturating_add(SEEN_REFRESH_MS);
+            }
+            Err(_) => self.seen_next_ms = now.saturating_add(SEEN_RETRY_MS),
+        }
+    }
+
+    /// The devices of the account as this device knows them, without a server call. The
+    /// recovery device is never listed (UX 10.1). `last_seen`: this device's own clock for
+    /// itself, the server's last answer for the others the verified log lists as current, never
+    /// later than now.
+    pub fn device_list(&self) -> Result<DeviceList, SyncError> {
         let account = self
             .account
             .as_ref()
             .ok_or(SyncError::NotSetUp("no account"))?;
-        let devices = account
+        let now = self.now();
+        let seen = self.seen.as_ref().filter(|s| s.account == *account.id());
+        let devices: Vec<Device> = account
             .state()
             .current_devices()
             .filter(|d| !d.recovery)
-            .map(|d| Device {
-                id: hex_id(&d.id),
-                name: account.device_display_name(&d.id).unwrap_or_default(),
-                kind: DeviceKind::Laptop,
-                is_this: d.id == *account.device(),
-                last_seen: None,
-                added: account
-                    .device_added_ms(&d.id)
-                    .and_then(|ms| i64::try_from(ms).ok())
-                    .unwrap_or(0),
+            .map(|d| {
+                let is_this = d.id == *account.device();
+                let last_seen = if is_this {
+                    Some(now)
+                } else {
+                    seen.and_then(|s| s.by_device.get(&d.id))
+                        .map(|ms| i64::try_from(*ms).unwrap_or(i64::MAX).min(now))
+                };
+                Device {
+                    id: hex_id(&d.id),
+                    name: account.device_display_name(&d.id).unwrap_or_default(),
+                    kind: DeviceKind::Laptop,
+                    is_this,
+                    last_seen,
+                    added: account
+                        .device_added_ms(&d.id)
+                        .and_then(|ms| i64::try_from(ms).ok())
+                        .unwrap_or(0),
+                }
             })
+            .collect();
+        let long_ago = now.saturating_sub(NOT_SEEN_DAYS * DAY_MS);
+        let not_seen_for_long = devices
+            .iter()
+            .filter(|d| !d.is_this && d.last_seen.is_some_and(|at| at <= long_ago))
+            .map(|d| d.id.clone())
             .collect();
         let recovery_created = account
             .state()
@@ -4629,6 +4799,8 @@ impl EngineCore {
         Ok(DeviceList {
             devices,
             recovery_created,
+            not_seen_for_long,
+            not_seen_days: NOT_SEEN_DAYS as u32,
         })
     }
 

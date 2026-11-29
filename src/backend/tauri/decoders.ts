@@ -31,6 +31,7 @@ import type {
   PickResult,
   RecoveryCheck,
   RecoveryCode,
+  RecoveryReminder,
   RecoverySheet,
   RestoreOutcome,
   SaveResult,
@@ -173,6 +174,7 @@ export const snapshot = object({
     lastSync: nullable(num),
     lastFile: nullable(object({ name: str, at: num })),
     waitingMetered: num,
+    waitingReason: nullable(literal("meteredNetwork", "energySaver")),
     waitingBudget: num,
   }),
   folders: array(
@@ -286,7 +288,14 @@ export const device = object({
 export const deviceList = object({
   devices: array(device),
   recoveryCreated: num,
+  notSeenForLong: array(str),
+  notSeenDays: num,
 }) satisfies Decoder<DeviceList>;
+
+export const recoveryReminder = object({
+  due: bool,
+  reason: nullable(literal("oldSheet", "periodic")),
+}) satisfies Decoder<RecoveryReminder>;
 
 export const notSynced = array(
   object({ path: str, reason: literal("link", "system") }) satisfies Decoder<NotSyncedEntry>,

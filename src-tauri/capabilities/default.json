@@ -80,6 +80,8 @@
     "allow-copy-pairing-link",
     "allow-answer-pair-request",
     "allow-renew-recovery-code",
+    "allow-get-recovery-reminder",
+    "allow-confirm-recovery-reminder",
     "allow-reset-device",
     "allow-reset-device-discarding-recovery",
     "allow-confirm-device-removed",

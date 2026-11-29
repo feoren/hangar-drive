@@ -119,6 +119,9 @@ pub struct Shell {
     /// A "sync now" waits for the engine on a blocking thread; while one does, another adds
     /// nothing.
     nudging: Arc<AtomicBool>,
+    /// A "sync now" asked to let the held large files go; the next engine call of a nudge
+    /// takes it.
+    release: Arc<AtomicBool>,
     pub tz_offset_minutes: i32,
     pub settings_path: Option<PathBuf>,
     pub settings: Mutex<Stored>,
@@ -169,6 +172,7 @@ impl Shell {
         Self {
             engine: Arc::default(),
             nudging: Arc::new(AtomicBool::new(false)),
+            release: Arc::new(AtomicBool::new(false)),
             tz_offset_minutes,
             settings_path,
             settings: Mutex::new(settings),
@@ -230,13 +234,40 @@ impl Shell {
         }
         let slot = Arc::clone(&self.engine);
         let nudging = Arc::clone(&self.nudging);
-        drop(tauri::async_runtime::spawn_blocking(move || {
-            if let Ok(handle) = slot.wait() {
-                let _ = handle.call(|_| ());
-            }
+        let release = Arc::clone(&self.release);
+        drop(tauri::async_runtime::spawn_blocking(move || loop {
+            let Ok(handle) = slot.wait() else {
+                // No engine: nothing to let go either.
+                nudging.store(false, Ordering::SeqCst);
+                break;
+            };
+            let taken = Arc::clone(&release);
+            let _ = handle.call(move |core| {
+                if taken.swap(false, Ordering::SeqCst) {
+                    core.release_held_transfers();
+                }
+            });
             nudging.store(false, Ordering::SeqCst);
+            // A "sync now" that came after the call took the flag found this nudge busy and
+            // added nothing: one more call for it, unless a new nudge took over.
+            if !release.load(Ordering::SeqCst) || nudging.swap(true, Ordering::SeqCst) {
+                break;
+            }
         }));
         Ok(())
+    }
+
+    /// "Sync now": the held large files go in the next pass, whatever the network and the
+    /// energy saver say, and the pass starts at once ([`Shell::nudge`]).
+    pub fn sync_now(&self) -> Result<(), CommandError> {
+        self.release.store(true, Ordering::SeqCst);
+        self.nudge()
+    }
+
+    /// Whether a release of "sync now" still waits for the engine (for tests).
+    #[cfg(test)]
+    pub fn release_pending(&self) -> bool {
+        self.release.load(Ordering::SeqCst)
     }
 
     /// Whether a nudge still waits for the engine (for tests of the coalescing).

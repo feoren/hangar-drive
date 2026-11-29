@@ -577,6 +577,15 @@ pub trait ServerApi {
     fn put_record(&mut self, key: &RecordKey, put: &RecordPut) -> Result<(), NetError>;
     /// `GET /account/feed?after=N`.
     fn feed(&mut self, after: u64) -> Result<FeedPage, NetError>;
+    /// `GET /account/devices`: when the server last saw each current device of the account,
+    /// for the display only (ADR 0001, amendment "last seen per device"). `None` from a server
+    /// without the route (older than the amendment) and from implementations that keep no
+    /// times (the default).
+    fn devices_seen(
+        &mut self,
+    ) -> Result<Option<hangar_drive_protocol::api::DevicesSeen>, NetError> {
+        Ok(None)
+    }
     /// `PUT /pairing/{id}` (the inviting device, with its session): reserves the slot before
     /// the offer is shown; the server allows a few open slots per account, and the new device
     /// may only answer a reserved one.

@@ -10,6 +10,7 @@ import type {
   Millis,
   NameIssue,
   RemoteFolder,
+  RecoveryReminder,
   RemovedHead,
   ServerNotice,
   Settings,
@@ -36,6 +37,8 @@ export interface MockState {
   camera: boolean;
   devices: Device[];
   recoveryCreated: Millis;
+  /** What `getRecoveryReminder` answers; confirming it or a new code ends it. */
+  recoveryReminder: RecoveryReminder;
   conflicts: ConflictGroup[];
   nameIssues: NameIssue[];
   settings: Settings;
@@ -64,6 +67,7 @@ export const SCENARIOS = [
   { id: "serverSilent", label: "Server silent (5 min)" },
   { id: "serverLong", label: "Server silent for a day" },
   { id: "metered", label: "Metered network" },
+  { id: "energySaver", label: "Energy saver on battery" },
   { id: "budget", label: "Upload budget reached" },
   { id: "storage", label: "Storage above 80 % and notices" },
   { id: "conflicts", label: "Two versions" },
@@ -88,6 +92,8 @@ export const SCENARIOS = [
   { id: "updateOff", label: "Update required, updates off" },
   { id: "refused", label: "Server refuses this device" },
   { id: "noRecoveryCode", label: "No valid recovery code" },
+  { id: "recoveryOldSheet", label: "Recovery sheet from before version 4" },
+  { id: "recoveryPeriodic", label: "Recovery sheet reminder (six months)" },
   { id: "recoveryPending", label: "Recovery being finished (setup)" },
   { id: "foldersUnreadable", label: "Folders not readable after a recovery" },
   { id: "folderListUnreadable", label: "Folder list started anew after a recovery" },
@@ -172,6 +178,7 @@ function baseSync(now: Millis): Mutable<SyncSummary> {
     lastSync: now - 2 * fx.MINUTE,
     lastFile: { name: "Bericht.docx", at: now - 2 * fx.MINUTE },
     waitingMetered: 0,
+    waitingReason: null,
     waitingBudget: 0,
   };
 }
@@ -191,6 +198,7 @@ export function baseState(now: Millis): MockState {
     camera: false,
     devices: fx.devices(now),
     recoveryCreated: now - 30 * fx.DAY,
+    recoveryReminder: { due: false, reason: null },
     conflicts: fx.conflicts(now),
     nameIssues: fx.nameIssues(),
     settings: {
@@ -339,6 +347,11 @@ export function scenarioState(id: ScenarioId, now: Millis): MockState {
       break;
     case "metered":
       state.sync.waitingMetered = 3;
+      state.sync.waitingReason = "meteredNetwork";
+      break;
+    case "energySaver":
+      state.sync.waitingMetered = 2;
+      state.sync.waitingReason = "energySaver";
       break;
     case "budget":
       state.sync.waitingBudget = 48;
@@ -431,6 +444,14 @@ export function scenarioState(id: ScenarioId, now: Millis): MockState {
       break;
     case "refused":
       state.warnings = [{ kind: "refused", id: "w-refused" }];
+      break;
+    case "recoveryOldSheet":
+      state.recoveryCreated = now - 400 * fx.DAY;
+      state.recoveryReminder = { due: true, reason: "oldSheet" };
+      break;
+    case "recoveryPeriodic":
+      state.recoveryCreated = now - 200 * fx.DAY;
+      state.recoveryReminder = { due: true, reason: "periodic" };
       break;
     case "noRecoveryCode":
       // The app ended between a recovery's join and its new code (security review "recovery" L1).

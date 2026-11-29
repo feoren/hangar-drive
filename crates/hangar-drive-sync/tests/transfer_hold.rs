@@ -204,6 +204,11 @@ fn large_uploads_wait_while_held_and_go_once_released() {
     assert_eq!(a.snapshot().sync.waiting_metered, 1);
     assert_held_only(&a);
     assert_eq!(a.transfer_hold(), Some(HoldReason::MeteredNetwork));
+    assert_eq!(
+        a.snapshot().sync.waiting_reason,
+        Some(HoldReason::MeteredNetwork),
+        "the summary names the reason for the window"
+    );
     // A change to a held file keeps it held; the old content was never sent.
     disk.user_write(&p(&["big.bin"]), &large(2));
     world.settle(&mut [&mut a, &mut b]);
@@ -215,6 +220,7 @@ fn large_uploads_wait_while_held_and_go_once_released() {
     assert_eq!(b_disk.read_all(&p(&["big.bin"])).unwrap(), large(2));
     assert_eq!(a.snapshot().sync.waiting_metered, 0);
     assert_eq!(a.transfer_hold(), None);
+    assert_eq!(a.snapshot().sync.waiting_reason, None);
     // Once: the next large file waits again.
     disk.user_write(&p(&["second.bin"]), &large(4));
     world.settle(&mut [&mut a, &mut b]);
@@ -245,6 +251,10 @@ fn large_downloads_wait_while_held_and_small_ones_go() {
     assert_eq!(b.snapshot().sync.waiting_metered, 1);
     assert_held_only(&b);
     assert_eq!(b.transfer_hold(), Some(HoldReason::EnergySaver));
+    assert_eq!(
+        b.snapshot().sync.waiting_reason,
+        Some(HoldReason::EnergySaver)
+    );
     // B's own small change still goes up while the large download waits.
     b_disk.user_write(&p(&["from-b.txt"]), b"b");
     world.settle(&mut [&mut a, &mut b]);

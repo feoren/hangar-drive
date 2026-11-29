@@ -38,6 +38,78 @@ const GUID_ENERGY_SAVER_STATUS: GUID = GUID::from_u128(0x550e8400_e29b_41d4_a716
 const NETWORK_SETTLE: Duration = Duration::from_secs(1);
 /// Without change events (the registration failed) the network cost is read this often.
 const NETWORK_POLL: Duration = Duration::from_secs(60);
+/// Without the power source or battery saver notifications `GetSystemPowerStatus` is read this
+/// often.
+const POWER_POLL: Duration = Duration::from_secs(60);
+
+/// Which readings run on a timer, because their change events could not be registered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PollPlan {
+    network: Option<Duration>,
+    power: Option<Duration>,
+}
+
+fn poll_plan(network_events: bool, power_events: bool) -> PollPlan {
+    PollPlan {
+        network: (!network_events).then_some(NETWORK_POLL),
+        power: (!power_events).then_some(POWER_POLL),
+    }
+}
+
+/// The readings due at one wake of the loop.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Due {
+    network: bool,
+    power: bool,
+}
+
+/// When the loop wakes next: the settle after a network event and the polls of [`PollPlan`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Deadlines {
+    settle: Option<Instant>,
+    network: Option<Instant>,
+    power: Option<Instant>,
+}
+
+impl Deadlines {
+    fn start(plan: PollPlan, now: Instant) -> Self {
+        Self {
+            settle: None,
+            network: plan.network.map(|every| now + every),
+            power: plan.power.map(|every| now + every),
+        }
+    }
+
+    /// A network event at `now`. The first event of a burst sets the time; later ones of the
+    /// same burst wait with it, so a flapping network cannot postpone the reading forever.
+    fn settle_after(&mut self, now: Instant) {
+        self.settle.get_or_insert(now + NETWORK_SETTLE);
+    }
+
+    fn next(&self) -> Option<Instant> {
+        [self.settle, self.network, self.power]
+            .into_iter()
+            .flatten()
+            .min()
+    }
+
+    /// The readings due at `now`; their deadlines move on by the plan.
+    fn due(&mut self, plan: PollPlan, now: Instant) -> Due {
+        let passed = |at: Option<Instant>| at.is_some_and(|at| at <= now);
+        let due = Due {
+            network: passed(self.settle) || passed(self.network),
+            power: passed(self.power),
+        };
+        if due.network {
+            self.settle = None;
+            self.network = plan.network.map(|every| now + every);
+        }
+        if due.power {
+            self.power = plan.power.map(|every| now + every);
+        }
+        due
+    }
+}
 
 /// A message to the thread.
 #[derive(Debug)]
@@ -107,6 +179,17 @@ impl PowerState {
             battery_saver: status.SystemStatusFlag == 1,
             energy_saver: false,
         }
+    }
+
+    /// A polled status over the folded state: the supply and the saver flag come from it, the
+    /// 24H2 energy saver keeps what its own notification said; a failed reading changes nothing.
+    fn refresh(&mut self, status: Option<SYSTEM_POWER_STATUS>) {
+        if status.is_none() {
+            return;
+        }
+        let polled = Self::from_status(status);
+        self.supply = polled.supply;
+        self.battery_saver = polled.battery_saver;
     }
 
     fn apply(&mut self, report: PowerReport) {
@@ -226,29 +309,31 @@ fn run(publisher: &Publisher, sender: Sender<Signal>, signals: &Receiver<Signal>
     // Each registration's callback fires right away with the current value; the channel keeps
     // those reports until the loop folds them over the first reading.
     let power_events = PowerRegistration::register(sender);
-    let poll = network_events.is_none().then_some(NETWORK_POLL);
+    let plan = poll_plan(network_events.is_some(), power_events.complete);
+    if plan.power.is_some() {
+        eprintln!("hangar-drive: power changes not followed, polling instead");
+    }
 
-    let mut settle: Option<Instant> = None;
-    let mut next_poll = poll.map(|every| Instant::now() + every);
+    let mut deadlines = Deadlines::start(plan, Instant::now());
     loop {
-        let received = match settle.into_iter().chain(next_poll).min() {
+        let received = match deadlines.next() {
             Some(at) => signals.recv_timeout(at.saturating_duration_since(Instant::now())),
             None => signals.recv().map_err(|_| RecvTimeoutError::Disconnected),
         };
         match received {
-            Ok(Signal::NetworkChanged) => {
-                // The first event of a burst sets the time; later ones of the same burst wait
-                // with it, so a flapping network cannot postpone the reading forever.
-                settle.get_or_insert_with(|| Instant::now() + NETWORK_SETTLE);
-            }
+            Ok(Signal::NetworkChanged) => deadlines.settle_after(Instant::now()),
             Ok(Signal::Power(change)) => {
                 power.apply(change);
                 report(publisher, network, power);
             }
             Err(RecvTimeoutError::Timeout) => {
-                settle = None;
-                next_poll = poll.map(|every| Instant::now() + every);
-                network = read_network();
+                let due = deadlines.due(plan, Instant::now());
+                if due.network {
+                    network = read_network();
+                }
+                if due.power {
+                    power.refresh(read_power_status());
+                }
                 report(publisher, network, power);
             }
             Ok(Signal::Stop) | Err(RecvTimeoutError::Disconnected) => break,
@@ -301,6 +386,8 @@ impl Drop for NetworkRegistration {
 /// The power setting notifications, unregistered on drop.
 struct PowerRegistration {
     handles: Vec<*mut c_void>,
+    /// The power source and the battery saver are both followed; otherwise they are polled.
+    complete: bool,
 }
 
 impl PowerRegistration {
@@ -323,6 +410,7 @@ impl PowerRegistration {
             ("energy saver", GUID_ENERGY_SAVER_STATUS, false),
         ];
         let mut handles = Vec::with_capacity(settings.len());
+        let mut complete = true;
         for (name, setting, expected) in settings {
             let mut handle: *mut c_void = std::ptr::null_mut();
             // SAFETY: `setting` and `handle` are valid for the call; with DEVICE_NOTIFY_CALLBACK
@@ -340,9 +428,10 @@ impl PowerRegistration {
                 handles.push(handle);
             } else if expected {
                 eprintln!("hangar-drive: {name} changes not followed: error {status}");
+                complete = false;
             }
         }
-        Self { handles }
+        Self { handles, complete }
     }
 }
 
@@ -486,6 +575,101 @@ mod tests {
         let pointer = std::ptr::from_ref(&broadcast).cast::<POWERBROADCAST_SETTING>();
         // SAFETY: as above; too short a value is refused before it is read.
         assert_eq!(unsafe { read_setting(pointer) }, None);
+    }
+
+    #[test]
+    fn only_a_state_without_change_events_is_polled() {
+        assert_eq!(
+            poll_plan(true, true),
+            PollPlan {
+                network: None,
+                power: None
+            }
+        );
+        assert_eq!(
+            poll_plan(false, true),
+            PollPlan {
+                network: Some(NETWORK_POLL),
+                power: None
+            }
+        );
+        assert_eq!(
+            poll_plan(true, false),
+            PollPlan {
+                network: None,
+                power: Some(POWER_POLL)
+            }
+        );
+        assert_eq!(POWER_POLL, Duration::from_secs(60));
+    }
+
+    #[test]
+    fn the_deadlines_name_the_reading_that_is_due() {
+        let start = Instant::now();
+        let at = |secs| start + Duration::from_secs(secs);
+        let plan = poll_plan(false, false);
+        let mut deadlines = Deadlines::start(plan, start);
+        assert_eq!(deadlines.next(), Some(at(60)));
+        assert_eq!(deadlines.due(plan, at(30)), Due::default(), "nothing yet");
+
+        // A network event settles first and is read alone; the power poll keeps its time.
+        deadlines.settle_after(at(30));
+        assert_eq!(deadlines.next(), Some(at(31)));
+        assert_eq!(
+            deadlines.due(plan, at(31)),
+            Due {
+                network: true,
+                power: false
+            }
+        );
+        assert_eq!(deadlines.next(), Some(at(60)), "the power poll");
+        assert_eq!(
+            deadlines.due(plan, at(60)),
+            Due {
+                network: false,
+                power: true
+            }
+        );
+        assert_eq!(deadlines.next(), Some(at(91)), "the network poll again");
+
+        // With every event registered only a settle wakes the loop.
+        let quiet = poll_plan(true, true);
+        let mut deadlines = Deadlines::start(quiet, start);
+        assert_eq!(deadlines.next(), None);
+        deadlines.settle_after(at(5));
+        deadlines.settle_after(at(5) + Duration::from_millis(500));
+        assert_eq!(
+            deadlines.next(),
+            Some(at(6)),
+            "a burst keeps its first time"
+        );
+        assert!(deadlines.due(quiet, at(6)).network);
+        assert_eq!(deadlines.next(), None);
+    }
+
+    #[test]
+    fn a_polled_status_keeps_the_energy_saver_of_its_notification() {
+        let mut state = PowerState::default();
+        state.apply(PowerReport::EnergySaver(true));
+        let on_battery = SYSTEM_POWER_STATUS {
+            ACLineStatus: 0,
+            ..SYSTEM_POWER_STATUS::default()
+        };
+        state.refresh(Some(on_battery));
+        assert_eq!(state.power(), Power::Battery { saver: true });
+        let on_mains = SYSTEM_POWER_STATUS {
+            ACLineStatus: 1,
+            SystemStatusFlag: 1,
+            ..SYSTEM_POWER_STATUS::default()
+        };
+        state.refresh(Some(on_mains));
+        assert_eq!(state.power(), Power::Mains);
+        state.refresh(None);
+        assert_eq!(
+            state.power(),
+            Power::Mains,
+            "a failed reading keeps the last state"
+        );
     }
 
     #[test]

@@ -10,7 +10,7 @@
 //! | Pure core | [`tree`] (the three trees), [`merge`] (ADR 3 merge and the join), [`names`] (conflict and restore labels, N6), [`planner`] (one round), [`apply`] (the disk in a working order) |
 //! | Folder loop | [`folder`] (scan, pull and verify, merge, publish with compare-and-swap and side commit, apply, re-anchor, restore, barrier) |
 //! | Account | [`account`] (log, epochs, rings, records, counter), [`removal`] (removal as a resumable job, N1, N2 and H1), [`recovery`] (the recovery device's one append) |
-//! | Rules | [`paging`] (every paged list, M1), [`roots`] (which folders may be sync roots, M4), [`links`] (invite, pairing and recovery links) |
+//! | Rules | [`paging`] (every paged list, M1), [`roots`] (which folders may be sync roots, M4), [`links`] (invite, pairing and recovery links), [`reminder`] (when to remind of the recovery sheet) |
 //! | Objects | [`codec`] (trees to objects and back), [`chunker`] (4 MiB chunks, parallel hashing with backpressure), [`upload`] (parallel object uploads) |
 //! | Ports | [`ports`] (file system, server API, store, clock, randomness, keychain) |
 //! | Real ports | [`localfs`] (`\\?\` paths, name checks, directories on the way, atomic writes without replacing, locked files, 8.3), [`trash`] (recycle bin and quarantine for incoming deletes), [`watch`] (`notify` 9), [`index`] (SQLite), [`http`] (reqwest, rustls, SPKI pin, SSE), [`traffic`] (byte counts of the connection) |
@@ -50,9 +50,11 @@
 //! | `listConflicts`, `keepConflictVersion`, `keepBothConflict` | same names |
 //! | `listNameIssues`, `renameNameIssue`, `ignoreNameIssue` | same names |
 //! | `getTimeline`, `getTreeAt`, `restoreFile`, `resetFolder`, `findBeforeDevice`, `getTrash`, `restoreTrash` | same names |
-//! | `listDevices`, `renameDevice`, `setDeviceName`, `getSafetyNumber`, `removeDevice` | `list_devices`, `rename_device`, `get_safety_number`, `remove_device` |
+//! | `listDevices`, `renameDevice`, `setDeviceName`, `getSafetyNumber`, `removeDevice` | `list_devices` (reads the server's last seen times at most once an hour; `device_list` without a call), `rename_device`, `get_safety_number`, `remove_device` |
 //! | `createPairingOffer`, `answerPairRequest` | same names; requests arrive as `pairRequest` |
 //! | `renewRecoveryCode` | same name; the new code replaces the old one at `confirmRecoveryGroup`; also offered by the `noRecoveryCode` warning |
+//! | `getRecoveryReminder`, `confirmRecoveryReminder` | `recovery_reminder` with the time of the last confirmation, which the app shell keeps in its settings ([`reminder`]) |
+//! | `syncNow` | `release_held_transfers`, then a pass |
 //! | `pickFolder` | the app's folder picker, then `check_folder` |
 //! | `countLocalFiles` | [`roots::count_files`] |
 //! | clipboard, camera, printing, saving files, file dialogs, tray, window, autostart, language, updates, error report, QR drawing | the app shell, not the engine |
@@ -84,6 +86,7 @@ pub mod planner;
 pub mod ports;
 pub mod progress;
 pub mod recovery;
+pub mod reminder;
 pub mod removal;
 pub mod roots;
 pub mod space;

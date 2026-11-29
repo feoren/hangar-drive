@@ -255,6 +255,12 @@
           "markdownDescription": "Enables the confirm_recovery_group command without any pre-configured scope."
         },
         {
+          "description": "Enables the confirm_recovery_reminder command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-confirm-recovery-reminder",
+          "markdownDescription": "Enables the confirm_recovery_reminder command without any pre-configured scope."
+        },
+        {
           "description": "Enables the confirm_server_number command without any pre-configured scope.",
           "type": "string",
           "const": "allow-confirm-server-number",
@@ -367,6 +373,12 @@
           "type": "string",
           "const": "allow-get-folder-number",
           "markdownDescription": "Enables the get_folder_number command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the get_recovery_reminder command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-recovery-reminder",
+          "markdownDescription": "Enables the get_recovery_reminder command without any pre-configured scope."
         },
         {
           "description": "Enables the get_safety_number command without any pre-configured scope.",
@@ -867,6 +879,12 @@
           "markdownDescription": "Denies the confirm_recovery_group command without any pre-configured scope."
         },
         {
+          "description": "Denies the confirm_recovery_reminder command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-confirm-recovery-reminder",
+          "markdownDescription": "Denies the confirm_recovery_reminder command without any pre-configured scope."
+        },
+        {
           "description": "Denies the confirm_server_number command without any pre-configured scope.",
           "type": "string",
           "const": "deny-confirm-server-number",
@@ -979,6 +997,12 @@
           "type": "string",
           "const": "deny-get-folder-number",
           "markdownDescription": "Denies the get_folder_number command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_recovery_reminder command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-recovery-reminder",
+          "markdownDescription": "Denies the get_recovery_reminder command without any pre-configured scope."
         },
         {
           "description": "Denies the get_safety_number command without any pre-configured scope.",

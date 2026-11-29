@@ -706,3 +706,42 @@ fn an_idle_connection_is_not_reused_after_the_pool_limit() {
         "an idle connection past the limit was reused"
     );
 }
+
+/// `GET /api/v1/account/devices` (ADR 0001, amendment "last seen per device"): with the bearer
+/// token like the feed, a 401 signs in again, and the `not_found` of an older server without
+/// the route reads as "no times", not as a failure.
+#[test]
+fn last_seen_times_are_read_with_the_session_and_an_older_server_has_none() {
+    let challenge = r#"{"server":"5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e","challenge":"BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc","expires_in_secs":60}"#;
+    let session =
+        r#"{"token":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE","expires_in_secs":3600}"#;
+    let seen_reply =
+        r#"{"devices":[{"device":"02020202020202020202020202020202","last_seen_ms":7200000}]}"#;
+    let (port, seen) = script_server(vec![
+        ("200 OK", challenge),
+        ("200 OK", session),
+        ("200 OK", seen_reply),
+        ("401 Unauthorized", r#"{"code":"unauthorized"}"#),
+        ("200 OK", challenge),
+        ("200 OK", session),
+        ("200 OK", r#"{"devices":[]}"#),
+        ("404 Not Found", r#"{"code":"not_found"}"#),
+    ]);
+    let config = one_attempt(ServerConfig::new(&format!("http://127.0.0.1:{port}"), None).unwrap());
+    let identity = SessionIdentity {
+        account: AccountId::from_bytes([1; 16]),
+        device: DeviceId::from_bytes([2; 16]),
+        prover: Box::new(|_, _, _, _, _| Signature::from_bytes([3; 64])),
+    };
+    let mut server = HttpServer::new(config, Some(identity)).unwrap();
+    let first = server.devices_seen().unwrap().expect("times");
+    assert_eq!(first.devices.len(), 1);
+    assert_eq!(first.devices[0].device, DeviceId::from_bytes([2; 16]));
+    assert_eq!(first.devices[0].last_seen_ms, 7_200_000);
+    assert_eq!(server.devices_seen().unwrap().expect("times").devices, []);
+    assert_eq!(server.devices_seen().unwrap(), None, "an older server");
+    let requests = seen.lock().unwrap();
+    assert!(requests[2].starts_with("GET /api/v1/account/devices HTTP/1.1"));
+    assert!(requests[2].to_ascii_lowercase().contains("bearer aqebaq"));
+    assert!(requests[6].starts_with("GET /api/v1/account/devices"));
+}

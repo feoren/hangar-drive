@@ -364,3 +364,61 @@ describe("native confirmations, updates and the clipboard", () => {
     expect((await mock.getSnapshot()).setup).toBe("needed");
   });
 });
+
+describe("mock transfer hold", () => {
+  it("names why large files wait and lets them go on sync now", async () => {
+    const mock = new MockBackend({ scenario: "metered" });
+    expect((await mock.getSnapshot()).sync).toMatchObject({
+      waitingMetered: 3,
+      waitingReason: "meteredNetwork",
+    });
+    mock.setTransferHold("energySaver", 2);
+    expect((await mock.getSnapshot()).sync).toMatchObject({
+      waitingMetered: 2,
+      waitingReason: "energySaver",
+    });
+    await mock.syncNow();
+    expect((await mock.getSnapshot()).sync).toMatchObject({
+      waitingMetered: 0,
+      waitingReason: null,
+    });
+    mock.setTransferHold(null);
+    expect((await mock.getSnapshot()).sync.waitingReason).toBeNull();
+  });
+
+  it("has a scenario for the energy saver", async () => {
+    const mock = new MockBackend({ scenario: "energySaver" });
+    expect((await mock.getSnapshot()).sync.waitingReason).toBe("energySaver");
+  });
+});
+
+describe("mock last seen", () => {
+  it("lists the devices not seen for long, never this one", async () => {
+    const mock = new MockBackend();
+    const list = await mock.listDevices();
+    expect(list.notSeenDays).toBe(30);
+    expect(list.notSeenForLong).toEqual(["d-old"]);
+  });
+});
+
+describe("mock recovery reminder", () => {
+  it("is quiet by default, due in its scenarios and ends on confirming", async () => {
+    expect(await new MockBackend().getRecoveryReminder()).toEqual({ due: false, reason: null });
+    const old = new MockBackend({ scenario: "recoveryOldSheet" });
+    expect(await old.getRecoveryReminder()).toEqual({ due: true, reason: "oldSheet" });
+    const periodic = new MockBackend({ scenario: "recoveryPeriodic" });
+    expect(await periodic.getRecoveryReminder()).toEqual({ due: true, reason: "periodic" });
+    await periodic.confirmRecoveryReminder();
+    expect(await periodic.getRecoveryReminder()).toEqual({ due: false, reason: null });
+    expect(periodic.calls).toContain("confirmRecoveryReminder");
+  });
+
+  it("ends once a renewed code is confirmed", async () => {
+    const mock = new MockBackend({ scenario: "recoveryOldSheet" });
+    const code = await mock.renewRecoveryCode();
+    expect(await mock.confirmRecoveryGroup(code.groups[code.checkGroup - 1] ?? "")).toBe(
+      "confirmed",
+    );
+    expect(await mock.getRecoveryReminder()).toEqual({ due: false, reason: null });
+  });
+});

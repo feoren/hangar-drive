@@ -18,8 +18,8 @@ use crate::state::lock;
 mod windows_source;
 
 /// Files above this size wait while [`large_transfers`] says so (ux-concept 9, item 6); smaller
-/// files keep syncing.
-pub const LARGE_TRANSFER_BYTES: u64 = 50 * 1024 * 1024;
+/// files keep syncing. The engine's threshold, so the shell and the engine never disagree.
+pub const LARGE_TRANSFER_BYTES: u64 = hangar_drive_sync::ports::LARGE_TRANSFER_BYTES;
 
 /// What the current network costs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -153,6 +153,19 @@ impl ConditionsWatch {
                 .0;
         }
         *latest
+    }
+}
+
+/// The engine asks the watch before each large transfer ([`large_transfers`]); it never waits
+/// for the operating system.
+impl hangar_drive_sync::ports::TransferConditions for ConditionsWatch {
+    fn hold_large(&self) -> Option<hangar_drive_sync::ports::HoldReason> {
+        use hangar_drive_sync::ports::HoldReason;
+        match self.large_transfers() {
+            LargeTransfers::Proceed => None,
+            LargeTransfers::Wait(WaitReason::MeteredNetwork) => Some(HoldReason::MeteredNetwork),
+            LargeTransfers::Wait(WaitReason::EnergySaver) => Some(HoldReason::EnergySaver),
+        }
     }
 }
 
@@ -363,6 +376,27 @@ mod tests {
         assert_eq!(
             watch.large_transfers(),
             LargeTransfers::Wait(WaitReason::MeteredNetwork)
+        );
+    }
+
+    #[test]
+    fn the_watch_tells_the_engine_why_large_transfers_wait() {
+        use hangar_drive_sync::ports::{HoldReason, TransferConditions};
+        let (publisher, watch) = Publisher::new();
+        assert_eq!(watch.hold_large(), None, "unknown holds nothing");
+        publisher.publish(with(NetworkCost::Metered, Power::Mains));
+        assert_eq!(watch.hold_large(), Some(HoldReason::MeteredNetwork));
+        publisher.publish(with(NetworkCost::Unmetered, Power::Battery { saver: true }));
+        assert_eq!(watch.hold_large(), Some(HoldReason::EnergySaver));
+        publisher.publish(with(
+            NetworkCost::Unmetered,
+            Power::Battery { saver: false },
+        ));
+        assert_eq!(watch.hold_large(), None, "battery alone holds nothing");
+        assert_eq!(
+            LARGE_TRANSFER_BYTES,
+            hangar_drive_sync::ports::LARGE_TRANSFER_BYTES,
+            "one threshold for the shell and the engine"
         );
     }
 

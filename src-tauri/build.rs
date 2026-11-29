@@ -88,6 +88,8 @@ const COMMANDS: &[&str] = &[
     "copy_pairing_link",
     "answer_pair_request",
     "renew_recovery_code",
+    "get_recovery_reminder",
+    "confirm_recovery_reminder",
     "reset_device",
     "reset_device_discarding_recovery",
     "disconnect_this_device",

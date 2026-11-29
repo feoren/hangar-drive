@@ -207,6 +207,7 @@ mod tests {
                 last_sync: None,
                 last_file: None,
                 waiting_metered: 0,
+                waiting_reason: None,
                 waiting_budget: 0,
             },
             folders: Vec::new(),
