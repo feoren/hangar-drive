@@ -1,6 +1,6 @@
 [package]
 name = "hangar-drive-crypto"
-version = "0.2.1"
+version = "0.2.2"
 description = "End-to-end cryptography of Hangar Drive: device keys, the account device log, epochs, sealed records, encrypted objects and signed commits (no I/O)"
 edition.workspace = true
 rust-version.workspace = true

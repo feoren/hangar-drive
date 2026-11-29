@@ -1,7 +1,12 @@
 [
   {
-    "version": "0.2.1",
+    "version": "0.2.2",
     "date": null,
+    "items": []
+  },
+  {
+    "version": "0.2.1",
+    "date": "2026-11-29",
     "items": [
       {
         "de": "Du kannst mehrere Ordner auswählen (Strg oder Umschalt und Klick, Leertaste) und sie zusammen in eine Gruppe verschieben, über ihr Menü oder indem du sie auf einen Tab ziehst.",
