@@ -4,7 +4,7 @@ Project wiki for Hangar Drive, following the "LLM Wiki" pattern ([[llm-wiki-patt
 `raw/2026-11-25-llm-wiki-pattern.md`). The LLM writes and maintains the wiki. The human curates
 sources, asks questions and steers. This file is the schema. Change it only after asking.
 
-**Scope:** rules and way of working live in the project rules (`CONTRIBUTING.md` once it exists).
+**Scope:** rules and way of working live in the project rules (`CONTRIBUTING.md`).
 The wiki holds knowledge and evidence: how libraries, platforms and file systems actually
 behave, and why decisions were made the way they were. Never duplicate a rule; refer to the
 project rules instead.
@@ -87,8 +87,9 @@ Report first, fix after approval:
 Organized by category. One line per page: `- [[name]]: one-liner (sources: n, updated: YYYY-MM-DD)`
 
 ## log.md
-Append-only. Every entry starts with `## [YYYY-MM-DD] <ingest|query|lint|schema> | <title>`,
-followed by a few lines: what was done, which pages changed.
+Append-only. Every entry starts with `## [YYYY-MM-DD] <ingest|update|query|lint|schema> | <title>`,
+followed by a few lines: what was done, which pages changed. `update` means a page changed
+because the code or a decision changed, without a new source.
 Latest entries: `grep "^## \[" log.md | tail -5`
 
 ## Rules
