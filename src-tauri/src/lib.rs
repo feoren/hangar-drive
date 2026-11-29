@@ -10,6 +10,7 @@
 mod cleanup;
 mod clipboard;
 mod commands;
+pub mod conditions;
 mod confirm;
 mod deeplink;
 mod documents;

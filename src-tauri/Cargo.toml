@@ -101,21 +101,31 @@ tauri-plugin-updater = { version = "2.14", default-features = false, features = 
 windows-registry = "0.6"
 # Free disk space and volume labels, the user's locale, the time zone
 # offset, the file manager through the shell API (`SHOpenFolderAndSelectItems`,
-# `ShellExecuteW` with COM, security review L5) and the native questions with "no" as the
-# default button (`TaskDialogIndirect`, security review LOW 1). MIT/Apache-2.0, Microsoft;
-# already in the tree at this version through Tauri, rfd and the sync crate, so only features
-# are added.
+# `ShellExecuteW` with COM, security review L5), the native questions with "no" as the
+# default button (`TaskDialogIndirect`, security review LOW 1) and the power source and energy
+# saver (`GetSystemPowerStatus`, `PowerSettingRegisterNotification` with its GUIDs, src/conditions,
+# wiki windows-metered-and-power). MIT/Apache-2.0, Microsoft; already in the tree at this
+# version through Tauri, rfd and the sync crate, so only features are added.
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_Globalization",
   "Win32_Storage_FileSystem",
   "Win32_System_Com",
+  "Win32_System_Power",
+  "Win32_System_SystemServices",
   "Win32_System_Time",
   "Win32_UI_Controls",
   "Win32_UI_Shell",
   "Win32_UI_Shell_Common",
   "Win32_UI_WindowsAndMessaging",
 ] }
+# Whether the network is metered: WinRT `NetworkInformation` (`GetConnectionCost`,
+# `NetworkStatusChanged`), which `windows-sys` does not bind; it answers without package
+# identity (wiki windows-metered-and-power). MIT/Apache-2.0, Microsoft; already in the tree at
+# this version through Tauri, tao and the sync crate, so only the `Networking_Connectivity`
+# bindings are added. Alternative: COM `INetworkCostManager` through `windows-sys`, which needs
+# a hand-written COM event sink.
+windows = { version = "0.62", features = ["Foundation", "Networking_Connectivity"] }
 
 [target.'cfg(unix)'.dependencies]
 # Free disk space (`statvfs`), the host name and the time zone offset (`localtime_r`).
