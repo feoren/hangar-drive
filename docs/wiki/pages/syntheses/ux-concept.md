@@ -623,7 +623,9 @@ The tray shows one state for the whole app, the most urgent across all folders. 
 - **Waiting files are not work.** [Design] Files held back by a metered network or by the
   server's daily upload budget (8.4) do not count for state 4: the icon would otherwise show
   arrows for up to a day while nothing moves. The state follows the table without them, and the
-  status shows one muted second line that says why they wait (`tray.metered`, `budget.line`).
+  status shows one muted second line that says why they wait (`tray.metered`, `budget.line`;
+  `tray.energySaver` when the energy saver holds the large files, by the snapshot's
+  `waitingReason`).
   When nothing else is pending, the sentence is "Alles andere ist aktuell"
   (`tray.state.restUpToDate`), so the tray never claims "Alles aktuell" while files wait. The
   tooltip carries both lines.
@@ -1555,7 +1557,7 @@ entry. They are one view with two tabs, so there is one place to learn. [Design]
 ```text
 | Deine Geräte                                  [ Gerät hinzufügen ] |
 |  [laptop] Arbeitslaptop   Dieses Gerät        seit 26. Nov.   [...] |
-|  [pc]     Büro-PC         zuletzt vor 5 Min.  seit 2. Nov.    [...] |
+|  [pc]     Büro-PC         zuletzt vor 3 Std.  seit 2. Nov.    [...] |
 |  [pc]     Alter Laptop    zuletzt vor 3 Monaten                [...] |
 |                                                               |
 |  Wiederherstellungscode   erstellt am 26. Nov.  [ Neu erzeugen ] |
@@ -1564,6 +1566,9 @@ entry. They are one view with two tabs, so there is one place to learn. [Design]
 - Rows: name, "Dieses Gerät" or last seen, added date. Row menu: "Umbenennen" (for every device,
   because all are the person's own), "Sicherheitsnummer anzeigen", "Entfernen".
   [Design]
+- Last seen is relative ("zuletzt vor 3 Std."). The server keeps it to the hour only, so the last
+  hour reads "zuletzt in der letzten Stunde" and never shows minutes; a device without a time
+  shows no line. [Design]
 - A device not seen for 30 days (the retention window, ADR 0001 amendment "held transfers wired,
   last seen in the app, recovery sheet reminder") gets a muted hint "Lange nicht gesehen. Entferne es, wenn du es
   nicht mehr hast." [Design]
@@ -1610,6 +1615,20 @@ entry. They are one view with two tabs, so there is one place to learn. [Design]
   to replace, so the question says instead: "Für dein Konto gilt gerade kein
   Wiederherstellungscode. Mit diesem kommst du wieder an deine Dateien, wenn kein Gerät mehr da
   ist." (`confirm::renew_code`, decided from the snapshot).
+- **Reminder of the sheet.** When the engine reports the reminder due (`getRecoveryReminder`:
+  an old sheet from before version 4, or six months since the last reminder or new code, never in
+  the first week of a device), the banner area shows it as the last and calmest banner (info
+  tone, `role="status"`, never "needs you" in the tray). Two buttons, the expected answer first
+  and primary ("Neu drucken" for an old sheet, "Ich habe es noch" for the periodic reminder):
+  "Ich habe es noch" (confirms; the reminder counts from now; feedback "Danke. Bewahre es weiter
+  sicher auf.") and "Neu drucken" (the flow above, with its default intro, since the new code
+  replaces a working one). Texts per reason: old sheet "Neues Wiederherstellungsblatt empfohlen"
+  / "Dein Blatt ist von einer älteren Version von {app}. Ein neues schützt dich besser, weil es
+  auch festhält, zu welchem Server es gehört."; periodic "Liegt dein Wiederherstellungsblatt noch
+  sicher?" / "Ohne Gerät holt nur dieses Blatt deine Dateien zurück. Ist es weg oder hat es
+  jemand gesehen, druck ein neues." The window asks when it starts, after every dialog closes (a
+  new code in Devices ends the reminder too) and once a day, since the app runs in the tray for
+  weeks; a failed read shows nothing. [Design]
 
 ## 11. Settings
 
@@ -1958,6 +1977,7 @@ is the kind of small mistake that makes an app feel careless. [Design]
 | `tray.state.attention` | Braucht deine Hilfe | Needs your help |
 | `tray.state.setup` | Einrichtung noch nicht fertig | Setup not finished |
 | `tray.metered` | Große Dateien warten auf ein Netz ohne Datenlimit | Large files are waiting for an unmetered network |
+| `tray.energySaver` | Große Dateien warten, bis der Energiesparmodus aus ist oder das Gerät am Strom hängt | Large files are waiting until energy saver is off or the device is plugged in |
 | `tray.syncNow` | Jetzt synchronisieren | Sync now |
 | `tray.tooltip` | {app}: {state} | {app}: {state} |
 | `tray.last` | Zuletzt: {name}, {time} | Last: {name}, {time} |
@@ -2363,6 +2383,7 @@ is the kind of small mistake that makes an app feel careless. [Design]
 | `devices.add` | Gerät hinzufügen | Add device |
 | `devices.this` | Dieses Gerät | This device |
 | `devices.lastSeen` | zuletzt {when} | last seen {when} |
+| `devices.lastSeenRecent` | zuletzt in der letzten Stunde | last seen within the past hour |
 | `devices.since` | seit {date} | since {date} |
 | `devices.stale` | Lange nicht gesehen. Entferne es, wenn du es nicht mehr hast. | Not seen for a long time. Remove it if you no longer have it. |
 | `devices.rename` | Umbenennen | Rename |
@@ -2390,6 +2411,13 @@ is the kind of small mistake that makes an app feel careless. [Design]
 | `devices.safety.title` | Sicherheitsnummer von „{device}“ | Safety number of “{device}” |
 | `devices.safety.body` | Auf dem Gerät selbst steht dieselbe Zahlenreihe unter Geräte, Dieses Gerät. | The device itself shows the same numbers under Devices, This device. |
 | `devices.recovery.renewed` | Neuer Code gilt. Der alte funktioniert nicht mehr. | The new code is active. The old one no longer works. |
+| `recoveryReminder.oldSheet.title` | Neues Wiederherstellungsblatt empfohlen | A new recovery sheet is recommended |
+| `recoveryReminder.oldSheet.body` | Dein Blatt ist von einer älteren Version von {app}. Ein neues schützt dich besser, weil es auch festhält, zu welchem Server es gehört. | Your sheet is from an older version of {app}. A new one protects you better because it also records which server it belongs to. |
+| `recoveryReminder.periodic.title` | Liegt dein Wiederherstellungsblatt noch sicher? | Is your recovery sheet still somewhere safe? |
+| `recoveryReminder.periodic.body` | Ohne Gerät holt nur dieses Blatt deine Dateien zurück. Ist es weg oder hat es jemand gesehen, druck ein neues. | Without a device, only this sheet brings your files back. If it is lost or someone has seen it, print a new one. |
+| `recoveryReminder.keep` | Ich habe es noch | I still have it |
+| `recoveryReminder.print` | Neu drucken | Print again |
+| `recoveryReminder.kept` | Danke. Bewahre es weiter sicher auf. | Thanks. Keep it somewhere safe. |
 
 ### 13.10 Settings
 

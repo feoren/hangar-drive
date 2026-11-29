@@ -290,3 +290,6 @@ pages/decisions/0001-foundation.md: new amendment "last seen per device": the se
 
 ## [2026-11-29] update | Held transfers wired, last seen in the app, recovery sheet reminder
 pages/decisions/0001-foundation.md: new amendment. The app shell feeds the hold for large transfers (conditions monitor, upkeep nudge, "Sync now" releases held files, `waitingReason`); the client reads the server's last seen times at most once an hour and names devices not seen for 30 days, which replaces the 90 days of UX 10.1 (the retention window); the engine notes the version 4 sheet and a pure rule reminds of an old sheet or every six months. pages/syntheses/ux-concept.md 10.1: 30 days.
+
+## [2026-11-29] update | UX concept: energy saver line, last seen to the hour, recovery sheet reminder
+pages/syntheses/ux-concept.md: 6.1 the waiting line follows the hold reason (metered network or energy saver); 10.1 a last seen time within the last hour reads without minutes; 10.3 the recovery sheet reminder as the calmest banner, the expected answer as the main button ("Neu drucken" for an old sheet, "Ich habe es noch" for the periodic one), asked at start, after each dialog and once a day; text tables 13.4 and 13.9.
