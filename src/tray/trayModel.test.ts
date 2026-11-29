@@ -15,6 +15,7 @@ import {
   trayMenu,
   trayModel,
   trayState,
+  waitingLines,
   type TrayAction,
   type TrayMenuItem,
 } from "./trayModel";
@@ -115,6 +116,27 @@ describe("tray state", () => {
     expect(stateText({ kind: "offline", reason: "server" }, de, "de", NOW)).toBe(
       "Offline. Änderungen werden später synchronisiert.",
     );
+  });
+
+  // Large files wait for different reasons; the line names the one that holds them.
+  it("says why large files wait: metered network or energy saver", () => {
+    const metered = snap("metered");
+    expect(waitingLines(metered, de)).toEqual([
+      "Große Dateien warten auf ein Netz ohne Datenlimit",
+    ]);
+    const saver = snap("energySaver");
+    expect(trayState(saver, NOW, false)).toEqual({ kind: "upToDate", waiting: true });
+    expect(waitingLines(saver, de)).toEqual([
+      "Große Dateien warten, bis der Energiesparmodus aus ist oder das Gerät am Strom hängt",
+    ]);
+    expect(tooltip(saver, trayState(saver, NOW, false), en, "en", NOW)).toBe(
+      "Hangar Drive: Everything else is up to date\nLarge files are waiting until energy saver is off or the device is plugged in",
+    );
+    // An engine that names no reason: the metered network, the one cause there used to be.
+    const unnamed = { ...metered, sync: { ...metered.sync, waitingReason: null } };
+    expect(waitingLines(unnamed, de)).toEqual([
+      "Große Dateien warten auf ein Netz ohne Datenlimit",
+    ]);
   });
 
   it("puts the state and the waiting reason into the tooltip", () => {

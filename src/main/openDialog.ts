@@ -54,8 +54,11 @@ export type OpenDialog =
   | { readonly kind: "reanchor"; readonly folderId: string; readonly folderName: string }
   | { readonly kind: "suspect"; readonly warning: Extract<Warning, { kind: "suspect" }> }
   | { readonly kind: "notMe" }
-  /** A new recovery code, from the banner of an account without a valid one. */
-  | { readonly kind: "renewRecovery" }
+  /**
+   * A new recovery code, from the banner of an account without a valid one or from the reminder
+   * of the recovery sheet ("Neu drucken").
+   */
+  | { readonly kind: "renewRecovery"; readonly from: "noRecoveryCode" | "reminder" }
   | { readonly kind: "repair"; readonly link?: string };
 
 export type Open = (dialog: OpenDialog) => void;

@@ -9,6 +9,7 @@ import {
   SERVER_SILENT_PROBLEM_MS,
   shownWarnings,
   tone,
+  withRecoveryReminder,
 } from "./warnings";
 import { suggestWindowsName, windowsNameProblem } from "./windowsNames";
 
@@ -170,6 +171,19 @@ describe("warnings", () => {
 
   it("drops banners whose count fell to zero", () => {
     expect(shownWarnings(snapshot([{ kind: "names", id: "n", count: 0 }]), NOW)).toEqual([]);
+  });
+
+  // UX 10.3: the reminder of the recovery sheet is the last and calmest banner, never "needs you".
+  it("puts a due recovery sheet reminder last, as information", () => {
+    const conflicts: Warning = { kind: "conflicts", id: "c", count: 2 };
+    const shown = shownWarnings(snapshot([conflicts]), NOW);
+    const list = withRecoveryReminder(shown, { due: true, reason: "oldSheet" });
+    expect(list.map((w) => w.kind)).toEqual(["conflicts", "recoveryReminder"]);
+    const reminder = list[1];
+    expect(reminder && tone(reminder)).toBe("info");
+    expect(reminder && needsAttention(reminder)).toBe(false);
+    expect(withRecoveryReminder(shown, { due: false, reason: null })).toEqual(shown);
+    expect(withRecoveryReminder(shown, null)).toEqual(shown);
   });
 
   it("promotes a server silent for a day to a problem", () => {

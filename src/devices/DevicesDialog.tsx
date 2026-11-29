@@ -8,7 +8,7 @@ import { useId, useRef, useState } from "react";
 import type { Device, DeviceList, DeviceNameError } from "../backend/types";
 import { cleanName, nameProblem } from "../domain/names";
 import { nameErrorText } from "../setup/common";
-import { formatDate, formatRelative } from "../format";
+import { formatDate } from "../format";
 import { useLanguage, useT } from "../i18n";
 import { useBackend, useNow } from "../ui/backendContext";
 import { Dialog } from "../ui/Dialog";
@@ -19,8 +19,7 @@ import { isMenuKey, useRoving } from "../ui/roving";
 import { errorText, useAction, useLoad } from "../ui/useAsync";
 import { RecoveryCodeStep } from "../setup/RecoveryCodeStep";
 import { AddDeviceDialog } from "./AddDeviceDialog";
-
-const STALE_MS = 90 * 24 * 60 * 60 * 1000;
+import { deviceSeenLine } from "./lastSeen";
 
 type Sub =
   | { readonly kind: "add" }
@@ -164,6 +163,7 @@ function DeviceRows({
         <DeviceRow
           key={device.id}
           device={device}
+          notSeenForLong={list.notSeenForLong.includes(device.id)}
           tabIndex={roving.tabIndex(index)}
           onFocus={() => {
             roving.onItemFocus(index);
@@ -177,11 +177,14 @@ function DeviceRows({
 
 function DeviceRow({
   device,
+  notSeenForLong,
   tabIndex,
   onFocus,
   onOpen,
 }: {
   readonly device: Device;
+  /** The engine's word that the device was not seen for the retention window (UX 10.1). */
+  readonly notSeenForLong: boolean;
   readonly tabIndex: 0 | -1;
   readonly onFocus: () => void;
   readonly onOpen: (row: RowAction) => void;
@@ -191,14 +194,9 @@ function DeviceRow({
   const now = useNow();
   const [menuOpen, setMenuOpen] = useState(false);
   const main = useRef<HTMLButtonElement>(null);
-  const seen = device.isThis
-    ? t("devices.this")
-    : device.lastSeen !== null
-      ? t("devices.lastSeen", { when: formatRelative(language, device.lastSeen, now) })
-      : null;
+  const seen = deviceSeenLine(device, t, language, now);
   const since = t("devices.since", { date: formatDate(language, device.added, now) });
-  const stale = !device.isThis && device.lastSeen !== null && now - device.lastSeen > STALE_MS;
-  const label = [device.name, seen, since, stale ? t("devices.stale") : null]
+  const label = [device.name, seen, since, notSeenForLong ? t("devices.stale") : null]
     .filter(Boolean)
     .join(", ");
 
@@ -274,7 +272,7 @@ function DeviceRow({
           returnFocus={main}
         />
       </div>
-      {stale && (
+      {notSeenForLong && (
         <p className="row-note with-action">
           <span>{t("devices.stale")}</span>
           {/* The next step right where the note suggests it; the shell asks natively first. */}
@@ -402,7 +400,7 @@ export function RenewDialog({
 }: {
   readonly deviceName: string | undefined;
   /** The sentence before the code; by default that the new code replaces the old one. */
-  readonly intro?: string;
+  readonly intro?: string | undefined;
   readonly onDone: () => void;
   readonly onClose: () => void;
 }) {

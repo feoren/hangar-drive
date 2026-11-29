@@ -3,7 +3,7 @@
 // and reports clicks back as `trayAction` events. The status sentence at the top of the main
 // window is the same text, so tray and window never disagree.
 
-import type { Folder, Millis, PauseDuration, Snapshot } from "../backend/types";
+import type { Folder, HoldReason, Millis, PauseDuration, Snapshot } from "../backend/types";
 import { anyAttention } from "../domain/warnings";
 import { formatFutureTime, formatRelative } from "../format";
 import type { Language, Translate } from "../i18n";
@@ -14,7 +14,7 @@ export type TrayState =
   | { readonly kind: "paused"; readonly until: Millis | null }
   | { readonly kind: "offline"; readonly reason: "noNetwork" | "server" }
   | { readonly kind: "syncing"; readonly count: number }
-  /** `waiting`: files wait for an unmetered network or the upload budget. */
+  /** `waiting`: large files are held (metered network, energy saver) or the upload budget waits. */
   | { readonly kind: "upToDate"; readonly waiting: boolean };
 
 /** One icon per state, each with its own shape (icons.ts). */
@@ -88,12 +88,21 @@ export function stateText(state: TrayState, t: Translate, language: Language, no
   }
 }
 
+/**
+ * The line for large files held back, by why they wait. Without a reason (an engine that does not
+ * name one) the metered network is the one cause there used to be.
+ */
+function holdLine(reason: HoldReason | null, t: Translate): string {
+  return reason === "energySaver" ? t("tray.energySaver") : t("tray.metered");
+}
+
 /** Muted lines that say why files wait (UX 6.1, 8.4). */
 export function waitingLines(snapshot: Snapshot, t: Translate): string[] {
   const lines: string[] = [];
-  if (snapshot.sync.waitingMetered > 0) lines.push(t("tray.metered"));
-  if (snapshot.sync.waitingBudget > 0) {
-    lines.push(t("budget.line", { count: snapshot.sync.waitingBudget }));
+  const { sync } = snapshot;
+  if (sync.waitingMetered > 0) lines.push(holdLine(sync.waitingReason, t));
+  if (sync.waitingBudget > 0) {
+    lines.push(t("budget.line", { count: sync.waitingBudget }));
   }
   return lines;
 }

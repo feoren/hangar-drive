@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 
 import type { FocusRequest, HeadsRequest } from "../App";
 import { formatList, formatSince, formatSize } from "../format";
-import { shownWarnings, tone, type ShownWarning } from "../domain/warnings";
+import { shownWarnings, tone, withRecoveryReminder, type ShownWarning } from "../domain/warnings";
 import { useLanguage, useT, type Translate } from "../i18n";
 import { errorCode } from "../backend/errors";
 import type { Backend, UpdateOutcome } from "../backend/types";
@@ -17,6 +17,7 @@ import { Feedback } from "../ui/parts";
 import { errorText, useAction, useLoad } from "../ui/useAsync";
 import { useUpdates } from "../update/UpdatesContext";
 import type { Open } from "./openDialog";
+import { useRecoveryReminder } from "./recoveryReminder";
 
 interface BannerButton {
   readonly label: string;
@@ -52,6 +53,7 @@ function content(
     readonly install: () => Promise<UpdateOutcome | null>;
   },
   list: (items: readonly string[]) => string,
+  confirmReminder: () => Promise<void>,
 ): BannerContent {
   const app = t("app.name");
   const copyReport: BannerButton = {
@@ -307,7 +309,7 @@ function content(
             label: t("noRecoveryCode.create"),
             primary: true,
             onClick: () => {
-              open({ kind: "renewRecovery" });
+              open({ kind: "renewRecovery", from: "noRecoveryCode" });
             },
           },
         ],
@@ -398,6 +400,35 @@ function content(
           },
         ],
       };
+    // The calm reminder of the recovery sheet (UX 10.3): the answer it expects comes first.
+    case "recoveryReminder": {
+      const keep: BannerButton = {
+        label: t("recoveryReminder.keep"),
+        primary: warning.reason === "periodic",
+        onClick: async () => {
+          await confirmReminder();
+          return t("recoveryReminder.kept");
+        },
+      };
+      const print: BannerButton = {
+        label: t("recoveryReminder.print"),
+        primary: warning.reason === "oldSheet",
+        onClick: () => {
+          open({ kind: "renewRecovery", from: "reminder" });
+        },
+      };
+      return warning.reason === "oldSheet"
+        ? {
+            title: t("recoveryReminder.oldSheet.title"),
+            body: t("recoveryReminder.oldSheet.body", { app }),
+            buttons: [print, keep],
+          }
+        : {
+            title: t("recoveryReminder.periodic.title"),
+            body: t("recoveryReminder.periodic.body"),
+            buttons: [keep, print],
+          };
+    }
     case "names":
       return {
         title: t("names.banner", { count: warning.count }),
@@ -441,6 +472,7 @@ export function BannerArea({
   focus,
   heads,
   region,
+  dialogOpen,
 }: {
   readonly open: Open;
   readonly focus: FocusRequest;
@@ -448,13 +480,16 @@ export function BannerArea({
   readonly heads: HeadsRequest | null;
   /** The banner element, so the window can put the focus back on it. */
   readonly region: RefObject<HTMLDivElement | null>;
+  /** Whether a dialog of the window is open; the reminder is asked again once it closes. */
+  readonly dialogOpen: boolean;
 }) {
   const t = useT();
   const language = useLanguage();
   const backend = useBackend();
   const snapshot = useSnapshot();
   const now = useNow();
-  const warnings = shownWarnings(snapshot, now);
+  const recoveryReminder = useRecoveryReminder(dialogOpen);
+  const warnings = withRecoveryReminder(shownWarnings(snapshot, now), recoveryReminder.reminder);
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ id: string; text: string } | null>(null);
   const action = useAction();
@@ -545,6 +580,7 @@ export function BannerArea({
       install: shared.install,
     },
     (items) => formatList(language, items),
+    recoveryReminder.confirm,
   );
   const others = warnings.length - 1;
   const kind = tone(warning);

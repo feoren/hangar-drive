@@ -21,7 +21,8 @@ import type {
 import { cleanName, nameProblem } from "../domain/names";
 import { normalizeCode, splitGroups } from "../domain/codes";
 import { cleanLink, groupHex } from "../domain/links";
-import { formatLongDate, formatLongDateTime, formatRelative } from "../format";
+import { formatLongDate, formatLongDateTime } from "../format";
+import { lastSeenText } from "../devices/lastSeen";
 import { useLanguage, useT, type Language, type Translate } from "../i18n";
 import { useBackend, useNow } from "../ui/backendContext";
 import { CheckIcon, DesktopIcon, LaptopIcon } from "../ui/icons";
@@ -478,9 +479,7 @@ function CleanupStep({
                     <span className="row-name">{label}</span>
                     {device.lastSeen !== null && (
                       <span className="row-sub">
-                        {t("devices.lastSeen", {
-                          when: formatRelative(language, device.lastSeen, now),
-                        })}
+                        {lastSeenText(device.lastSeen, t, language, now)}
                       </span>
                     )}
                   </span>

@@ -253,6 +253,15 @@ const de = {
   "recover.cleanup.confirm": "Wiederherstellen",
   "recover.ended": "Die Wiederherstellung ist nicht abgeschlossen. Starte sie noch einmal.",
   "recover.cleanup.retry": "Erneut versuchen",
+  "recoveryReminder.oldSheet.title": "Neues Wiederherstellungsblatt empfohlen",
+  "recoveryReminder.oldSheet.body":
+    "Dein Blatt ist von einer älteren Version von {app}. Ein neues schützt dich besser, weil es auch festhält, zu welchem Server es gehört.",
+  "recoveryReminder.periodic.title": "Liegt dein Wiederherstellungsblatt noch sicher?",
+  "recoveryReminder.periodic.body":
+    "Ohne Gerät holt nur dieses Blatt deine Dateien zurück. Ist es weg oder hat es jemand gesehen, druck ein neues.",
+  "recoveryReminder.keep": "Ich habe es noch",
+  "recoveryReminder.print": "Neu drucken",
+  "recoveryReminder.kept": "Danke. Bewahre es weiter sicher auf.",
   "noRecoveryCode.title": "Kein gültiger Wiederherstellungscode",
   "noRecoveryCode.body":
     "Erstelle einen neuen. Ohne ihn kommst du nicht mehr an deine Dateien, wenn du alle Geräte verlierst.",
@@ -299,6 +308,8 @@ const de = {
   "tray.state.attention": "Braucht deine Hilfe",
   "tray.state.setup": "Einrichtung noch nicht fertig",
   "tray.metered": "Große Dateien warten auf ein Netz ohne Datenlimit",
+  "tray.energySaver":
+    "Große Dateien warten, bis der Energiesparmodus aus ist oder das Gerät am Strom hängt",
   "tray.syncNow": "Jetzt synchronisieren",
   "tray.tooltip": "{app}: {state}",
   "tray.last": "Zuletzt: {name}, {time}",
@@ -833,6 +844,7 @@ const de = {
   "devices.add": "Gerät hinzufügen",
   "devices.this": "Dieses Gerät",
   "devices.lastSeen": "zuletzt {when}",
+  "devices.lastSeenRecent": "zuletzt in der letzten Stunde",
   "devices.since": "seit {date}",
   "devices.stale": "Lange nicht gesehen. Entferne es, wenn du es nicht mehr hast.",
   "devices.rename": "Umbenennen",
@@ -1200,6 +1212,15 @@ const en: Dictionary = {
   "recover.cleanup.confirm": "Recover",
   "recover.ended": "The recovery did not finish. Start it again.",
   "recover.cleanup.retry": "Try again",
+  "recoveryReminder.oldSheet.title": "A new recovery sheet is recommended",
+  "recoveryReminder.oldSheet.body":
+    "Your sheet is from an older version of {app}. A new one protects you better because it also records which server it belongs to.",
+  "recoveryReminder.periodic.title": "Is your recovery sheet still somewhere safe?",
+  "recoveryReminder.periodic.body":
+    "Without a device, only this sheet brings your files back. If it is lost or someone has seen it, print a new one.",
+  "recoveryReminder.keep": "I still have it",
+  "recoveryReminder.print": "Print again",
+  "recoveryReminder.kept": "Thanks. Keep it somewhere safe.",
   "noRecoveryCode.title": "No valid recovery code",
   "noRecoveryCode.body":
     "Create a new one. Without it, you can no longer reach your files if you lose all your devices.",
@@ -1244,6 +1265,8 @@ const en: Dictionary = {
   "tray.state.attention": "Needs your help",
   "tray.state.setup": "Setup not finished",
   "tray.metered": "Large files are waiting for an unmetered network",
+  "tray.energySaver":
+    "Large files are waiting until energy saver is off or the device is plugged in",
   "tray.syncNow": "Sync now",
   "tray.tooltip": "{app}: {state}",
   "tray.last": "Last: {name}, {time}",
@@ -1762,6 +1785,7 @@ const en: Dictionary = {
   "devices.add": "Add device",
   "devices.this": "This device",
   "devices.lastSeen": "last seen {when}",
+  "devices.lastSeenRecent": "last seen within the past hour",
   "devices.since": "since {date}",
   "devices.stale": "Not seen for a long time. Remove it if you no longer have it.",
   "devices.rename": "Rename",
@@ -2098,6 +2122,15 @@ const el: Dictionary = {
   "recover.cleanup.confirm": "Ανάκτηση",
   "recover.ended": "Η ανάκτηση δεν ολοκληρώθηκε. Ξεκίνησέ τη ξανά.",
   "recover.cleanup.retry": "Δοκίμασε ξανά",
+  "recoveryReminder.oldSheet.title": "Συνιστάται νέο φύλλο ανάκτησης",
+  "recoveryReminder.oldSheet.body":
+    "Το φύλλο σου είναι από παλαιότερη έκδοση του {app}. Ένα νέο σε προστατεύει καλύτερα, γιατί καταγράφει και σε ποιον διακομιστή ανήκει.",
+  "recoveryReminder.periodic.title": "Είναι ακόμα σε ασφαλές μέρος το φύλλο ανάκτησης;",
+  "recoveryReminder.periodic.body":
+    "Χωρίς συσκευή, μόνο αυτό το φύλλο φέρνει πίσω τα αρχεία σου. Αν χάθηκε ή το είδε κάποιος, εκτύπωσε νέο.",
+  "recoveryReminder.keep": "Το έχω ακόμα",
+  "recoveryReminder.print": "Νέα εκτύπωση",
+  "recoveryReminder.kept": "Ευχαριστώ. Φύλαξέ το σε ασφαλές μέρος.",
   "noRecoveryCode.title": "Δεν υπάρχει έγκυρος κωδικός ανάκτησης",
   "noRecoveryCode.body":
     "Δημιούργησε έναν νέο. Χωρίς αυτόν δεν θα έχεις πρόσβαση στα αρχεία σου αν χάσεις όλες τις συσκευές σου.",
@@ -2141,6 +2174,8 @@ const el: Dictionary = {
   "tray.state.attention": "Χρειάζεται τη βοήθειά σου",
   "tray.state.setup": "Η ρύθμιση δεν ολοκληρώθηκε",
   "tray.metered": "Τα μεγάλα αρχεία περιμένουν δίκτυο χωρίς χρέωση δεδομένων",
+  "tray.energySaver":
+    "Τα μεγάλα αρχεία περιμένουν να απενεργοποιηθεί η εξοικονόμηση ενέργειας ή να συνδεθεί η συσκευή στο ρεύμα",
   "tray.syncNow": "Συγχρονισμός τώρα",
   "tray.tooltip": "{app}: {state}",
   "tray.last": "Τελευταίο: {name}, {time}",
@@ -2665,6 +2700,7 @@ const el: Dictionary = {
   "devices.add": "Προσθήκη συσκευής",
   "devices.this": "Αυτή η συσκευή",
   "devices.lastSeen": "τελευταία εμφάνιση: {when}",
+  "devices.lastSeenRecent": "τελευταία εμφάνιση: την τελευταία ώρα",
   "devices.since": "από {date}",
   "devices.stale": "Δεν έχει εμφανιστεί εδώ και πολύ καιρό. Αφαίρεσέ την, αν δεν την έχεις πια.",
   "devices.rename": "Μετονομασία",
@@ -3012,6 +3048,15 @@ const es: Dictionary = {
   "recover.cleanup.confirm": "Recuperar",
   "recover.ended": "La recuperación no se completó. Empiézala de nuevo.",
   "recover.cleanup.retry": "Reintentar",
+  "recoveryReminder.oldSheet.title": "Te recomendamos una hoja de recuperación nueva",
+  "recoveryReminder.oldSheet.body":
+    "Tu hoja es de una versión anterior de {app}. Una nueva te protege mejor, porque también indica a qué servidor pertenece.",
+  "recoveryReminder.periodic.title": "¿Sigue a salvo tu hoja de recuperación?",
+  "recoveryReminder.periodic.body":
+    "Sin un dispositivo, solo esta hoja recupera tus archivos. Si la perdiste o alguien la vio, imprime una nueva.",
+  "recoveryReminder.keep": "Todavía la tengo",
+  "recoveryReminder.print": "Imprimir de nuevo",
+  "recoveryReminder.kept": "Gracias. Guárdala en un lugar seguro.",
   "noRecoveryCode.title": "No hay un código de recuperación válido",
   "noRecoveryCode.body":
     "Crea uno nuevo. Sin él no podrás acceder a tus archivos si pierdes todos tus dispositivos.",
@@ -3056,6 +3101,8 @@ const es: Dictionary = {
   "tray.state.attention": "Necesita tu ayuda",
   "tray.state.setup": "Configuración sin terminar",
   "tray.metered": "Los archivos grandes esperan a una red sin límite de datos",
+  "tray.energySaver":
+    "Los archivos grandes esperan a que se desactive el ahorro de energía o a que el dispositivo esté enchufado",
   "tray.syncNow": "Sincronizar ahora",
   "tray.tooltip": "{app}: {state}",
   "tray.last": "Último: {name}, {time}",
@@ -3635,6 +3682,7 @@ const es: Dictionary = {
   "devices.add": "Añadir dispositivo",
   "devices.this": "Este dispositivo",
   "devices.lastSeen": "visto por última vez {when}",
+  "devices.lastSeenRecent": "visto por última vez hace menos de una hora",
   "devices.since": "desde {date}",
   "devices.stale": "No se ha visto desde hace mucho. Quítalo si ya no lo tienes.",
   "devices.rename": "Cambiar nombre",
@@ -3973,6 +4021,15 @@ const fr: Dictionary = {
   "recover.cleanup.confirm": "Récupérer",
   "recover.ended": "La récupération n’a pas abouti. Recommence-la.",
   "recover.cleanup.retry": "Réessayer",
+  "recoveryReminder.oldSheet.title": "Une nouvelle feuille de récupération est conseillée",
+  "recoveryReminder.oldSheet.body":
+    "Ta feuille vient d’une ancienne version de {app}. Une nouvelle te protège mieux, car elle indique aussi à quel serveur elle appartient.",
+  "recoveryReminder.periodic.title": "Ta feuille de récupération est-elle toujours en lieu sûr ?",
+  "recoveryReminder.periodic.body":
+    "Sans appareil, seule cette feuille te rend tes fichiers. Si elle est perdue ou que quelqu’un l’a vue, imprimes-en une nouvelle.",
+  "recoveryReminder.keep": "Je l’ai toujours",
+  "recoveryReminder.print": "Réimprimer",
+  "recoveryReminder.kept": "Merci. Garde-la en lieu sûr.",
   "noRecoveryCode.title": "Aucun code de récupération valide",
   "noRecoveryCode.body":
     "Crée un nouveau code. Sans lui, tu ne pourras plus accéder à tes fichiers si tu perds tous tes appareils.",
@@ -4018,6 +4075,8 @@ const fr: Dictionary = {
   "tray.state.attention": "Ton aide est nécessaire",
   "tray.state.setup": "Configuration non terminée",
   "tray.metered": "Les gros fichiers attendent un réseau non limité",
+  "tray.energySaver":
+    "Les gros fichiers attendent que l’économiseur d’énergie soit désactivé ou que l’appareil soit branché",
   "tray.syncNow": "Synchroniser maintenant",
   "tray.tooltip": "{app} : {state}",
   "tray.last": "Dernier : {name}, {time}",
@@ -4602,6 +4661,7 @@ const fr: Dictionary = {
   "devices.add": "Ajouter un appareil",
   "devices.this": "Cet appareil",
   "devices.lastSeen": "dernière activité : {when}",
+  "devices.lastSeenRecent": "dernière activité : dans l’heure",
   "devices.since": "depuis le {date}",
   "devices.stale": "Pas vu depuis longtemps. Retire-le si tu ne l’as plus.",
   "devices.rename": "Renommer",
@@ -4946,6 +5006,15 @@ const it: Dictionary = {
   "recover.cleanup.confirm": "Ripristina",
   "recover.ended": "Il ripristino non è stato completato. Ricomincialo.",
   "recover.cleanup.retry": "Riprova",
+  "recoveryReminder.oldSheet.title": "Ti consigliamo un nuovo foglio di recupero",
+  "recoveryReminder.oldSheet.body":
+    "Il tuo foglio è di una versione precedente di {app}. Uno nuovo ti protegge meglio, perché indica anche a quale server appartiene.",
+  "recoveryReminder.periodic.title": "Il tuo foglio di recupero è ancora al sicuro?",
+  "recoveryReminder.periodic.body":
+    "Senza un dispositivo, solo questo foglio riporta indietro i tuoi file. Se l’hai perso o qualcuno l’ha visto, stampane uno nuovo.",
+  "recoveryReminder.keep": "Ce l’ho ancora",
+  "recoveryReminder.print": "Ristampa",
+  "recoveryReminder.kept": "Grazie. Continua a conservarlo al sicuro.",
   "noRecoveryCode.title": "Nessun codice di recupero valido",
   "noRecoveryCode.body":
     "Creane uno nuovo. Senza, non potrai più accedere ai tuoi file se perdi tutti i tuoi dispositivi.",
@@ -4992,6 +5061,8 @@ const it: Dictionary = {
   "tray.state.attention": "Serve il tuo aiuto",
   "tray.state.setup": "Configurazione non finita",
   "tray.metered": "I file grandi aspettano una rete senza limiti di traffico",
+  "tray.energySaver":
+    "I file grandi aspettano che il risparmio energetico sia disattivato o che il dispositivo sia collegato alla corrente",
   "tray.syncNow": "Sincronizza ora",
   "tray.tooltip": "{app}: {state}",
   "tray.last": "Ultimo: {name}, {time}",
@@ -5580,6 +5651,7 @@ const it: Dictionary = {
   "devices.add": "Aggiungi dispositivo",
   "devices.this": "Questo dispositivo",
   "devices.lastSeen": "visto l’ultima volta {when}",
+  "devices.lastSeenRecent": "visto l’ultima volta meno di un’ora fa",
   "devices.since": "dal {date}",
   "devices.stale": "Non si vede da molto tempo. Rimuovilo se non lo hai più.",
   "devices.rename": "Rinomina",
@@ -5918,6 +5990,15 @@ const ja: Dictionary = {
   "recover.cleanup.confirm": "復元する",
   "recover.ended": "復元は完了しませんでした。もう一度始めてください。",
   "recover.cleanup.retry": "再試行",
+  "recoveryReminder.oldSheet.title": "新しい復元シートをおすすめします",
+  "recoveryReminder.oldSheet.body":
+    "このシートは以前のバージョンの {app} で作成されました。新しいシートには所属するサーバーも記録されるため、より安全です。",
+  "recoveryReminder.periodic.title": "復元シートは安全に保管されていますか？",
+  "recoveryReminder.periodic.body":
+    "デバイスがない場合、ファイルを取り戻せるのはこのシートだけです。紛失したり他人に見られたりした場合は、新しく印刷してください。",
+  "recoveryReminder.keep": "まだ持っています",
+  "recoveryReminder.print": "印刷し直す",
+  "recoveryReminder.kept": "ありがとうございます。引き続き安全に保管してください。",
   "noRecoveryCode.title": "有効な復元コードがありません",
   "noRecoveryCode.body":
     "新しいコードを作成してください。コードがないと、すべてのデバイスを失ったときにファイルにアクセスできなくなります。",
@@ -5962,6 +6043,8 @@ const ja: Dictionary = {
   "tray.state.attention": "確認が必要です",
   "tray.state.setup": "設定が終わっていません",
   "tray.metered": "大きなファイルは従量制でないネットワークを待っています",
+  "tray.energySaver":
+    "大きなファイルは、省電力モードがオフになるか電源に接続されるまで待機しています",
   "tray.syncNow": "今すぐ同期",
   "tray.tooltip": "{app}：{state}",
   "tray.last": "最後：{name}、{time}",
@@ -6426,6 +6509,7 @@ const ja: Dictionary = {
   "devices.add": "デバイスを追加",
   "devices.this": "このデバイス",
   "devices.lastSeen": "最終確認：{when}",
+  "devices.lastSeenRecent": "最終確認：1時間以内",
   "devices.since": "{date} から",
   "devices.stale": "長い間確認されていません。手元にない場合は削除してください。",
   "devices.rename": "名前を変更",
@@ -6774,6 +6858,15 @@ const pl: Dictionary = {
   "recover.cleanup.confirm": "Przywróć",
   "recover.ended": "Przywracanie nie zostało zakończone. Zacznij je od nowa.",
   "recover.cleanup.retry": "Spróbuj ponownie",
+  "recoveryReminder.oldSheet.title": "Zalecamy nową kartę odzyskiwania",
+  "recoveryReminder.oldSheet.body":
+    "Twoja karta pochodzi ze starszej wersji {app}. Nowa lepiej cię chroni, bo zapisuje też, do którego serwera należy.",
+  "recoveryReminder.periodic.title": "Czy twoja karta odzyskiwania jest nadal bezpieczna?",
+  "recoveryReminder.periodic.body":
+    "Bez urządzenia tylko ta karta przywróci twoje pliki. Jeśli zaginęła lub ktoś ją widział, wydrukuj nową.",
+  "recoveryReminder.keep": "Nadal ją mam",
+  "recoveryReminder.print": "Wydrukuj ponownie",
+  "recoveryReminder.kept": "Dzięki. Przechowuj ją dalej w bezpiecznym miejscu.",
   "noRecoveryCode.title": "Brak ważnego kodu odzyskiwania",
   "noRecoveryCode.body":
     "Utwórz nowy. Bez niego nie dostaniesz się do swoich plików, jeśli stracisz wszystkie urządzenia.",
@@ -6821,6 +6914,8 @@ const pl: Dictionary = {
   "tray.state.attention": "Potrzebna twoja pomoc",
   "tray.state.setup": "Konfiguracja niedokończona",
   "tray.metered": "Duże pliki czekają na sieć bez limitu danych",
+  "tray.energySaver":
+    "Duże pliki czekają, aż oszczędzanie energii zostanie wyłączone lub urządzenie zostanie podłączone do zasilania",
   "tray.syncNow": "Synchronizuj teraz",
   "tray.tooltip": "{app}: {state}",
   "tray.last": "Ostatnio: {name}, {time}",
@@ -7465,6 +7560,7 @@ const pl: Dictionary = {
   "devices.add": "Dodaj urządzenie",
   "devices.this": "To urządzenie",
   "devices.lastSeen": "ostatnio {when}",
+  "devices.lastSeenRecent": "ostatnio mniej niż godzinę temu",
   "devices.since": "od {date}",
   "devices.stale": "Dawno niewidziane. Usuń je, jeśli już go nie masz.",
   "devices.rename": "Zmień nazwę",
@@ -7810,6 +7906,15 @@ const pt: Dictionary = {
   "recover.cleanup.confirm": "Recuperar",
   "recover.ended": "A recuperação não foi concluída. Comece de novo.",
   "recover.cleanup.retry": "Tentar de novo",
+  "recoveryReminder.oldSheet.title": "Recomendamos uma nova folha de recuperação",
+  "recoveryReminder.oldSheet.body":
+    "Sua folha é de uma versão anterior do {app}. Uma nova protege você melhor, porque também registra a qual servidor ela pertence.",
+  "recoveryReminder.periodic.title": "Sua folha de recuperação ainda está em lugar seguro?",
+  "recoveryReminder.periodic.body":
+    "Sem um dispositivo, só esta folha traz seus arquivos de volta. Se ela sumiu ou alguém a viu, imprima uma nova.",
+  "recoveryReminder.keep": "Ainda tenho",
+  "recoveryReminder.print": "Imprimir de novo",
+  "recoveryReminder.kept": "Obrigado. Continue guardando em lugar seguro.",
   "noRecoveryCode.title": "Nenhum código de recuperação válido",
   "noRecoveryCode.body":
     "Crie um novo. Sem ele, você não consegue mais acessar seus arquivos se perder todos os seus dispositivos.",
@@ -7856,6 +7961,8 @@ const pt: Dictionary = {
   "tray.state.attention": "Precisa da sua ajuda",
   "tray.state.setup": "Configuração não concluída",
   "tray.metered": "Arquivos grandes estão esperando uma rede sem limite de dados",
+  "tray.energySaver":
+    "Arquivos grandes estão esperando a economia de energia ser desligada ou o dispositivo ser ligado na tomada",
   "tray.syncNow": "Sincronizar agora",
   "tray.tooltip": "{app}: {state}",
   "tray.last": "Último: {name}, {time}",
@@ -8444,6 +8551,7 @@ const pt: Dictionary = {
   "devices.add": "Adicionar dispositivo",
   "devices.this": "Este dispositivo",
   "devices.lastSeen": "visto pela última vez {when}",
+  "devices.lastSeenRecent": "visto pela última vez há menos de uma hora",
   "devices.since": "desde {date}",
   "devices.stale": "Não aparece há muito tempo. Remova-o se você não o tem mais.",
   "devices.rename": "Renomear",
@@ -8789,6 +8897,15 @@ const ru: Dictionary = {
   "recover.cleanup.confirm": "Восстановить",
   "recover.ended": "Восстановление не завершено. Начни его заново.",
   "recover.cleanup.retry": "Попробовать снова",
+  "recoveryReminder.oldSheet.title": "Рекомендуем новый лист восстановления",
+  "recoveryReminder.oldSheet.body":
+    "Твой лист создан в более старой версии {app}. Новый защищает лучше: в нём также записано, к какому серверу он относится.",
+  "recoveryReminder.periodic.title": "Твой лист восстановления по-прежнему в надёжном месте?",
+  "recoveryReminder.periodic.body":
+    "Без устройства только этот лист вернёт твои файлы. Если он потерян или его кто-то видел, распечатай новый.",
+  "recoveryReminder.keep": "Он у меня есть",
+  "recoveryReminder.print": "Распечатать заново",
+  "recoveryReminder.kept": "Спасибо. Храни его и дальше в надёжном месте.",
   "noRecoveryCode.title": "Нет действующего кода восстановления",
   "noRecoveryCode.body":
     "Создай новый. Без него ты не сможешь получить доступ к своим файлам, если потеряешь все устройства.",
@@ -8836,6 +8953,8 @@ const ru: Dictionary = {
   "tray.state.attention": "Нужна твоя помощь",
   "tray.state.setup": "Настройка не завершена",
   "tray.metered": "Большие файлы ждут сети без лимита трафика",
+  "tray.energySaver":
+    "Большие файлы ждут, пока выключится энергосбережение или устройство подключится к зарядке",
   "tray.syncNow": "Синхронизировать сейчас",
   "tray.tooltip": "{app}: {state}",
   "tray.last": "Последнее: {name}, {time}",
@@ -9477,6 +9596,7 @@ const ru: Dictionary = {
   "devices.add": "Добавить устройство",
   "devices.this": "Это устройство",
   "devices.lastSeen": "в последний раз {when}",
+  "devices.lastSeenRecent": "в последний раз меньше часа назад",
   "devices.since": "с {date}",
   "devices.stale": "Давно не появлялось. Удали его, если его у тебя больше нет.",
   "devices.rename": "Переименовать",
@@ -9815,6 +9935,15 @@ const tr: Dictionary = {
   "recover.cleanup.confirm": "Geri yükle",
   "recover.ended": "Geri yükleme tamamlanmadı. Yeniden başlat.",
   "recover.cleanup.retry": "Tekrar dene",
+  "recoveryReminder.oldSheet.title": "Yeni bir kurtarma kâğıdı öneriyoruz",
+  "recoveryReminder.oldSheet.body":
+    "Kâğıdın {app} uygulamasının eski bir sürümünden. Yenisi seni daha iyi korur, çünkü hangi sunucuya ait olduğunu da kaydeder.",
+  "recoveryReminder.periodic.title": "Kurtarma kâğıdın hâlâ güvende mi?",
+  "recoveryReminder.periodic.body":
+    "Cihaz olmadan dosyalarını yalnızca bu kâğıt geri getirir. Kaybolduysa veya biri gördüyse yenisini yazdır.",
+  "recoveryReminder.keep": "Hâlâ bende",
+  "recoveryReminder.print": "Yeniden yazdır",
+  "recoveryReminder.kept": "Teşekkürler. Güvenli bir yerde saklamaya devam et.",
   "noRecoveryCode.title": "Geçerli bir kurtarma kodu yok",
   "noRecoveryCode.body":
     "Yeni bir tane oluştur. O olmadan tüm cihazlarını kaybedersen dosyalarına artık ulaşamazsın.",
@@ -9859,6 +9988,8 @@ const tr: Dictionary = {
   "tray.state.attention": "Yardımın gerekiyor",
   "tray.state.setup": "Kurulum bitmedi",
   "tray.metered": "Büyük dosyalar kotasız bir ağ bekliyor",
+  "tray.energySaver":
+    "Büyük dosyalar, güç tasarrufu kapanana veya cihaz prize takılana kadar bekliyor",
   "tray.syncNow": "Şimdi eşitle",
   "tray.tooltip": "{app}: {state}",
   "tray.last": "Son: {name}, {time}",
@@ -10377,6 +10508,7 @@ const tr: Dictionary = {
   "devices.add": "Cihaz ekle",
   "devices.this": "Bu cihaz",
   "devices.lastSeen": "son görülme: {when}",
+  "devices.lastSeenRecent": "son görülme: son bir saat içinde",
   "devices.since": "eklenme: {date}",
   "devices.stale": "Uzun süredir görülmedi. Artık sende değilse kaldır.",
   "devices.rename": "Yeniden adlandır",
@@ -10691,6 +10823,15 @@ const zh: Dictionary = {
   "recover.cleanup.confirm": "恢复",
   "recover.ended": "恢复没有完成。请重新开始。",
   "recover.cleanup.retry": "重试",
+  "recoveryReminder.oldSheet.title": "建议打印新的恢复单",
+  "recoveryReminder.oldSheet.body":
+    "此恢复单来自旧版 {app}。新的恢复单还会记录它所属的服务器，因此更安全。",
+  "recoveryReminder.periodic.title": "恢复单还妥善保管着吗？",
+  "recoveryReminder.periodic.body":
+    "没有设备时，只有这张恢复单能找回文件。如果它丢失或被他人看到，请重新打印。",
+  "recoveryReminder.keep": "我还留着",
+  "recoveryReminder.print": "重新打印",
+  "recoveryReminder.kept": "谢谢。请继续妥善保管。",
   "noRecoveryCode.title": "没有有效的恢复码",
   "noRecoveryCode.body": "请创建一个新的恢复码。没有它，丢失所有设备后将无法再访问文件。",
   "noRecoveryCode.create": "创建新的恢复码",
@@ -10729,6 +10870,7 @@ const zh: Dictionary = {
   "tray.state.attention": "需要处理",
   "tray.state.setup": "设置尚未完成",
   "tray.metered": "大文件正在等待不按流量计费的网络",
+  "tray.energySaver": "大文件正在等待关闭节能模式或接通电源",
   "tray.syncNow": "立即同步",
   "tray.tooltip": "{app}：{state}",
   "tray.last": "最近：{name}，{time}",
@@ -11152,6 +11294,7 @@ const zh: Dictionary = {
   "devices.add": "添加设备",
   "devices.this": "此设备",
   "devices.lastSeen": "上次在线：{when}",
+  "devices.lastSeenRecent": "上次在线：最近一小时内",
   "devices.since": "自 {date} 起",
   "devices.stale": "很久没有在线了。如果已不再使用，请移除。",
   "devices.rename": "重命名",

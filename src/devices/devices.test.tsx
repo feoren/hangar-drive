@@ -48,7 +48,9 @@ describe("devices (UX 10)", () => {
     expect(dialogTitle()).toBe("Deine Geräte");
     const rows = all(".device-row .row-main").map((row) => row.getAttribute("aria-label"));
     expect(rows[0]).toMatch(/^Arbeitslaptop, Dieses Gerät, seit /);
-    expect(rows[1]).toMatch(/^Büro-PC, zuletzt vor 5 Min\./);
+    // The server keeps the hour only, so the last hour has no minutes.
+    expect(rows[1]).toMatch(/^Büro-PC, zuletzt in der letzten Stunde, seit /);
+    expect(rows[1]).not.toContain("Lange nicht gesehen");
     expect(rows[2]).toContain("Lange nicht gesehen. Entferne es, wenn du es nicht mehr hast.");
     expect(text()).toContain("Wiederherstellungscode");
   });

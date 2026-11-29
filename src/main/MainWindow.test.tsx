@@ -62,6 +62,11 @@ describe("status", () => {
     ["offline", "Offline. Änderungen werden später synchronisiert.", "Deine Dateien sind hier"],
     ["serverSilent", "Offline.", "Dein Server antwortet gerade nicht."],
     ["metered", "Alles andere ist aktuell", "Große Dateien warten auf ein Netz ohne Datenlimit"],
+    [
+      "energySaver",
+      "Alles andere ist aktuell",
+      "Große Dateien warten, bis der Energiesparmodus aus ist oder das Gerät am Strom hängt",
+    ],
     ["budget", "Alles andere ist aktuell", "48 Dateien warten"],
     ["massDelete", "Braucht deine Hilfe", "Sieh dir den Hinweis unten an."],
   ])("%s says %s", async (scenario, title, line) => {
@@ -260,6 +265,13 @@ describe("status", () => {
     await openStatus();
     await click("Jetzt synchronisieren");
     expect(metered.mock.calls).toContain("syncNow");
+
+    // "Sync now" lets the held files go whatever holds them, the energy saver too.
+    const saver = await renderApp("energySaver");
+    await openStatus();
+    await click("Jetzt synchronisieren");
+    expect(saver.mock.calls).toContain("syncNow");
+    expect(status()).not.toContain("Energiesparmodus");
   });
 
   it("shows a failed action next to the button", async () => {
@@ -317,6 +329,16 @@ describe("banners", () => {
       ["Neuen Wiederherstellungscode erstellen"],
     ],
     ["foldersUnreadable", "Noch nicht erreichbar: Fotos und Musik", []],
+    [
+      "recoveryOldSheet",
+      "Neues Wiederherstellungsblatt empfohlen",
+      ["Neu drucken", "Ich habe es noch"],
+    ],
+    [
+      "recoveryPeriodic",
+      "Liegt dein Wiederherstellungsblatt noch sicher?",
+      ["Ich habe es noch", "Neu drucken"],
+    ],
     ["folderListUnreadable", "Ordnerliste neu begonnen", ["Ausblenden"]],
   ])("%s shows its banner", async (scenario, title, buttons) => {
     await renderApp(scenario);
@@ -602,6 +624,52 @@ describe("banners", () => {
     await click("Ausblenden");
     expect(mock.calls).toContain("dismissSuspect");
     expect(banner()).toBeNull();
+  });
+
+  // UX 10.3: the reminder of the recovery sheet is calm, says why per reason and goes on either
+  // answer: "Ich habe es noch" confirms, "Neu drucken" leads through a new code.
+  it("reminds of the recovery sheet calmly and ends on 'I still have it'", async () => {
+    const { mock } = await renderApp("recoveryPeriodic");
+    const shown = banner();
+    expect(shown?.className).toContain("banner-info");
+    expect(shown?.getAttribute("role")).toBe("status");
+    expect(shown?.textContent).toContain(
+      "Ohne Gerät holt nur dieses Blatt deine Dateien zurück. Ist es weg oder hat es jemand gesehen, druck ein neues.",
+    );
+    // A reminder never turns the status to "needs you".
+    expect(document.querySelector("h1")?.textContent).toBe("Alles aktuell");
+    await click("Ich habe es noch");
+    expect(mock.calls).toContain("confirmRecoveryReminder");
+    expect(banner()).toBeNull();
+    expect(text()).toContain("Danke. Bewahre es weiter sicher auf.");
+  });
+
+  it("prints a new recovery sheet from the reminder of an old one, and the reminder goes", async () => {
+    const { mock } = await renderApp("recoveryOldSheet");
+    expect(banner()?.textContent).toContain(
+      "Dein Blatt ist von einer älteren Version von Hangar Drive. Ein neues schützt dich besser, weil es auch festhält, zu welchem Server es gehört.",
+    );
+    await click("Neu drucken");
+    expect(mock.calls).toContain("renewRecoveryCode");
+    // The new code replaces a working one, so the intro is the one of Devices.
+    expect(dialog()?.textContent).toContain("Der neue Code ersetzt den alten.");
+    const groups = all(".code-group").map((group) => group.textContent);
+    await click("Ich habe ihn gesichert");
+    const index = Number(/Tippe die (\d)\./.exec(text())?.[1]);
+    await type(field(`Gruppe ${String(index)}`), groups[index - 1] ?? "");
+    expect(dialog()).toBeNull();
+    await flush();
+    expect(banner()).toBeNull();
+    expect(mock.calls).not.toContain("confirmRecoveryReminder");
+  });
+
+  it("keeps the reminder when the new sheet is cancelled", async () => {
+    await renderApp("recoveryOldSheet");
+    await click("Neu drucken");
+    await click("Abbrechen");
+    expect(dialog()).toBeNull();
+    await flush();
+    expect(banner()?.textContent).toContain("Neues Wiederherstellungsblatt empfohlen");
   });
 
   it("keeps 'no valid recovery code' when the new code is cancelled", async () => {

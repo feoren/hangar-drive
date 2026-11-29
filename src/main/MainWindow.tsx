@@ -330,7 +330,13 @@ export function MainWindow({
       <main className="main">
         <div className="column">
           <StatusHeading />
-          <BannerArea open={open} focus={focus} heads={heads} region={banner} />
+          <BannerArea
+            open={open}
+            focus={focus}
+            heads={heads}
+            region={banner}
+            dialogOpen={dialog !== null}
+          />
           <section className="section" aria-labelledby="folders-title">
             {/* Stays on top while the folders scroll, so the search, the tabs and "Add folder"
                 are always at hand in a long list. */}
@@ -640,23 +646,30 @@ function DialogHost({
     case "notMe":
       return <NotMeDialog onClose={onClose} />;
     case "renewRecovery":
-      return <RenewRecoveryDialog onClose={onClose} />;
+      return <RenewRecoveryDialog from={dialog.from} onClose={onClose} />;
     case "repair":
       return <RepairDialog initialLink={dialog.link} onClose={onClose} />;
   }
 }
 
 /**
- * A new recovery code for an account without a valid one (banner `noRecoveryCode`): the same
- * steps as "Create new" in Devices, with an intro that says why.
+ * A new recovery code from a banner: the same steps as "Create new" in Devices. An account
+ * without a valid code (banner `noRecoveryCode`) gets an intro that says why; the reminder of the
+ * recovery sheet keeps the one of Devices, since its new code replaces a working one.
  */
-function RenewRecoveryDialog({ onClose }: { readonly onClose: () => void }) {
+function RenewRecoveryDialog({
+  from,
+  onClose,
+}: {
+  readonly from: "noRecoveryCode" | "reminder";
+  readonly onClose: () => void;
+}) {
   const t = useT();
   const backend = useBackend();
   const [list] = useLoad(() => backend.listDevices(), [backend]);
   return (
     <RenewDialog
-      intro={t("noRecoveryCode.intro")}
+      intro={from === "noRecoveryCode" ? t("noRecoveryCode.intro") : undefined}
       deviceName={
         list.status === "ready"
           ? list.data.devices.find((device) => device.isThis)?.name

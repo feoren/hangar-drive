@@ -1,14 +1,21 @@
 // Which problems the window shows, in which order, and which of them raise the tray to "needs
 // you". Pure functions, so the tray model and the banner area agree and both have tests.
 
-import type { Millis, Snapshot, Warning } from "../backend/types";
+import type { Millis, RecoveryReminder, Snapshot, Warning } from "../backend/types";
 
 /** A server that stays silent this long is promoted from offline to a problem (UX 8.3). */
 export const SERVER_SILENT_PROBLEM_MS = 24 * 60 * 60 * 1000;
 
 /** The backend's warnings plus the ones the window derives itself. */
 export type ShownWarning =
-  Warning | { readonly kind: "serverLong"; readonly id: string; readonly since: Millis };
+  | Warning
+  | { readonly kind: "serverLong"; readonly id: string; readonly since: Millis }
+  /** The reminder of the recovery sheet (UX 10.3): not a problem, the last and calmest banner. */
+  | {
+      readonly kind: "recoveryReminder";
+      readonly id: string;
+      readonly reason: "oldSheet" | "periodic";
+    };
 
 export type ShownWarningKind = ShownWarning["kind"];
 
@@ -36,6 +43,7 @@ const PRIORITY = [
   "foldersUnreadable",
   "conflicts",
   "names",
+  "recoveryReminder",
 ] as const satisfies readonly ShownWarningKind[];
 
 /**
@@ -60,6 +68,7 @@ const QUIET: ReadonlySet<ShownWarningKind> = new Set([
   "names",
   "recoveryPending",
   "foldersUnreadable",
+  "recoveryReminder",
 ]);
 
 export function rank(kind: ShownWarningKind): number {
@@ -95,4 +104,19 @@ export function shownWarnings(snapshot: Snapshot, now: Millis): ShownWarning[] {
 
 export function anyAttention(snapshot: Snapshot, now: Millis): boolean {
   return shownWarnings(snapshot, now).some(needsAttention);
+}
+
+/**
+ * The shown warnings with the recovery sheet reminder at the end, while it is due. It never
+ * reaches `anyAttention`: a reminder must not turn the tray to "needs you".
+ */
+export function withRecoveryReminder(
+  warnings: readonly ShownWarning[],
+  reminder: RecoveryReminder | null,
+): ShownWarning[] {
+  if (!reminder?.due || reminder.reason === null) return [...warnings];
+  return [
+    ...warnings,
+    { kind: "recoveryReminder", id: "recovery-reminder", reason: reminder.reason },
+  ];
 }
