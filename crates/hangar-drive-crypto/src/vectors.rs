@@ -27,7 +27,7 @@ use crate::identity::{folder_safety_number, safety_number, server_key_number, De
 use crate::object::{padme, ObjectKeys};
 use crate::pairing::{parse_server_url, OfferContent, PairingSecret};
 use crate::record::RecordCipher;
-use crate::recovery::{RecoveryCode, RecoverySheet};
+use crate::recovery::{RecoveryCode, RecoverySheet, SheetVersion, VersionedSheet};
 
 fn counting(start: u8, len: usize) -> Vec<u8> {
     (0..len).map(|i| start.wrapping_add(i as u8)).collect()
@@ -469,6 +469,30 @@ fn compute() -> BTreeMap<String, String> {
     put("recovery.sheet", hex(&sheet.encode()));
     let plain = RecoverySheet { pin: None, ..sheet };
     put("recovery.sheet_unpinned", hex(&plain.encode()));
+    // Version 4: the tag also binds the server ID, the origin (the sign-in's base URL, so the
+    // base path below gains its last `/` in the tag only) and the pin or its absence.
+    let v4 = |url: &str, pin: Option<[u8; 32]>| {
+        VersionedSheet::new(
+            parse_server_url(url).unwrap(),
+            server,
+            account,
+            create_head.hash,
+            pin,
+            &code,
+        )
+        .unwrap()
+    };
+    let bound = v4("https://drive.example", Some(array(0xf0)));
+    put("recovery.sheet_tag", hex(&bound.sheet().anchor_tag));
+    put("recovery.sheet_v4", hex(&bound.encode()));
+    put(
+        "recovery.sheet_v4_unpinned",
+        hex(&v4("https://drive.example", None).encode()),
+    );
+    put(
+        "recovery.sheet_v4_path",
+        hex(&v4("https://drive.example/hd", None).encode()),
+    );
 
     // Pairing.
     let pairing = PairingSecret::generate(&mut FixedEntropy::counting(0xe0, 16)).unwrap();
@@ -630,6 +654,25 @@ fn the_vectors_open_and_verify() {
     assert!(FileManifest::decode(&unhex("format.file_manifest")).is_ok());
     let offer = crate::pairing::PairingOffer::decode(&unhex("pairing.offer")).unwrap();
     assert!(offer.server_address(&state, &server).is_ok());
+    // Every stored sheet verifies with the stored code in its own version, and a version 4
+    // sheet moved to another server address does not.
+    let code = RecoveryCode::parse(&file["recovery.code"]).unwrap();
+    for (name, version) in [
+        ("recovery.sheet", SheetVersion::V3),
+        ("recovery.sheet_unpinned", SheetVersion::V3),
+        ("recovery.sheet_v4", SheetVersion::V4),
+        ("recovery.sheet_v4_unpinned", SheetVersion::V4),
+        ("recovery.sheet_v4_path", SheetVersion::V4),
+    ] {
+        let sheet = VersionedSheet::decode(&unhex(name)).unwrap();
+        assert_eq!(sheet.verify(&code), Ok(version), "{name}");
+        assert_eq!(sheet.sheet().account, account, "{name}");
+        assert_eq!(sheet.sheet().server, server, "{name}");
+        let mut moved = sheet.sheet().clone();
+        moved.server_url = parse_server_url("https://drive.example.net").unwrap();
+        let moved = VersionedSheet::from_parts(version, moved).verify(&code);
+        assert_eq!(moved.is_ok(), version == SheetVersion::V3, "{name}");
+    }
     // The log goes on with the added and the removed device.
     let mut later = state.clone();
     later.apply(&unhex("log.add_entry")).unwrap();

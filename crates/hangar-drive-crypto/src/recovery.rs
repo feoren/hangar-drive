@@ -34,18 +34,32 @@
 //! wrap. Its only log entry is adding the new installation as a regular device
 //! ([`crate::devicelog`]); it signs no commits and no records.
 //!
-//! # Sheet (version 3)
+//! # Sheet (version 4, version 3 still read)
 //!
 //! The public part of the printed recovery sheet, also carried by the link
 //! `hangar-drive://recover#<base64url of sheet>`; it never holds the code:
 //!
 //! ```text
-//! sheet = 0x03 || account ID (16) || server ID (16) || genesis (32) || anchor tag (16)
-//!         || pin flag (0x00 or 0x01) || SPKI pin (32, only with flag 0x01) || server URL (UTF-8)
-//! anchor tag = HKDF-SHA256(salt none, ikm = entropy,
-//!                          info = field("hangar-drive/v1/recovery-anchor") || field(account ID)
-//!                                 || field(genesis), 16 bytes)
+//! sheet = version (0x04, or 0x03) || account ID (16) || server ID (16) || genesis (32)
+//!         || tag (16) || pin flag (0x00 or 0x01) || SPKI pin (32, only with flag 0x01)
+//!         || server URL (UTF-8)
+//! tag, version 4 = HKDF-SHA256(salt none, ikm = entropy,
+//!                  info = field("hangar-drive/v1/recovery-sheet-tag") || field(account ID)
+//!                         || field(genesis) || field(server ID) || field(origin)
+//!                         || field(pin flag) || field(SPKI pin, empty without the flag), 16 bytes)
+//! tag, version 3 = HKDF-SHA256(salt none, ikm = entropy,
+//!                  info = field("hangar-drive/v1/recovery-anchor") || field(account ID)
+//!                         || field(genesis), 16 bytes)
+//! origin = the server URL as the sign-in binds it (`session::base_url`: the WHATWG
+//!          serialization with a path that ends in `/`)
 //! ```
+//!
+//! `field` is the length-prefixed framing of every label domain in this crate, so no two
+//! inputs share their bytes, and the version 4 label is used nowhere else: a version 3 tag never
+//! passes as a version 4 tag or back. [`VersionedSheet`] makes version 4 and reads both; its
+//! [`VersionedSheet::verify`] checks a tag by the version the sheet carries.
+//! [`RecoverySheet`] alone is the version 3 format ([`RecoverySheet::encode`],
+//! [`RecoverySheet::decode`], [`RecoverySheet::is_for`]).
 //!
 //! `genesis` is the hash of the account's first device log entry
 //! ([`crate::devicelog::entry_hash`] at index 1). The recovering installation refuses every log
@@ -53,23 +67,33 @@
 //! made up, and the new device joins exactly the account the sheet was printed for (sync engine
 //! review N1, N6).
 //!
-//! The anchor tag binds the account and its genesis anchor to the code. A sheet arrives as a
-//! link, and a link can come from anyone: whoever knows the account's log (the server's
-//! operator, a copy of its database) could otherwise build an account of their own with the same
-//! account ID and their own genesis entry, list the code's recovery device in it (its public
-//! keys and proof of possession are public in the real log), wrap an epoch secret they know to
-//! its KEM key and send a link to their server. Without the tag the real code passes every check
-//! there and the new device joins an account whose secret the sender knows. The tag is a PRF of
-//! the code's entropy over exactly the account and the genesis anchor, so nobody without the
-//! code can make one for another genesis; the recovering installation checks it
-//! ([`RecoverySheet::is_for`]) right after the code is typed, before it connects anywhere
-//! (security review "recovery link as phishing"). The genesis anchor cannot enter the recovery
-//! device's key derivation instead: entry 1 lists the first recovery device, so its hash
-//! depends on that device's keys. The pin is the SHA-256 of the server's SubjectPublicKeyInfo for a self-signed
-//! server, so the recovery's first connection is pinned as the pairing's is (ADR 0001,
-//! section 6). The URL is stored in the WHATWG serialization; another spelling is refused, so
-//! one sheet has one byte form. Versions 1 (without genesis and pin) and 2 (without the anchor
-//! tag) were never shipped and are refused.
+//! The tag binds the sheet to the code. A sheet arrives as a link, and a link can come from
+//! anyone: whoever knows the account's log (the server's operator, a copy of its database) could
+//! otherwise build an account of their own with the same account ID and their own genesis
+//! entry, list the code's recovery device in it (its public keys and proof of possession are
+//! public in the real log), wrap an epoch secret they know to its KEM key and send a link to
+//! their server. Without the tag the real code passes every check there and the new device joins
+//! an account whose secret the sender knows. The tag is a PRF of the code's entropy, so nobody
+//! without the code can make one for other fields; the recovering installation checks it right
+//! after the code is typed, before it connects anywhere (security review "recovery link as
+//! phishing"). The genesis anchor cannot enter the recovery device's key derivation instead:
+//! entry 1 lists the first recovery device, so its hash depends on that device's keys.
+//!
+//! Version 4 binds the server as well (security review, LOW 1): with a version 3 tag, whoever
+//! holds a backup of the server's database can run a mirror with the real log and the real
+//! server ID under a domain of their own, with a pin of their own certificate, and send a link
+//! with the real tag. The recovery then goes through on the mirror, which needs no secret for
+//! it, and the real server never sees the removal of the lost device, which stays active there.
+//! The version 4 tag covers origin, server ID and pin (its absence encoded as the flag 0x00 and
+//! an empty field), so any of them changed fails as [`WrongSheet`]. A server that moves to
+//! another address or certificate therefore needs a new sheet. A version 3 sheet is still
+//! accepted as before; [`SheetVersion::needs_reprint`] tells the caller to ask for a new one.
+//!
+//! The pin is the SHA-256 of the server's SubjectPublicKeyInfo for a self-signed server, so the
+//! recovery's first connection is pinned as the pairing's is (ADR 0001, section 6). The URL is
+//! stored in the WHATWG serialization; another spelling is refused, so one sheet has one byte
+//! form. Versions 1 (without genesis and pin) and 2 (without the anchor tag) were never shipped
+//! and are refused.
 
 use std::fmt;
 
@@ -81,12 +105,14 @@ use crate::encoding::{constant_time_eq, framed, hkdf, sha256_framed};
 use crate::entropy::{Entropy, EntropyError};
 use crate::identity::{DeviceIdentity, IdentityError};
 use crate::pairing::parse_server_url;
+use crate::session::base_url;
 use hangar_drive_protocol::ids::{AccountId, DeviceId, LogHash, ServerId};
 
 const LABEL_CODE: &[u8] = b"hangar-drive/v1/recovery-code";
 const LABEL_IDENTITY: &[u8] = b"hangar-drive/v1/recovery-identity";
 const LABEL_DEVICE_ID: &[u8] = b"hangar-drive/v1/recovery-device-id";
 const LABEL_ANCHOR: &[u8] = b"hangar-drive/v1/recovery-anchor";
+const LABEL_SHEET_TAG: &[u8] = b"hangar-drive/v1/recovery-sheet-tag";
 /// The length of a sheet's anchor tag (module docs, "Sheet").
 pub const ANCHOR_TAG_LEN: usize = 16;
 const CODE_VERSION: u8 = 1;
@@ -264,12 +290,94 @@ impl RecoveryCode {
         .ok_or(IdentityError::Key)?;
         Ok(*okm)
     }
+
+    /// The tag of a version 4 sheet (module docs, "Sheet"): over the account, the genesis
+    /// anchor, the server ID, the origin (the base URL the sign-in binds,
+    /// [`crate::session::base_url`]) and the pin or its absence. Only who holds the code can
+    /// make it, so a sheet that names another server than the code's sheet fails.
+    pub fn sheet_tag(
+        &self,
+        account: &AccountId,
+        genesis: &LogHash,
+        server: &ServerId,
+        server_url: &Url,
+        pin: Option<&[u8; 32]>,
+    ) -> Result<[u8; ANCHOR_TAG_LEN], IdentityError> {
+        let origin = base_url(server_url);
+        let (flag, pin): (u8, &[u8]) = match pin {
+            Some(pin) => (1, pin),
+            None => (0, &[]),
+        };
+        let okm = hkdf::<ANCHOR_TAG_LEN>(
+            self.0.as_ref(),
+            &framed(&[
+                LABEL_SHEET_TAG,
+                account.as_bytes(),
+                genesis.as_bytes(),
+                server.as_bytes(),
+                origin.as_bytes(),
+                &[flag],
+                pin,
+            ]),
+        )
+        .ok_or(IdentityError::Key)?;
+        Ok(*okm)
+    }
 }
 
-/// The format version of [`RecoverySheet`].
+/// The format version [`RecoverySheet::encode`] writes and [`RecoverySheet::decode`] reads:
+/// version 3. [`VersionedSheet`] writes version 4 and reads both.
 pub const SHEET_VERSION: u8 = 3;
 const SHEET_FIXED_LEN: usize = 1 + 16 + 16 + 32 + ANCHOR_TAG_LEN + 1;
 const FLAG_AT: usize = SHEET_FIXED_LEN - 1;
+
+/// The sheet versions [`VersionedSheet`] reads (module docs, "Sheet").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SheetVersion {
+    /// Version 3: the tag binds account and genesis anchor only ([`RecoveryCode::anchor_tag`]).
+    /// Still accepted, so sheets printed before version 4 keep working; the person should print
+    /// a new sheet ([`SheetVersion::needs_reprint`]).
+    V3,
+    /// Version 4: the tag binds every field of the sheet ([`RecoveryCode::sheet_tag`]).
+    V4,
+}
+
+impl SheetVersion {
+    /// The version new sheets are made in.
+    pub const CURRENT: Self = Self::V4;
+
+    /// The version byte at the start of the sheet.
+    pub const fn byte(self) -> u8 {
+        match self {
+            Self::V3 => 3,
+            Self::V4 => 4,
+        }
+    }
+
+    fn from_byte(byte: u8) -> Option<Self> {
+        match byte {
+            3 => Some(Self::V3),
+            4 => Some(Self::V4),
+            _ => None,
+        }
+    }
+
+    /// Whether a sheet of this version should be replaced by a new one: its link does not bind
+    /// the server address and the pin.
+    pub const fn needs_reprint(self) -> bool {
+        match self {
+            Self::V3 => true,
+            Self::V4 => false,
+        }
+    }
+}
+
+/// A sheet whose tag the typed code did not make: it names another account, genesis anchor
+/// or, in version 4, another server address, server ID or pin than the code's sheet. The
+/// window code is `wrongSheet`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[error("the recovery sheet does not belong to this code")]
+pub struct WrongSheet;
 
 /// Why sheet bytes were refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
@@ -322,19 +430,25 @@ impl RecoverySheet {
         })
     }
 
-    /// Whether this sheet was made for `code`: its anchor tag is the code's tag over the
-    /// sheet's account and genesis anchor. A sheet that fails names an account the code was not
-    /// made for, whatever that account's log lists (module docs, "Sheet").
+    /// Whether this sheet was made for `code` under version 3: its anchor tag is the code's tag
+    /// over the sheet's account and genesis anchor. Server address, server ID and pin are not
+    /// bound; [`VersionedSheet::verify`] checks a version 4 sheet. A sheet that fails names an
+    /// account the code was not made for, whatever that account's log lists (module docs,
+    /// "Sheet").
     pub fn is_for(&self, code: &RecoveryCode) -> bool {
         code.anchor_tag(&self.account, &self.genesis)
             .is_ok_and(|tag| constant_time_eq(&tag, &self.anchor_tag))
     }
 
-    /// The sheet bytes (module docs).
+    /// The sheet bytes in version 3 (module docs).
     pub fn encode(&self) -> Vec<u8> {
+        self.encode_as(SHEET_VERSION)
+    }
+
+    fn encode_as(&self, version: u8) -> Vec<u8> {
         let url = self.server_url.as_str().as_bytes();
         let mut out = Vec::with_capacity(SHEET_FIXED_LEN + 32 + url.len());
-        out.push(SHEET_VERSION);
+        out.push(version);
         out.extend_from_slice(self.account.as_bytes());
         out.extend_from_slice(self.server.as_bytes());
         out.extend_from_slice(self.genesis.as_bytes());
@@ -350,12 +464,18 @@ impl RecoverySheet {
         out
     }
 
-    /// Reads sheet bytes strictly (module docs).
+    /// Reads version 3 sheet bytes strictly (module docs); [`VersionedSheet::decode`] reads
+    /// version 4 as well.
     pub fn decode(bytes: &[u8]) -> Result<Self, SheetError> {
         let version = *bytes.first().ok_or(SheetError::Malformed)?;
         if version != SHEET_VERSION {
             return Err(SheetError::Version(version));
         }
+        Self::decode_body(bytes)
+    }
+
+    /// Everything after the version byte, which versions 3 and 4 share.
+    fn decode_body(bytes: &[u8]) -> Result<Self, SheetError> {
         if bytes.len() < SHEET_FIXED_LEN + 1 {
             return Err(SheetError::Malformed);
         }
@@ -390,6 +510,101 @@ impl RecoverySheet {
             genesis,
             pin,
             anchor_tag,
+        })
+    }
+}
+
+/// A recovery sheet with the version that decides how its tag is checked (module docs,
+/// "Sheet"). New sheets are version 4; version 3 sheets are still read and checked as before.
+/// Version and content are only read together, so a tag is never checked under another
+/// version than the one the sheet carries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionedSheet {
+    version: SheetVersion,
+    sheet: RecoverySheet,
+}
+
+impl VersionedSheet {
+    /// The version 4 sheet of `code` for `account`, whose first log entry has the hash
+    /// `genesis`, at `server` reached at `server_url` with the optional SPKI `pin`.
+    pub fn new(
+        server_url: Url,
+        server: ServerId,
+        account: AccountId,
+        genesis: LogHash,
+        pin: Option<[u8; 32]>,
+        code: &RecoveryCode,
+    ) -> Result<Self, IdentityError> {
+        let anchor_tag = code.sheet_tag(&account, &genesis, &server, &server_url, pin.as_ref())?;
+        Ok(Self {
+            version: SheetVersion::V4,
+            sheet: RecoverySheet {
+                server_url,
+                server,
+                account,
+                genesis,
+                pin,
+                anchor_tag,
+            },
+        })
+    }
+
+    /// A sheet of `version` with `sheet`'s fields as they are, its tag unchecked: for a
+    /// caller that converts a sheet it already holds, and for tests that forge one.
+    /// [`VersionedSheet::verify`] still decides.
+    pub fn from_parts(version: SheetVersion, sheet: RecoverySheet) -> Self {
+        Self { version, sheet }
+    }
+
+    /// The sheet's version.
+    pub fn version(&self) -> SheetVersion {
+        self.version
+    }
+
+    /// The sheet's fields. Use them only after [`VersionedSheet::verify`] passed.
+    pub fn sheet(&self) -> &RecoverySheet {
+        &self.sheet
+    }
+
+    /// Whether this sheet was made for `code`, checked by the sheet's own version: in version
+    /// 4 the tag must be the code's [`RecoveryCode::sheet_tag`] over every field, in version 3
+    /// its [`RecoveryCode::anchor_tag`] over account and genesis anchor
+    /// ([`RecoverySheet::is_for`]). The version that passed tells the caller whether to ask for
+    /// a new sheet ([`SheetVersion::needs_reprint`]).
+    pub fn verify(&self, code: &RecoveryCode) -> Result<SheetVersion, WrongSheet> {
+        let made_for_code = match self.version {
+            SheetVersion::V3 => self.sheet.is_for(code),
+            SheetVersion::V4 => {
+                let s = &self.sheet;
+                code.sheet_tag(
+                    &s.account,
+                    &s.genesis,
+                    &s.server,
+                    &s.server_url,
+                    s.pin.as_ref(),
+                )
+                .is_ok_and(|tag| constant_time_eq(&tag, &s.anchor_tag))
+            }
+        };
+        if made_for_code {
+            Ok(self.version)
+        } else {
+            Err(WrongSheet)
+        }
+    }
+
+    /// The sheet bytes in the sheet's version (module docs).
+    pub fn encode(&self) -> Vec<u8> {
+        self.sheet.encode_as(self.version.byte())
+    }
+
+    /// Reads sheet bytes of version 3 or 4 strictly (module docs).
+    pub fn decode(bytes: &[u8]) -> Result<Self, SheetError> {
+        let byte = *bytes.first().ok_or(SheetError::Malformed)?;
+        let version = SheetVersion::from_byte(byte).ok_or(SheetError::Version(byte))?;
+        Ok(Self {
+            version,
+            sheet: RecoverySheet::decode_body(bytes)?,
         })
     }
 }
@@ -483,7 +698,8 @@ mod tests {
             ..real.clone()
         };
         assert!(!moved.is_for(&code));
-        // Server address, server ID and pin are not bound: a server may move.
+        // Version 3 binds neither server address, server ID nor pin; version 4 does
+        // (`a_version_4_sheet_binds_the_server_address_the_server_id_and_the_pin`).
         let elsewhere = RecoverySheet {
             server_url: parse_server_url("https://other.example/").unwrap(),
             server: ServerId::from_bytes([0x41; 16]),
@@ -491,6 +707,187 @@ mod tests {
             ..real
         };
         assert!(elsewhere.is_for(&code));
+    }
+
+    fn bound(code: &RecoveryCode, url: &str, pin: Option<[u8; 32]>) -> VersionedSheet {
+        let base = sheet(None);
+        VersionedSheet::new(
+            parse_server_url(url).unwrap(),
+            base.server,
+            base.account,
+            base.genesis,
+            pin,
+            code,
+        )
+        .unwrap()
+    }
+
+    fn forged(real: &VersionedSheet, change: impl FnOnce(&mut RecoverySheet)) -> VersionedSheet {
+        let mut sheet = real.sheet().clone();
+        change(&mut sheet);
+        VersionedSheet::from_parts(real.version(), sheet)
+    }
+
+    // Security review LOW 1: a mirror of the real server (real log, real server ID, a domain of
+    // its own) gets a link with the real tag. In version 4 the tag covers the server address,
+    // the server ID and the pin, so every swap of them fails.
+    #[test]
+    fn a_version_4_sheet_binds_the_server_address_the_server_id_and_the_pin() {
+        let code = RecoveryCode::generate(&mut FixedEntropy::counting(0xd0, 16)).unwrap();
+        let other = RecoveryCode::generate(&mut FixedEntropy::counting(0x30, 16)).unwrap();
+        for pin in [None, Some([0xf0; 32])] {
+            let real = bound(&code, "https://drive.example", pin);
+            assert_eq!(real.version(), SheetVersion::V4);
+            assert_eq!(real.encode()[0], 4);
+            assert_eq!(real.verify(&code), Ok(SheetVersion::V4));
+            assert_eq!(real.verify(&other), Err(WrongSheet));
+            let read = VersionedSheet::decode(&real.encode()).unwrap();
+            assert_eq!(read, real);
+            assert_eq!(read.verify(&code), Ok(SheetVersion::V4));
+
+            let mirror = forged(&real, |s| {
+                s.server_url = parse_server_url("https://drive.example.net").unwrap();
+            });
+            assert_eq!(mirror.verify(&code), Err(WrongSheet));
+            let other_port = forged(&real, |s| {
+                s.server_url = parse_server_url("https://drive.example:8443").unwrap();
+            });
+            assert_eq!(other_port.verify(&code), Err(WrongSheet));
+            let other_path = forged(&real, |s| {
+                s.server_url = parse_server_url("https://drive.example/other/").unwrap();
+            });
+            assert_eq!(other_path.verify(&code), Err(WrongSheet));
+            let other_server = forged(&real, |s| s.server = ServerId::from_bytes([0x41; 16]));
+            assert_eq!(other_server.verify(&code), Err(WrongSheet));
+            let other_genesis = forged(&real, |s| s.genesis = LogHash::from_bytes([0x78; 32]));
+            assert_eq!(other_genesis.verify(&code), Err(WrongSheet));
+            let other_account = forged(&real, |s| s.account = AccountId::from_bytes([0x11; 16]));
+            assert_eq!(other_account.verify(&code), Err(WrongSheet));
+            // Adding, dropping or swapping the pin: a pin of the mirror's own certificate.
+            let swapped_pin = forged(&real, |s| {
+                s.pin = match s.pin {
+                    None => Some([0xf0; 32]),
+                    Some(_) => None,
+                };
+            });
+            assert_eq!(swapped_pin.verify(&code), Err(WrongSheet));
+            let foreign_pin = forged(&real, |s| s.pin = Some([0x0f; 32]));
+            assert_eq!(foreign_pin.verify(&code), Err(WrongSheet));
+        }
+    }
+
+    // The origin is the base URL the sign-in binds (`session::base_url`): a base path with or
+    // without its last `/` reaches the same endpoints and is the same origin.
+    #[test]
+    fn the_origin_is_the_base_url_of_the_sign_in() {
+        let code = RecoveryCode::generate(&mut FixedEntropy::counting(0xd0, 16)).unwrap();
+        let without = bound(&code, "https://drive.example/hd", None);
+        let with = bound(&code, "https://drive.example/hd/", None);
+        assert_eq!(without.sheet().anchor_tag, with.sheet().anchor_tag);
+        assert_ne!(
+            without.sheet().anchor_tag,
+            bound(&code, "https://drive.example/", None)
+                .sheet()
+                .anchor_tag
+        );
+    }
+
+    // A version 4 tag does not pass under version 3 nor a version 3 tag under version 4: the
+    // version byte decides how the tag is checked.
+    #[test]
+    fn a_tag_is_checked_only_under_its_own_version() {
+        let code = RecoveryCode::generate(&mut FixedEntropy::counting(0xd0, 16)).unwrap();
+        let v4 = bound(&code, "https://drive.example", Some([0xf0; 32]));
+        let mut as_v3 = v4.encode();
+        as_v3[0] = 3;
+        let read = VersionedSheet::decode(&as_v3).unwrap();
+        assert_eq!(read.version(), SheetVersion::V3);
+        assert_eq!(read.verify(&code), Err(WrongSheet));
+        let base = sheet(None);
+        let v3 = RecoverySheet::new(
+            base.server_url,
+            base.server,
+            base.account,
+            base.genesis,
+            Some([0xf0; 32]),
+            &code,
+        )
+        .unwrap();
+        let mut as_v4 = v3.encode();
+        as_v4[0] = 4;
+        assert_eq!(
+            VersionedSheet::decode(&as_v4).unwrap().verify(&code),
+            Err(WrongSheet)
+        );
+    }
+
+    // Sheets printed before version 4 keep working exactly as before: their tag binds account
+    // and genesis only, and the caller learns from the version that a new sheet is due.
+    #[test]
+    fn version_3_sheets_stay_readable_and_ask_for_a_reprint() {
+        let code = RecoveryCode::generate(&mut FixedEntropy::counting(0xd0, 16)).unwrap();
+        let other = RecoveryCode::generate(&mut FixedEntropy::counting(0x30, 16)).unwrap();
+        let base = sheet(Some([0xf0; 32]));
+        let v3 = RecoverySheet::new(
+            base.server_url,
+            base.server,
+            base.account,
+            base.genesis,
+            base.pin,
+            &code,
+        )
+        .unwrap();
+        let read = VersionedSheet::decode(&v3.encode()).unwrap();
+        assert_eq!(read.version(), SheetVersion::V3);
+        assert!(read.version().needs_reprint());
+        assert!(!SheetVersion::V4.needs_reprint());
+        assert_eq!(SheetVersion::CURRENT, SheetVersion::V4);
+        assert_eq!(read.sheet(), &v3);
+        assert_eq!(read.encode(), v3.encode());
+        assert_eq!(read.verify(&code), Ok(SheetVersion::V3));
+        assert_eq!(read.verify(&other), Err(WrongSheet));
+        assert_eq!(
+            forged(&read, |s| s.genesis = LogHash::from_bytes([0x78; 32])).verify(&code),
+            Err(WrongSheet)
+        );
+        // Unbound in version 3, as before.
+        let moved = forged(&read, |s| {
+            s.server_url = parse_server_url("https://other.example/").unwrap();
+            s.pin = None;
+        });
+        assert_eq!(moved.verify(&code), Ok(SheetVersion::V3));
+    }
+
+    #[test]
+    fn versioned_sheets_are_read_strictly() {
+        let code = RecoveryCode::generate(&mut FixedEntropy::counting(0xd0, 16)).unwrap();
+        let bytes = bound(&code, "https://drive.example", Some([1; 32])).encode();
+        for version in [0, 1, 2, 5, 0xff] {
+            let mut other = bytes.clone();
+            other[0] = version;
+            assert_eq!(
+                VersionedSheet::decode(&other),
+                Err(SheetError::Version(version))
+            );
+        }
+        // The version 3 reader stays a version 3 reader.
+        assert_eq!(RecoverySheet::decode(&bytes), Err(SheetError::Version(4)));
+        assert_eq!(VersionedSheet::decode(&[]), Err(SheetError::Malformed));
+        assert_eq!(
+            VersionedSheet::decode(&bytes[..SHEET_FIXED_LEN]),
+            Err(SheetError::Malformed)
+        );
+        let mut flag = bytes.clone();
+        flag[FLAG_AT] = 2;
+        assert_eq!(VersionedSheet::decode(&flag), Err(SheetError::Malformed));
+        let mut insecure = bytes[..SHEET_FIXED_LEN].to_vec();
+        insecure[FLAG_AT] = 0;
+        insecure.extend_from_slice(b"http://drive.example/");
+        assert_eq!(VersionedSheet::decode(&insecure), Err(SheetError::Insecure));
+        let mut spelled = bytes[..SHEET_FIXED_LEN].to_vec();
+        spelled[FLAG_AT] = 0;
+        spelled.extend_from_slice(b"https://DRIVE.example");
+        assert_eq!(VersionedSheet::decode(&spelled), Err(SheetError::Malformed));
     }
 
     #[test]

@@ -835,6 +835,34 @@ def compute():
     sheet_head = b"\x03" + ACCOUNT + SERVER + create_hash + anchor_tag
     out["recovery.sheet"] = (sheet_head + b"\x01" + SPKI_PIN + b"https://drive.example/").hex()
     out["recovery.sheet_unpinned"] = (sheet_head + b"\x00" + b"https://drive.example/").hex()
+    # Recovery sheet, version 4: the same layout, but the tag binds every field: account,
+    # genesis anchor, server ID, the origin (the sign-in's base URL: the sheet's URL with a
+    # path that ends in "/") and the pin flag with the pin (empty without one), each framed.
+
+    def sheet_v4(url, pin):
+        origin = url if url.endswith("/") else url + "/"
+        flag, pin_bytes = (b"\x01", pin) if pin is not None else (b"\x00", b"")
+        tag = hkdf(
+            RECOVERY_ENTROPY,
+            framed(
+                label("recovery-sheet-tag"),
+                ACCOUNT,
+                create_hash,
+                SERVER,
+                origin.encode(),
+                flag,
+                pin_bytes,
+            ),
+            16,
+        )
+        head = b"\x04" + ACCOUNT + SERVER + create_hash + tag + flag + pin_bytes
+        return tag, head + url.encode()
+
+    tag, sheet = sheet_v4("https://drive.example/", SPKI_PIN)
+    out["recovery.sheet_tag"] = tag.hex()
+    out["recovery.sheet_v4"] = sheet.hex()
+    out["recovery.sheet_v4_unpinned"] = sheet_v4("https://drive.example/", None)[1].hex()
+    out["recovery.sheet_v4_path"] = sheet_v4("https://drive.example/hd", None)[1].hex()
 
     # Pairing: code, routing ID, the sealed name, the request tag over it, and the offer.
     out["pairing.code"] = crockford_code("pairing-code", PAIRING_SECRET)
