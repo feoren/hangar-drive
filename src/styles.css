@@ -761,19 +761,6 @@ code.command {
   background: var(--accent);
 }
 
-/* The status line of the Updates section with its one button at the end. */
-.update-status {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-}
-
-.update-status .info-line.is-error {
-  color: var(--error);
-}
-
 .main {
   grid-area: main;
   overflow-y: auto;
@@ -2667,52 +2654,193 @@ code.command {
   background: var(--panel);
 }
 
-/* Settings */
+/* Settings: groups of cards with one row per setting, name and help on the left, the control on
+   the right. A row wraps its control below the text when the window is narrow or the text large.
+   The title and "Close" stay put; only the groups scroll. */
 
-.settings {
-  display: flex;
-  flex-direction: column;
+.settings-dialog {
+  overflow: hidden;
+  padding-bottom: var(--space-2);
 }
 
-.settings-group + .settings-group {
-  margin-top: var(--space-2);
-  padding-top: var(--space-1);
+.settings {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  /* The scrollbar sits at the dialog's edge; focus rings keep room inside. */
+  margin: 0 -24px;
+  padding: 4px 24px var(--space-1);
+  overflow-y: auto;
+}
+
+.settings-dialog .dialog-actions {
+  margin-top: 0;
+  padding-top: var(--space-2);
   border-top: var(--hairline) solid var(--border);
 }
 
-.setting {
+.settings-group {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  padding: 8px 0;
+  gap: var(--space-1);
 }
 
-.setting-label {
+.settings-heading {
+  font-size: var(--text-m);
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.settings-card {
+  margin: 0;
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--radius-l);
+  background: var(--panel);
+}
+
+/* Starting over sits apart: its own card, edged in the danger color. */
+.settings-card.is-danger {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+}
+
+.setting-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-height: 52px;
+  padding: 10px var(--space-2);
+}
+
+.setting-row + .setting-row {
+  border-top: var(--hairline) solid var(--border);
+}
+
+.setting-text {
+  display: flex;
+  flex: 1 1 16rem;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  margin: 0;
+}
+
+label.setting-text {
+  cursor: pointer;
+}
+
+.setting-title {
+  margin: 0;
   font-weight: 600;
 }
 
 .setting-help {
   font-size: var(--text-s);
   color: var(--muted);
-  max-width: 56ch;
 }
 
-.switch + .setting-help {
-  padding-left: 46px;
+.setting-help:empty {
+  display: none;
 }
 
-.info-line {
-  padding: 3px 0;
-  max-width: 64ch;
+.setting-help.is-error {
+  color: var(--error);
 }
 
-.report {
+.setting-value {
+  display: flex;
+  flex: 1 1 12rem;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.setting-row dt {
+  flex: 0 1 auto;
+}
+
+/* The control keeps to the right edge, also beside a sentence that stops short of it. */
+.setting-row > .button,
+.setting-row > .switch,
+.setting-row > .select {
+  margin-left: auto;
+}
+
+.setting-row .select {
+  max-width: 100%;
+}
+
+/* What appears below a row: an error, a saved path, the report preview, the download bar. */
+.setting-feedback {
+  display: flex;
+  flex: 1 0 100%;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.setting-feedback .feedback {
+  margin-top: 0;
+}
+
+.setting-feedback .notice {
+  margin-top: 0;
+}
+
+.setting-feedback .group-actions {
+  margin-top: 0;
+}
+
+.setting-feedback .update-progress {
+  margin: 0;
+}
+
+.storage-meter {
+  display: block;
+  width: min(100%, 12rem);
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--muted) 30%, transparent);
+}
+
+.storage-meter > span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.settings-notes {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-  margin-top: 10px;
+  gap: 6px;
+  padding: 2px var(--space-2) 0;
+}
+
+.settings-notes:empty {
+  display: none;
+}
+
+.settings-note {
+  max-width: 64ch;
+  font-size: var(--text-s);
+  color: var(--muted);
+}
+
+.settings-note.is-notice {
+  color: var(--text);
+}
+
+.button.secondary.is-danger {
+  color: var(--error);
 }
 
 .report-preview {
@@ -2723,8 +2851,21 @@ code.command {
   overflow: auto;
   font-family: var(--mono);
   font-size: var(--text-s);
+  border: var(--hairline) solid var(--border);
   border-radius: var(--radius-m);
-  background: var(--panel);
+  background: var(--panel-raised);
+}
+
+/* Windows high contrast: the cards keep their outline. */
+@media (forced-colors: active) {
+  .settings-card,
+  .settings-card.is-danger {
+    border-color: CanvasText;
+  }
+
+  .storage-meter > span {
+    background: Highlight;
+  }
 }
 
 .keys {

@@ -1,7 +1,13 @@
-// Settings (UX 11): only "Start at sign-in", the network tiles in the header and the language.
-// Then Updates (update/UpdateViews.tsx) with their one switch. Below them, not settings but
-// information: the account and "About", with the error report and
-// the two honest notes, and "Help" with "Reset this device" for starting over.
+// Settings (UX 11), as cards of rows in four groups: what people change most on top, what
+// starts over at the bottom and set apart.
+//   General: "Start at sign-in", the network tiles in the header, the language.
+//   Updates: the version with the update status and its one button, then the "on its own" switch
+//            (update/UpdateViews.tsx).
+//   Account: server, storage and how long earlier versions are kept, the account's notices and
+//            the two honest notes about encryption.
+//   Troubleshooting: "Save error report", and "Reset this device" in a card of its own.
+// Every control saves at once; its state is the feedback, an error shows right below it. The
+// title and "Close" stay in place while the groups scroll between them.
 
 import { useId, useState } from "react";
 
@@ -17,155 +23,31 @@ import { errorText, useAction, useLoad } from "../ui/useAsync";
 import { formatVersion, withBuild } from "../version";
 import { PendingResetWarning } from "../setup/PendingReset";
 import { UpdatesSection } from "../update/UpdateViews";
+import { SettingsGroup, SwitchRow } from "./SettingRows";
 
 export function SettingsDialog({ onClose }: { readonly onClose: () => void }) {
   const t = useT();
-  const language = useLanguage();
   const backend = useBackend();
-  const snapshot = useSnapshot();
-  const setting = useLanguageSetting();
-  const traffic = useTrafficSetting();
   const titleId = useId();
-  const autostartId = useId();
-  const autostartHelp = useId();
-  const trafficId = useId();
-  const languageId = useId();
-  const [settings, reload] = useLoad(() => backend.getSettings(), [backend]);
   const [about] = useLoad(() => backend.getAbout(), [backend]);
-  const action = useAction();
-  const app = t("app.name");
-  const account = snapshot.account;
+  // A release build carries its build number in the version (X.Y.Z+B); a development build only
+  // gets it from vite.config.ts. Shown as X.Y.Z-B (ADR 0002).
+  const version =
+    about.status === "ready"
+      ? formatVersion(withBuild(about.data.version, about.data.build ?? HANGAR_DRIVE_BUILD))
+      : null;
 
   return (
-    <Dialog labelledBy={titleId} size="medium" onClose={onClose}>
+    <Dialog labelledBy={titleId} size="medium" className="settings-dialog" onClose={onClose}>
       {/* Focus starts at the top, so the window does not scroll to a control further down. */}
       <h2 id={titleId} className="dialog-title" tabIndex={-1} data-autofocus>
         {t("settings.title")}
       </h2>
       <div className="settings">
-        {settings.status === "loading" && <Loading />}
-        {settings.status === "failed" && (
-          <Feedback tone="error">{errorText(settings.error, t)}</Feedback>
-        )}
-        {settings.status === "ready" && (
-          <section className="settings-group">
-            <div className="setting">
-              <label className="switch" htmlFor={autostartId}>
-                <input
-                  id={autostartId}
-                  type="checkbox"
-                  role="switch"
-                  checked={settings.data.autostart}
-                  aria-describedby={autostartHelp}
-                  disabled={action.pending}
-                  onChange={(event) => {
-                    const on = event.target.checked;
-                    void action.run(async () => {
-                      await backend.setAutostart(on);
-                      reload();
-                    });
-                  }}
-                />
-                <span className="switch-track" aria-hidden="true" />
-                <span className="setting-label">{t("settings.autostart")}</span>
-              </label>
-              <p id={autostartHelp} className="setting-help">
-                {t("settings.autostartHelp")}
-              </p>
-            </div>
-            <div className="setting">
-              <label className="switch" htmlFor={trafficId}>
-                <input
-                  id={trafficId}
-                  type="checkbox"
-                  role="switch"
-                  checked={traffic.shown}
-                  onChange={(event) => {
-                    traffic.change(event.target.checked);
-                  }}
-                />
-                <span className="switch-track" aria-hidden="true" />
-                <span className="setting-label">{t("settings.showTraffic")}</span>
-              </label>
-            </div>
-            <div className="setting">
-              <label htmlFor={languageId} className="setting-label">
-                {t("settings.language")}
-              </label>
-              <select
-                id={languageId}
-                className="select"
-                value={setting.choice}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  if (value === "system" || isLanguage(value)) setting.change(value);
-                }}
-              >
-                <option value="system">{t("settings.languageSystem")}</option>
-                {LANGUAGES.map((code) => (
-                  <option key={code} value={code} lang={code}>
-                    {LANGUAGE_NAMES[code]}
-                  </option>
-                ))}
-              </select>
-            </div>
-            {action.error !== null && (
-              <Feedback tone="error">{errorText(action.error, t)}</Feedback>
-            )}
-          </section>
-        )}
-
-        {account && (
-          <section className="settings-group" aria-labelledby={`${titleId}-account`}>
-            <h3 id={`${titleId}-account`} className="section-label">
-              {t("settings.account")}
-            </h3>
-            <p className="info-line">{t("settings.server", { host: account.host })}</p>
-            {snapshot.storage && (
-              <p className="info-line">
-                {t("main.storage", {
-                  used: formatSize(language, snapshot.storage.used),
-                  quota: formatSize(language, snapshot.storage.quota),
-                })}
-              </p>
-            )}
-            <p className="info-line">{t("settings.retention", { days: account.retentionDays })}</p>
-            {snapshot.notices.map((notice, index) => (
-              <p key={`${notice.kind}-${String(index)}`} className="info-line muted">
-                {noticeText(notice, t)}
-              </p>
-            ))}
-          </section>
-        )}
-
-        <UpdatesSection />
-
-        <section className="settings-group" aria-labelledby={`${titleId}-about`}>
-          <h3 id={`${titleId}-about`} className="section-label">
-            {t("settings.about", { app })}
-          </h3>
-          {about.status === "ready" && (
-            <p className="info-line">
-              {t("settings.version", {
-                // A release build carries its build number in the version (X.Y.Z+B); a
-                // development build only gets it from vite.config.ts. Shown as X.Y.Z-B (ADR 0002).
-                version: formatVersion(
-                  withBuild(about.data.version, about.data.build ?? HANGAR_DRIVE_BUILD),
-                ),
-              })}
-            </p>
-          )}
-          <p className="info-line">{t("settings.serverNote")}</p>
-          <p className="info-line">{t("settings.localNote")}</p>
-          <ErrorReport />
-        </section>
-
-        <section className="settings-group" aria-labelledby={`${titleId}-help`}>
-          <h3 id={`${titleId}-help`} className="section-label">
-            {t("help.title")}
-          </h3>
-          <ResetDevice />
-        </section>
+        <GeneralSection />
+        <UpdatesSection version={version} />
+        <AccountSection />
+        <ProblemsSection />
       </div>
       <div className="dialog-actions">
         <button type="button" className="button secondary" onClick={onClose}>
@@ -173,6 +55,148 @@ export function SettingsDialog({ onClose }: { readonly onClose: () => void }) {
         </button>
       </div>
     </Dialog>
+  );
+}
+
+function GeneralSection() {
+  const t = useT();
+  const backend = useBackend();
+  const setting = useLanguageSetting();
+  const traffic = useTrafficSetting();
+  const languageId = useId();
+  const [settings, reload] = useLoad(() => backend.getSettings(), [backend]);
+  const action = useAction();
+
+  return (
+    <SettingsGroup title={t("settings.general")}>
+      <div className="settings-card">
+        {settings.status === "loading" && (
+          <div className="setting-row">
+            <Loading />
+          </div>
+        )}
+        {settings.status === "failed" && (
+          <div className="setting-row">
+            <Feedback tone="error">{errorText(settings.error, t)}</Feedback>
+          </div>
+        )}
+        {settings.status === "ready" && (
+          <SwitchRow
+            label={t("settings.autostart")}
+            help={t("settings.autostartHelp")}
+            checked={settings.data.autostart}
+            disabled={action.pending}
+            onChange={(on) => {
+              void action.run(async () => {
+                await backend.setAutostart(on);
+                reload();
+              });
+            }}
+          >
+            {action.error !== null && (
+              <Feedback tone="error">{errorText(action.error, t)}</Feedback>
+            )}
+          </SwitchRow>
+        )}
+        <SwitchRow
+          label={t("settings.showTraffic")}
+          checked={traffic.shown}
+          onChange={(on) => {
+            traffic.change(on);
+          }}
+        />
+        <div className="setting-row">
+          <label className="setting-text" htmlFor={languageId}>
+            <span className="setting-title">{t("settings.language")}</span>
+          </label>
+          <select
+            id={languageId}
+            className="select"
+            value={setting.choice}
+            onChange={(event) => {
+              const value = event.target.value;
+              if (value === "system" || isLanguage(value)) setting.change(value);
+            }}
+          >
+            <option value="system">{t("settings.languageSystem")}</option>
+            {LANGUAGES.map((code) => (
+              <option key={code} value={code} lang={code}>
+                {LANGUAGE_NAMES[code]}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+    </SettingsGroup>
+  );
+}
+
+/** What the account is, as label and value pairs, then its notices and the encryption notes. */
+function AccountSection() {
+  const t = useT();
+  const language = useLanguage();
+  const snapshot = useSnapshot();
+  const { account, storage } = snapshot;
+  const share =
+    storage && storage.quota > 0 ? Math.min(100, (storage.used / storage.quota) * 100) : null;
+  return (
+    <SettingsGroup title={t("settings.account")}>
+      {account && (
+        <dl className="settings-card">
+          <div className="setting-row">
+            <dt className="setting-title">{t("settings.serverLabel")}</dt>
+            <dd className="setting-value">{account.host}</dd>
+          </div>
+          {storage && (
+            <div className="setting-row">
+              <dt className="setting-title">{t("settings.storageLabel")}</dt>
+              <dd className="setting-value">
+                {t("settings.storageValue", {
+                  used: formatSize(language, storage.used),
+                  quota: formatSize(language, storage.quota),
+                })}
+                {share !== null && (
+                  <span className="storage-meter" aria-hidden="true">
+                    <span style={{ width: `${String(share)}%` }} />
+                  </span>
+                )}
+              </dd>
+            </div>
+          )}
+          <div className="setting-row">
+            <dt className="setting-title">{t("folder.menu.versions")}</dt>
+            <dd className="setting-value">
+              {t("settings.keptFor", { days: account.retentionDays })}
+            </dd>
+          </div>
+        </dl>
+      )}
+      <div className="settings-notes">
+        {snapshot.notices.map((notice, index) => (
+          // Two devices can each reach their budget: the kind alone is not unique.
+          <p key={`${notice.kind}-${String(index)}`} className="settings-note is-notice">
+            {noticeText(notice, t)}
+          </p>
+        ))}
+        <p className="settings-note">{t("settings.serverNote")}</p>
+        <p className="settings-note">{t("settings.localNote")}</p>
+      </div>
+    </SettingsGroup>
+  );
+}
+
+/** The error report, then "Reset this device" in a card of its own, the last thing here. */
+function ProblemsSection() {
+  const t = useT();
+  return (
+    <SettingsGroup title={t("settings.problems")}>
+      <div className="settings-card">
+        <ErrorReport />
+      </div>
+      <div className="settings-card is-danger">
+        <ResetDevice />
+      </div>
+    </SettingsGroup>
   );
 }
 
@@ -203,28 +227,43 @@ function ErrorReport() {
   const t = useT();
   const backend = useBackend();
   const action = useAction();
+  const helpId = useId();
+  const previewId = useId();
   const [preview, setPreview] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   return (
-    <div className="report">
-      <p className="setting-help">{t("settings.reportHelp")}</p>
-      {preview === null ? (
+    <div className="setting-row">
+      <div className="setting-text">
+        <span className="setting-title">{t("settings.report")}</span>
+        <span id={helpId} className="setting-help">
+          {t("settings.reportHelp")}
+        </span>
+      </div>
+      {preview === null && (
+        // Short on screen beside its title; the full action is its name for screen readers.
         <button
           type="button"
           className="button secondary"
+          aria-label={t("settings.saveReport")}
+          aria-describedby={helpId}
           disabled={action.pending}
           onClick={() => {
             void action.run(async () => {
-              setPreview(await backend.previewErrorReport());
+              const text = await backend.previewErrorReport();
+              setSaved(null);
+              setPreview(text);
             });
           }}
         >
-          {t("settings.saveReport")}
+          {t("settings.reportButton")}
         </button>
-      ) : (
-        <>
-          <p className="field-label">{t("settings.reportPreview")}</p>
-          <pre className="report-preview" tabIndex={0}>
+      )}
+      {preview !== null && (
+        <div className="setting-feedback">
+          <p id={previewId} className="setting-title">
+            {t("settings.reportPreview")}
+          </p>
+          <pre className="report-preview" tabIndex={0} aria-labelledby={previewId}>
             {preview}
           </pre>
           <div className="group-actions">
@@ -245,17 +284,24 @@ function ErrorReport() {
               onClick={() => {
                 void action.run(async () => {
                   const result = await backend.saveErrorReport();
-                  if (result.kind === "saved") setSaved(result.path);
+                  if (result.kind === "saved") {
+                    setSaved(result.path);
+                    setPreview(null);
+                  }
                 });
               }}
             >
               {t("common.save")}
             </button>
           </div>
-        </>
+        </div>
       )}
-      {saved && <Feedback>{t("common.saved", { path: saved })}</Feedback>}
-      {action.error !== null && <Feedback tone="error">{errorText(action.error, t)}</Feedback>}
+      {(saved !== null || action.error !== null) && (
+        <div className="setting-feedback">
+          {saved !== null && <Feedback>{t("common.saved", { path: saved })}</Feedback>}
+          {action.error !== null && <Feedback tone="error">{errorText(action.error, t)}</Feedback>}
+        </div>
+      )}
     </div>
   );
 }
@@ -269,26 +315,36 @@ function ResetDevice() {
   const t = useT();
   const backend = useBackend();
   const action = useAction();
+  const helpId = useId();
   const app = t("app.name");
   // A recovery that is not finished: the shell asked nothing; the window explains first.
   const [pending, setPending] = useState(false);
   if (pending) {
     return (
-      <div className="report">
-        <PendingResetWarning
-          onCancel={() => {
-            setPending(false);
-          }}
-        />
+      <div className="setting-row">
+        <div className="setting-feedback">
+          <PendingResetWarning
+            onCancel={() => {
+              setPending(false);
+            }}
+          />
+        </div>
       </div>
     );
   }
   return (
-    <div className="report">
-      <p className="setting-help">{t("reset.help", { app })}</p>
+    <div className="setting-row">
+      <div className="setting-text">
+        <span className="setting-title">{t("reset.action")}</span>
+        <span id={helpId} className="setting-help">
+          {t("reset.help", { app })}
+        </span>
+      </div>
       <button
         type="button"
-        className="button secondary"
+        className="button secondary is-danger"
+        aria-label={t("reset.action")}
+        aria-describedby={helpId}
         disabled={action.pending}
         onClick={() => {
           void action.run(async () => {
@@ -297,9 +353,13 @@ function ResetDevice() {
           });
         }}
       >
-        {t("reset.action")}
+        {t("reset.button")}
       </button>
-      {action.error !== null && <Feedback tone="error">{errorText(action.error, t)}</Feedback>}
+      {action.error !== null && (
+        <div className="setting-feedback">
+          <Feedback tone="error">{errorText(action.error, t)}</Feedback>
+        </div>
+      )}
     </div>
   );
 }

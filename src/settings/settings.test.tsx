@@ -7,7 +7,9 @@ import {
   cleanup,
   click,
   dialogTitle,
+  button,
   field,
+  maybeButton,
   openMenu,
   renderApp,
   renderWith,
@@ -22,17 +24,68 @@ afterEach(() => {
   cleanup();
 });
 
+/** The account's label and value pairs as the settings show them, with plain spaces. */
+function accountFacts(): [string, string][] {
+  const plain = (element: Element | null) => (element?.textContent ?? "").replace(/\s/g, " ");
+  return all('[role="dialog"] dl.settings-card .setting-row').map((row) => [
+    plain(row.querySelector("dt")),
+    plain(row.querySelector("dd")),
+  ]);
+}
+
 describe("settings (UX 11)", () => {
-  it("has only autostart, the network tiles, the language and updates, then account and about", async () => {
+  it("has only autostart, the network tiles, the language and updates, then account and help", async () => {
     await renderApp();
     await openMenu("Einstellungen");
     expect(dialogTitle()).toBe("Einstellungen");
     expect(all('[role="dialog"] input[type="checkbox"], [role="dialog"] select')).toHaveLength(4);
-    expect(text()).toContain("Server: drive.example.org");
-    expect(text()).toContain("Versionen bleiben 30 Tage erhalten.");
+    // Most used on top, starting over at the bottom.
+    expect(all('[role="dialog"] h3').map((heading) => heading.textContent)).toEqual([
+      "Allgemein",
+      "Updates",
+      "Konto",
+      "Bei Problemen",
+    ]);
+    expect(accountFacts()).toEqual([
+      ["Server", "drive.example.org"],
+      ["Speicherplatz", "41,2 GB von 100 GB belegt"],
+      ["Frühere Versionen", "30 Tage aufbewahrt"],
+    ]);
     expect(text()).toContain("Version 0.1.0");
     expect(text()).toContain("Deine Dateien liegen auf diesem Computer unverschlüsselt.");
     expect(text()).toContain("Auf dem Server sind deine Dateien verschlüsselt.");
+  });
+
+  it("names each switch by its title and describes it by its help line", async () => {
+    await renderApp();
+    await openMenu("Einstellungen");
+    const toggle = field("Beim Anmelden starten");
+    const name = document.getElementById(toggle.getAttribute("aria-labelledby") ?? "");
+    const help = document.getElementById(toggle.getAttribute("aria-describedby") ?? "");
+    expect(name?.textContent).toBe("Beim Anmelden starten");
+    expect(help?.textContent).toBe(
+      "Dann bleiben deine Ordner aktuell, ohne dass du daran denken musst.",
+    );
+    const language = document.querySelector<HTMLSelectElement>('[role="dialog"] select');
+    expect(document.querySelector(`label[for="${language?.id ?? ""}"]`)?.textContent).toBe(
+      "Sprache",
+    );
+  });
+
+  it("keeps the title and Close in place while only the groups scroll", async () => {
+    await renderApp();
+    await openMenu("Einstellungen");
+    const settings = document.querySelector('[role="dialog"] .settings');
+    expect(settings?.querySelector("h2")).toBeNull();
+    expect(settings?.contains(button("Schließen"))).toBe(false);
+  });
+
+  it("shows the account's notices with the account", async () => {
+    await renderApp("storage");
+    await openMenu("Einstellungen");
+    const notes = all('[role="dialog"] .settings-note').map((note) => note.textContent);
+    expect(notes.length).toBeGreaterThan(2);
+    expect(notes.at(-1)).toContain("Deine Dateien liegen auf diesem Computer unverschlüsselt.");
   });
 
   it("switches autostart", async () => {
@@ -85,6 +138,54 @@ describe("settings (UX 11)", () => {
     await click("Speichern");
     expect(mock.calls).toContain("saveErrorReport");
     expect(text()).toContain("Gespeichert: C:\\Users\\Alex\\Documents");
+    // Saved: the preview closes and the button is back for the next report.
+    expect(document.querySelector(".report-preview")).toBeNull();
+    expect(maybeButton("Fehlerbericht speichern")).toBeDefined();
+  });
+
+  it("titles both troubleshooting rows like every other row and names their buttons in full", async () => {
+    await renderApp();
+    await openMenu("Einstellungen");
+    const cards = all('[role="dialog"] .settings-card').slice(-2);
+    expect(cards.map((card) => card.querySelector(".setting-title")?.textContent)).toEqual([
+      "Fehlerbericht",
+      "Dieses Gerät zurücksetzen",
+    ]);
+    const buttons = cards.map((card) => card.querySelector("button"));
+    expect(buttons.map((element) => element?.textContent)).toEqual(["Speichern …", "Zurücksetzen"]);
+    expect(buttons.map((element) => element?.getAttribute("aria-label"))).toEqual([
+      "Fehlerbericht speichern",
+      "Dieses Gerät zurücksetzen",
+    ]);
+    const help = buttons.map(
+      (element) =>
+        document.getElementById(element?.getAttribute("aria-describedby") ?? "")?.textContent,
+    );
+    expect(help).toEqual([
+      "Enthält Versionen, Zustände und Fehlercodes. Keine Dateinamen, keine Inhalte, keine Schlüssel.",
+      "Für einen Neuanfang: Hangar Drive vergisst dein Konto auf diesem Gerät. Deine Dateien bleiben hier.",
+    ]);
+  });
+
+  it("cancels the error report without saving it", async () => {
+    const { mock } = await renderApp();
+    await openMenu("Einstellungen");
+    await click("Fehlerbericht speichern");
+    await click("Abbrechen");
+    expect(document.querySelector(".report-preview")).toBeNull();
+    expect(mock.calls).not.toContain("saveErrorReport");
+  });
+
+  it("shows an error from saving autostart below its switch", async () => {
+    const { mock } = await renderApp();
+    await openMenu("Einstellungen");
+    mock.controls.failNext = "unexpected";
+    const toggle = field("Beim Anmelden starten");
+    await click(toggle);
+    const row = toggle.closest(".setting-row");
+    expect(row?.querySelector('[role="alert"]')?.textContent).toContain(
+      "Etwas ist schiefgegangen.",
+    );
   });
 
   it("lists the keyboard shortcuts in the help", async () => {
@@ -110,7 +211,7 @@ describe("settings (UX 11)", () => {
     const { mock } = await renderApp();
     vi.spyOn(mock, "getAbout").mockResolvedValue({ ...about, updates: true });
     await openMenu("Einstellungen");
-    const line = all('[role="dialog"] .info-line')
+    const line = all('[role="dialog"] .setting-title')
       .map((element) => element.textContent)
       .find((content) => content.startsWith("Version "));
     expect(line).toBe("Version 0.1.0-12");
@@ -123,7 +224,11 @@ describe("reset this device", () => {
   it("asks natively only, then goes back to the welcome", async () => {
     const { mock } = await renderApp();
     await openMenu("Einstellungen");
-    expect(text()).toContain("Hilfe");
+    // The last thing in the window, in a card of its own after the error report.
+    const cards = all('[role="dialog"] .settings-card');
+    expect(cards.at(-1)?.classList.contains("is-danger")).toBe(true);
+    expect(cards.at(-1)?.textContent).toContain("Dieses Gerät zurücksetzen");
+    expect(cards.at(-2)?.textContent).toContain("Fehlerbericht");
     mock.controls.nativeConfirm = "no";
     await click("Dieses Gerät zurücksetzen");
     expect(mock.calls).toContain("resetDevice");

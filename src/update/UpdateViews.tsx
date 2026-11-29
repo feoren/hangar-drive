@@ -1,10 +1,12 @@
 // The three places updates show up: a quiet hint in the header while an update waits (one click
 // installs it after the native question), the dialog of "Check for updates" in the main menu, and
-// the Updates section in Settings with its status line and the "on its own" switch.
+// the Updates group in Settings: the version with its status line and one button, and the "on its
+// own" switch.
 
 import { useId } from "react";
 
 import { useLanguage, useT } from "../i18n";
+import { SettingsGroup, SwitchRow } from "../settings/SettingRows";
 import { Dialog } from "../ui/Dialog";
 import { UpdateIcon } from "../ui/icons";
 import { Feedback, Loading } from "../ui/parts";
@@ -203,14 +205,16 @@ export function UpdateDialog({ onClose }: { readonly onClose: () => void }) {
   );
 }
 
-/** The Updates section of Settings: the status line, the one button and the switch. */
-export function UpdatesSection() {
+/**
+ * The Updates group of Settings: the version this is, with the update status below it and the one
+ * button next to it, then the switch for checks on its own. A build without in-app updates shows
+ * the version and says where new versions come from.
+ */
+export function UpdatesSection({ version }: { readonly version: string | null }) {
   const t = useT();
   const language = useLanguage();
   const updates = useUpdates();
-  const titleId = useId();
-  const autoId = useId();
-  const autoHelp = useId();
+  const lineId = useId();
   const saving = useAction();
   const { state } = updates;
   const app = t("app.name");
@@ -218,47 +222,28 @@ export function UpdatesSection() {
   const busy =
     state.kind === "checking" || state.kind === "installing" || state.kind === "restarting";
   const install = state.kind === "available";
+  const title = version === null ? app : t("settings.version", { version });
 
   return (
-    <section className="settings-group" aria-labelledby={titleId}>
-      <h3 id={titleId} className="section-label">
-        {t("updater.title")}
-      </h3>
-      {state.kind === "off" ? (
-        <p className="info-line">{t("updater.off", { app })}</p>
-      ) : (
-        <>
-          <div className="setting">
-            <label className="switch" htmlFor={autoId}>
-              <input
-                id={autoId}
-                type="checkbox"
-                role="switch"
-                checked={updates.auto}
-                aria-describedby={autoHelp}
-                disabled={saving.pending}
-                onChange={(event) => {
-                  const on = event.target.checked;
-                  void saving.run(() => updates.setAuto(on));
-                }}
-              />
-              <span className="switch-track" aria-hidden="true" />
-              <span className="setting-label">{t("updater.auto")}</span>
-            </label>
-            <p id={autoHelp} className="setting-help">
-              {t("updater.autoHelp", { app })}
-            </p>
-            {saving.error !== null && (
-              <Feedback tone="error">{errorText(saving.error, t)}</Feedback>
-            )}
-          </div>
-          <div className="update-status">
-            <p className={`info-line${state.kind === "failed" ? " is-error" : ""}`} role="status">
+    <SettingsGroup title={t("updater.title")}>
+      <div className="settings-card">
+        <div className="setting-row">
+          <div className="setting-text">
+            <span className="setting-title">{title}</span>
+            {/* Always there, so a screen reader hears every change of the status. */}
+            <span
+              id={lineId}
+              className={`setting-help${state.kind === "failed" ? " is-error" : ""}`}
+              role="status"
+            >
               {line}
-            </p>
+            </span>
+          </div>
+          {state.kind !== "off" && (
             <button
               type="button"
-              className="button secondary small"
+              className={`button ${install ? "primary" : "secondary"}`}
+              aria-describedby={lineId}
               disabled={busy}
               onClick={() => {
                 if (install) installHere(updates);
@@ -267,10 +252,29 @@ export function UpdatesSection() {
             >
               {install ? t("update.now") : t("updater.check")}
             </button>
-          </div>
-          {state.kind === "installing" && <UpdateProgress percent={state.percent} />}
-        </>
-      )}
-    </section>
+          )}
+          {state.kind === "installing" && (
+            <div className="setting-feedback">
+              <UpdateProgress percent={state.percent} />
+            </div>
+          )}
+        </div>
+        {state.kind !== "off" && (
+          <SwitchRow
+            label={t("updater.auto")}
+            help={t("updater.autoHelp", { app })}
+            checked={updates.auto}
+            disabled={saving.pending}
+            onChange={(on) => {
+              void saving.run(() => updates.setAuto(on));
+            }}
+          >
+            {saving.error !== null && (
+              <Feedback tone="error">{errorText(saving.error, t)}</Feedback>
+            )}
+          </SwitchRow>
+        )}
+      </div>
+    </SettingsGroup>
   );
 }

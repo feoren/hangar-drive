@@ -10,7 +10,9 @@
 // such as "ru", "groups" (three group tabs), "narrow" (640 px), "wide" (1100 px) or an exact width
 // such as "w736", "scrolled" (the
 // list scrolled, the folder head on top), "search" (a search with a few hits) and "focus" (the
-// third folder chosen with the keyboard). They land in
+// third folder chosen with the keyboard), "settings" (the settings open), "end" (the open dialog
+// scrolled to its end), "report" (the error report's preview open, English only) and "big" (text
+// at 200 %). They land in
 // tests/.tmp/readme-previews unless --out names another folder.
 //
 // The mock backend keeps its logic; only its example data (fixtures.ts), the starting state of
@@ -297,6 +299,34 @@ function previewScene(name) {
   if (parts.includes("scrolled")) {
     steps.push({
       run: `(() => { document.querySelector(".main").scrollTop = 420; return true; })()`,
+      ready: "true",
+    });
+  }
+  if (parts.includes("big")) {
+    // The Windows text size setting at 200 %: the 13 px root doubled.
+    steps.push({
+      run: `(() => { document.documentElement.style.fontSize = "26px"; return true; })()`,
+      ready: "true",
+    });
+  }
+  if (parts.includes("settings")) {
+    steps.push({ run: key(",", { ctrl: true }), ready: shows("[role=dialog] .settings") });
+  }
+  if (parts.includes("report")) {
+    // The error report's preview open, below its row.
+    steps.push({
+      run: click('[role=dialog] button[aria-label="Save error report"]'),
+      ready: shows("[role=dialog] .report-preview"),
+    });
+  }
+  if (parts.includes("end")) {
+    // The open dialog scrolled to its end.
+    steps.push({
+      run: `(() => {
+        const scroller = document.querySelector("[role=dialog] .settings") ?? document.querySelector("[role=dialog]");
+        scroller.scrollTop = scroller.scrollHeight;
+        return true;
+      })()`,
       ready: "true",
     });
   }
