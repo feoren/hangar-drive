@@ -13,6 +13,10 @@ Catalog of all wiki pages. Updated on every ingest.
 ## Syntheses
 - [[ux-concept]]: UX concept of the desktop app: setup in three steps, pairing, tray states, main window, problems, restore, devices, settings, accessibility and the full UI copy in German and English (sources: 3, updated: 2026-11-29)
 
+## Platforms
+- [[windows-explorer-integration]]: Explorer context menu (classic verbs with `AppliesTo`, the modern menu with a sparse package and signing) and status icons (overlay slots, Cloud Files) (sources: 1, updated: 2026-11-29)
+- [[windows-metered-and-power]]: detecting metered networks, battery and energy saver in an unpackaged app, with the chosen APIs and features (sources: 1, updated: 2026-11-29)
+
 ## Components
 _None yet._
 
@@ -27,3 +31,4 @@ _None yet._
 - [[transfer-responsiveness-measurement]]: own measurement of command latency during hanging uploads, live progress snapshots, parallel against serial downloads and the check of part files on Windows 11, and the Linux run of the sync crate in Docker (sources: 0, updated: 2026-11-28)
 - [[unix-inode-reuse-measurement]]: own measurement of inode reuse, birth time and ctime on overlayfs, tmpfs and a 9p bind mount in Docker, and of the replace test with and without the birth time (sources: 0, updated: 2026-11-26)
 - [[version-number-wikipedia]]: German Wikipedia "Versionsnummer": major, minor, revision, build number, reset rules, major version 0 (sources: 0, updated: 2026-11-26)
+- [[windows-system-state-measurement]]: own measurement of network cost, power state and registered shell extensions in an unpackaged process on Windows 11 build 26300 (sources: 0, updated: 2026-11-29)
