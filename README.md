@@ -38,7 +38,7 @@ of the [Hangar](https://github.com/feoren/hangar) family of desktop apps.
   <img alt="The Hangar Drive window with four synced folders: Documents with 1,234 files and 2.4 GB, up to date; Photos with 18,406 files, uploading 117; Projects with 5,912 files, downloading 3; and Music with 4,870 files, up to date. Each folder is one line with its path, its files and size and its status, and Add folder sits next to the search above the list. The header shows the version 0.2.1 with a beta badge, the upload at 4.1 MB/s and the download at 1.5 MB/s as small graphs of the last minute, and the status Syncing 120 files" src="docs/images/hangar-drive-dark.png">
 </picture>
 
-**Status:** beta. Version 0.1.0 is out for Windows 10 and 11 (x64) on the
+**Status:** beta. The current version for Windows 10 and 11 (x64) is on the
 [releases page](https://github.com/feoren/hangar-drive/releases); macOS and Linux are planned. The
 code has been through internal security reviews, but the cryptography has **not been reviewed
 externally**. Do not use Hangar Drive for files you have no other copy of. What is built and what is
