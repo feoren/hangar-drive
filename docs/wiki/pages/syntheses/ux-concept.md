@@ -1564,7 +1564,8 @@ entry. They are one view with two tabs, so there is one place to learn. [Design]
 - Rows: name, "Dieses Gerät" or last seen, added date. Row menu: "Umbenennen" (for every device,
   because all are the person's own), "Sicherheitsnummer anzeigen", "Entfernen".
   [Design]
-- A device not seen for 90 days gets a muted hint "Lange nicht gesehen. Entferne es, wenn du es
+- A device not seen for 30 days (the retention window, ADR 0001 amendment "held transfers wired,
+  last seen in the app, recovery sheet reminder") gets a muted hint "Lange nicht gesehen. Entferne es, wenn du es
   nicht mehr hast." [Design]
 - The recovery device of the account log is not shown as a device but as the recovery code row.
   [Design]

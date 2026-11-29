@@ -4810,3 +4810,65 @@ hint "Lange nicht gesehen". Before this amendment the server kept no such time, 
 - **Rounding:** one hour is enough for "zuletzt vor ..." beyond the first hour and for a 90 day
   hint, and keeps the stored data, its copies in backups and the write load small. The app words
   a time within the current hour without minutes, since the server never knows them.
+
+## Amendment 2026-11-29: held transfers wired, last seen in the app, recovery sheet reminder
+
+The app shell now feeds the hold for large transfers, the device list shows the server's last
+seen times, and the engine knows which recovery sheet this device printed.
+
+- **Held transfers in the shell** (`src-tauri/src/conditions.rs`, `upkeep.rs`, `state.rs`,
+  `lib.rs`):
+  - The `ConditionsMonitor` starts once at app start and lives in the app state. Its
+    `ConditionsWatch` implements `TransferConditions` by the rule `large_transfers`: a metered
+    network gives `MeteredNetwork`, battery with the energy saver gives `EnergySaver`, anything
+    else (battery alone, unknown, offline) holds nothing. It is set on the engine in the opener,
+    before the first pass. The shell's threshold is the engine's `LARGE_TRANSFER_BYTES`.
+  - A thread of the shell (`upkeep`) waits for changes of the conditions and nudges the engine
+    only when large transfers switch between going and waiting, so held files start at once.
+  - "Sync now" (window and tray) lets held files go: `Shell::sync_now` sets a flag that the
+    nudge's engine call takes (`release_held_transfers`, then the pass). A click while a nudge
+    still waits gets a call of its own, so the release is never lost.
+  - `SyncSummary::waiting_reason` (`waitingReason`) names the reason of the held files, `None`
+    while none waits.
+  - When the power source or battery saver notification cannot be registered, the conditions
+    thread reads `GetSystemPowerStatus` every 60 s (`poll_plan`, `Deadlines`); the 24H2 energy
+    saver keeps the value of its own notification. The network cost is polled as before when
+    its event cannot be registered.
+  - The same thread reads `localfs::permissions_not_kept` at least once a minute and logs a
+    rise with the count only, never a path.
+- **Last seen in the client** (`http.rs`, `engine.rs`, `memory.rs`):
+  - `ServerApi::devices_seen` reads `GET /api/v1/account/devices` with the device session; a
+    `401` signs in again, and the `not_found` of an older server without the route reads as no
+    times. The default of the trait has none.
+  - `list_devices` reads the times at most once an hour, after a failed read again after 5
+    minutes, only while the server answers and never during a setup or a recovery; a failed
+    read keeps the last answer. A clock set back does not postpone the next read beyond an
+    hour. `device_list` gives the list without a call and serves every
+    other path (rename, remove, disconnect, pairing, recovery).
+  - This device shows its own clock, never the server's time for it. A time in the future is
+    shown as now. Only devices the verified log lists as current get a time; the recovery
+    device is never listed (UX 10.1).
+  - `DeviceList::not_seen_for_long` names the other devices with a time at least
+    `not_seen_days` days ago, for a calm hint; `not_seen_days = min(RETENTION_DAYS, 30)`, 30
+    today. A device away longer than the retention window has missed versions and deleted
+    items the server no longer keeps, and a lost device keeps its keys until it is removed. A
+    device without a time is never in the list.
+  - This replaces the 90 days of UX 10.1 and of the amendment "last seen per device": after 90
+    days a device has long since missed what the server dropped after 30, so the hint would come
+    too late to help. UX 10.1 now names 30 days; the hour rounding is fine for either.
+  - As in the amendment "last seen per device": only the display reads it. No sync, retention,
+    removal or recovery rule does.
+- **Recovery sheet reminder** (`reminder.rs`, `engine.rs`, `src-tauri/src/settings.rs`):
+  - The engine notes per account the recovery device whose code it issued with a version 4
+    sheet (`sheet_v4`): at the setup, at a confirmed renewal and at the end of a recovery.
+  - Only the device that issued the current code reports `oldSheet`: it issued it without the
+    note, so before version 4. A device that joined later cannot know the sheet and reminds
+    only periodically.
+  - The pure rule (`reminder::recovery_reminder`): never in the first 7 days after this device
+    joined the account; an old sheet is due, and "I still have it" quiets it for 30 days only,
+    since its gap stays until a new sheet is printed; otherwise due 182 days after the later of
+    the code's creation (from the log) and the last "I still have it". A last confirmation in
+    the future counts as none.
+  - The time of the last confirmation is kept by the shell in its settings
+    (`recovery_reminded_ms`), so per device. Commands `get_recovery_reminder` and
+    `confirm_recovery_reminder`; "print again" is the existing `renew_recovery_code`.

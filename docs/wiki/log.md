@@ -287,3 +287,6 @@ pages/decisions/0001-foundation.md: new amendment for the follow-up of the deep 
 
 ## [2026-11-29] update | Last seen per device
 pages/decisions/0001-foundation.md: new amendment "last seen per device": the server keeps the start of the UTC hour of each device's last admitted call, read along in the session check and written at most once an hour, and serves it to the account's own devices at GET /api/v1/account/devices (recovery sessions refused, a removed device's row deleted in the same transaction). Only the display depends on it; a malicious server can only hide or fake a hint.
+
+## [2026-11-29] update | Held transfers wired, last seen in the app, recovery sheet reminder
+pages/decisions/0001-foundation.md: new amendment. The app shell feeds the hold for large transfers (conditions monitor, upkeep nudge, "Sync now" releases held files, `waitingReason`); the client reads the server's last seen times at most once an hour and names devices not seen for 30 days, which replaces the 90 days of UX 10.1 (the retention window); the engine notes the version 4 sheet and a pure rule reminds of an old sheet or every six months. pages/syntheses/ux-concept.md 10.1: 30 days.
