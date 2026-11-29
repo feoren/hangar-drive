@@ -4872,3 +4872,57 @@ seen times, and the engine knows which recovery sheet this device printed.
   - The time of the last confirmation is kept by the shell in its settings
     (`recovery_reminded_ms`), so per device. Commands `get_recovery_reminder` and
     `confirm_recovery_reminder`; "print again" is the existing `renew_recovery_code`.
+
+## Amendment 2026-11-29: recent changes per folder
+
+The board asked for a list of a folder's recent changes with device and time, and for deleted
+files that come back with one click. Most of it was there: the timeline (UX 9.1) lists sessions
+with counts, the tree of an entry compares it with now, and the trash (UX 9.3) restores deleted
+files at their old place. What the person could not see is **which file** changed in a session
+and how: the timeline says "3 Dateien geändert" without names, the tree compares with now
+rather than with the state before, and the activity list of the main window is this device's
+memory of the running session only, for all folders together.
+
+- **One more view on the same history** (`changes.rs`, `EngineCore::get_changes`,
+  `api::ChangePage`): no new store, no new record, no server change. The engine walks the heads
+  of the folder's timeline (side commits left out, as in the timeline and the trash) newest
+  first and compares each head's tree with the tree of the head before it. Every difference is
+  one row: a file added, changed (its content), deleted, renamed or moved, and a directory
+  renamed or moved. Added and deleted directories give no row of their own; their files do.
+  A change of the modification time, the execute flag or the conflict link alone gives no row,
+  so the list names only what the person can see in the file. The oldest known head has no
+  predecessor and gives no rows: it would list the whole folder as new.
+- **Moved and renamed at once:** the row stays `moved` with the old parent in `from`, and
+  `from_name` carries the old name, set only when the name changed too. A kind of its own
+  (`movedRenamed`) was weighed and rejected: it would still need both the old parent and the old
+  name, so `from` would hold two things or a second field would be needed anyway, and the kinds
+  would no longer each mean one thing (another parent, another name).
+- **Who and when:** the head's writer and `seen_at_ms`, as in the timeline. A side commit and
+  its merge come from the same device in one call, so the merge's writer is the right name. The
+  name comes from the verified device list of the account log (`current_devices` with
+  `device_display_name`), now one helper for the timeline, the trash and this list; a device no
+  longer in the log has no name, and the window says "unbekanntes Gerät".
+- **Bounded and paged:** a page holds at most `changes::PAGE.rows` (100) rows and compares at
+  most `changes::PAGE.pairs` (20) pairs of heads, so one call decodes at most 21 trees however quiet the
+  history is. The cursor names the newer head of the pair it stopped in and how many of that
+  pair's rows were sent (`<commit hex>:<count>`); the rows of a pair are sorted by path, then
+  item ID, so the next page continues exactly. Heads that arrive meanwhile do not move the
+  cursor. A cursor whose head is no longer in the timeline, or that does not parse, is refused
+  (`invalid`). A pair whose tree the server no longer holds is counted (`expired_count`) and
+  skipped; an offline error ends the call, so the window shows the error instead of "expired".
+- **Restoring takes the existing paths, nothing parallel:**
+  - A deleted file that is still gone carries `trash_id`, the trash's own item ID
+    (`<commit before the delete>:<item>`), and its "Wiederherstellen" calls `restoreTrash`. That
+    runs `FolderSync::restore_items`: the current state is pulled first, an item that is back
+    already stays as it is, a name now held by another file gives the `(restored <date>)` name,
+    the restore is a new commit with an undo token, and the budget, quota and expiry answers are
+    those of the trash. A deleted file that is back has no `trash_id` and no button.
+  - A changed file carries `before_id`, the timeline entry before the change. "Frühere Fassung"
+    opens the versions tab on that entry, where `restoreFile` with its rules (UX 9.2) brings the
+    old content back; the list itself never replaces a file.
+- **Why not more:** the history of one file stays the timeline's filter (the shell still does
+  not narrow `getTimeline` by `path`, see `get_timeline` in `src-tauri/src/commands.rs`). A
+  persistent activity log was rejected: it would be a second record of the same facts that can
+  disagree with the history, and unlike the history it would be neither signed nor verified.
+- **Command:** `get_changes(folder_id, cursor)`, granted in the main window's capability like
+  every other command.

@@ -1388,8 +1388,10 @@ The dialog has one decision per screen. [ADR 4 "Re-anchor" step 1, Design]
 
 ## 9. Restore
 
-All restore views open from a folder row ("Frühere Versionen", "Papierkorb") or from an activity
-entry. They are one view with two tabs, so there is one place to learn. [Design]
+All restore views open from a folder row ("Letzte Änderungen", "Frühere Versionen",
+"Papierkorb") or from an activity entry. They are one view with three tabs ("Änderungen",
+"Versionen", "Papierkorb", 9.5, 9.1 and 9.3), so there is one place to learn. [Design] Left and
+Right move between the tabs and wrap around, Home and End jump to the first and the last.
 
 ### 9.1 Earlier versions of a folder (timeline)
 
@@ -1549,6 +1551,45 @@ entry. They are one view with two tabs, so there is one place to learn. [Design]
   retained version). It selects the last version before the first one after that date that
   contains a change by that device, and shows the same advice to remove the device first.
   [Design for the two fields]
+
+### 9.5 Recent changes of a folder
+
+```text
+| Letzte Änderungen in „Hangar Drive“   [Änderungen|Versionen|Papierkorb] |
+|  Bericht.docx      Projekte\                          [Frühere Fassung]  |
+|                    geändert · heute, 11:20 · Arbeitslaptop               |
+|  Notizen.txt       gelöscht · gestern, 18:02 · Laptop [Wiederherstellen] |
+|  Plan 2.xlsx       Projekte\                                             |
+|                    umbenannt, vorher „Plan.xlsx“ · gestern, 18:02 · Laptop |
+|  [ Ältere Änderungen laden ]                    12 Änderungen angezeigt  |
+|  Versionen bleiben {days} Tage erhalten. Das legt dein Server fest.     |
+```
+
+- **Why.** [Design, board card "Kürzlich gelöscht und letzte Änderungen"] The timeline (9.1)
+  says "3 Dateien geändert" but not which ones, and its tree compares with now. The activity list
+  of the main window knows only this device's running session. The person asks "what happened
+  here, and who did it": this tab answers it file by file. [ADR 0001, amendment "recent changes
+  per folder"]
+- **Content.** One row per file that was added ("neu"), changed ("geändert"), deleted
+  ("gelöscht"), renamed ("umbenannt, vorher „{name}“") or moved ("verschoben, vorher in {dir}",
+  "verschoben, vorher ganz oben" from the top level; moved and renamed at once keeps the old
+  name, "verschoben und umbenannt, vorher „{name}“ in {dir}" or "... ganz oben"), and per
+  directory renamed or moved; newest
+  first, with the time in the timeline's words ("heute, 11:20") and the device's name from the
+  verified device list ("unbekanntes Gerät" for one no longer in the account). The folder path
+  sits below the name, as in the trash. [ADR 0001, Design]
+- **One click back.** A deleted file that is still gone has "Wiederherstellen": the trash's
+  restore, at the old place, with the trash's feedback line and "Rückgängig" (9.3). A file that
+  is back already says "wieder da" and has no button. A changed file has "Frühere Fassung",
+  which opens the "Versionen" tab on the version before that change; there "Wiederherstellen"
+  works as in 9.2. Nothing in this tab replaces a file by itself. [ADR 5, Design]
+- **Long histories.** The list loads 100 rows at a time; "Ältere Änderungen laden" adds the
+  next ones below and keeps the focus on the button; the line beside it ("12 Änderungen
+  angezeigt", `changes.shown`, a polite live region) tells screen readers that rows came.
+  Versions the server no longer holds end the list with `restore.expiredOlder`, followed by the
+  retention line. [Design, ADR 0001 amendment "recent changes per folder"]
+- **Keyboard.** The rows are a plain list; Tab reaches each button, whose name carries the
+  file's name ("„Notizen.txt“ wiederherstellen", "Frühere Fassung von „Bericht.docx“"). [Design]
 
 ## 10. Devices
 
@@ -2374,6 +2415,29 @@ is the kind of small mistake that makes an app feel careless. [Design]
 | `trash.restoreSelected.other` | {count} Dateien wiederherstellen | Restore {count} files |
 | `trash.select` | „{name}“ auswählen | Select “{name}” |
 | `trash.noMatch` | Nichts gefunden für „{query}“. | Nothing found for “{query}”. |
+| `folder.menu.changes` | Letzte Änderungen | Recent changes |
+| `restore.tab.changes` | Änderungen | Changes |
+| `changes.title` | Letzte Änderungen in „{folder}“ | Recent changes in “{folder}” |
+| `changes.list` | Änderungen, neueste zuerst | Changes, newest first |
+| `changes.added` | neu | new |
+| `changes.changed` | geändert | changed |
+| `changes.deleted` | gelöscht | deleted |
+| `changes.renamed` | umbenannt, vorher „{name}“ | renamed, was “{name}” |
+| `changes.moved` | verschoben, vorher in {dir} | moved, was in {dir} |
+| `changes.movedFromTop` | verschoben, vorher ganz oben | moved, was at the top |
+| `changes.movedRenamed` | verschoben und umbenannt, vorher „{name}“ in {dir} | moved and renamed, was “{name}” in {dir} |
+| `changes.movedRenamedFromTop` | verschoben und umbenannt, vorher „{name}“ ganz oben | moved and renamed, was “{name}” at the top |
+| `changes.line` | {what} · {when} · {device} | {what} · {when} · {device} |
+| `changes.unknownDevice` | unbekanntes Gerät | unknown device |
+| `changes.earlier` | Frühere Fassung | Earlier version |
+| `changes.earlierOf` | Frühere Fassung von „{name}“ | Earlier version of “{name}” |
+| `changes.restoreOf` | „{name}“ wiederherstellen | Restore “{name}” |
+| `changes.isBack` | wieder da | back again |
+| `changes.more` | Ältere Änderungen laden | Load older changes |
+| `changes.loadingMore` | Wird geladen … | Loading … |
+| `changes.empty` | Noch keine Änderungen. | No changes yet. |
+| `changes.shown.one` | {count} Änderung angezeigt | {count} change shown |
+| `changes.shown.other` | {count} Änderungen angezeigt | {count} changes shown |
 
 ### 13.9 Devices
 

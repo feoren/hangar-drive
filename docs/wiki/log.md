@@ -296,3 +296,6 @@ pages/syntheses/ux-concept.md: 6.1 the waiting line follows the hold reason (met
 
 ## [2026-11-29] update | Folder handover: the sender's side and two mismatches
 pages/decisions/0004-hangar-folder-handover.md: new amendment. Hangar's side read against the contract: nothing to add in Hangar Drive (link handler, registration, question, list); a start reaches the flow only with the link as the one argument (Windows, Linux) or as an open URL event (macOS). Mismatch 1: Hangar reads `folders.json` below `data_local_dir`, Hangar Drive writes it below `config_local_dir`, which differ on Linux; Hangar follows. Mismatch 2: Hangar Drive refuses invisible characters, Hangar checks control characters only; Hangar mirrors the rule. Two tests in `src-tauri/src/lib.rs` pin the sender's encoding and the place of the list.
+
+## [2026-11-29] update | Recent changes per folder
+ADR 0001 amendment "recent changes per folder": file by file changes between consecutive heads, device names from the verified list, a file moved and renamed at once keeps its old name (`from_name`), pages of 100 rows and 20 pairs with a head-anchored cursor, restore only through restoreTrash and restoreFile. UX concept: section 9 now has three tabs, new 9.5, catalog 13.8 extended. Pages: [[0001-foundation]], [[ux-concept]].
