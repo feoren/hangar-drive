@@ -87,14 +87,20 @@ the same choice the sister desktop app made in its own ADR 0002.
 ## Signed updates (amendment 2026-11-26, app shell security review)
 
 The app updates itself only through `tauri-plugin-updater`, which installs an update only when its
-minisign signature verifies against the public key in `src-tauri/tauri.conf.json`. Until the owner
-puts that key and an endpoint there, the plugin is not registered and the command `install_update`
-answers "updates are off" (`src-tauri/src/updater.rs`); no key is in the repository.
+minisign signature verifies against the public key in `src-tauri/tauri.conf.json`. Without that
+key and an endpoint the plugin is not registered and the command `install_update` answers
+"updates are off" (`src-tauri/src/updater.rs`). Since 2026-11-29 the public key (key id
+`DD750AEB8F6B370F`) is in `plugins.updater.pubkey`, so builds from then on offer updates; the
+private key is not in the repository.
 
 **Making the key (owner, once, on the release machine):**
 
-1. `pnpm tauri signer generate -w "%USERPROFILE%\.tauri\hangar-drive.key"`, with a strong
-   password. The private key stays in `%USERPROFILE%\.tauri\hangar-drive.key`: never in the
+1. `pnpm tauri signer generate -w "%USERPROFILE%\.tauri\hangar-drive.key"` in cmd, or
+   `pnpm tauri signer generate -w "$env:USERPROFILE\.tauri\hangar-drive.key"` in PowerShell, with
+   a strong password. PowerShell does not expand `%USERPROFILE%`: there the first form writes the
+   key into a folder named `%USERPROFILE%` below the current directory (seen on 2026-11-29, the key
+   then had to be moved out of the repository before anything was committed). The private key
+   stays in `%USERPROFILE%\.tauri\hangar-drive.key`: never in the
    repository, never in a synced or cloud folder (OneDrive, Dropbox, the Hangar Drive folders),
    backed up offline (for example on a USB stick in a safe). A lost key means no update can reach
    the installed apps any more; a leaked key means anyone can ship one.

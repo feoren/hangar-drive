@@ -260,3 +260,6 @@ pages/syntheses/ux-concept.md 6.3: on the owner's request for a list and grid th
 
 ## [2026-11-29] update | In-app updates: delivery and window
 pages/decisions/0002-version-scheme.md: amendment "Update delivery": the only endpoint is the public GitHub release (`releases/latest/download/latest.json`), `requireSignedVersion` on, `installMode` passive, no `createUpdaterArtifacts` (the build never sees the key; `tauri signer sign --app-version` signs the installer afterwards), `tools/update_manifest.py` verifies every signature with `src-tauri/examples/verify_update_sig.rs` before it writes `latest.json`, and how the window checks (5 s after the start, every 6 hours, a setting) and installs (native question, progress events, restart). The signer flag is marked unverified for this app.
+
+## [2026-11-29] update | Updater public key in place
+pages/decisions/0002-version-scheme.md: the owner made the signing key; its public key (key id `DD750AEB8F6B370F`) is now in `plugins.updater.pubkey`, so builds offer updates. Step 1 of "Making the key" names the PowerShell form, since PowerShell does not expand `%USERPROFILE%` and the cmd form wrote the key into the repository folder (moved out before any commit).

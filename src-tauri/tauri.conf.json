@@ -23,7 +23,7 @@
       }
     },
     "updater": {
-      "pubkey": "",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IERENzUwQUVCOEY2QjM3MEYKUldRUE4ydVA2d3AxM1lJdFhId1NLa3YvY0Z0R2hRajh3a0tlek0xeEQ2Nm5GWlN3TnV2UWdGWTYK",
       "endpoints": ["https://github.com/feoren/hangar-drive/releases/latest/download/latest.json"],
       "requireSignedVersion": true,
       "windows": {
