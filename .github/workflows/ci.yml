@@ -21,6 +21,12 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same branch makes an older run that is still going pointless: it is
+# cancelled, so its runners do not hold up the run that counts.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check:
     strategy:
@@ -30,6 +36,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     # A hung test or install must not hold a runner for the default six hours.
     timeout-minutes: 60
+    # No debug info and no incremental state: CI never debugs, and both made the build folder
+    # several times larger, too large to keep between runs (the cache below).
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
     steps:
       # Third-party actions are pinned to a commit (a tag can be moved); Dependabot proposes updates.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -53,6 +64,20 @@ jobs:
         with:
           toolchain: 1.100.0
           components: rustfmt, clippy
+
+      # The crates and the build folder from the last run with the same lock file: without them
+      # every run compiled the whole dependency tree of the app (about 500 crates) on three
+      # platforms, most of its 20 minutes. A changed lock file starts from the closest older
+      # cache. The official action (MIT); the toolchain is part of the key.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: cargo-${{ runner.os }}-1.100.0-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-1.100.0-
 
       # Per the Tauri prerequisites for Linux: WebKitGTK 4.1 and companion libraries.
       - name: Linux dependencies
