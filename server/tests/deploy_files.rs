@@ -233,3 +233,30 @@ fn the_process_limit_leaves_room_for_every_thread_the_server_starts() {
     let database = hangar_drive_server::db::MAX_CONNECTIONS as usize;
     assert!(hangar_drive_server::MAX_BLOCKING_THREADS + database + workers + 16 <= limit);
 }
+
+#[test]
+fn the_image_stubs_every_target_a_copied_manifest_names() {
+    // The image copies only the manifests of the app and the sync crate (their sources stay out
+    // of the build context) and stubs their targets, so Cargo can read the workspace. A target
+    // a manifest names by its file, such as an `[[example]]`, needs a stub of its own: without
+    // it Cargo refuses the manifest and the image build fails (seen with verify_update_sig).
+    let dockerfile = repo_file("server/Dockerfile");
+    for (dir, manifest) in [
+        ("src-tauri", repo_file("src-tauri/Cargo.toml")),
+        (
+            "crates/hangar-drive-sync",
+            repo_file("crates/hangar-drive-sync/Cargo.toml"),
+        ),
+    ] {
+        let mut names = manifest.split("[[example]]").skip(1);
+        for section in names.by_ref() {
+            let name = section
+                .lines()
+                .find_map(|l| l.trim().strip_prefix("name = "))
+                .map(|n| n.trim_matches('"'))
+                .unwrap_or_else(|| panic!("{dir}: an example without a name"));
+            let stub = format!("{dir}/examples/{name}.rs");
+            assert!(dockerfile.contains(&stub), "the Dockerfile stubs no {stub}");
+        }
+    }
+}

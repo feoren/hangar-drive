@@ -60,7 +60,9 @@ RUN for crate in crates/hangar-drive-protocol crates/hangar-drive-crypto \
         crates/hangar-drive-sync server src-tauri; do \
       mkdir -p "$crate/src" && : > "$crate/src/lib.rs"; \
     done \
- && echo 'fn main() {}' > server/src/main.rs
+ && echo 'fn main() {}' > server/src/main.rs \
+ && mkdir -p src-tauri/examples \
+ && echo 'fn main() {}' > src-tauri/examples/verify_update_sig.rs
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     xx-cargo build --release --locked --package hangar-drive-server
 
