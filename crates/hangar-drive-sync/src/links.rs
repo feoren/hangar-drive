@@ -5,13 +5,16 @@
 //! | Invite | `https://<server>[/<base>]/join#<invite>` | the server address, the invite token, optionally the server ID and the SPKI pin |
 //! | Invite, deep link | `hangar-drive://join#<invite>@<server URL>` | the same; the server's `/join` page opens it |
 //! | Pairing | `hangar-drive://pair#<offer>` | the signed pairing offer, base64url |
-//! | Recovery | `hangar-drive://recover#<sheet>` | the recovery sheet's server address, server ID, account ID, genesis anchor and anchor tag, never the code |
+//! | Recovery | `hangar-drive://recover#<sheet>` | the recovery sheet's server address, server ID, account ID, genesis anchor, pin and tag, never the code |
 //!
 //! `<invite>` is `<token>[.<server ID>[.<pin>]]`: the 16 byte token in base64url (22
 //! characters), the server ID in lowercase hex (32), the SHA-256 of the server's
-//! SubjectPublicKeyInfo in base64url (43). `<sheet>` is base64url of the recovery sheet's bytes,
-//! version 3 (`hangar_drive_crypto::recovery::RecoverySheet`: account ID, server ID, the genesis
-//! anchor, the code's anchor tag over both, the optional SPKI pin and the server URL).
+//! SubjectPublicKeyInfo in base64url (43). `<sheet>` is base64url of the recovery sheet's bytes
+//! (`hangar_drive_crypto::recovery::VersionedSheet`: account ID, server ID, the genesis anchor,
+//! the code's tag, the optional SPKI pin and the server URL). New sheets are version 4, whose tag
+//! binds every one of these fields, so a link with another address, server ID or pin is refused
+//! before anything is sent; version 3, whose tag binds account and genesis anchor only, is still
+//! read, and its sheet should be printed again ([`SheetVersion::needs_reprint`]).
 //!
 //! Every parser is strict: surrounding white space is trimmed and nothing else is forgiven.
 //! No query, no user info, no white space or second `#` inside, canonical base64url and hex
@@ -20,8 +23,8 @@
 //! link is at most [`MAX_LINK_LEN`] characters. Anything else is [`LinkError`], never a
 //! partly read link.
 
-pub use hangar_drive_crypto::recovery::RecoverySheet;
 use hangar_drive_crypto::recovery::SheetError;
+pub use hangar_drive_crypto::recovery::{RecoverySheet, SheetVersion, VersionedSheet, WrongSheet};
 use hangar_drive_protocol::ids::{base64url, from_base64url, InviteToken, ServerId};
 use reqwest::Url;
 
@@ -211,16 +214,17 @@ pub fn parse_pairing_link(text: &str) -> Result<Vec<u8>, LinkError> {
     from_base64url(deep_fragment(text, "pair")?).ok_or(LinkError::Malformed)
 }
 
-/// The recovery link of a sheet; the code is never part of it.
-pub fn recovery_link(sheet: &RecoverySheet) -> String {
+/// The recovery link of a sheet, in the sheet's version; the code is never part of it.
+pub fn recovery_link(sheet: &VersionedSheet) -> String {
     format!("{SCHEME}://recover#{}", base64url(&sheet.encode()))
 }
 
-/// The sheet of a recovery link.
-pub fn parse_recovery_link(text: &str) -> Result<RecoverySheet, LinkError> {
+/// The sheet of a recovery link, version 3 or 4. Its tag is not checked here: only the code
+/// can ([`VersionedSheet::verify`]).
+pub fn parse_recovery_link(text: &str) -> Result<VersionedSheet, LinkError> {
     let text = clean(text)?;
     let bytes = from_base64url(deep_fragment(text, "recover")?).ok_or(LinkError::Malformed)?;
-    RecoverySheet::decode(&bytes).map_err(|e| match e {
+    VersionedSheet::decode(&bytes).map_err(|e| match e {
         SheetError::Insecure => LinkError::Insecure,
         SheetError::Malformed | SheetError::Version(_) => LinkError::Malformed,
     })
@@ -336,18 +340,23 @@ mod tests {
     #[test]
     fn recovery_links_carry_the_sheet_without_the_code() {
         use hangar_drive_protocol::ids::{AccountId, LogHash};
-        for pin in [None, Some([3u8; 32])] {
-            let sheet = RecoverySheet {
-                server_url: Url::parse("https://drive.example.org/").unwrap(),
-                server: server(),
-                account: AccountId::from_bytes([0xac; 16]),
-                genesis: LogHash::from_bytes([0x61; 32]),
-                pin,
-                anchor_tag: [0x7a; 16],
-            };
-            let link = recovery_link(&sheet);
-            assert!(link.starts_with("hangar-drive://recover#"));
-            assert_eq!(parse_recovery_link(&link).unwrap(), sheet);
+        for version in [SheetVersion::V3, SheetVersion::V4] {
+            for pin in [None, Some([3u8; 32])] {
+                let sheet = VersionedSheet::from_parts(
+                    version,
+                    RecoverySheet {
+                        server_url: Url::parse("https://drive.example.org/").unwrap(),
+                        server: server(),
+                        account: AccountId::from_bytes([0xac; 16]),
+                        genesis: LogHash::from_bytes([0x61; 32]),
+                        pin,
+                        anchor_tag: [0x7a; 16],
+                    },
+                );
+                let link = recovery_link(&sheet);
+                assert!(link.starts_with("hangar-drive://recover#"));
+                assert_eq!(parse_recovery_link(&link).unwrap(), sheet);
+            }
         }
         let mut bytes = vec![3u8];
         bytes.extend_from_slice(&[0xac; 16]);
@@ -362,9 +371,9 @@ mod tests {
             parse_recovery_link(&link(&insecure)),
             Err(LinkError::Insecure)
         );
-        // Version 1, without the genesis anchor, version 2, without the anchor tag, and a short
-        // payload.
-        for version in [1, 2] {
+        // Version 1, without the genesis anchor, version 2, without the anchor tag, an unknown
+        // version 5, and a short payload.
+        for version in [1, 2, 5] {
             let mut old = bytes.clone();
             old[0] = version;
             old.extend_from_slice(b"https://drive.example.org/");

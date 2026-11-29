@@ -766,6 +766,14 @@ pub trait Store {
         content: &ContentKey,
         list: &ChunkList,
     ) -> Result<(), StoreError>;
+    /// Notes that a commit named `content` (one this device made, or one it decoded), so the
+    /// server holds its chunks under whatever generation its chunk list names
+    /// ([`Self::is_committed`]). Kept until the folder or its cache entry goes.
+    fn mark_committed(&mut self, folder: &FolderId, content: &ContentKey)
+        -> Result<(), StoreError>;
+    /// Whether [`Self::mark_committed`] noted `content`: asking the server about its chunk
+    /// IDs, of an older generation as well, tells it nothing it was not sent already.
+    fn is_committed(&self, folder: &FolderId, content: &ContentKey) -> Result<bool, StoreError>;
     /// The object ID known for a plaintext digest (object type and SHA-256 of the plaintext).
     fn object_for(
         &self,
@@ -833,5 +841,100 @@ mod tests {
         assert!(!NetError::PinMismatch.is_transient());
         assert!(NetError::Server(ErrorBody::new(ErrorCode::RateLimited)).is_transient());
         assert!(!NetError::Server(ErrorBody::new(ErrorCode::HeadMoved)).is_transient());
+    }
+}
+
+/// Files larger than this wait while the device's conditions ask to hold large transfers
+/// (UX 9, point 6): 50 MiB.
+pub const LARGE_TRANSFER_BYTES: u64 = 50 * 1024 * 1024;
+
+/// Why large transfers wait.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HoldReason {
+    /// The network is metered (a mobile hotspot, a capped connection).
+    MeteredNetwork,
+    /// The system's energy saver is on.
+    EnergySaver,
+}
+
+/// The device's conditions for large transfers, as the platform reports them (the shell's
+/// watch of the network cost and the energy saver). Asked before each file larger than
+/// [`LARGE_TRANSFER_BYTES`] starts to go up or come down; transfers under way are never
+/// stopped, and small files and metadata always go.
+pub trait TransferConditions: Send + Sync {
+    /// Why large files should wait now; `None` lets them go.
+    fn hold_large(&self) -> Option<HoldReason>;
+}
+
+/// Conditions that never hold anything, the default.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NeverHold;
+
+impl TransferConditions for NeverHold {
+    fn hold_large(&self) -> Option<HoldReason> {
+        None
+    }
+}
+
+/// What the folders ask before a large transfer: the device's [`TransferConditions`], and
+/// whether the person let held files go once ("Sync now").
+#[derive(Clone)]
+pub struct TransferGate {
+    conditions: std::sync::Arc<dyn TransferConditions>,
+    released: bool,
+}
+
+impl Default for TransferGate {
+    fn default() -> Self {
+        Self::new(std::sync::Arc::new(NeverHold))
+    }
+}
+
+impl std::fmt::Debug for TransferGate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TransferGate")
+            .field("released", &self.released)
+            .finish_non_exhaustive()
+    }
+}
+
+impl TransferGate {
+    /// A gate that asks `conditions`.
+    pub fn new(conditions: std::sync::Arc<dyn TransferConditions>) -> Self {
+        Self {
+            conditions,
+            released: false,
+        }
+    }
+
+    /// Why large files wait now: `None` while released or when the conditions let them go.
+    /// Asked once per scan or apply step, then compared per file with [`Self::holds`].
+    pub fn current(&self) -> Option<HoldReason> {
+        if self.released {
+            None
+        } else {
+            self.conditions.hold_large()
+        }
+    }
+
+    /// Whether a file of `size` bytes waits under `current` (from [`Self::current`]).
+    pub fn holds(current: Option<HoldReason>, size: u64) -> Option<HoldReason> {
+        current.filter(|_| size > LARGE_TRANSFER_BYTES)
+    }
+
+    /// Lets every large file go until [`Self::hold_again`].
+    pub fn release(&mut self) {
+        self.released = true;
+    }
+
+    /// Ends a [`Self::release`].
+    pub fn hold_again(&mut self) {
+        self.released = false;
+    }
+
+    /// Whether a release is in effect.
+    pub fn released(&self) -> bool {
+        self.released
     }
 }

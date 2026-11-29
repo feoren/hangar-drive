@@ -264,15 +264,22 @@ fn inspect_link_names_a_punycode_host_of_an_offer_and_a_sheet() {
         b.inspect_link(&link),
         ApiResult::Ok(InspectedLink::Pair { punycode: true, .. })
     ));
-    let sheet = hangar_drive_sync::links::recovery_link(&hangar_drive_sync::links::RecoverySheet {
-        server_url: hangar_drive_crypto::pairing::parse_server_url("https://xn--drve-xqa.example/")
-            .unwrap(),
-        server: ServerId::from_bytes([1; 16]),
-        account: AccountId::from_bytes([2; 16]),
-        genesis: LogHash::from_bytes([3; 32]),
-        pin: None,
-        anchor_tag: [4; 16],
-    });
+    let sheet = hangar_drive_sync::links::recovery_link(
+        &hangar_drive_sync::links::VersionedSheet::from_parts(
+            hangar_drive_sync::links::SheetVersion::V4,
+            hangar_drive_sync::links::RecoverySheet {
+                server_url: hangar_drive_crypto::pairing::parse_server_url(
+                    "https://xn--drve-xqa.example/",
+                )
+                .unwrap(),
+                server: ServerId::from_bytes([1; 16]),
+                account: AccountId::from_bytes([2; 16]),
+                genesis: LogHash::from_bytes([3; 32]),
+                pin: None,
+                anchor_tag: [4; 16],
+            },
+        ),
+    );
     assert!(matches!(
         b.inspect_link(&sheet),
         ApiResult::Ok(InspectedLink::Recover { punycode: true, .. })

@@ -1,7 +1,9 @@
-// The recovery sheet, version 3 (UX 4.2 step 2, 4.4): the code and, in the clear, what the sheet's
-// link carries except the anchor tag (only the link and its QR code hold it; nobody types it),
-// plus the plain sentences. The window words it in the person's language;
-// the backend only lays it out for printing (with a QR code of the link) or writes a text file.
+// The recovery sheet, version 4 (UX 4.2 step 2, 4.4): the code and, in the clear, what the sheet's
+// link carries except the tag (only the link and its QR code hold it; nobody types it), plus the
+// plain sentences. The link's tag binds the server address, the server ID and the pin as well as
+// the account, so a link with another address or pin is refused before anything is sent. The
+// window words it in the person's language; the backend only lays it out for printing (with a QR
+// code of the link) or writes a text file.
 
 import type { RecoveryCode, RecoverySheetDocument } from "../backend/types";
 import { groupHex } from "../domain/links";

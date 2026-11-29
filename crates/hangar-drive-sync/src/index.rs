@@ -127,6 +127,17 @@ CREATE TABLE IF NOT EXISTS plaintexts (
 ) WITHOUT ROWID;
 ";
 
+/// Tables added after version 1 that older versions of the app ignore, so the schema version
+/// stays 1 and an older build still opens the index (a version bump would make it refuse).
+/// `committed`: the contents a commit named ([`Store::mark_committed`]).
+const SCHEMA_ADDITIVE: &str = "
+CREATE TABLE IF NOT EXISTS committed (
+    folder BLOB NOT NULL,
+    content BLOB NOT NULL,
+    PRIMARY KEY (folder, content)
+) WITHOUT ROWID;
+";
+
 /// The index file in the platform's local config directory (`%LOCALAPPDATA%` on Windows,
 /// `~/Library/Application Support` on macOS, `$XDG_CONFIG_HOME` or `~/.config` on Linux).
 pub fn default_index_path() -> Option<PathBuf> {
@@ -285,6 +296,7 @@ impl SqliteStore {
             conn.execute_batch(SCHEMA_V1).map_err(db)?;
             conn.pragma_update(None, "user_version", 1).map_err(db)?;
         }
+        conn.execute_batch(SCHEMA_ADDITIVE).map_err(db)?;
         Ok(Self {
             conn,
             space: SpaceGuard::new(None),
@@ -535,6 +547,7 @@ impl Store for SqliteStore {
             "nodes",
             "file_ids",
             "chunks",
+            "committed",
             "objects",
             "plaintexts",
         ] {
@@ -615,6 +628,33 @@ impl Store for SqliteStore {
             ])
             .map_err(db)?;
         Ok(())
+    }
+
+    fn mark_committed(
+        &mut self,
+        folder: &FolderId,
+        content: &ContentKey,
+    ) -> Result<(), StoreError> {
+        self.space.ensure(64)?;
+        self.conn
+            .prepare_cached("INSERT OR IGNORE INTO committed (folder, content) VALUES (?1, ?2)")
+            .map_err(db)?
+            .execute(params![folder.as_bytes().as_slice(), content.0.as_slice()])
+            .map_err(db)?;
+        Ok(())
+    }
+
+    fn is_committed(&self, folder: &FolderId, content: &ContentKey) -> Result<bool, StoreError> {
+        self.conn
+            .prepare_cached("SELECT 1 FROM committed WHERE folder = ?1 AND content = ?2")
+            .map_err(db)?
+            .query_row(
+                params![folder.as_bytes().as_slice(), content.0.as_slice()],
+                |_| Ok(()),
+            )
+            .optional()
+            .map(|row| row.is_some())
+            .map_err(db)
     }
 
     fn object_for(
@@ -701,6 +741,8 @@ impl Store for SqliteStore {
         let mut gone = Self::retain_rows(&tx, "plaintexts", "id", folder, &object)?;
         gone += Self::retain_rows(&tx, "objects", "id", folder, &object)?;
         gone += Self::retain_rows(&tx, "chunks", "content", folder, &content)?;
+        // Not counted: a marker is no cache entry of its own.
+        Self::retain_rows(&tx, "committed", "content", folder, &content)?;
         tx.commit().map_err(db)?;
         Ok(gone)
     }
@@ -737,6 +779,50 @@ impl Store for SqliteStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The note that a commit named a content survives a reopen of the index, goes with the
+    /// cache entry of its content and with its folder, and leaves the schema version at 1, so
+    /// an older build still opens the index.
+    #[test]
+    fn committed_contents_are_noted_kept_and_pruned() {
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("tests")
+            .join(".tmp")
+            .join(format!("index-committed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("index.sqlite3");
+        let folder = FolderId::from_bytes([1; 16]);
+        let (a, b) = (ContentKey([1; 32]), ContentKey([2; 32]));
+        {
+            let mut store = SqliteStore::open(&path).unwrap();
+            assert!(!store.is_committed(&folder, &a).unwrap());
+            store.mark_committed(&folder, &a).unwrap();
+            store.mark_committed(&folder, &a).unwrap();
+            store.mark_committed(&folder, &b).unwrap();
+        }
+        let mut store = SqliteStore::open(&path).unwrap();
+        assert!(store.is_committed(&folder, &a).unwrap());
+        let version: i64 = store
+            .conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 1);
+        store
+            .retain_cache(
+                &folder,
+                &std::collections::BTreeSet::new(),
+                &[a].into_iter().collect(),
+            )
+            .unwrap();
+        assert!(store.is_committed(&folder, &a).unwrap());
+        assert!(!store.is_committed(&folder, &b).unwrap());
+        store.delete_folder(&folder).unwrap();
+        assert!(!store.is_committed(&folder, &a).unwrap());
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     use crate::tree::tests::{file, id};
     use crate::tree::ROOT;
 
@@ -937,6 +1023,7 @@ mod tests {
             plaintexts: [(oid, b"plain".to_vec())].into_iter().collect(),
             reachable: [oid].into_iter().collect(),
             chunks: std::collections::BTreeMap::new(),
+            fresh_contents: std::collections::BTreeSet::new(),
         };
         crate::codec::remember_uploaded(&encoded, &folder, &mut store).unwrap();
         assert_eq!(store.object_for(&folder, &[3; 32]).unwrap(), Some(oid));

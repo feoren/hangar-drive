@@ -444,7 +444,9 @@ fn recovery_with_the_sheet_replaces_every_lost_device() {
 fn a_sheet_with_another_genesis_is_refused() {
     use hangar_drive_protocol::ids::{AccountId, LogHash, ServerId};
     use hangar_drive_sync::api::RecoverError;
-    use hangar_drive_sync::links::{parse_recovery_link, recovery_link};
+    use hangar_drive_sync::links::{
+        parse_recovery_link, recovery_link, RecoverySheet, SheetVersion, VersionedSheet,
+    };
     let shared = MemServer::new_shared();
     let disks: Disks = Rc::default();
     let clock = ManualClock::at(1_795_651_200_000);
@@ -456,7 +458,13 @@ fn a_sheet_with_another_genesis_is_refused() {
     let group = code.groups[code.check_group as usize - 1].clone();
     assert!(a.confirm_recovery_group(&group).unwrap());
     // The sheet names entry 1 of the log the server now holds.
-    let sheet = parse_recovery_link(&code.sheet.link).unwrap();
+    let versioned = parse_recovery_link(&code.sheet.link).unwrap();
+    assert_eq!(
+        versioned.version(),
+        SheetVersion::V4,
+        "new sheets are version 4"
+    );
+    let sheet = versioned.sheet().clone();
     let log = shared.borrow().account_state().unwrap().hash_at(1).copied();
     assert_eq!(Some(sheet.genesis), log);
     assert_eq!(code.sheet.genesis_anchor, sheet.genesis.to_hex());
@@ -486,17 +494,26 @@ fn a_sheet_with_another_genesis_is_refused() {
     let mut c = core(&shared, &disks, &clock, 22);
     let text = code.groups.join("-");
     let calls = shared.borrow().calls;
+    let v4 = |s: &RecoverySheet| VersionedSheet::from_parts(SheetVersion::V4, s.clone());
     assert_eq!(
-        c.recover_account(&recovery_link(&forged), &text, "Neu")
+        c.recover_account(&recovery_link(&v4(&forged)), &text, "Neu")
             .unwrap(),
         ApiResult::Err(RecoverError::WrongSheet)
     );
     assert_eq!(shared.borrow().calls, calls);
     // Another anchor that the code does vouch for: the server's log does not start there (N1).
     let typed = hangar_drive_crypto::recovery::RecoveryCode::parse(&text).unwrap();
-    forged.anchor_tag = typed.anchor_tag(&forged.account, &forged.genesis).unwrap();
+    let vouched = VersionedSheet::new(
+        forged.server_url.clone(),
+        forged.server,
+        forged.account,
+        forged.genesis,
+        forged.pin,
+        &typed,
+    )
+    .unwrap();
     assert_eq!(
-        c.recover_account(&recovery_link(&forged), &text, "Neu")
+        c.recover_account(&recovery_link(&vouched), &text, "Neu")
             .unwrap(),
         ApiResult::Err(RecoverError::Unknown)
     );
@@ -516,7 +533,9 @@ fn a_sheet_with_another_genesis_is_refused() {
 #[test]
 fn a_forged_account_that_lists_the_recovery_device_cannot_take_the_code() {
     use hangar_drive_crypto::devicelog::{EntryKind as LogKind, LogEntry};
-    use hangar_drive_crypto::recovery::{RecoveryCode, RecoverySheet};
+    use hangar_drive_crypto::recovery::{
+        RecoveryCode, RecoverySheet, SheetVersion, VersionedSheet,
+    };
     use hangar_drive_sync::account::{Account, Genesis};
     use hangar_drive_sync::api::RecoverError;
     use hangar_drive_sync::links::{parse_recovery_link, recovery_link};
@@ -528,7 +547,9 @@ fn a_forged_account_that_lists_the_recovery_device_cannot_take_the_code() {
     let mut a = core(&real, &disks, &clock, 31);
     let code = set_up(&mut a);
     let text = code.groups.join("-");
-    let real_sheet = parse_recovery_link(&code.sheet.link).unwrap();
+    let real_versioned = parse_recovery_link(&code.sheet.link).unwrap();
+    assert_eq!(real_versioned.version(), SheetVersion::V4);
+    let real_sheet = real_versioned.sheet().clone();
 
     // What the attacker reads from the real log: entry 1 with the recovery device and its proof.
     let page = MemServer::connect(&real, DeviceId::from_bytes([0; 16]))
@@ -584,12 +605,47 @@ fn a_forged_account_that_lists_the_recovery_device_cannot_take_the_code() {
     let mut victim = core(&evil, &disks, &clock, 32);
     let calls = evil.borrow().calls;
     let log_length = evil.borrow().account_state().unwrap().len();
-    assert_eq!(
-        victim
-            .recover_account(&recovery_link(&phishing), &text, "Neu")
-            .unwrap(),
-        ApiResult::Err(RecoverError::WrongSheet)
-    );
+    for version in [SheetVersion::V3, SheetVersion::V4] {
+        let link = recovery_link(&VersionedSheet::from_parts(version, phishing.clone()));
+        assert_eq!(
+            victim.recover_account(&link, &text, "Neu").unwrap(),
+            ApiResult::Err(RecoverError::WrongSheet),
+            "{version:?}"
+        );
+    }
+    // Version 4 binds the rest of the sheet as well: the real tag with a mirror's address, a
+    // foreign pin or another server ID is refused, though account and genesis are the real ones.
+    let mirror = hangar_drive_crypto::pairing::parse_server_url("https://mirror.example/").unwrap();
+    for (what, forged) in [
+        (
+            "mirror",
+            RecoverySheet {
+                server_url: mirror.clone(),
+                ..real_sheet.clone()
+            },
+        ),
+        (
+            "pin",
+            RecoverySheet {
+                pin: Some([0xee; 32]),
+                ..real_sheet.clone()
+            },
+        ),
+        (
+            "server",
+            RecoverySheet {
+                server: ServerId::from_bytes([0xee; 16]),
+                ..real_sheet.clone()
+            },
+        ),
+    ] {
+        let link = recovery_link(&VersionedSheet::from_parts(SheetVersion::V4, forged));
+        assert_eq!(
+            victim.recover_account(&link, &text, "Neu").unwrap(),
+            ApiResult::Err(RecoverError::WrongSheet),
+            "{what}"
+        );
+    }
     // Refused before the recovery device signed in anywhere: the attacker's server saw nothing.
     assert_eq!(evil.borrow().calls, calls);
     assert_eq!(evil.borrow().account_state().unwrap().len(), log_length);
@@ -597,8 +653,9 @@ fn a_forged_account_that_lists_the_recovery_device_cannot_take_the_code() {
     // The engine's recovery step refuses it on its own as well.
     let typed = RecoveryCode::parse(&text).unwrap();
     let mut session = MemServer::connect(&evil, typed.device_id().unwrap());
+    let phishing_v4 = VersionedSheet::from_parts(SheetVersion::V4, phishing.clone());
     assert_eq!(
-        prepare(&mut session, &phishing, &typed).map(|_| ()),
+        prepare(&mut session, &phishing_v4, &typed).map(|_| ()),
         Err(RecoveryError::WrongSheet)
     );
     assert_eq!(evil.borrow().calls, calls);
@@ -606,7 +663,7 @@ fn a_forged_account_that_lists_the_recovery_device_cannot_take_the_code() {
     // Only the code holder can make the tag for the attacker's genesis. Made here, it shows that
     // the tag is what stops the attack: every other check passes on the attacker's server, and
     // the new device would join an account whose epoch secret the attacker holds.
-    let vouched = RecoverySheet::new(
+    let vouched = VersionedSheet::new(
         phishing.server_url.clone(),
         phishing.server,
         phishing.account,
@@ -623,12 +680,56 @@ fn a_forged_account_that_lists_the_recovery_device_cannot_take_the_code() {
         ApiResult::Ok(())
     );
 
+    assert_eq!(fooled.recovery_sheet_needs_reprint(), Some(false));
+
     // The real sheet with the same code works on the real server.
     let mut c = core(&real, &disks, &clock, 34);
+    assert_eq!(c.recovery_sheet_needs_reprint(), None, "no recovery yet");
     assert_eq!(
         c.recover_account(&code.sheet.link, &text, "Neu").unwrap(),
         ApiResult::Ok(())
     );
+    assert_eq!(c.recovery_sheet_needs_reprint(), Some(false));
+}
+
+/// A sheet printed before version 4 still recovers the account, and the recovery says so, so
+/// the window can ask for a new sheet.
+#[test]
+fn a_version_3_sheet_still_recovers_and_asks_for_a_reprint() {
+    use hangar_drive_crypto::recovery::{
+        RecoveryCode, RecoverySheet, SheetVersion, VersionedSheet,
+    };
+    use hangar_drive_sync::links::{parse_recovery_link, recovery_link};
+
+    let shared = MemServer::new_shared();
+    let disks: Disks = Rc::default();
+    let clock = ManualClock::at(1_795_651_200_000);
+    let mut a = core(&shared, &disks, &clock, 41);
+    let code = set_up(&mut a);
+    let text = code.groups.join("-");
+    let typed = RecoveryCode::parse(&text).unwrap();
+    let real = parse_recovery_link(&code.sheet.link).unwrap();
+    let s = real.sheet();
+    let old = RecoverySheet::new(
+        s.server_url.clone(),
+        s.server,
+        s.account,
+        s.genesis,
+        s.pin,
+        &typed,
+    )
+    .unwrap();
+    let link = recovery_link(&VersionedSheet::from_parts(SheetVersion::V3, old));
+    assert_eq!(
+        parse_recovery_link(&link).unwrap().version(),
+        SheetVersion::V3
+    );
+    let mut c = core(&shared, &disks, &clock, 42);
+    assert_eq!(
+        c.recover_account(&link, &text, "Neu").unwrap(),
+        ApiResult::Ok(())
+    );
+    assert_eq!(c.recovery_sheet_needs_reprint(), Some(true));
 }
 
 /// ux-concept 10.3: a renewed code replaces the old one only after the group check.

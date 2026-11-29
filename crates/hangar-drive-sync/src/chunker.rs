@@ -16,6 +16,13 @@
 //! modification time moves as well), and within [`RESUME_WITHIN`] of the pause; a file without a
 //! file ID or change stamp is hashed from its start. Otherwise a list of old prefix and new
 //! suffix IDs could name a version that never existed.
+//!
+//! A job may name a second generation to compare with ([`HashJob::compare`]): the same pass
+//! also computes each chunk's ID under it, so the caller can tell locally whether the file's
+//! content is still that of its previous version, whose chunk list names IDs of that older
+//! generation. Those IDs never leave the device; the file's chunk list is the one of
+//! [`HashJob::generation`] (security review "chunk IDs of new content under a generation a
+//! removed device knows").
 
 use std::collections::BTreeMap;
 use std::sync::mpsc::sync_channel;
@@ -63,13 +70,26 @@ pub struct PartialHash {
     pub generation: u32,
     /// The IDs of the first chunks, in order.
     pub chunks: Vec<ObjectId>,
+    /// The generation compared with ([`HashJob::compare`]), if any.
+    pub compare: Option<u32>,
+    /// The IDs of the first chunks under [`PartialHash::compare`], in order.
+    pub compare_chunks: Vec<ObjectId>,
 }
 
 impl PartialHash {
     /// Whether hashing may go on from these chunks for a file that now has `stat` and change
     /// stamp `changed` (module docs).
-    fn fits(&self, stat: &Stat, changed: Option<u64>, generation: u32, count: u64) -> bool {
+    fn fits(
+        &self,
+        stat: &Stat,
+        changed: Option<u64>,
+        generation: u32,
+        compare: Option<u32>,
+        count: u64,
+    ) -> bool {
         self.generation == generation
+            && self.compare == compare
+            && (compare.is_none() || self.compare_chunks.len() == self.chunks.len())
             && same_file(&self.stat, stat)
             && stat.file_id.is_some()
             && changed.is_some()
@@ -86,6 +106,9 @@ pub struct Hashed {
     pub stat: Stat,
     /// The chunk IDs in order.
     pub chunks: Vec<ObjectId>,
+    /// The chunk IDs under the job's [`HashJob::compare`] generation, in order; only for the
+    /// caller's local check, never sent anywhere.
+    pub compare_chunks: Option<Vec<ObjectId>>,
 }
 
 fn same_file(a: &Stat, b: &Stat) -> bool {
@@ -120,20 +143,23 @@ pub fn hash_file(
     path: &[String],
     keys: &ObjectKeys,
 ) -> Result<Hashed, ChunkError> {
-    hash_file_from(fs, path, keys, 0, None, &|| false)
+    hash_file_from(fs, path, keys, 0, None, None, &|| false)
 }
 
 /// [`hash_file`], going on from `resume` when the file is still what it was then, and stopping
 /// between two chunks once `stop` holds ([`ChunkError::Paused`]); at least one chunk is hashed
-/// per call, so every call moves the file on.
+/// per call, so every call moves the file on. With `compare`, each chunk's ID under that
+/// generation's keys is computed from the same read as well ([`Hashed::compare_chunks`]).
 fn hash_file_from(
     fs: &dyn FileSystem,
     path: &[String],
     keys: &ObjectKeys,
     generation: u32,
+    compare: Option<(u32, &ObjectKeys)>,
     resume: Option<&PartialHash>,
     stop: &dyn Fn() -> bool,
 ) -> Result<Hashed, ChunkError> {
+    let compare_generation = compare.map(|(g, _)| g);
     let before = fs.stat(path)?.ok_or(FsError::NotFound)?;
     if before.kind != EntryType::File {
         return Err(ChunkError::Changed);
@@ -147,13 +173,18 @@ fn hash_file_from(
     } else {
         None
     };
-    let (first, mut chunks, started, changed) = match resume {
-        Some(p) if p.fits(&before, changed, generation, count) => {
-            (p.chunks.len() as u64, p.chunks.clone(), p.at, p.changed)
-        }
+    let (first, mut chunks, mut compare_chunks, started, changed) = match resume {
+        Some(p) if p.fits(&before, changed, generation, compare_generation, count) => (
+            p.chunks.len() as u64,
+            p.chunks.clone(),
+            p.compare_chunks.clone(),
+            p.at,
+            p.changed,
+        ),
         _ => (
             0,
             Vec::with_capacity(usize::try_from(count).unwrap_or(0)),
+            Vec::new(),
             std::time::Instant::now(),
             changed,
         ),
@@ -169,6 +200,8 @@ fn hash_file_from(
                 at: started,
                 generation,
                 chunks,
+                compare: compare_generation,
+                compare_chunks,
             })));
         }
         let n = read_chunk(fs, path, index, &mut buf)?;
@@ -177,6 +210,9 @@ fn hash_file_from(
         }
         total += n as u64;
         chunks.push(keys.object_id(ObjectType::Chunk, &buf)?);
+        if let Some((_, old)) = compare {
+            compare_chunks.push(old.object_id(ObjectType::Chunk, &buf)?);
+        }
     }
     let after = fs.stat(path)?.ok_or(FsError::NotFound)?;
     if !same_file(&before, &after) || total != before.size {
@@ -185,6 +221,7 @@ fn hash_file_from(
     Ok(Hashed {
         stat: before,
         chunks,
+        compare_chunks: compare.map(|_| compare_chunks),
     })
 }
 
@@ -223,6 +260,9 @@ pub struct HashJob {
     pub path: Vec<String>,
     /// The generation.
     pub generation: Generation,
+    /// An older generation to compute each chunk's ID under as well, for a local check only
+    /// (module docs).
+    pub compare: Option<Generation>,
     /// Whether hashing may stop part way ([`ChunkError::Paused`]); only for a file the scan
     /// may leave for later.
     pub pausable: bool,
@@ -236,6 +276,7 @@ impl HashJob {
         Self {
             path,
             generation,
+            compare: None,
             pausable: false,
             resume: None,
         }
@@ -306,16 +347,20 @@ fn hash_one(
     keys: &BTreeMap<u32, ObjectKeys>,
     stop: &(dyn Fn() -> bool + Sync),
 ) -> Result<Hashed, ChunkError> {
-    let keys = keys
-        .get(&job.generation.0)
-        .ok_or(ObjectError::UnknownGeneration(job.generation.0))?;
+    let find = |g: Generation| keys.get(&g.0).ok_or(ObjectError::UnknownGeneration(g.0));
+    let own = find(job.generation)?;
+    let compare = match job.compare {
+        Some(g) if g != job.generation => Some((g.0, find(g)?)),
+        _ => None,
+    };
     let never = || false;
     let stop: &dyn Fn() -> bool = if job.pausable { stop } else { &never };
     hash_file_from(
         fs,
         &job.path,
-        keys,
+        own,
         job.generation.0,
+        compare,
         job.resume.as_ref(),
         stop,
     )
@@ -359,7 +404,7 @@ mod tests {
 
     /// A hash paused after its first chunk.
     fn paused(fs: &dyn FileSystem, keys: &ObjectKeys) -> PartialHash {
-        match hash_file_from(fs, &path(), keys, 1, None, &|| true) {
+        match hash_file_from(fs, &path(), keys, 1, None, None, &|| true) {
             Err(ChunkError::Paused(p)) => *p,
             other => panic!("not paused: {other:?}"),
         }
@@ -376,7 +421,8 @@ mod tests {
         let partial = paused(&fs, &keys);
         assert_eq!(partial.chunks.len(), 1);
         fs.overwrite_in_place(&path(), &content(2));
-        let resumed = hash_file_from(&fs, &path(), &keys, 1, Some(&partial), &|| false).unwrap();
+        let resumed =
+            hash_file_from(&fs, &path(), &keys, 1, None, Some(&partial), &|| false).unwrap();
         let fresh = hash_file(&fs, &path(), &keys).unwrap();
         assert_eq!(
             resumed.chunks, fresh.chunks,
@@ -384,7 +430,8 @@ mod tests {
         );
         // Unchanged, it goes on from the chunks so far.
         let partial = paused(&fs, &keys);
-        let resumed = hash_file_from(&fs, &path(), &keys, 1, Some(&partial), &|| false).unwrap();
+        let resumed =
+            hash_file_from(&fs, &path(), &keys, 1, None, Some(&partial), &|| false).unwrap();
         assert_eq!(resumed.chunks, fresh.chunks);
         assert_eq!(resumed.chunks[0], partial.chunks[0]);
     }
@@ -400,23 +447,26 @@ mod tests {
         let stat = fs.stat(&path()).unwrap().unwrap();
         let stamp = fs.change_stamp(&path());
         assert!(
-            partial.fits(&stat, stamp, 1, 3),
+            partial.fits(&stat, stamp, 1, None, 3),
             "an unchanged file goes on"
         );
-        assert!(!partial.fits(&stat, None, 1, 3), "no change stamp");
+        assert!(!partial.fits(&stat, None, 1, None, 3), "no change stamp");
         let no_id = Stat {
             file_id: None,
             ..stat
         };
         let mut without = partial.clone();
         without.stat.file_id = None;
-        assert!(!without.fits(&no_id, stamp, 1, 3), "no file ID");
+        assert!(!without.fits(&no_id, stamp, 1, None, 3), "no file ID");
         if let Some(long_ago) = std::time::Instant::now().checked_sub(RESUME_WITHIN * 2) {
             let mut old = partial.clone();
             old.at = long_ago;
-            assert!(!old.fits(&stat, stamp, 1, 3), "past the time limit");
+            assert!(!old.fits(&stat, stamp, 1, None, 3), "past the time limit");
         }
-        assert!(!partial.fits(&stat, stamp, 2, 3), "another generation");
+        assert!(
+            !partial.fits(&stat, stamp, 2, None, 3),
+            "another generation"
+        );
         assert_eq!(stat.size, size);
     }
 }

@@ -994,6 +994,7 @@ struct MemFolderRows {
 struct MemStoreInner {
     folders: BTreeMap<FolderId, MemFolderRows>,
     chunks: BTreeMap<(FolderId, ContentKey), ChunkList>,
+    committed: BTreeSet<(FolderId, ContentKey)>,
     objects: BTreeMap<(FolderId, [u8; 32]), ObjectId>,
     plaintexts: BTreeMap<(FolderId, ObjectId), Vec<u8>>,
     account: BTreeMap<String, Vec<u8>>,
@@ -1020,6 +1021,12 @@ impl MemStore {
     /// An empty index.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Forgets every note that a commit named a content, as an index written before those
+    /// notes existed holds none ([`Store::mark_committed`]), for tests.
+    pub fn forget_committed(&self) {
+        self.0.borrow_mut().committed.clear();
     }
 
     /// Runs `hook` before every later write of a folder or an account value (`None` removes
@@ -1104,6 +1111,7 @@ impl Store for MemStore {
         let mut inner = self.0.borrow_mut();
         inner.folders.remove(folder);
         inner.chunks.retain(|(f, _), _| f != folder);
+        inner.committed.retain(|(f, _)| f != folder);
         inner.objects.retain(|(f, _), _| f != folder);
         inner.plaintexts.retain(|(f, _), _| f != folder);
         // A pull of the folder stored between pages goes with it, as in the SQLite index.
@@ -1120,6 +1128,19 @@ impl Store for MemStore {
         content: &ContentKey,
     ) -> Result<Option<ChunkList>, StoreError> {
         Ok(self.0.borrow().chunks.get(&(*folder, *content)).cloned())
+    }
+
+    fn mark_committed(
+        &mut self,
+        folder: &FolderId,
+        content: &ContentKey,
+    ) -> Result<(), StoreError> {
+        self.0.borrow_mut().committed.insert((*folder, *content));
+        Ok(())
+    }
+
+    fn is_committed(&self, folder: &FolderId, content: &ContentKey) -> Result<bool, StoreError> {
+        Ok(self.0.borrow().committed.contains(&(*folder, *content)))
     }
 
     fn put_chunk_list(
@@ -1187,6 +1208,9 @@ impl Store for MemStore {
         inner
             .chunks
             .retain(|(f, c), _| f != folder || contents.contains(c));
+        inner
+            .committed
+            .retain(|(f, c)| f != folder || contents.contains(c));
         let after = inner.plaintexts.len() + inner.objects.len() + inner.chunks.len();
         Ok((before - after) as u64)
     }
@@ -1291,6 +1315,11 @@ pub struct ServerState {
     pub missing_queries: u64,
     /// See [`Self::missing_queries`].
     pub missing_ids: u64,
+    /// Every ID `missing_objects` was asked about, in order, for the tests.
+    pub missing_asked: Vec<ObjectId>,
+    /// While set, `missing_objects` answers that nothing is missing (a hostile or broken
+    /// server), so the client seals nothing it is asked about.
+    pub claim_all_present: bool,
     /// What each `put_object` costs, for tests of the work budget.
     pub put_cost: Option<WorkCost>,
     /// What each `get_object` costs, for tests of the work budget.
@@ -1501,6 +1530,8 @@ impl ServerState {
             put_log: Vec::new(),
             missing_queries: 0,
             missing_ids: 0,
+            missing_asked: Vec::new(),
+            claim_all_present: false,
             put_cost: None,
             get_cost: None,
             forget_puts: false,
@@ -2017,6 +2048,10 @@ impl ServerApi for MemServer {
         let mut s = self.enter()?;
         s.missing_queries += 1;
         s.missing_ids += ids.len() as u64;
+        s.missing_asked.extend_from_slice(ids);
+        if s.claim_all_present {
+            return Ok(Vec::new());
+        }
         let f = s.folders.get(folder);
         Ok(ids
             .iter()

@@ -379,6 +379,10 @@ struct Renewal {
 struct Recovering {
     /// The server address of the sheet, for the new code's sheet.
     url: String,
+    /// The version of the sheet the recovery started from, checked against the code: a
+    /// version 3 sheet does not bind the server address and the pin, and the window asks for a
+    /// new one ([`EngineCore::recovery_sheet_needs_reprint`]).
+    sheet_version: crate::links::SheetVersion,
     /// The recovery session before its one append (ADR 0001, amendment "recovery in one
     /// piece, adds per day, delta check on a growing log", H1): the device list is read, and the
     /// new device joins only with the person's choice. Only in memory, so an end of the app in
@@ -388,7 +392,7 @@ struct Recovering {
 
 /// The recovery session waiting for the person's choice of devices to remove.
 struct RecoveryChoice {
-    sheet: crate::links::RecoverySheet,
+    sheet: crate::links::VersionedSheet,
     code: RecoveryCode,
     server: Box<dyn ServerApi>,
     identity_export: zeroize::Zeroizing<Vec<u8>>,
@@ -548,7 +552,7 @@ fn name_error(name: &str) -> Option<NameError> {
 }
 
 /// The sheet view of a recovery code's account: its server, its genesis anchor, the pin this
-/// device trusts (N1) and, in the link, the code's anchor tag over account and anchor.
+/// device trusts (N1) and, in the link, the code's version 4 tag over every one of them.
 fn sheet_view(
     url: &str,
     server: ServerId,
@@ -557,7 +561,7 @@ fn sheet_view(
     pin: Option<[u8; 32]>,
     code: &RecoveryCode,
 ) -> Result<RecoverySheetView, SyncError> {
-    let sheet = crate::links::RecoverySheet::new(
+    let versioned = crate::links::VersionedSheet::new(
         hangar_drive_crypto::pairing::parse_server_url(url)
             .map_err(|_| SyncError::Invalid("server url"))?,
         server,
@@ -567,13 +571,14 @@ fn sheet_view(
         code,
     )
     .map_err(|_| SyncError::Invalid("recovery anchor tag"))?;
+    let sheet = versioned.sheet();
     Ok(RecoverySheetView {
         server_url: sheet.server_url.to_string(),
         server_id: server.to_hex(),
         account_id: account.to_hex(),
         genesis_anchor: genesis.to_hex(),
         pin: pin.map(|p| hangar_drive_protocol::ids::base64url(&p)),
-        link: crate::links::recovery_link(&sheet),
+        link: crate::links::recovery_link(&versioned),
     })
 }
 
@@ -842,7 +847,13 @@ impl EngineCore {
         });
         if probe_due {
             match self.tick_inner(continuation) {
-                Ok(()) => {}
+                // "Sync now" lets held files go until a pass ends with nothing left to do
+                // ([`Self::release_held_transfers`]).
+                Ok(()) => {
+                    if !self.more_work {
+                        self.folder_settings.transfers.hold_again();
+                    }
+                }
                 // The server answered this device's own proof with "removed" (finding E2E-3).
                 // A server can say that of any device, so the device forgets the account only
                 // when the log the server sent with it continues its own verified log with a
@@ -1508,10 +1519,21 @@ impl EngineCore {
                 .count() as u64
         };
         let skip = f.sync.cannot_sync().len() as u64;
+        // Large files held back for the device's conditions wait; they count as waiting
+        // ([`SyncSummary::waiting_metered`]), not as work under way.
         let (waiting, _) = f.sync.deferred();
+        let (held_up, _) = f.sync.held_new_uploads();
+        let held_down = remote
+            .iter()
+            .filter(|(id, n)| {
+                !n.is_dir() && synced.get(id) != Some(*n) && f.sync.holds_download(id)
+            })
+            .count() as u64;
         (
-            files(local, synced).saturating_add(waiting),
-            files(remote, synced).saturating_sub(skip),
+            files(local, synced).saturating_add(waiting.saturating_sub(held_up)),
+            files(remote, synced)
+                .saturating_sub(skip)
+                .saturating_sub(held_down),
         )
     }
 
@@ -1525,10 +1547,13 @@ impl EngineCore {
             return 0;
         }
         let skip = f.sync.cannot_sync();
+        // Large files held back for the device's conditions wait and move no bytes now.
         let new_content = |t: &Tree, other: &Tree| -> u64 {
             let ignored = crate::ignored::ignored_items(t);
             t.iter()
-                .filter(|(id, _)| !skip.contains_key(id) && !ignored.contains(id))
+                .filter(|(id, _)| {
+                    !skip.contains_key(id) && !ignored.contains(id) && !f.sync.holds_download(id)
+                })
                 .filter_map(|(id, n)| {
                     let v = n.kind.file()?;
                     let known = other.get(id).and_then(|o| o.kind.file()).map(|o| o.content);
@@ -1538,6 +1563,8 @@ impl EngineCore {
         };
         let (local, synced, remote) = (f.sync.local(), f.sync.synced(), f.sync.remote());
         let (_, waiting) = f.sync.deferred();
+        let (_, held_up) = f.sync.held_new_uploads();
+        let waiting = waiting.saturating_sub(held_up);
         let up = f
             .sync
             .upload_left()
@@ -1800,7 +1827,7 @@ impl EngineCore {
                 bytes_left,
                 last_sync: self.last_sync,
                 last_file: self.last_file.clone(),
-                waiting_metered: 0,
+                waiting_metered: self.held_transfers().0,
                 waiting_budget: 0,
             },
             folders,
@@ -2178,15 +2205,18 @@ impl EngineCore {
             Err(_) => return Ok(ApiResult::Err(RecoverError::Typo)),
         };
         // A sheet the code was not made for is refused before anything is sent anywhere: a link
-        // can come from anyone (security review "recovery link as phishing").
-        if !sheet.is_for(&code) {
+        // can come from anyone (security review "recovery link as phishing"). A version 4 sheet
+        // binds the server address, server ID and pin as well, so a link to a mirror or with a
+        // foreign pin is refused here too. Only the checked fields are read below.
+        let Ok(sheet_version) = sheet.verify(&code) else {
             return Ok(ApiResult::Err(RecoverError::WrongSheet));
-        }
-        let url = sheet.server_url.to_string();
+        };
+        let fields = sheet.sheet();
+        let url = fields.server_url.to_string();
         let pending = self.load_pending()?.map(|(marker, _)| marker);
         let mut resume_error = None;
         if let Some(marker) = &pending {
-            if marker.account != sheet.account {
+            if marker.account != fields.account {
                 return Err(SyncError::Invalid(
                     "a recovery of another account is not finished",
                 ));
@@ -2195,6 +2225,7 @@ impl EngineCore {
                 Ok(_) => {
                     self.recovering = Some(Recovering {
                         url,
+                        sheet_version,
                         before_join: None,
                     });
                     return Ok(ApiResult::Ok(()));
@@ -2208,8 +2239,8 @@ impl EngineCore {
         let recovery_id = code
             .device_id()
             .map_err(|_| SyncError::Invalid("recovery identity"))?;
-        let mut config = ServerConfig::new(&url, sheet.pin)?;
-        config.server = Some(sheet.server);
+        let mut config = ServerConfig::new(&url, fields.pin)?;
+        config.server = Some(fields.server);
         let net = |e: &NetError| match e {
             NetError::Tls(_) | NetError::PinMismatch => RecoverError::Insecure,
             NetError::Server(_) => RecoverError::Unknown,
@@ -2217,7 +2248,7 @@ impl EngineCore {
             _ => RecoverError::Unreachable,
         };
         let session = SessionIdentity {
-            account: sheet.account,
+            account: fields.account,
             device: recovery_id,
             prover: prover(recovery_identity),
         };
@@ -2266,6 +2297,7 @@ impl EngineCore {
         let device = DeviceId::from_bytes(random_id(&mut *self.ports.entropy)?);
         self.recovering = Some(Recovering {
             url,
+            sheet_version,
             before_join: Some(RecoveryChoice {
                 sheet,
                 code,
@@ -2479,7 +2511,8 @@ impl EngineCore {
     ) -> Result<(), RecoveryAttempt> {
         let identity = DeviceIdentity::import(&choice.identity_export)
             .map_err(|_| RecoveryAttempt::NotSent(SyncError::Invalid("identity")))?;
-        let entry = LogDevice::of(&identity, &choice.sheet.account, choice.device, false);
+        let account = choice.sheet.sheet().account;
+        let entry = LogDevice::of(&identity, &account, choice.device, false);
         let now = u64::try_from(self.now()).unwrap_or(0);
         let batch = crate::recovery::build_recovery(
             choice.server.as_mut(),
@@ -2493,14 +2526,15 @@ impl EngineCore {
             &mut *self.ports.entropy,
         )
         .map_err(|e| RecoveryAttempt::NotSent(recovery_error(e)))?;
+        let fields = choice.sheet.sheet();
         let marker = PendingRecovery {
-            account: choice.sheet.account,
+            account: fields.account,
             device: choice.device,
             name: choice.name.clone(),
             server_url: url.to_owned(),
-            pin: choice.sheet.pin,
-            server: choice.sheet.server,
-            genesis: choice.sheet.genesis,
+            pin: fields.pin,
+            server: fields.server,
+            genesis: fields.genesis,
             head: batch.head,
             removed: batch.removed.clone(),
         };
@@ -2539,6 +2573,51 @@ impl EngineCore {
             choice.shown = shown;
         }
         Some(changed)
+    }
+
+    /// The device's conditions for large transfers (UX 9, point 6): while they ask for it,
+    /// files larger than [`crate::ports::LARGE_TRANSFER_BYTES`] wait before they start to go up
+    /// or come down, and count in [`SyncSummary::waiting_metered`] with the reason in
+    /// [`Self::transfer_hold`]. Transfers under way go on; small files and metadata always go.
+    /// The default holds nothing.
+    pub fn set_transfer_conditions(
+        &mut self,
+        conditions: std::sync::Arc<dyn crate::ports::TransferConditions>,
+    ) {
+        let released = self.folder_settings.transfers.released();
+        self.folder_settings.transfers = crate::ports::TransferGate::new(conditions);
+        if released {
+            self.folder_settings.transfers.release();
+        }
+    }
+
+    /// "Sync now": every large file held back goes in the next full pass, whatever the
+    /// conditions say; after it they hold again.
+    pub fn release_held_transfers(&mut self) {
+        self.folder_settings.transfers.release();
+    }
+
+    /// Why large files wait now, if any does: the reason of the first held file of any folder.
+    pub fn transfer_hold(&self) -> Option<crate::ports::HoldReason> {
+        self.held_transfers().1
+    }
+
+    /// The large files every folder holds back, and the reason of the first.
+    fn held_transfers(&self) -> (u64, Option<crate::ports::HoldReason>) {
+        self.folders
+            .values()
+            .map(|f| f.sync.held_transfers())
+            .fold((0, None), |(n, r), (m, s)| (n.saturating_add(m), r.or(s)))
+    }
+
+    /// During a recovery, whether the sheet it started from should be printed again: `Some(true)`
+    /// for a version 3 sheet, whose link does not bind the server address and the pin;
+    /// `Some(false)` for a current one; `None` without a recovery in progress. The new code
+    /// [`EngineCore::finish_recovery_cleanup`] returns always comes with a version 4 sheet.
+    pub fn recovery_sheet_needs_reprint(&self) -> Option<bool> {
+        self.recovering
+            .as_ref()
+            .map(|r| r.sheet_version.needs_reprint())
     }
 
     /// The devices of the account besides this one during a recovery (`recoveryDevices`): every
@@ -2898,7 +2977,10 @@ impl EngineCore {
                     Err(_) => Err(LinkProblem::Damaged),
                 },
                 Err(LinkError::NotALink) => match crate::links::parse_recovery_link(link) {
-                    Ok(sheet) => {
+                    Ok(versioned) => {
+                        // The tag is not checked here (only the code can): the host is shown
+                        // so the person can tell a strange one before typing the code.
+                        let sheet = versioned.sheet();
                         host_of(sheet.server_url.as_str()).map(|host| InspectedLink::Recover {
                             punycode: has_punycode(&host),
                             host,

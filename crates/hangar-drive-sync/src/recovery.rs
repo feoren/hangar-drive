@@ -1,16 +1,19 @@
 //! Account recovery with the recovery sheet (ADR 0001, sections 2.3 and 4, "Recovery";
 //! [ux-concept, 4.4]; open point A).
 //!
-//! The sheet carries the server address, the server ID, the account ID and the genesis anchor in
-//! the clear ([`crate::links::RecoverySheet`]) and the code, which the person types. The code
+//! The sheet carries the server address, the server ID, the account ID, the genesis anchor and
+//! the optional pin in the clear ([`crate::links::VersionedSheet`]) and the code, which the
+//! person types. The code
 //! alone derives the offline recovery device: its keys (`RecoveryCode::identity`) and its device
 //! ID (`RecoveryCode::device_id`). The steps:
 //!
-//! 0. **Sheet:** the sheet's anchor tag must be the code's tag over the sheet's account and
-//!    genesis anchor (`RecoverySheet::is_for`). A link can come from anyone, and whoever knows
-//!    the account's log could build an account of their own that lists this code's recovery
-//!    device and wraps a secret they know to it; such an account has another genesis, and nobody
-//!    without the code can make the tag for it (security review "recovery link as phishing").
+//! 0. **Sheet:** the sheet's tag must be the code's tag over the sheet (`VersionedSheet::verify`):
+//!    in version 4 over every field, so a link with a mirror's address, a foreign pin or another
+//!    server ID is refused; in version 3 over account and genesis anchor only. A link can come
+//!    from anyone, and whoever knows the account's log could build an account of their own that
+//!    lists this code's recovery device and wraps a secret they know to it; such an account has
+//!    another genesis, and nobody without the code can make the tag for it (security review
+//!    "recovery link as phishing").
 //! 1. **Recovery session:** the installation signs in as the recovery device, at the server
 //!    the sheet names (the server ID is checked at the sign-in). The session may only read the
 //!    log, fetch the recovery device's wrapped keys and make one append
@@ -47,7 +50,7 @@
 use hangar_drive_crypto::devicelog::{AccountState, LogDevice, LogEntry, MAX_LOG_ENTRIES};
 use hangar_drive_crypto::epoch::{self, AccountSecret};
 use hangar_drive_crypto::identity::DeviceIdentity;
-use hangar_drive_crypto::recovery::{RecoveryCode, RecoverySheet};
+use hangar_drive_crypto::recovery::{RecoveryCode, VersionedSheet};
 use hangar_drive_crypto::Entropy;
 use hangar_drive_protocol::api::{LogAppendRequest, WrappedKeyEntry};
 use hangar_drive_protocol::ids::{AccountId, Blob, DeviceId, LogHead};
@@ -59,8 +62,9 @@ use crate::ports::{NetError, ServerApi};
 /// Why the recovery device could not add the new device.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RecoveryError {
-    /// The sheet was not made for this code: it names an account or a genesis anchor the code
-    /// does not vouch for (a forged or mixed-up link).
+    /// The sheet was not made for this code: it names an account, a genesis anchor or, in
+    /// version 4, a server address, server ID or pin the code does not vouch for (a forged or
+    /// mixed-up link).
     #[error("the sheet does not belong to this code")]
     WrongSheet,
     /// The account's log does not list this code's recovery device at all, or it does not
@@ -156,12 +160,11 @@ pub struct Prepared {
 /// the sheet and the code. Writes nothing.
 pub fn prepare(
     server: &mut dyn ServerApi,
-    sheet: &RecoverySheet,
+    sheet: &VersionedSheet,
     code: &RecoveryCode,
 ) -> Result<Prepared, RecoveryError> {
-    if !sheet.is_for(code) {
-        return Err(RecoveryError::WrongSheet);
-    }
+    sheet.verify(code).map_err(|_| RecoveryError::WrongSheet)?;
+    let sheet = sheet.sheet();
     let identity = code
         .identity()
         .map_err(|_| SyncError::Invalid("the recovery identity"))?;
@@ -228,7 +231,7 @@ pub struct RecoveryBatch {
 #[allow(clippy::too_many_arguments)]
 pub fn build_recovery(
     server: &mut dyn ServerApi,
-    sheet: &RecoverySheet,
+    sheet: &VersionedSheet,
     code: &RecoveryCode,
     identity: &DeviceIdentity,
     device: LogDevice,
@@ -255,7 +258,7 @@ pub fn build_recovery(
             Some(
                 epoch::unwrap(
                     &recovery_identity,
-                    &sheet.account,
+                    &sheet.sheet().account,
                     current.epoch,
                     &recovery,
                     wrapped.data.as_bytes(),
@@ -344,7 +347,7 @@ pub fn send_recovery(
 #[allow(clippy::too_many_arguments)]
 pub fn recover_with_code(
     server: &mut dyn ServerApi,
-    sheet: &RecoverySheet,
+    sheet: &VersionedSheet,
     code: &RecoveryCode,
     identity: &DeviceIdentity,
     device: LogDevice,
@@ -454,7 +457,7 @@ mod tests {
         let identity = DeviceIdentity::generate(&mut hangar_drive_crypto::OsEntropy).unwrap();
         let account = AccountId::from_bytes([1; 16]);
         let device = LogDevice::of(&identity, &account, DeviceId::from_bytes([2; 16]), false);
-        let sheet = RecoverySheet::new(
+        let sheet = VersionedSheet::new(
             hangar_drive_crypto::pairing::parse_server_url("https://drive.example/").unwrap(),
             ServerId::from_bytes([4; 16]),
             account,

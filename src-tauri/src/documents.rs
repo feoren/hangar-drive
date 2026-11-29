@@ -439,15 +439,21 @@ mod tests {
 
     fn sheet_link() -> String {
         use hangar_drive_protocol::ids::{AccountId, LogHash, ServerId};
-        hangar_drive_sync::links::recovery_link(&hangar_drive_sync::links::RecoverySheet {
-            server_url: hangar_drive_crypto::pairing::parse_server_url("https://drive.example/")
+        use hangar_drive_sync::links::{RecoverySheet, SheetVersion, VersionedSheet};
+        hangar_drive_sync::links::recovery_link(&VersionedSheet::from_parts(
+            SheetVersion::V4,
+            RecoverySheet {
+                server_url: hangar_drive_crypto::pairing::parse_server_url(
+                    "https://drive.example/",
+                )
                 .unwrap(),
-            server: ServerId::from_bytes([0x5e; 16]),
-            account: AccountId::from_bytes([0xac; 16]),
-            genesis: LogHash::from_bytes([0x61; 32]),
-            pin: None,
-            anchor_tag: [0x7a; 16],
-        })
+                server: ServerId::from_bytes([0x5e; 16]),
+                account: AccountId::from_bytes([0xac; 16]),
+                genesis: LogHash::from_bytes([0x61; 32]),
+                pin: None,
+                anchor_tag: [0x7a; 16],
+            },
+        ))
     }
 
     fn document(qr_link: &str) -> SheetDocument {

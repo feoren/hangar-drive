@@ -185,6 +185,10 @@ pub struct FolderSettings {
     /// The bytes the download lanes of every folder hold ahead together
     /// ([`crate::download::FETCH_ACCOUNT_BYTES`]); the engine's folders share it.
     pub fetch_budget: crate::download::FetchBudget,
+    /// Whether files larger than [`crate::ports::LARGE_TRANSFER_BYTES`] wait (UX 9, point 6):
+    /// asked by the scan before such a file is hashed for upload and by the apply step before
+    /// such a file is downloaded; the engine sets it.
+    pub transfers: crate::ports::TransferGate,
 }
 
 impl Default for FolderSettings {
@@ -211,6 +215,7 @@ impl Default for FolderSettings {
             interrupt: Interrupt::default(),
             progress: crate::progress::Progress::default(),
             fetch_budget: crate::download::FetchBudget::default(),
+            transfers: crate::ports::TransferGate::default(),
         }
     }
 }
@@ -658,6 +663,15 @@ impl UndoState {
         self.items.is_empty()
     }
 
+    /// The contents of the files this undo puts back: each was in the remote tree, so a
+    /// commit named it.
+    fn contents(&self) -> impl Iterator<Item = ContentKey> + '_ {
+        self.items
+            .values()
+            .flatten()
+            .filter_map(|n| n.kind.file().map(|v| v.content))
+    }
+
     /// `tree` with every item back in its state before the action: items the action made leave
     /// with everything below them, the others take their old node.
     pub fn apply_to(&self, tree: &Tree) -> Result<Tree, SyncError> {
@@ -798,6 +812,12 @@ pub struct FolderSync {
     /// Downloads in parts under way: chunks in the part file of each content
     /// ([`FileSystem::partial_write`]). Not stored: the part files go when the root is opened.
     partial_downloads: BTreeMap<ContentKey, PartialDownload>,
+    /// Large files the last scan held back from upload, by path, and the last apply step held
+    /// back from download, by item, with the reason ([`FolderSettings::transfers`]). Not
+    /// stored: the next scan and apply step ask again.
+    held_up: BTreeMap<Vec<String>, crate::ports::HoldReason>,
+    /// See [`Self::held_up`].
+    held_down: BTreeMap<ItemId, crate::ports::HoldReason>,
     /// Objects the server held or received during the uploads under way: a new upload (the plan
     /// changed while the last one ran) asks only for the others, and asks for every candidate
     /// again before its commit. Cleared with every finished publish. Not stored.
@@ -1875,6 +1895,8 @@ impl FolderSync {
             jobs: Vec::new(),
             fetch: None,
             partial_downloads: BTreeMap::new(),
+            held_up: BTreeMap::new(),
+            held_down: BTreeMap::new(),
             known_present: BTreeSet::new(),
             pending: None,
             round_seq: 0,
@@ -1954,6 +1976,8 @@ impl FolderSync {
             jobs: Vec::new(),
             fetch: None,
             partial_downloads: BTreeMap::new(),
+            held_up: BTreeMap::new(),
+            held_down: BTreeMap::new(),
             known_present: BTreeSet::new(),
             pending: None,
             round_seq: 0,
@@ -3399,8 +3423,19 @@ impl FolderSync {
         // 3. Which files need hashing. An unchanged file whose chunks an upload could not seal
         // ([`FolderSync::rehash`]) is hashed again under the newest generation.
         let rehash_contents = std::mem::take(&mut self.rehash);
+        // Large files wait for upload while the device's conditions ask for it: not hashed, the
+        // known version (or none) stays meanwhile, and the next scan asks again. A hash that
+        // started already goes on, as does one the synced or remote tree needs (leaving it out
+        // would read as a local delete).
+        let hold = cx.settings.transfers.current();
+        self.held_up.clear();
         let mut jobs = Vec::new();
         let mut job_items = Vec::new();
+        // Per job: the content of the previous version (or, for a join, of the remote file at
+        // the path) when its chunk list is of an older generation than the newest; the job
+        // computes the IDs under that generation as well, to tell locally whether the content
+        // is still that one.
+        let mut compare_to: Vec<Option<ContentKey>> = Vec::new();
         let mut versions: BTreeMap<ItemId, FileVersion> = BTreeMap::new();
         // Per job: whether the budget may leave it for the next scan. A file the local tree
         // knows keeps its known version meanwhile; a new file stays out of the tree, which only
@@ -3431,37 +3466,65 @@ impl FolderSync {
                     jobs.push(HashJob {
                         path: path.clone(),
                         generation: newest,
+                        compare: None,
                         pausable: may_wait,
                         resume: self.partial_hashes.get(path).cloned(),
                     });
                     job_items.push((*item, prev, *stat));
+                    compare_to.push(None);
                     deferrable.push(may_wait);
                     continue;
                 }
             }
-            let generation = prev
-                .and_then(|v| cx.store.chunk_list(&self.folder, &v.content).ok().flatten())
-                .and_then(|l| l.generation)
-                .or_else(|| {
-                    // A join: the remote item at the same path.
-                    remote_index
-                        .get_or_init(|| NameIndex::new(&self.remote))
-                        .lookup_exact(path)
-                        .and_then(|r| self.remote.get(&r))
-                        .and_then(|n| n.kind.file())
-                        .and_then(|v| cx.store.chunk_list(&self.folder, &v.content).ok().flatten())
+            if let Some(reason) = crate::ports::TransferGate::holds(hold, stat.size) {
+                if may_wait && !self.partial_hashes.contains_key(path) {
+                    if let Some(v) = prev {
+                        versions.insert(*item, v);
+                        self.recheck.insert(path.clone());
+                    } else {
+                        self.deferred.insert(path.clone(), stat.size);
+                    }
+                    self.held_up.insert(path.clone(), reason);
+                    continue;
+                }
+            }
+            // A changed file, or a join, is always hashed under the newest generation: its
+            // chunk IDs go to the server, and under an older generation a removed device could
+            // check guesses of the new content against them (security review "chunk IDs of new
+            // content under a generation a removed device knows"). Whether the content is
+            // still the previous version's (or the remote file's) is told locally from the
+            // same read, under that version's generation; those IDs are never sent.
+            let before = prev.map(|v| v.content).or_else(|| {
+                // A join: the remote item at the same path.
+                remote_index
+                    .get_or_init(|| NameIndex::new(&self.remote))
+                    .lookup_exact(path)
+                    .and_then(|r| self.remote.get(&r))
+                    .and_then(|n| n.kind.file())
+                    .map(|v| v.content)
+            });
+            let compare = before
+                .and_then(|c| {
+                    cx.store
+                        .chunk_list(&self.folder, &c)
+                        .ok()
+                        .flatten()
                         .and_then(|l| l.generation)
+                        .map(|g| (c, Generation(g)))
                 })
-                .map(Generation)
-                .filter(|g| reader.keys(*g).is_ok())
-                .unwrap_or(newest);
+                // A content an upload could not seal is hashed anew, not matched again.
+                .filter(|(c, g)| {
+                    *g != newest && reader.keys(*g).is_ok() && !rehash_contents.contains(c)
+                });
             jobs.push(HashJob {
                 path: path.clone(),
-                generation,
+                generation: newest,
+                compare: compare.map(|(_, g)| g),
                 pausable: may_wait,
                 resume: self.partial_hashes.get(path).cloned(),
             });
             job_items.push((*item, prev, *stat));
+            compare_to.push(compare.map(|(c, _)| c));
             deferrable.push(may_wait);
         }
 
@@ -3473,6 +3536,7 @@ impl FolderSync {
             order.sort_by_key(|i| !waited.contains(&jobs[*i].path));
             jobs = order.iter().map(|i| jobs[*i].clone()).collect();
             job_items = order.iter().map(|i| job_items[*i]).collect();
+            compare_to = order.iter().map(|i| compare_to[*i]).collect();
             deferrable = order.iter().map(|i| deferrable[*i]).collect();
         }
         self.hashed_in_scan = !jobs.is_empty();
@@ -3559,7 +3623,6 @@ impl FolderSync {
                 break;
             }
         }
-        let mut rehash: Vec<usize> = Vec::new();
         for (index, ((item, prev, stat), result)) in job_items.iter().zip(results).enumerate() {
             let Some(result) = result else {
                 // Left for the next scan: the known version stays meanwhile, and an unchanged
@@ -3574,8 +3637,14 @@ impl FolderSync {
             };
             match result {
                 Ok(hashed) => {
-                    let content = ContentKey::of_chunks(&hashed.chunks);
                     let generation = jobs[index].generation;
+                    // The content of the previous version (or the remote file) when the bytes
+                    // are still its bytes: its chunks are known to this device and kept, and
+                    // the new IDs are not needed.
+                    let content = match (compare_to[index], &hashed.compare_chunks) {
+                        (Some(before), Some(old)) if ContentKey::of_chunks(old) == before => before,
+                        _ => ContentKey::of_chunks(&hashed.chunks),
+                    };
                     if cx.store.chunk_list(&self.folder, &content)?.is_none() {
                         cx.store.put_chunk_list(
                             &self.folder,
@@ -3611,17 +3680,12 @@ impl FolderSync {
                                 ..*v
                             }
                         }
-                        _ => {
-                            if generation != newest {
-                                rehash.push(index);
-                            }
-                            FileVersion {
-                                size: hashed.stat.size,
-                                mtime_ms: hashed.stat.mtime_ms,
-                                executable,
-                                content,
-                            }
-                        }
+                        _ => FileVersion {
+                            size: hashed.stat.size,
+                            mtime_ms: hashed.stat.mtime_ms,
+                            executable,
+                            content,
+                        },
                     };
                     versions.insert(*item, version);
                 }
@@ -3636,31 +3700,6 @@ impl FolderSync {
                 }
             }
         }
-        // New content found under an older generation is hashed again under the newest, so
-        // its chunks can be sealed for upload.
-        for index in rehash {
-            let (item, _, _) = &job_items[index];
-            let job = HashJob::whole(jobs[index].path.clone(), newest);
-            if let Some(Ok(hashed)) =
-                hash_many(cx.fs, &[job], reader.all_keys(), 1, &|| false).pop()
-            {
-                let content = ContentKey::of_chunks(&hashed.chunks);
-                if cx.store.chunk_list(&self.folder, &content)?.is_none() {
-                    cx.store.put_chunk_list(
-                        &self.folder,
-                        &content,
-                        &ChunkList {
-                            generation: Some(newest.0),
-                            chunks: hashed.chunks,
-                        },
-                    )?;
-                }
-                if let Some(v) = versions.get_mut(item) {
-                    v.content = content;
-                }
-            }
-        }
-
         // 5. Build the new local tree.
         let mut tree = Tree::new();
         let mut file_ids = BTreeMap::new();
@@ -4042,6 +4081,54 @@ impl FolderSync {
         )
     }
 
+    /// The contents of `encoded` that would name chunks to the server under another generation
+    /// than `writable` (security review "chunk IDs of new content under a generation a removed
+    /// device knows"): their chunk list is of an older generation (a list without one came from
+    /// a manifest of a commit), some of their chunks are among `candidates`, no file of the
+    /// remote or the synced tree has them, and no commit this device made or decoded named them
+    /// ([`Store::is_committed`]). A file hashed before this device learnt of a rotation (an
+    /// edit while offline, say) is such a content. Asking the server about those IDs would
+    /// hand it, and a removed device that knows the older keys, an ID it could check guesses of
+    /// the content against; they are hashed again instead. Chunks a commit named are the
+    /// server's already, and asking about them tells it nothing new.
+    fn stale_contents(
+        &self,
+        cx: &Ctx<'_>,
+        writable: u32,
+        encoded: &Encoded,
+        candidates: &BTreeSet<ObjectId>,
+    ) -> Result<Vec<ContentKey>, SyncError> {
+        let mut committed: Option<BTreeSet<ContentKey>> = None;
+        let mut stale = Vec::new();
+        for (content, chunks) in &encoded.chunks {
+            if !chunks.iter().any(|c| candidates.contains(c)) {
+                continue;
+            }
+            let generation = cx
+                .store
+                .chunk_list(&self.folder, content)?
+                .and_then(|l| l.generation);
+            // No generation: the list came from a manifest of a commit, whose chunks the
+            // server holds.
+            if generation.is_none_or(|g| g == writable) {
+                continue;
+            }
+            let committed = committed.get_or_insert_with(|| {
+                self.remote
+                    .iter()
+                    .chain(self.synced.iter())
+                    .filter_map(|(_, n)| n.kind.file().map(|v| v.content))
+                    .collect()
+            });
+            // An old version restored, or an action undone: no tree holds it now, but a
+            // commit named it ([`Store::mark_committed`]).
+            if !committed.contains(content) && !cx.store.is_committed(&self.folder, content)? {
+                stale.push(*content);
+            }
+        }
+        Ok(stale)
+    }
+
     /// Asks the server which of `ids` it lacks, in queries of the protocol's size.
     fn ask_missing(
         cx: &mut Ctx<'_>,
@@ -4183,6 +4270,37 @@ impl FolderSync {
         self.fetch = None;
     }
 
+    /// The new files the scan holds back from upload ([`FolderSettings::transfers`]) among the
+    /// files [`Self::deferred`] counts: how many and their bytes. They wait for the device's
+    /// conditions, so they are no work under way. A changed file held back keeps its known
+    /// version and counts nowhere.
+    pub fn held_new_uploads(&self) -> (u64, u64) {
+        self.held_up
+            .keys()
+            .filter_map(|path| self.deferred.get(path))
+            .fold((0u64, 0u64), |(n, b), size| {
+                (n.saturating_add(1), b.saturating_add(*size))
+            })
+    }
+
+    /// Whether the apply step holds `item` back from download ([`FolderSettings::transfers`]).
+    pub fn holds_download(&self, item: &ItemId) -> bool {
+        self.held_down.contains_key(item)
+    }
+
+    /// Large files this folder holds back now ([`FolderSettings::transfers`]): how many, in
+    /// both directions, and the reason of the first.
+    pub fn held_transfers(&self) -> (u64, Option<crate::ports::HoldReason>) {
+        let count = self.held_up.len() + self.held_down.len();
+        let reason = self
+            .held_up
+            .values()
+            .chain(self.held_down.values())
+            .next()
+            .copied();
+        (u64::try_from(count).unwrap_or(u64::MAX), reason)
+    }
+
     /// Part files of downloads in parts this folder keeps, for tests.
     pub fn partial_download_count(&self) -> usize {
         self.partial_downloads.len()
@@ -4241,6 +4359,16 @@ impl FolderSync {
             .jobs
             .iter()
             .position(|j| j.root == encoded.root && j.generation == generation);
+        // A kept job for the same candidates passed this check when it was made.
+        if kept.is_none_or(|i| self.jobs[i].candidates != digest) {
+            let stale = self.stale_contents(cx, generation, encoded, candidates)?;
+            if !stale.is_empty() {
+                // Never asked about: the next scan hashes these files under the writable
+                // generation, and the publish goes on with their new chunks.
+                self.rehash.extend(stale);
+                return Err(PublishFailure::LocalChanged);
+            }
+        }
         let mut job = match kept {
             Some(index) => {
                 let mut job = self.jobs.remove(index);
@@ -4885,6 +5013,15 @@ impl FolderSync {
             None => codec::encode(&p.merged, &crypto, cx.store, cx.entropy)?,
         };
         let result = self.publish_encoded(cx, &crypto, p, &mut encoded);
+        if result.is_ok() {
+            // The commit names the contents of its new manifests: their chunks may be asked
+            // about again later, after a rotation as well ([`FolderSync::stale_contents`]).
+            for content in &encoded.fresh_contents {
+                cx.store
+                    .mark_committed(&self.folder, content)
+                    .map_err(SyncError::from)?;
+            }
+        }
         *slot = Some(encoded);
         if result.is_ok() && self.gated {
             self.publish_tokens = self.publish_tokens.saturating_sub(1);
@@ -5217,6 +5354,30 @@ impl FolderSync {
                 skip.extend(p.merged.subtree(&id));
                 // Next round at once only while the scan moves on (LOW 3).
                 report.more |= self.hashed_in_scan;
+            }
+        }
+        // Large incoming files wait while the device's conditions ask for it: left alone like
+        // an item in its backoff, so the next round tries again. A file whose content the disk
+        // holds already (a move, a metadata change) or whose download in parts is under way
+        // goes on.
+        self.held_down.clear();
+        if let Some(reason) = cx.settings.transfers.current() {
+            for (id, node) in p.merged.iter() {
+                let Some(v) = node.kind.file() else {
+                    continue;
+                };
+                if skip.contains(id)
+                    || crate::ports::TransferGate::holds(Some(reason), v.size).is_none()
+                    || self.partial_downloads.contains_key(&v.content)
+                    || p.disk
+                        .get(id)
+                        .and_then(|n| n.kind.file())
+                        .is_some_and(|d| d.content == v.content)
+                {
+                    continue;
+                }
+                skip.insert(*id);
+                self.held_down.insert(*id, reason);
             }
         }
         self.expect_directories(cx.fs);
@@ -5608,6 +5769,13 @@ impl FolderSync {
         let tree = carry_ignored(&undo.apply_to(&self.remote)?, &self.remote);
         if tree == self.remote {
             return Ok(());
+        }
+        // The state it puts back was the remote tree's, so a commit named its contents; noted
+        // here as well for an index without the notes ([`Store::mark_committed`]).
+        for content in undo.contents() {
+            if !cx.store.is_committed(&self.folder, &content)? {
+                cx.store.mark_committed(&self.folder, &content)?;
+            }
         }
         self.publish_tree(cx, tree)?;
         // The undo itself is not undone again.

@@ -505,3 +505,389 @@ fn a_bare_high_version_from_the_server_is_not_taken() {
     assert_eq!(version, u64::MAX - 1, "nothing sealed at the top");
     assert!(devs[0].account.reseal_due(), "the step stays due");
 }
+
+/// The ID the chunk `data` has under generation 1, the one the removed device knows.
+fn old_id(d: &Dev, data: &[u8]) -> hangar_drive_protocol::ids::ObjectId {
+    d.account
+        .folder_reader(&FOLDER)
+        .unwrap()
+        .keys(hangar_drive_protocol::ids::Generation(1))
+        .unwrap()
+        .object_id(hangar_drive_protocol::object::ObjectType::Chunk, data)
+        .unwrap()
+}
+
+/// Touches the file at `path` (same bytes, a new modification time) at the start of the second
+/// pass over it: a small file takes two reads (its bytes, then the end), so the third read of
+/// the disk from now on starts a second pass, as a hash under another generation, which then
+/// sees the file changed. The flag tells whether it happened.
+fn touch_at_second_pass(
+    fs: &MemFs,
+    path: Vec<String>,
+    data: &'static [u8],
+) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+    let touched = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = std::sync::Arc::clone(&touched);
+    let mut reads = 0u32;
+    fs.set_call_hook(Some(Box::new(move |fs, call| {
+        if call == hangar_drive_sync::memory::FsCall::Read {
+            reads += 1;
+            if reads == 3 {
+                fs.user_write(&path, data);
+                flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+    })));
+    touched
+}
+
+/// Security review "chunk IDs of new content under a generation a removed device knows": after
+/// D is removed and the folder rotated to generation 2, new content (a changed file, or a
+/// device's own file at the path of a remote one, a join) is never named to the server by its
+/// generation 1 ID, which the server and D together could check guesses of the content against.
+/// Not when the server answers "nothing is missing", nor when the file changes between two
+/// reads of it.
+#[test]
+fn new_content_after_a_removal_is_never_named_by_an_old_generation_id() {
+    const SECRET: &[u8] = b"the new content nobody may guess";
+    for (claim_all_present, race) in [(false, false), (true, false), (false, true)] {
+        let what = format!("claim_all_present {claim_all_present}, race {race}");
+        // A changed file.
+        let (mut devs, clock, settings) = world();
+        devs[0].fs.user_write(&p(&["a.txt"]), b"before the removal");
+        for d in devs.iter_mut() {
+            round(d, &clock, &settings).unwrap();
+        }
+        let target = devs[2].id;
+        {
+            let (mut jx, folder, fs) = job(&mut devs[0], &clock, &settings);
+            remove_devices(&mut jx, &mut [(folder, fs)], &[target]).unwrap();
+        }
+        assert_eq!(devs[0].account.newest_generation(&FOLDER).unwrap().0, 2);
+        devs[0].fs.user_write(&p(&["a.txt"]), SECRET);
+        let touched = race.then(|| touch_at_second_pass(&devs[0].fs, p(&["a.txt"]), SECRET));
+        {
+            let mut s = devs[0].server.state();
+            s.missing_asked.clear();
+            s.claim_all_present = claim_all_present;
+        }
+        let _ = round(&mut devs[0], &clock, &settings);
+        devs[0].fs.set_call_hook(None);
+        if let Some(t) = &touched {
+            assert!(t.load(std::sync::atomic::Ordering::SeqCst) || !race);
+        }
+        let leaked = old_id(&devs[0], SECRET);
+        let asked = devs[0].server.state().missing_asked.clone();
+        assert!(!asked.is_empty() || claim_all_present || race, "{what}");
+        assert!(!asked.contains(&leaked), "changed file, {what}");
+        if !claim_all_present {
+            // The change still goes up, under generation 2.
+            for _ in 0..3 {
+                round(&mut devs[0], &clock, &settings).unwrap();
+            }
+            round(&mut devs[1], &clock, &settings).unwrap();
+            assert_eq!(
+                devs[1].fs.read_all(&p(&["a.txt"])).as_deref(),
+                Some(SECRET),
+                "{what}"
+            );
+            assert!(!devs[0].server.state().missing_asked.contains(&leaked));
+        }
+
+        // A join: B has not synced yet and holds its own file at the path of A's.
+        let (mut devs, clock, settings) = world();
+        devs[0].fs.user_write(&p(&["a.txt"]), b"before the removal");
+        round(&mut devs[0], &clock, &settings).unwrap();
+        let target = devs[2].id;
+        {
+            let (mut jx, folder, fs) = job(&mut devs[0], &clock, &settings);
+            remove_devices(&mut jx, &mut [(folder, fs)], &[target]).unwrap();
+        }
+        devs[1].fs.user_write(&p(&["a.txt"]), SECRET);
+        let touched = race.then(|| touch_at_second_pass(&devs[1].fs, p(&["a.txt"]), SECRET));
+        {
+            let mut s = devs[1].server.state();
+            s.missing_asked.clear();
+            s.claim_all_present = claim_all_present;
+        }
+        let _ = round(&mut devs[1], &clock, &settings);
+        devs[1].fs.set_call_hook(None);
+        if let Some(t) = &touched {
+            assert!(t.load(std::sync::atomic::Ordering::SeqCst) || !race);
+        }
+        let leaked = old_id(&devs[1], SECRET);
+        assert!(
+            !devs[1].server.state().missing_asked.contains(&leaked),
+            "join, {what}"
+        );
+
+        // An edit while offline: B does not know of the rotation yet and hashes under
+        // generation 1, the newest it knows; once online it learns generation 2 and uploads.
+        let (mut devs, clock, settings) = world();
+        devs[0].fs.user_write(&p(&["a.txt"]), b"before the removal");
+        for d in devs.iter_mut() {
+            round(d, &clock, &settings).unwrap();
+        }
+        let target = devs[2].id;
+        {
+            let (mut jx, folder, fs) = job(&mut devs[0], &clock, &settings);
+            remove_devices(&mut jx, &mut [(folder, fs)], &[target]).unwrap();
+        }
+        devs[1].fs.user_write(&p(&["a.txt"]), SECRET);
+        devs[1].server.state().online = false;
+        let _ = offline_round(&mut devs[1], &clock, &settings);
+        assert_eq!(devs[1].account.newest_generation(&FOLDER).unwrap().0, 1);
+        {
+            let mut s = devs[1].server.state();
+            s.online = true;
+            s.missing_asked.clear();
+            s.claim_all_present = claim_all_present;
+        }
+        for _ in 0..3 {
+            let _ = round(&mut devs[1], &clock, &settings);
+        }
+        let leaked = old_id(&devs[1], SECRET);
+        assert!(
+            !devs[1].server.state().missing_asked.contains(&leaked),
+            "offline edit, {what}"
+        );
+        if !claim_all_present {
+            round(&mut devs[0], &clock, &settings).unwrap();
+            assert_eq!(
+                devs[0].fs.read_all(&p(&["a.txt"])).as_deref(),
+                Some(SECRET),
+                "{what}"
+            );
+        }
+    }
+}
+
+/// A round without the refresh of the account first, as a device without a connection runs
+/// it: the scan hashes under the newest generation this device knows.
+fn offline_round(
+    d: &mut Dev,
+    clock: &ManualClock,
+    settings: &FolderSettings,
+) -> Result<RoundReport, SyncError> {
+    let mut cx = Ctx {
+        account: &mut d.account,
+        server: &mut d.server,
+        keychain: &mut d.keys,
+        fs: &d.fs,
+        store: &mut d.store,
+        clock,
+        entropy: &mut d.rng,
+        settings,
+    };
+    d.folder.request_full_scan();
+    d.folder.round(&mut cx)
+}
+
+/// The local check against the previous version keeps what generation 2 hashing would cost: a
+/// file whose content did not change after a rotation (only its modification time moved) is
+/// no new version, and nothing goes up for it.
+#[test]
+fn an_unchanged_content_after_a_rotation_is_not_uploaded_again() {
+    let (mut devs, clock, settings) = world();
+    devs[0].fs.user_write(&p(&["a.txt"]), b"the same bytes");
+    for d in devs.iter_mut() {
+        round(d, &clock, &settings).unwrap();
+    }
+    let target = devs[2].id;
+    {
+        let (mut jx, folder, fs) = job(&mut devs[0], &clock, &settings);
+        remove_devices(&mut jx, &mut [(folder, fs)], &[target]).unwrap();
+    }
+    round(&mut devs[0], &clock, &settings).unwrap();
+    devs[0].fs.user_write(&p(&["a.txt"]), b"the same bytes");
+    round(&mut devs[0], &clock, &settings).unwrap();
+    // Only the new modification time goes up, in a new manifest; the chunk stays the one of
+    // generation 1 the server holds, and is neither asked about nor sent under generation 2.
+    let new_id = devs[0]
+        .account
+        .folder_reader(&FOLDER)
+        .unwrap()
+        .keys(hangar_drive_protocol::ids::Generation(2))
+        .unwrap()
+        .object_id(
+            hangar_drive_protocol::object::ObjectType::Chunk,
+            b"the same bytes",
+        )
+        .unwrap();
+    assert!(!devs[0].server.state().put_log.contains(&new_id));
+    assert!(!devs[0].server.state().missing_asked.contains(&new_id));
+    round(&mut devs[1], &clock, &settings).unwrap();
+    assert_eq!(
+        devs[1].fs.read_all(&p(&["a.txt"])).as_deref(),
+        Some(&b"the same bytes"[..])
+    );
+}
+
+/// A [`Ctx`] for `d` after a refresh of its account, for the history commands.
+fn with_ctx<T>(
+    d: &mut Dev,
+    clock: &ManualClock,
+    settings: &FolderSettings,
+    run: impl FnOnce(&mut FolderSync, &mut Ctx<'_>) -> Result<T, SyncError>,
+) -> Result<T, SyncError> {
+    d.account
+        .refresh(&mut d.server, &mut d.keys, &mut d.store)?;
+    let mut cx = Ctx {
+        account: &mut d.account,
+        server: &mut d.server,
+        keychain: &mut d.keys,
+        fs: &d.fs,
+        store: &mut d.store,
+        clock,
+        entropy: &mut d.rng,
+        settings,
+    };
+    run(&mut d.folder, &mut cx)
+}
+
+/// A world where A wrote `a.txt` (with other files around it), deleted it again, and then
+/// removed C, which rotated the folder to generation 2. Returns the commit that still held
+/// `a.txt`, its item, and the commit before `a.txt` came.
+fn deleted_before_a_rotation() -> (
+    Vec<Dev>,
+    ManualClock,
+    FolderSettings,
+    hangar_drive_protocol::ids::CommitId,
+    hangar_drive_protocol::ids::ItemId,
+    hangar_drive_protocol::ids::CommitId,
+) {
+    let (mut devs, clock, settings) = world();
+    for n in 0..20 {
+        devs[0].fs.user_write(&p(&[&format!("keep{n}.txt")]), b"k");
+    }
+    round(&mut devs[0], &clock, &settings).unwrap();
+    let before = devs[0].folder.meta().timeline.last().unwrap().commit;
+    devs[0].fs.user_write(&p(&["a.txt"]), b"old version bytes");
+    for d in devs.iter_mut() {
+        round(d, &clock, &settings).unwrap();
+    }
+    let item = devs[0]
+        .folder
+        .remote()
+        .lookup_exact(&p(&["a.txt"]))
+        .unwrap();
+    let commit = devs[0].folder.meta().timeline.last().unwrap().commit;
+    devs[0].fs.user_delete(&p(&["a.txt"]));
+    for _ in 0..5 {
+        clock.advance(120_000);
+        round(&mut devs[0], &clock, &settings).unwrap();
+    }
+    assert!(devs[0]
+        .folder
+        .remote()
+        .lookup_exact(&p(&["a.txt"]))
+        .is_none());
+    let target = devs[2].id;
+    {
+        let (mut jx, folder, fs) = job(&mut devs[0], &clock, &settings);
+        remove_devices(&mut jx, &mut [(folder, fs)], &[target]).unwrap();
+    }
+    round(&mut devs[0], &clock, &settings).unwrap();
+    (devs, clock, settings, commit, item, before)
+}
+
+/// Follow-up review of the fix above, MEDIUM: the device that hashed a content itself must
+/// still restore an old version of it after a rotation. Its chunk list names generation 1 and
+/// the content is in neither the remote nor the synced tree any more, but a commit named it, so
+/// the server holds its chunks and asking about them tells it nothing new. Restoring the item,
+/// a list of items, the whole folder, and undoing an action that removed it all work on the
+/// device that hashed it and on another one.
+#[test]
+fn an_old_version_hashed_here_comes_back_after_a_rotation() {
+    let (mut devs, clock, settings, commit, item, _) = deleted_before_a_rotation();
+    let here = with_ctx(&mut devs[0], &clock, &settings, |f, cx| {
+        f.restore_item(cx, &commit, &item)
+    });
+    let there = with_ctx(&mut devs[1], &clock, &settings, |f, cx| {
+        f.restore_item(cx, &commit, &item)
+    });
+    assert!(here.is_ok() && there.is_ok(), "{here:?} {there:?}");
+
+    let (mut devs, clock, settings, commit, item, _) = deleted_before_a_rotation();
+    let back = with_ctx(&mut devs[0], &clock, &settings, |f, cx| {
+        f.restore_items(cx, &commit, &[item])
+    });
+    assert_eq!(back.unwrap(), 1);
+    round(&mut devs[1], &clock, &settings).unwrap();
+    assert_eq!(
+        devs[1].fs.read_all(&p(&["a.txt"])).as_deref(),
+        Some(&b"old version bytes"[..])
+    );
+
+    let (mut devs, clock, settings, commit, _, _) = deleted_before_a_rotation();
+    with_ctx(&mut devs[0], &clock, &settings, |f, cx| {
+        f.restore_folder(cx, &commit)
+    })
+    .unwrap();
+    round(&mut devs[0], &clock, &settings).unwrap();
+    assert_eq!(
+        devs[0].fs.read_all(&p(&["a.txt"])).as_deref(),
+        Some(&b"old version bytes"[..])
+    );
+
+    // Undo of an action that removed it: the folder goes back to before `a.txt`, then the
+    // undo brings it back.
+    let (mut devs, clock, settings, commit, _, before) = deleted_before_a_rotation();
+    with_ctx(&mut devs[0], &clock, &settings, |f, cx| {
+        f.restore_folder(cx, &commit)
+    })
+    .unwrap();
+    round(&mut devs[0], &clock, &settings).unwrap();
+    with_ctx(&mut devs[0], &clock, &settings, |f, cx| {
+        f.restore_folder(cx, &before)
+    })
+    .unwrap();
+    let undo = devs[0].folder.take_last_action().expect("an undo");
+    round(&mut devs[0], &clock, &settings).unwrap();
+    assert!(devs[0].fs.read_all(&p(&["a.txt"])).is_none());
+    with_ctx(&mut devs[0], &clock, &settings, |f, cx| f.revert(cx, &undo)).unwrap();
+    round(&mut devs[0], &clock, &settings).unwrap();
+    assert_eq!(
+        devs[0].fs.read_all(&p(&["a.txt"])).as_deref(),
+        Some(&b"old version bytes"[..])
+    );
+}
+
+/// An index from before the note that a commit named a content: the contents committed then
+/// carry no note. Restoring an old version after a rotation still works, since reading the old
+/// commit notes its contents first; so does undoing an action whose state was taken before.
+#[test]
+fn an_old_version_comes_back_with_an_index_from_before_the_note() {
+    let (mut devs, clock, settings, commit, item, _) = deleted_before_a_rotation();
+    devs[0].store.forget_committed();
+    let back = with_ctx(&mut devs[0], &clock, &settings, |f, cx| {
+        f.restore_item(cx, &commit, &item)
+    });
+    assert!(back.is_ok(), "{back:?}");
+    round(&mut devs[0], &clock, &settings).unwrap();
+    assert_eq!(
+        devs[0].fs.read_all(&p(&["a.txt"])).as_deref(),
+        Some(&b"old version bytes"[..])
+    );
+
+    let (mut devs, clock, settings, commit, _, before) = deleted_before_a_rotation();
+    with_ctx(&mut devs[0], &clock, &settings, |f, cx| {
+        f.restore_folder(cx, &commit)
+    })
+    .unwrap();
+    round(&mut devs[0], &clock, &settings).unwrap();
+    with_ctx(&mut devs[0], &clock, &settings, |f, cx| {
+        f.restore_folder(cx, &before)
+    })
+    .unwrap();
+    let undo = devs[0].folder.take_last_action().expect("an undo");
+    round(&mut devs[0], &clock, &settings).unwrap();
+    devs[0].store.forget_committed();
+    let undone = with_ctx(&mut devs[0], &clock, &settings, |f, cx| f.revert(cx, &undo));
+    assert!(undone.is_ok(), "{undone:?}");
+    round(&mut devs[0], &clock, &settings).unwrap();
+    assert_eq!(
+        devs[0].fs.read_all(&p(&["a.txt"])).as_deref(),
+        Some(&b"old version bytes"[..])
+    );
+}

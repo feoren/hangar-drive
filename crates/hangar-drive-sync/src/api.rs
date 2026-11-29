@@ -139,7 +139,8 @@ pub struct SyncSummary {
     pub last_sync: Option<Millis>,
     /// The last file.
     pub last_file: Option<LastFile>,
-    /// Files held back by a metered network.
+    /// Large files held back by the device's conditions (a metered network or the energy
+    /// saver, [`crate::engine::EngineCore::transfer_hold`] tells which).
     pub waiting_metered: u64,
     /// Files held back by the server's upload budget.
     pub waiting_budget: u64,

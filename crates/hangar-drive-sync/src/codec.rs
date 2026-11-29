@@ -184,6 +184,9 @@ pub struct Encoded {
     pub reachable: BTreeSet<ObjectId>,
     /// Chunks per content of the tree's files.
     pub chunks: BTreeMap<ContentKey, Vec<ObjectId>>,
+    /// The contents of the manifests sealed now: once the commit is in, a commit named them
+    /// ([`Store::mark_committed`]).
+    pub fresh_contents: BTreeSet<ContentKey>,
 }
 
 /// Encodes `tree` (module docs). Chunk lists come from the store.
@@ -225,6 +228,7 @@ fn encode_with(
         plaintexts: BTreeMap::new(),
         reachable: BTreeSet::new(),
         chunks: BTreeMap::new(),
+        fresh_contents: BTreeSet::new(),
     };
     let folder = *crypto.folder();
     let mut ids: BTreeMap<ItemId, ObjectId> = BTreeMap::new();
@@ -313,7 +317,7 @@ fn encode_manifest(
         chunks,
     )?;
     let plaintext = manifest.encode()?;
-    put_object(
+    let id = put_object(
         ObjectType::FileManifest,
         &plaintext,
         crypto,
@@ -322,7 +326,11 @@ fn encode_manifest(
         entropy,
         fresh,
         out,
-    )
+    )?;
+    if out.sealed.contains_key(&id) {
+        out.fresh_contents.insert(v.content);
+    }
+    Ok(id)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -429,15 +437,24 @@ pub fn decode(
                         return Err(CodecError::Inconsistent);
                     }
                     let content = ContentKey::of_chunks(manifest.chunks());
-                    if store.chunk_list(&folder, &content)?.is_none() {
-                        store.put_chunk_list(
-                            &folder,
-                            &content,
-                            &ChunkList {
-                                generation: generation.map(|g| g.0),
-                                chunks: manifest.chunks().to_vec(),
-                            },
-                        )?;
+                    let listed = match store.chunk_list(&folder, &content)? {
+                        Some(list) => list.generation,
+                        None => {
+                            store.put_chunk_list(
+                                &folder,
+                                &content,
+                                &ChunkList {
+                                    generation: generation.map(|g| g.0),
+                                    chunks: manifest.chunks().to_vec(),
+                                },
+                            )?;
+                            generation.map(|g| g.0)
+                        }
+                    };
+                    // A commit names this content, so the server holds its chunks. Only a list
+                    // with a generation needs the note (an upload checks those), and only once.
+                    if listed.is_some() && !store.is_committed(&folder, &content)? {
+                        store.mark_committed(&folder, &content)?;
                     }
                     NodeKind::File(FileVersion {
                         size: entry.size,
