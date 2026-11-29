@@ -240,10 +240,16 @@ def safe_program(name: str, cwd: Path | None = None) -> str:
     found = shutil.which(name)
     if found is None:
         raise ManifestError(f"{name} is not on PATH")
-    path = Path(found).resolve()
-    for folder in (Path(cwd or Path.cwd()).resolve(), ROOT):
-        if path == folder or folder in path.parents:
-            raise ManifestError(f"{name} resolves to {path}, inside {folder}; refusing to run it")
+    # The program runs under the name PATH found, not its link target: on Linux and macOS
+    # ~/.cargo/bin/cargo links to rustup, which picks the tool by that name. Both the link and
+    # its target must lie outside the working folder and the repository.
+    path = Path(found).absolute()
+    for candidate in (path, path.resolve()):
+        for folder in (Path(cwd or Path.cwd()).resolve(), ROOT):
+            if candidate == folder or folder in candidate.parents:
+                raise ManifestError(
+                    f"{name} resolves to {candidate}, inside {folder}; refusing to run it"
+                )
     return str(path)
 
 

@@ -356,6 +356,20 @@ class SignTest(Base):
             with self.assertRaisesRegex(um.ManifestError, "not on PATH"):
                 um.safe_program("node", cwd=TMP)
 
+    def test_keeps_the_name_of_a_program_that_is_a_link(self) -> None:
+        # On Linux and macOS ~/.cargo/bin/cargo is a link to rustup, which picks the tool by the
+        # name it was started as: run under the resolved name, "cargo build" became "rustup build"
+        # and failed (seen in CI). The link's target is still checked against the repository.
+        found = Path(os.sep, "home", "user", ".cargo", "bin", "cargo")
+        target = Path(os.sep, "home", "user", ".cargo", "bin", "rustup")
+        with mock.patch.object(um.shutil, "which", return_value=str(found)):
+            with mock.patch.object(Path, "resolve", lambda self, strict=False: target if self.name == "cargo" else self):
+                self.assertEqual(Path(um.safe_program("cargo", cwd=TMP)).name, "cargo")
+            planted = TMP / "rustup"
+            with mock.patch.object(Path, "resolve", lambda self, strict=False: planted if self.name == "cargo" else self):
+                with self.assertRaisesRegex(um.ManifestError, "refusing to run it"):
+                    um.safe_program("cargo", cwd=TMP)
+
 
 class VerifierTest(Base):
     def test_takes_the_example_from_cargos_own_report(self) -> None:
