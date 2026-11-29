@@ -263,3 +263,6 @@ pages/decisions/0002-version-scheme.md: amendment "Update delivery": the only en
 
 ## [2026-11-29] update | Updater public key in place
 pages/decisions/0002-version-scheme.md: the owner made the signing key; its public key (key id `DD750AEB8F6B370F`) is now in `plugins.updater.pubkey`, so builds offer updates. Step 1 of "Making the key" names the PowerShell form, since PowerShell does not expand `%USERPROFILE%` and the cmd form wrote the key into the repository folder (moved out before any commit).
+
+## [2026-11-29] update | Updater key replaced before its first use
+pages/decisions/0002-version-scheme.md: the first signing key (key id `DD750AEB8F6B370F`) had lain for a while in the repository folder, which this device syncs with Hangar Drive, so it reached the owner's server and devices (end-to-end encrypted, password protected). No release was signed with it and no installed app trusted it, so the owner made a new key outside every synced folder; its public key (key id `8DB3D376289EFC71`) replaces the first one in `plugins.updater.pubkey`.

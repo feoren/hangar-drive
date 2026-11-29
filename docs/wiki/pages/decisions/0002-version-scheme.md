@@ -90,8 +90,9 @@ The app updates itself only through `tauri-plugin-updater`, which installs an up
 minisign signature verifies against the public key in `src-tauri/tauri.conf.json`. Without that
 key and an endpoint the plugin is not registered and the command `install_update` answers
 "updates are off" (`src-tauri/src/updater.rs`). Since 2026-11-29 the public key (key id
-`DD750AEB8F6B370F`) is in `plugins.updater.pubkey`, so builds from then on offer updates; the
-private key is not in the repository.
+`8DB3D376289EFC71`, replaced the same day: the first key had lain in a synced folder) is in
+`plugins.updater.pubkey`, so builds from then on offer updates; the private key is not in the
+repository.
 
 **Making the key (owner, once, on the release machine):**
 
