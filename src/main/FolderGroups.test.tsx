@@ -500,3 +500,39 @@ async function withGroupsAndRender(): Promise<{ readonly mock: MockBackend }> {
   await withGroups(mock);
   return { mock };
 }
+
+describe("the line after a move", () => {
+  function line(): string | null {
+    return (
+      all(".feedback").find((entry) => entry.textContent.includes("jetzt"))?.textContent ?? null
+    );
+  }
+
+  it("says where dragged folders are now and takes the move back", async () => {
+    await withGroupsAndRender();
+    await click(button(/^Alle$/));
+    await mouseClick(row("Hangar Drive"));
+    await mouseClick(row("Fotos"), { ctrlKey: true });
+    vi.spyOn(document, "elementFromPoint").mockReturnValue(tab("Privat"));
+    await pointer(row("Fotos"), "pointerdown", 100, 100);
+    await pointer(window, "pointermove", 160, 60);
+    await pointer(window, "pointerup", 160, 60);
+    expect(line()).toContain("2 Ordner sind jetzt in „Privat“.");
+    await click(button(/^Rückgängig$/));
+    expect(line()).toBeNull();
+    await click(tab("Privat"));
+    expect(shownFolders()).toEqual(["Fotos"]);
+  });
+
+  it("names the folder after a move in the dialog, and no group after a drop on Alle", async () => {
+    await withGroupsAndRender();
+    await click(button(/^Alle$/));
+    await moveTo("Fotos", "Arbeit");
+    expect(line()).toContain("„Fotos“ ist jetzt in „Arbeit“.");
+    vi.spyOn(document, "elementFromPoint").mockReturnValue(tab("Alle"));
+    await pointer(row("Fotos"), "pointerdown", 100, 100);
+    await pointer(window, "pointermove", 160, 60);
+    await pointer(window, "pointerup", 160, 60);
+    expect(line()).toContain("„Fotos“ ist jetzt in keiner Gruppe.");
+  });
+});

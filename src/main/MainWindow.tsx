@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import type { FocusRequest, HeadsRequest, IncomingLink } from "../App";
-import type { FolderGroup } from "../backend/types";
+import type { FolderGroup, FolderId } from "../backend/types";
 import { cleanLink, linkKind } from "../domain/links";
 import { shownWarnings, type ShownWarning } from "../domain/warnings";
 import { formatSize } from "../format";
@@ -44,6 +44,7 @@ import {
   FolderSearch,
   GroupNameDialog,
   GroupTabs,
+  movedText,
   MoveToGroupDialog,
   tabElementId,
   useFolderGroups,
@@ -111,6 +112,14 @@ export function MainWindow({
     readonly group: FolderGroup;
     readonly before: readonly FolderGroup[];
   } | null>(null);
+  /**
+   * The folders just moved (a drop on a tab or the move dialog), for the line that says where they
+   * are now, with the groups as they were, so the line can take the move back.
+   */
+  const [moved, setMoved] = useState<{
+    readonly text: string;
+    readonly before: readonly FolderGroup[];
+  } | null>(null);
   const banner = useRef<HTMLDivElement>(null);
   // A dialog the window opened by itself gives the focus back to the banner, not to whatever had
   // it by chance (UX 8.1: Escape leaves the decision open, the banner stays).
@@ -118,6 +127,7 @@ export function MainWindow({
   const open = useCallback((next: OpenDialog) => {
     setDeleted(null);
     setDeletedGroup(null);
+    setMoved(null);
     setDialog(next);
   }, []);
   const close = () => {
@@ -162,11 +172,20 @@ export function MainWindow({
   const hasGroups = groups.groups.length > 0;
   const shown = visibleFolders(snapshot.folders, groups.groups, groups.tab, query);
   const searching = query.trim() !== "";
+  /** Moves the folders and says so in a line that can take it back. */
+  const moveAndTell = (ids: readonly FolderId[], groupId: string | null) => {
+    const before = groups.groups;
+    groups.change(moveFolders(before, ids, groupId));
+    const group = before.find((entry) => entry.id === groupId) ?? null;
+    const first = snapshot.folders.find((folder) => folder.id === ids[0])?.name ?? "";
+    setDeletedGroup(null);
+    setMoved({ text: movedText(ids.length, first, group?.name ?? null, t), before });
+  };
   const marks = useFolderSelection(
     shown.map((folder) => folder.id),
     hasGroups,
     (ids, tab) => {
-      groups.change(moveFolders(groups.groups, ids, tab === ALL_TAB ? null : tab));
+      moveAndTell(ids, tab === ALL_TAB ? null : tab);
     },
   );
   const folderCount = folderCountText(
@@ -357,6 +376,7 @@ export function MainWindow({
                     const before = groups.groups;
                     groups.change(deleteGroup(before, group.id));
                     groups.setTab(ALL_TAB);
+                    setMoved(null);
                     setDeletedGroup({ group, before });
                   }}
                 />
@@ -384,6 +404,24 @@ export function MainWindow({
                 }
               >
                 {t("groups.deleted", { group: deletedGroup.group.name })}
+              </Feedback>
+            )}
+            {moved !== null && (
+              <Feedback
+                action={
+                  <button
+                    type="button"
+                    className="link-button inline"
+                    onClick={() => {
+                      groups.change(moved.before);
+                      setMoved(null);
+                    }}
+                  >
+                    {t("common.undo")}
+                  </button>
+                }
+              >
+                {moved.text}
               </Feedback>
             )}
             {snapshot.folders.length === 0 ? (
@@ -465,7 +503,15 @@ export function MainWindow({
       {marks.drag !== null && (
         <DragGhost point={marks.drag.point} label={dragLabel} target={marks.drag.target} />
       )}
-      {dialog && <DialogHost dialog={dialog} open={open} onClose={close} groups={groups} />}
+      {dialog && (
+        <DialogHost
+          dialog={dialog}
+          open={open}
+          onClose={close}
+          groups={groups}
+          onMoveFolders={moveAndTell}
+        />
+      )}
     </div>
   );
 }
@@ -475,11 +521,13 @@ function DialogHost({
   open,
   onClose,
   groups,
+  onMoveFolders,
 }: {
   readonly dialog: OpenDialog;
   readonly open: (dialog: OpenDialog) => void;
   readonly onClose: () => void;
   readonly groups: FolderGroups;
+  readonly onMoveFolders: (ids: readonly FolderId[], groupId: string | null) => void;
 }) {
   switch (dialog.kind) {
     case "groupName": {
@@ -508,7 +556,7 @@ function DialogHost({
           name={dialog.name}
           groups={groups.groups}
           onMove={(groupId) => {
-            groups.change(moveFolders(groups.groups, dialog.folderIds, groupId));
+            onMoveFolders(dialog.folderIds, groupId);
           }}
           onClose={onClose}
         />

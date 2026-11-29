@@ -7,7 +7,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import type { Folder, FolderGroup, FolderId } from "../backend/types";
-import { useT } from "../i18n";
+import { useT, type Translate } from "../i18n";
 import { useBackend } from "../ui/backendContext";
 import { Dialog } from "../ui/Dialog";
 import { CheckIcon, CloseIcon, FolderIcon, PlusIcon, SearchIcon } from "../ui/icons";
@@ -430,6 +430,21 @@ export function GroupNameDialog({
       </form>
     </Dialog>
   );
+}
+
+/**
+ * The line after a move: where the folder (or how many) is now, or that it is in no group any
+ * more. `name` is the first folder's name, used when it is one.
+ */
+export function movedText(count: number, name: string, group: string | null, t: Translate): string {
+  if (group === null) {
+    return count === 1
+      ? t("groups.ungroupedOne", { folder: name })
+      : t("groups.ungroupedMany", { count });
+  }
+  return count === 1
+    ? t("groups.movedOne", { folder: name, group })
+    : t("groups.movedMany", { count, group });
 }
 
 /**
