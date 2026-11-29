@@ -6,7 +6,7 @@ sources: ["[[sync-prior-art-research]]", "[[threat-model-and-crypto-design]]", "
 status: accepted
 superseded_by:
 created: 2026-11-26
-updated: 2026-11-28
+updated: 2026-11-29
 ---
 
 # ADR 0001: Foundation
@@ -4624,3 +4624,34 @@ its real `.git`. So every device of this version carries them over (`crate::igno
   version 0.1.0 applies the delete and the create to its synced `.git` as well, which may leave
   a mix of two states there. A move on a volume with stable file IDs is a rename of the
   directory, and the `.git` inside moves with it on every device.
+
+## Amendment 2026-11-29: three non-goals narrowed by the owner
+
+The owner asked for twelve features for the user's convenience (the plan is on the board). Three
+of them run against section 2; the owner decided on them as follows. Each decision only opens the
+way: the design of each feature gets its own amendment or ADR before it is built.
+
+- **Ignore rules per device (instead of "User-defined ignore patterns" as a non-goal).** A device
+  may exclude directories of a folder, at first those it recognises as generated (a
+  `CACHEDIR.TAG`, `node_modules` next to a `package.json`, a `.venv` with a `pyvenv.cfg` and the
+  like), after asking once per folder. The rule stays on the device: no change to the protocol,
+  the crypto or the folder records. Items the server holds under an excluded path are carried
+  like `.git` (section 7, `ignored.rs`): never applied, never deleted, so excluding a synced
+  subtree late deletes nothing on other devices. A rule for the whole account would change the
+  folder records and needs a version gate; it stays open.
+- **Share links for single files, as the operator's opt-in (instead of "Sharing between people
+  and teams").** Only one file as a snapshot, under a random key of its own (never the folder's
+  object key), that travels in the link's fragment; an expiry of at most 30 days, revocable,
+  counted against the account's quota; off by default on the server. Stated plainly in the app
+  and the docs: the browser decrypts with a page the operator serves, so a malicious operator
+  can read a shared file by changing that page. Sharing folders or with accounts stays a
+  non-goal.
+- **Files on demand, stage 1 only.** A subdirectory can be kept "only on the server" on one
+  device: the per-device exclusion above, applied to a synced subdirectory, with its local copy
+  removed only after a native question and brought back by one click. Real placeholders (the
+  Windows Cloud Files API, reparse points) stay a non-goal until a spike measures them and an
+  ADR of their own replaces this item and the reparse rule of section 7.
+
+Unchanged: no client API deletes commits or objects (section 5). A storage overview shows what
+takes space and tidies only local data (quarantine, conflict copies); old versions on the server
+stay the operator's.

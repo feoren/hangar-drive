@@ -272,3 +272,6 @@ pages/syntheses/ux-concept.md 11 and 13.10: on the owner's request for a setting
 
 ## [2026-11-29] update | Release builds in a clone outside every sync root
 pages/decisions/0002-version-scheme.md: new item "Release clone outside of every sync root" from the deep security review: build, verifier and signature run in a fresh clone of the tested commit with its own `pnpm install --frozen-lockfile` and `target`, because a synced working copy shares `node_modules/` and `target/` with every device of the account without git seeing them; `tools/update_manifest.py` refuses every step but `--hash` below a `.hangar-drive` folder (`refuse_sync_root`).
+
+## [2026-11-29] update | Three non-goals narrowed by the owner
+pages/decisions/0001-foundation.md: new amendment "three non-goals narrowed by the owner" for the twelve convenience features on the board: ignore rules per device (generated directories after one question per folder, server items carried like `.git`), share links for single files as the operator's opt-in (own random key in the fragment, at most 30 days, the malicious operator named as the limit), files on demand only as stage 1 (a subdirectory kept only on the server). Section 5 unchanged: no client API deletes commits or objects.
