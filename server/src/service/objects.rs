@@ -120,7 +120,11 @@ pub async fn precheck(
 }
 
 async fn disk_reserve_hit(app: &App, session: &Session) -> ApiError {
-    tracing::warn!("operator warning: the disk is below its free reserve; uploads are refused");
+    // Once a minute at most (token review): each refused upload logging a line flooded the log
+    // exactly when the disk had the least room for it.
+    if app.disk_warning.due(app.now_ms()) {
+        tracing::warn!("operator warning: the disk is below its free reserve; uploads are refused");
+    }
     match notices::raise(app, session.account_pk, WARN_DISK, Notice::DiskReserve).await {
         Ok(()) => ApiError::new(ErrorCode::DiskReserve),
         Err(error) => error,

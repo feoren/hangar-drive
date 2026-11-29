@@ -174,10 +174,16 @@ async fn authorize_inner(
             // issued counts per token, any other token or none against the address limits, so
             // made-up tokens never use up the calls of real sessions behind the same address
             // (follow-up review M2). The tag check decides only which limit applies; whether
-            // the session exists is decided by `authenticate` alone.
+            // the session exists is decided by `authenticate` alone. A tag that expired, or the
+            // token of a session a lookup already did not find, counts like a made-up token
+            // (token review), so a removed device's collected tokens share its address's limits.
             let token = extract::bearer(request.headers());
+            let live = token.as_ref().is_some_and(|token| {
+                sessions::issued_here(&app, token)
+                    && !ratelimit::refused_before(&app.limiter, token.expose(), now_s)
+            });
             let allowed = match &token {
-                Some(token) if sessions::issued_here(&app, token) => {
+                Some(token) if live => {
                     ratelimit::check_issued_token(&app.limiter, token.expose(), now_s)
                 }
                 _ => ratelimit::check_address(&app.limiter, handler, &keys, true, now_s),
@@ -185,11 +191,24 @@ async fn authorize_inner(
             if let Err(denied) = allowed {
                 return ApiError::from(denied).into_response();
             }
-            let Some(token) = token else {
+            // Without a live tag no session can exist: refused without a database read.
+            let Some(token) = token.filter(|_| live) else {
                 return ApiError::new(ErrorCode::Unauthorized).into_response();
             };
             let session = match sessions::authenticate(&app, &token).await {
                 Ok(session) => session,
+                Err(error) if error.code == ErrorCode::Unauthorized => {
+                    if let Err(denied) = ratelimit::token_refused(
+                        &app.limiter,
+                        handler,
+                        token.expose(),
+                        &keys,
+                        now_s,
+                    ) {
+                        return ApiError::from(denied).into_response();
+                    }
+                    return error.into_response();
+                }
                 Err(error) => return error.into_response(),
             };
             if session.scope.require(call).is_err() {

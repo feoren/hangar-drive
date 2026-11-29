@@ -598,10 +598,12 @@ A copy holds the whole data folder, not only the objects:
   content and no names in the clear, but it does show which device wrote what and when, so
   treat it like the objects. Deleted rows are overwritten in the file (`secure_delete`), so an
   old copy holds only what was in the database when it was taken.
-- `server.secret`: the 32 byte key of the sign-in challenges. Without it the server makes a new
-  one, which only invalidates challenges in flight. It is still a secret: whoever holds it can
-  forge challenges of this server (not proofs, which need a device's key), so keep the copies
-  as protected as the volume and never in a public place.
+- `server.secret`: the 32 byte key of the sign-in challenges and of the tags on session
+  tokens. Without it the server makes a new one. That invalidates challenges in flight and
+  signs out every device; each one signs in again on its next request without any action by
+  its user. It is still a secret: whoever holds it can forge challenges and token tags of this
+  server (not proofs or sessions, which need a device's key), so keep the copies as protected
+  as the volume and never in a public place.
 - `objects/`: the encrypted objects.
 
 A consistent copy needs the database and the objects from the same moment. The simplest way is
@@ -630,6 +632,10 @@ Devices then see an older state than they knew. They do not take it silently: ea
 the affected folders and asks its user to confirm, ideally after comparing the folder safety
 number with another device, and then publishes its local changes on top of the restored state.
 Changes made after the backup survive on the devices that had them.
+
+A restored copy also holds the device list as it was then. A device removed after the backup
+is listed again and can sign in, so open the device list on one of your devices right after the
+restore and remove every device that you removed since the copy was taken.
 
 ## Updates
 

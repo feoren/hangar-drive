@@ -278,3 +278,6 @@ pages/decisions/0001-foundation.md: new amendment "three non-goals narrowed by t
 
 ## [2026-11-29] ingest | Windows: metered networks, power state, Explorer integration
 raw/2026-11-29-windows-system-state-measurement.md and pages/sources/windows-system-state-measurement.md: own measurement in an unpackaged process (WinRT `GetConnectionCost` and `PowerManager` answer, two system overlays, one sync root, the SDK's energy saver GUID). New pages/platforms/windows-metered-and-power.md (WinRT connection cost with `NetworkStatusChanged`; `PowerSettingRegisterNotification` for mains, battery saver and energy saver) and pages/platforms/windows-explorer-integration.md (classic HKCU verbs with `AppliesTo` first, the modern menu only with code signing, no overlay handlers). index.md gains the platform section.
+
+## [2026-11-29] update | Session tokens bounded by expiry and per device
+pages/decisions/0001-foundation.md: new amendment "session tokens bounded by expiry and per device" from the deep security review: token `expiry(8) || random(8) || tag(16)`, no lookup without a live tag, a live tag without a session marked (`RefusedToken`), at most four sessions per device, 411 for uploads without a length, the disk reserve warning once a minute; every device signs in again once after the update.

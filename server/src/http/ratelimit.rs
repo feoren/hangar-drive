@@ -31,7 +31,9 @@
 //! server issued (its tag checks out, `sessions::issued_here`) counts per token before the
 //! lookup and per device after it ([`check_issued_token`], [`check_session`]); only other tokens
 //! count against [`Scope::CallIp`] and [`Scope::CallNet`]. Commits count per device and, with a
-//! higher cap, per account (follow-up review L2).
+//! higher cap, per account (follow-up review L2). An issued token counts as such only while its
+//! tag has not expired and no lookup has refused it ([`Scope::RefusedToken`], token review), so
+//! the tokens a removed device collected fall back to the address limits after one call each.
 //!
 //! **Limits outside the authorization layer:** refused commits ([`commit_refused`]) and device
 //! log appends ([`Scope::LogAppendAccount`], [`Scope::LogRotateAccount`]) are counted by their
@@ -120,6 +122,9 @@ pub enum Scope {
     CallToken,
     /// Calls of one device of an account, once its session is known (follow-up review M2).
     CallDevice,
+    /// Issued tokens whose lookup found no session (token review): one hit marks the token,
+    /// whose later calls then count against [`Scope::CallIp`] and [`Scope::CallNet`].
+    RefusedToken,
     /// Commit calls per device, before the body is read (server security review, MEDIUM 2;
     /// per device since follow-up review L2).
     CommitDevice,
@@ -201,6 +206,12 @@ impl Scope {
             Scope::CallToken | Scope::CallDevice => Rule {
                 limit: DEFAULT_UPLOADS_PER_MINUTE + CALLS_BESIDE_UPLOADS,
                 window_s: 60,
+            },
+            // A mark, not a budget: once refused, a token stays refused until its tag expires,
+            // which is at most a session's lifetime after it was issued.
+            Scope::RefusedToken => Rule {
+                limit: 1,
+                window_s: crate::service::sessions::SESSION_SECS as u64,
             },
             // A device commits after a batch of changes, a few times a minute at most.
             Scope::CommitDevice => Rule {
@@ -547,6 +558,28 @@ pub fn check_address(
 /// expired or revoked token can still cause, without touching anyone else's limits.
 pub fn check_issued_token(limiter: &RateLimiter, token: &[u8], now_s: u64) -> Verdict {
     limiter.check(Scope::CallToken, token, None, now_s)
+}
+
+/// Whether an issued `token` was already refused by its lookup ([`token_refused`]): its calls
+/// then count against the address limits before any lookup.
+pub fn refused_before(limiter: &RateLimiter, token: &[u8], now_s: u64) -> bool {
+    limiter.exceeded(Scope::RefusedToken, token, now_s)
+}
+
+/// An issued token whose lookup found no live session (token review): it is marked, so its
+/// further calls count against the address limits, and this call already counts there too. A
+/// device that collected tokens before its removal therefore shares its address's limits from
+/// the first refused call of each token on. The scale factor of tests never lowers the mark below
+/// one hit, so it always takes on the first refusal.
+pub fn token_refused(
+    limiter: &RateLimiter,
+    handler: Handler,
+    token: &[u8],
+    keys: &RateKeys<'_>,
+    now_s: u64,
+) -> Verdict {
+    limiter.hit(Scope::RefusedToken, token, now_s);
+    check_address(limiter, handler, keys, true, now_s)
 }
 
 /// The key of one device of one account.

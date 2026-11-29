@@ -51,6 +51,8 @@ pub struct App {
     pub uploads: UploadSlots,
     /// Bytes uploads in flight may still write to the staging area (finding M5).
     pub staging: StagingBytes,
+    /// When the disk reserve warning was last logged ([`Throttle`], token review).
+    pub disk_warning: Throttle,
     pub concurrency: Concurrency,
     /// Becomes true when the server shuts down; long-lived streams end on it.
     pub shutdown: watch::Receiver<bool>,
@@ -378,6 +380,32 @@ impl UploadSlots {
 impl Drop for UploadSlot<'_> {
     fn drop(&mut self) {
         self.slots.release(self.account_pk);
+    }
+}
+
+/// At most one event per [`Throttle::INTERVAL_MS`], for an operator warning that every refused
+/// request would otherwise repeat: one line a minute says as much as a thousand.
+#[derive(Default)]
+pub struct Throttle {
+    /// The time of the last event plus one (0: none yet), in the clock's milliseconds.
+    last: std::sync::atomic::AtomicU64,
+}
+
+impl Throttle {
+    pub const INTERVAL_MS: u64 = 60_000;
+
+    /// Whether an event at `now_ms` is due; if so it is recorded. Of several callers at the same
+    /// moment exactly one wins (compare and swap).
+    pub fn due(&self, now_ms: u64) -> bool {
+        use std::sync::atomic::Ordering;
+        let stamp = now_ms.saturating_add(1);
+        let last = self.last.load(Ordering::SeqCst);
+        if last != 0 && now_ms < last.saturating_sub(1).saturating_add(Self::INTERVAL_MS) {
+            return false;
+        }
+        self.last
+            .compare_exchange(last, stamp, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
     }
 }
 

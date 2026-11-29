@@ -259,6 +259,7 @@ pub async fn open_app(
         heavy_accounts: UploadSlots::default(),
         uploads: UploadSlots::default(),
         staging: StagingBytes::default(),
+        disk_warning: Default::default(),
         concurrency: config.concurrency,
         shutdown: shutdown_rx,
         hooks: deps.hooks,

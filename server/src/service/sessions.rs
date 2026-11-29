@@ -28,6 +28,12 @@
 //! log from the head the device names (`ProofRequest::log_length`) up to its removal
 //! (`ErrorBody::removal_log`), so the device can check the removal itself and does not depend
 //! on the server's word (security review H2).
+//!
+//! **Bounded tokens** (token review): a token carries its expiry under its tag ([`new_token`]),
+//! so an expired token is told from a live one without a lookup, and a device keeps at most
+//! [`MAX_SESSIONS_PER_DEVICE`] sessions. A token whose lookup failed although its tag is live
+//! (revoked, removed device, ended by a newer session) is remembered by the authorization layer
+//! and from then on counts against the address limits like a made-up one.
 
 use hangar_drive_crypto::session::{verify_session, SessionError};
 use hangar_drive_crypto::{Entropy, OsEntropy};
@@ -48,6 +54,8 @@ use crate::http::ratelimit::Scope;
 pub const CHALLENGE_SECS: u32 = 60;
 /// Seconds a session token is valid (ADR 0001: about an hour, renewed by a new proof).
 pub const SESSION_SECS: u32 = 3600;
+/// Sessions one device of an account keeps at once; a new proof beyond them ends the oldest.
+pub const MAX_SESSIONS_PER_DEVICE: usize = 4;
 const CHALLENGE_LABEL: &[u8] = b"hangar-drive/v1/server-challenge";
 /// Bytes of the truncated tag in a challenge.
 const TAG_LEN: usize = 16;
@@ -141,35 +149,52 @@ fn check_challenge(app: &App, request: &ProofRequest) -> Option<u64> {
     (expires > now && expires <= now + u64::from(CHALLENGE_SECS) * 1000).then_some(expires)
 }
 
-/// A new session token: 16 random bytes and a 16 byte tag over them under the server secret
-/// (server security review, follow-up M2). The tag lets the authorization layer tell a token this
-/// server issued from a made-up one without a database read ([`issued_here`]), so a flood of
-/// made-up tokens from an address uses up only the limits for unknown tokens, never the calls of
-/// the sessions behind that address. Whether the session still exists is decided by
-/// [`authenticate`] alone, as before; 128 random bits stay out of reach of guessing.
-fn new_token(app: &App) -> ApiResult<SessionToken> {
+/// A new session token for a session that ends at `expires` (ms): `expiry (u64, ms) || random
+/// (8) || tag (16)`, the tag being the left 16 bytes of the HMAC over expiry and random bytes
+/// under the server secret (server security review, follow-up M2; token review). The tag lets the
+/// authorization layer tell a live token this server issued from a made-up or expired one
+/// without a database read ([`issued_here`]), so a flood of such tokens from an address uses up
+/// only that address's limits, never the calls of the sessions behind it. Whether the session
+/// still exists is decided by [`authenticate`] alone. The token is a bearer secret only through
+/// its 64 random bits together with the tag: guessing one means forging a 128 bit tag.
+fn new_token(app: &App, expires: u64) -> ApiResult<SessionToken> {
     let mut bytes = [0u8; 32];
+    bytes[..8].copy_from_slice(&expires.to_be_bytes());
     OsEntropy
-        .fill(&mut bytes[..16])
+        .fill(&mut bytes[8..16])
         .map_err(|_| ApiError::internal(&"no randomness for a token"))?;
-    let mac = mac_over(app.server_secret.expose(), &[TOKEN_LABEL, &bytes[..16]])
-        .ok_or_else(|| ApiError::internal(&"token MAC"))?
-        .finalize()
-        .into_bytes();
+    let mac = mac_over(
+        app.server_secret.expose(),
+        &[TOKEN_LABEL, &bytes[..8], &bytes[8..16]],
+    )
+    .ok_or_else(|| ApiError::internal(&"token MAC"))?
+    .finalize()
+    .into_bytes();
     bytes[16..].copy_from_slice(&mac[..TAG_LEN]);
     Ok(SessionToken::from_bytes(bytes))
 }
 
-/// Whether `token` carries the tag of [`new_token`] under this server's secret, compared in
-/// constant time. It says nothing about whether the session exists: an expired, revoked or
-/// removed device's token passes too, and only [`authenticate`] admits a call. A token from
-/// before this format, or from before a lost `server.secret`, does not pass and is treated as
-/// unknown, which only means the address limits apply to it.
+/// Whether `token` carries the tag of [`new_token`] under this server's secret (compared in
+/// constant time, before the expiry is read) and its expiry has not passed. It says nothing about
+/// whether the session exists: a revoked or removed device's token passes until it expires, and
+/// only [`authenticate`] admits a call. A token that does not pass (made up, expired, from before
+/// this format or from before a new `server.secret`) is refused by the authorization layer
+/// without a lookup and counts against the address limits; the client then signs in again.
 pub fn issued_here(app: &App, token: &SessionToken) -> bool {
     let bytes = token.expose();
-    let (random, tag) = bytes.split_at(16);
-    mac_over(app.server_secret.expose(), &[TOKEN_LABEL, random])
-        .is_some_and(|mac| mac.verify_truncated_left(tag).is_ok())
+    let (expiry, rest) = bytes.split_at(8);
+    let (random, tag) = rest.split_at(8);
+    let tagged = mac_over(app.server_secret.expose(), &[TOKEN_LABEL, expiry, random])
+        .is_some_and(|mac| mac.verify_truncated_left(tag).is_ok());
+    if !tagged {
+        return false;
+    }
+    let Ok(expiry) = <[u8; 8]>::try_from(expiry) else {
+        return false;
+    };
+    let expires = u64::from_be_bytes(expiry);
+    let now = app.now_ms();
+    expires > now && expires <= now.saturating_add(u64::from(SESSION_SECS) * 1000)
 }
 
 fn failure_key(account: &AccountId, device: &DeviceId) -> Vec<u8> {
@@ -237,8 +262,8 @@ pub async fn proof(app: &App, request: &ProofRequest) -> ApiResult<SessionRespon
         }
         Err(_) => return Err(failed()),
     };
-    let token = new_token(app)?;
     let expires = now + u64::from(SESSION_SECS) * 1000;
+    let token = new_token(app, expires)?;
     let mut tx = begin_write(&app.db).await?;
     sqlx::query("DELETE FROM used_challenges WHERE expires_ms <= ?")
         .bind(i64_of(now))
@@ -262,6 +287,22 @@ pub async fn proof(app: &App, request: &ProofRequest) -> ApiResult<SessionRespon
     .bind(request.device.as_bytes().as_slice())
     .bind(i64::from(record.recovery))
     .bind(i64_of(expires))
+    .execute(&mut *tx)
+    .await?;
+    // Only the newest sessions of the device stay (token review): a device that signs in again
+    // and again cannot pile up sessions whose tokens each have a call limit of their own. An
+    // honest client holds one session per account connection and signs in again on a 401. The
+    // `sessions_device` index serves both the inner and the outer lookup.
+    sqlx::query(
+        "DELETE FROM sessions WHERE account_pk = ? AND device = ? AND token_hash NOT IN \
+         (SELECT token_hash FROM sessions WHERE account_pk = ? AND device = ? \
+          ORDER BY expires_ms DESC, token_hash DESC LIMIT ?)",
+    )
+    .bind(account.pk)
+    .bind(request.device.as_bytes().as_slice())
+    .bind(account.pk)
+    .bind(request.device.as_bytes().as_slice())
+    .bind(MAX_SESSIONS_PER_DEVICE as i64)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;

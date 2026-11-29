@@ -393,23 +393,30 @@ pub async fn put_object(
 ) -> ApiResult<Response> {
     let folder = folder_of(&params)?;
     let id = params.get("id", |v| ObjectId::from_hex(v).ok())?;
+    let max = objects::max_blob_len();
+    // The length must be announced (token review): an upload without one would have to reserve
+    // the largest blob in the staging area for as long as its body may take, and a few of them
+    // pushed every account into the disk reserve. The app always sends a sized body.
+    let Some(expected) = request
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<u64>().ok())
+    else {
+        return Err(ApiError {
+            status: Some(StatusCode::LENGTH_REQUIRED),
+            ..ApiError::new(ErrorCode::BadRequest)
+        });
+    };
+    if expected > max as u64 {
+        return Err(ErrorCode::TooLarge.into());
+    }
     // At most a few uploads per account at once (finding M5), taken before the body is read.
     // Owned, so it moves into the task that stores the upload and is held until that task ends,
     // also when the client goes away meanwhile.
     let slot = OwnedUploadSlot::take(&app, s.account_pk, app.concurrency.uploads_per_account)
         .ok_or_else(|| ApiError::rate_limited(Some(1)))?;
-    let max = objects::max_blob_len();
-    let (parts, body) = request.into_parts();
-    let announced = parts
-        .headers
-        .get(header::CONTENT_LENGTH)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse::<u64>().ok());
-    if announced.is_some_and(|len| len > max as u64) {
-        return Err(ErrorCode::TooLarge.into());
-    }
-    // Without a length the upload may still write up to the largest blob.
-    let expected = announced.unwrap_or(max as u64);
+    let body = request.into_body();
     // Claimed before the disk check (server security review, info): two uploads that both
     // checked first and claimed after could each see room that only one of them has.
     let mut claim = app.staging.claim(expected);

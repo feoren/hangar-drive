@@ -4655,3 +4655,44 @@ way: the design of each feature gets its own amendment or ADR before it is built
 Unchanged: no client API deletes commits or objects (section 5). A storage overview shows what
 takes space and tidies only local data (quarantine, conflict copies); old versions on the server
 stay the operator's.
+
+## Amendment 2026-11-29: session tokens bounded by expiry and per device
+
+The deep security review of 2026-11-29 found that the tags of the amendment above (M2, "address
+limits shared by every session behind one address") never expired and that one device could
+hold any number of sessions. A device collected thousands of tokens in an hour, each with a
+bucket of its own, and after its removal their tags still kept it clear of the address limits,
+so it could keep the database pool (8 connections) busy for every account. Replaces the token
+format of M2; its reasoning about picking the limit by the tag stays.
+
+- **Format:** a session token is `expiry(8) || random(8) || tag(16)`, the tag an HMAC-SHA-256
+  under the server secret over expiry and random (`sessions::new_token`). 64 random bits are
+  enough: guessing a token means forging a 128 bit tag. `sessions::issued_here` checks the tag
+  in constant time first and the expiry after (the expiry is no secret, it travels in clear);
+  an expiry further than `SESSION_SECS` ahead is refused too.
+- **No lookup without a live tag:** a made-up tag, an expired one, the old format or one under a
+  new `server.secret` counts against the address limits (`CallIp`, `CallNet`) and gets 401
+  without touching the database (test
+  `a_token_without_a_valid_tag_is_refused_without_a_lookup`, run with the pool closed).
+- **A live tag without a session** (revoked, removed device, pushed out) costs one lookup and is
+  then marked (`Scope::RefusedToken`, limit 1 in a window of `SESSION_SECS`, as long as the tag
+  lives); that call and every later one count against the address limits.
+- **At most `MAX_SESSIONS_PER_DEVICE` = 4 sessions per device:** a proof deletes the oldest
+  beyond it in its write transaction (index `sessions_device`). Enough because the engine keeps
+  one server client per account whose upload workers share its token, next to short-lived
+  check clients (pairing, recovery, `fetch_log`). More concurrent clients per device would push
+  each other out; a later local contract has to count them.
+- **Uploads:** `PUT` of an object without `Content-Length` gets 411 before an upload slot or a
+  reservation (it used to reserve the largest blob); every client sends the length. The warning
+  about the disk reserve is logged at most once a minute (`app::Throttle`).
+- **Compatibility:** tokens issued before the change carry no valid tag; every device gets one
+  401 after the server update and signs in again by itself (`http.rs`, `send`). Worth a line in
+  the release notes.
+- **Tests** (`server/tests/token_review.rs`):
+  `the_tokens_of_a_removed_device_count_against_the_address_limits`,
+  `an_expired_token_counts_against_the_address_limits`,
+  `a_token_without_a_valid_tag_is_refused_without_a_lookup`,
+  `a_device_keeps_only_its_newest_sessions`, `an_upload_without_a_length_is_refused`,
+  `the_disk_reserve_warning_is_logged_at_most_once_a_minute`.
+- **Known:** a server clock set back makes `expires <= now + SESSION` fail once, so every device
+  signs in again once; harmless.
