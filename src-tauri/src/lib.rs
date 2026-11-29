@@ -602,6 +602,72 @@ mod tests {
         }
     }
 
+    /// Hangar's encoder for the link (its `hangar_drive::percent_encode`, ADR 0004 addendum
+    /// 2026-11-29): every byte outside the RFC 3986 unreserved set as `%XX`, upper case.
+    fn encoded_as_hangar_does(path: &str) -> String {
+        let mut out = String::from("hangar-drive://add-folder?path=");
+        for byte in path.bytes() {
+            if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+                out.push(char::from(byte));
+            } else {
+                out.push_str(&format!("%{byte:02X}"));
+            }
+        }
+        out
+    }
+
+    // The sender's side of the contract: characters that end or split a query (`#`, `&`, `=`,
+    // `%`) and every other reserved one stand in folder names, and Hangar escapes them all, so
+    // the encoded link must come through the plugin's URL parser and `parse` as the same path.
+    #[test]
+    fn a_link_encoded_as_hangar_encodes_it_names_the_same_folder() {
+        let paths: Vec<String> = if cfg!(windows) {
+            [
+                r"C:\Users\marker\R&D #1 (100%)",
+                r"D:\marker\a=b; c,d [e] {f} @g $h !i 'j' ~k",
+                "C:\\Users\\marker\\Gr\u{fc}\u{df}e \u{65e5}\u{672c} C++",
+            ]
+            .map(String::from)
+            .to_vec()
+        } else {
+            [
+                "/home/marker/R&D #1 (100%)",
+                "/srv/marker/a=b; c,d [e] {f} @g $h !i 'j' ~k ?l *m <n> |o \"p\" q:r \\s",
+                "/home/marker/Gr\u{fc}\u{df}e \u{65e5}\u{672c} C++",
+            ]
+            .map(String::from)
+            .to_vec()
+        };
+        for path in &paths {
+            let link = encoded_as_hangar_does(path);
+            let url = tauri::Url::parse(&link).unwrap();
+            assert_eq!(url.as_str(), link, "the URL parser changed {link}");
+            assert_eq!(
+                crate::handover::parse(url.as_str()).unwrap(),
+                std::path::PathBuf::from(path),
+                "{link}"
+            );
+        }
+    }
+
+    // ADR 0004: Hangar reads `folders.json` at a fixed place, so the place is part of the
+    // contract: `dirs::config_local_dir()/Hangar Drive/public/` for a release build (on Linux
+    // `$XDG_CONFIG_HOME` or `~/.config`, not `~/.local/share`), `.../Hangar Drive/dev/public/`
+    // for a development build. Moving the index would move the file and break every reader.
+    #[test]
+    fn the_folder_list_lies_where_the_contract_says() {
+        let Some(base) = dirs::config_local_dir() else {
+            return;
+        };
+        let product = base.join("Hangar Drive");
+        let expected = if cfg!(debug_assertions) {
+            product.join("dev").join("public")
+        } else {
+            product.join("public")
+        };
+        assert_eq!(crate::public_folders::default_dir(), Some(expected));
+    }
+
     /// The source of `build_main_window`, up to the next function.
     fn main_window_builder() -> &'static str {
         let source = include_str!("lib.rs");
