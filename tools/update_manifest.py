@@ -22,7 +22,7 @@ section "Signed updates"):
    no longer has it.
 3. Signing is a step of its own, the only process that gets the key:
 
-       py -3 tools/update_manifest.py --sign --version 0.3.0+57 --tag v0.3.0 \\
+       py -3 tools/update_manifest.py --sign --version 0.3.0 --tag v0.3.0 \\
            --folder <folder> --expect-sha256 <hash>
 
    First it builds the verifier (`cargo build --locked --offline --message-format=json --example
@@ -53,9 +53,9 @@ first), the macOS archives as `darwin-aarch64` and `darwin-x86_64`.
 
 Run from the repository root:
     py -3 tools/update_manifest.py --hash --folder DIR
-    py -3 tools/update_manifest.py --sign --version X.Y.Z+B --tag vX.Y.Z --folder DIR --expect-sha256 H
-    py -3 tools/update_manifest.py --version X.Y.Z+B --tag vX.Y.Z --folder DIR --expect-sha256 H
-    py -3 tools/update_manifest.py --check --version X.Y.Z+B --tag vX.Y.Z --folder DIR --expect-sha256 H
+    py -3 tools/update_manifest.py --sign --version X.Y.Z --tag vX.Y.Z --folder DIR --expect-sha256 H
+    py -3 tools/update_manifest.py --version X.Y.Z --tag vX.Y.Z --folder DIR --expect-sha256 H
+    py -3 tools/update_manifest.py --check --version X.Y.Z --tag vX.Y.Z --folder DIR --expect-sha256 H
 """
 
 from __future__ import annotations
@@ -155,7 +155,7 @@ def download_base(endpoint: str, tag: str) -> str:
 
 
 def check_version(version: str, tag: str, conf_version: str) -> None:
-    """The announced version: X.Y.Z+Build of the build, matching the tag and tauri.conf.json."""
+    """The announced version: exactly what tauri.conf.json carries (X.Y.Z during a release), matching the tag."""
     match = VERSION.match(version)
     if not match:
         raise ManifestError(f"the version must read X.Y.Z or X.Y.Z+Build, no leading zeros: {version}")
@@ -559,7 +559,7 @@ def check_manifest(
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Sign a release and write or check latest.json.")
-    parser.add_argument("--version", help="X.Y.Z+Build, as the build carries it")
+    parser.add_argument("--version", help="the version of tauri.conf.json, X.Y.Z during a release")
     parser.add_argument("--tag", help="the release tag vX.Y.Z")
     parser.add_argument("--folder", required=True, type=Path, help="the release folder")
     parser.add_argument("--expect-sha256", help="the installer's SHA-256 from --hash")
