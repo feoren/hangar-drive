@@ -411,6 +411,87 @@ fn volume_label(_path: &Path) -> Option<String> {
     None
 }
 
+/// Opens `url`, one of the family's fixed product pages ([`crate::family::PRODUCT_PAGES`]), in
+/// the default browser; any other address is refused, so no text from the window ever reaches
+/// the shell. Windows: "open" through the shell API on a short-lived thread with its own COM
+/// apartment, as [`reveal`] does. macOS `open`, Linux `xdg-open`, as an argument list, reaped.
+pub fn open_web_page(url: &str) -> std::io::Result<()> {
+    if !crate::family::PRODUCT_PAGES.contains(&url) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "not a product page of the Hangar family",
+        ));
+    }
+    #[cfg(windows)]
+    {
+        let url = url.to_owned();
+        std::thread::Builder::new()
+            .name("hangar-drive-web-page".into())
+            .spawn(move || shell_open_url(&url))?
+            .join()
+            .map_err(|_| std::io::Error::other("the browser thread failed"))?
+    }
+    #[cfg(not(windows))]
+    {
+        use std::process::Stdio;
+        let program = if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+        let mut child = Command::new(program)
+            .arg(url)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        // The opener ends at once; reaped so no zombie remains.
+        std::thread::Builder::new()
+            .name("hangar-drive-web-page".into())
+            .spawn(move || {
+                let _ = child.wait();
+            })?;
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+fn shell_open_url(url: &str) -> std::io::Result<()> {
+    use windows_sys::Win32::System::Com::{
+        CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED,
+    };
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain(Some(0)).collect() };
+    let verb = wide("open");
+    let file = wide(url);
+    // SAFETY: called once on this thread with no reserved pointer; a successful call is balanced
+    // by `CoUninitialize` below on the same thread.
+    let init = unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) };
+    // SAFETY: both strings are NUL-terminated and outlive the call; no window, parameters or
+    // directory are passed (null is allowed for each). `url` is one of the fixed https pages.
+    let instance = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if init >= 0 {
+        // SAFETY: balances the successful `CoInitializeEx` above on this thread.
+        unsafe { CoUninitialize() };
+    }
+    // ShellExecuteW reports success as a value greater than 32.
+    if instance as isize > 32 {
+        Ok(())
+    } else {
+        Err(std::io::Error::other("the shell did not open the page"))
+    }
+}
+
 /// The system's storage settings (ux-concept 8.5); nothing where the system has none to open.
 pub fn open_storage_settings() -> std::io::Result<()> {
     if cfg!(windows) {
@@ -573,6 +654,21 @@ mod tests {
             refused.is_err(),
             "the shell resolves the shortcut elsewhere"
         );
+    }
+
+    // Only the family's fixed pages reach the browser; nothing is opened here.
+    #[test]
+    fn only_the_product_pages_are_opened() {
+        for other in [
+            "https://hangar.feoren.com/products/drive",
+            "https://evil.example/",
+            "file:///C:/Windows/System32/calc.exe",
+            "C:\\Windows\\System32\\calc.exe",
+            "",
+        ] {
+            let error = open_web_page(other).unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput, "{other}");
+        }
     }
 
     #[test]

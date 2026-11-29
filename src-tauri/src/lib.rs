@@ -16,6 +16,8 @@ mod deeplink;
 mod documents;
 mod error;
 mod events;
+mod family;
+mod family_os;
 mod handover;
 mod keychain;
 mod notifications;
@@ -316,6 +318,20 @@ fn start_engine(
                     // The forwarder listens before a command can make the engine send.
                     events::forward(app.clone(), receiver);
                     let set_up = is_set_up(&engine);
+                    // On every start, so the sister apps find this one (family.rs), once the
+                    // synced folders are known: no entry ever names a program inside one.
+                    match engine.call(|core| core.snapshot().folders) {
+                        Ok(folders) => {
+                            let roots: Vec<std::path::PathBuf> = folders
+                                .iter()
+                                .map(|folder| std::path::PathBuf::from(&folder.path))
+                                .collect();
+                            family::publish_own_install(&roots);
+                        }
+                        Err(error) => {
+                            eprintln!("hangar-drive: install.json not written: {error}");
+                        }
+                    }
                     slot.set(Ok(engine));
                     if show_unless_set_up && !set_up {
                         tray::show_main_window(&app);

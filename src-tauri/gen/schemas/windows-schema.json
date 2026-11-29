@@ -357,6 +357,12 @@
           "markdownDescription": "Enables the get_about command without any pre-configured scope."
         },
         {
+          "description": "Enables the get_family command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-family",
+          "markdownDescription": "Enables the get_family command without any pre-configured scope."
+        },
+        {
           "description": "Enables the get_folder_number command without any pre-configured scope.",
           "type": "string",
           "const": "allow-get-folder-number",
@@ -499,6 +505,18 @@
           "type": "string",
           "const": "allow-open-folder",
           "markdownDescription": "Enables the open_folder command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_sibling command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-sibling",
+          "markdownDescription": "Enables the open_sibling command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_sibling_page command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-sibling-page",
+          "markdownDescription": "Enables the open_sibling_page command without any pre-configured scope."
         },
         {
           "description": "Enables the open_storage_settings command without any pre-configured scope.",
@@ -951,6 +969,12 @@
           "markdownDescription": "Denies the get_about command without any pre-configured scope."
         },
         {
+          "description": "Denies the get_family command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-family",
+          "markdownDescription": "Denies the get_family command without any pre-configured scope."
+        },
+        {
           "description": "Denies the get_folder_number command without any pre-configured scope.",
           "type": "string",
           "const": "deny-get-folder-number",
@@ -1093,6 +1117,18 @@
           "type": "string",
           "const": "deny-open-folder",
           "markdownDescription": "Denies the open_folder command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_sibling command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-sibling",
+          "markdownDescription": "Denies the open_sibling command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_sibling_page command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-sibling-page",
+          "markdownDescription": "Denies the open_sibling_page command without any pre-configured scope."
         },
         {
           "description": "Denies the open_storage_settings command without any pre-configured scope.",

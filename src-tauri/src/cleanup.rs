@@ -197,6 +197,14 @@ mod tests {
                     runs, !update,
                     "the autostart value outside update mode only"
                 );
+            } else if line == "Delete \"$LOCALAPPDATA\\${BUNDLEID}\\install.json\""
+                || line == "RMDir \"$LOCALAPPDATA\\${BUNDLEID}\""
+            {
+                // The Hangar family's install.json (family.rs) and its folder once empty: gone
+                // with every uninstall, ticked box or not, kept by an update.
+                let runs = open.iter().all(|(held, in_else)| held != in_else);
+                let update = vars.iter().any(|(n, v)| *n == "UpdateMode" && *v == "1");
+                assert_eq!(runs, !update, "install.json outside update mode only");
             } else if line.starts_with("ExecWait ") && line.contains(ARG) {
                 reached |= open.iter().all(|(held, in_else)| held != in_else);
             } else {

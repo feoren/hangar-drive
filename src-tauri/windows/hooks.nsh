@@ -21,9 +21,17 @@
 ; installer.nsi). The autostart plugin (auto-launch) also writes a value of that name under
 ; Explorer\StartupApproved\Run, the Task Manager's on/off switch; it is removed here the same way,
 ; so an uninstall leaves no autostart trace. An update keeps both.
+;
+; Hangar family: the app writes install.json into $LOCALAPPDATA\${BUNDLEID} (the identifier, a
+; folder of its own beside the index and settings folder) on every start, so Hangar and Hangar
+; Note find it (src/family.rs). Every uninstall outside update mode removes it, ticked box or not,
+; so the sisters stop offering "Open"; the folder goes too once it is empty. An update keeps it,
+; and the updated app writes it again at its next start.
 !macro NSIS_HOOK_PREUNINSTALL
   ${If} $UpdateMode <> 1
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "${PRODUCTNAME}"
+    Delete "$LOCALAPPDATA\${BUNDLEID}\install.json"
+    RMDir "$LOCALAPPDATA\${BUNDLEID}"
   ${EndIf}
   ${If} $UpdateMode <> 1
   ${AndIf} $DeleteAppDataCheckboxState = 1

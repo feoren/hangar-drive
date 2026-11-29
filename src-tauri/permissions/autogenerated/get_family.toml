@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-family"
+description = "Enables the get_family command without any pre-configured scope."
+commands.allow = ["get_family"]
+
+[[permission]]
+identifier = "deny-get-family"
+description = "Denies the get_family command without any pre-configured scope."
+commands.deny = ["get_family"]

@@ -102,18 +102,28 @@ windows-registry = "0.6"
 # Free disk space and volume labels, the user's locale, the time zone
 # offset, the file manager through the shell API (`SHOpenFolderAndSelectItems`,
 # `ShellExecuteW` with COM, security review L5), the native questions with "no" as the
-# default button (`TaskDialogIndirect`, security review LOW 1) and the power source and energy
+# default button (`TaskDialogIndirect`, security review LOW 1), the power source and energy
 # saver (`GetSystemPowerStatus`, `PowerSettingRegisterNotification` with its GUIDs, src/conditions,
-# wiki windows-metered-and-power). MIT/Apache-2.0, Microsoft; already in the tree at this
-# version through Tauri, rfd and the sync crate, so only features are added.
+# wiki windows-metered-and-power), and for the Hangar family a detached start of a sister
+# (`DETACHED_PROCESS`), the drive type and the DACLs of its program and folders
+# (`GetDriveTypeW`, `GetSecurityInfo`), the user's environment of a start from the file manager
+# (`CreateEnvironmentBlock`) and the installer's folder (`RegGetValueW`). MIT/Apache-2.0,
+# Microsoft; already in the tree at this version through Tauri, rfd and the sync crate, so only
+# features are added.
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Authorization",
   "Win32_Globalization",
   "Win32_Storage_FileSystem",
   "Win32_System_Com",
+  "Win32_System_Environment",
   "Win32_System_Power",
+  "Win32_System_Registry",
   "Win32_System_SystemServices",
+  "Win32_System_Threading",
   "Win32_System_Time",
+  "Win32_System_WindowsProgramming",
   "Win32_UI_Controls",
   "Win32_UI_Shell",
   "Win32_UI_Shell_Common",

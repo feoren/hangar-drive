@@ -2744,6 +2744,75 @@ pub fn about(version: &str, updates: crate::updater::Updates) -> About {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Hangar family (family.rs): the window names a sister, never a path or an address.
+
+/// The synced folders, which no sister's program may lie in (security review MEDIUM); `None`
+/// while the engine cannot tell, and then no sister counts as installed.
+async fn synced_roots(shell: &Shell) -> Option<Vec<PathBuf>> {
+    let snapshot = window_snapshot(shell).await.ok()?;
+    Some(
+        snapshot
+            .folders
+            .iter()
+            .map(|f| PathBuf::from(&f.path))
+            .collect(),
+    )
+}
+
+/// Whether Hangar and Hangar Note are installed for this user, looked at anew on every call.
+#[tauri::command]
+pub async fn get_family(shell: State<'_, Shell>) -> Answer<Vec<crate::family::SiblingView>> {
+    let roots = synced_roots(&shell).await;
+    tauri::async_runtime::spawn_blocking(move || match roots {
+        Some(roots) => crate::family::views(
+            dirs::data_local_dir().as_deref(),
+            &roots,
+            crate::family_os::checked_program,
+        ),
+        None => crate::family::Sibling::ALL
+            .iter()
+            .map(|&app| crate::family::SiblingView {
+                app,
+                installed: false,
+            })
+            .collect(),
+    })
+    .await
+    .map_err(|e| CommandError::unexpected(e.to_string()))
+}
+
+/// Starts the sister `app` from its checked `install.json`; a running one comes to the front.
+#[tauri::command]
+pub async fn open_sibling(shell: State<'_, Shell>, app: crate::family::Sibling) -> Answer<()> {
+    let roots = synced_roots(&shell)
+        .await
+        .ok_or_else(|| CommandError::unexpected("the synced folders are not known"))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::family::start(
+            app,
+            dirs::data_local_dir().as_deref(),
+            &roots,
+            crate::family_os::checked_program,
+        )
+    })
+    .await
+    .map_err(|e| CommandError::unexpected(e.to_string()))?
+    .map_err(|error| {
+        eprintln!("hangar-drive: {app:?} not opened: {error}");
+        CommandError::unexpected(error.to_string())
+    })
+}
+
+/// Opens the fixed product page of the sister `app` in the browser.
+#[tauri::command]
+pub async fn open_sibling_page(app: crate::family::Sibling) -> Answer<()> {
+    tauri::async_runtime::spawn_blocking(move || crate::family::open_page(app))
+        .await
+        .map_err(|e| CommandError::unexpected(e.to_string()))?
+        .map_err(|error| CommandError::unexpected(error.to_string()))
+}
+
+// ---------------------------------------------------------------------------------------------
 // Tray, window, links
 
 #[tauri::command]
@@ -2868,6 +2937,9 @@ macro_rules! command_handler {
             $crate::commands::set_auto_update_check,
             $crate::commands::set_folder_groups,
             $crate::commands::get_about,
+            $crate::commands::get_family,
+            $crate::commands::open_sibling,
+            $crate::commands::open_sibling_page,
             $crate::commands::update_tray,
             $crate::commands::show_window,
             $crate::commands::quit,
@@ -2972,6 +3044,9 @@ pub const COMMAND_NAMES: &[&str] = &[
     "set_auto_update_check",
     "set_folder_groups",
     "get_about",
+    "get_family",
+    "open_sibling",
+    "open_sibling_page",
     "update_tray",
     "show_window",
     "quit",

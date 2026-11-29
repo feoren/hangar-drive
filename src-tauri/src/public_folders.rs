@@ -142,15 +142,20 @@ fn read_content(path: &Path) -> Option<Content> {
 /// the user, SYSTEM and the administrators; other users of the computer cannot read it, every
 /// program of the same user can, which is the file's purpose.
 pub fn write_atomically(dir: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    replace_private(dir, FILE_NAME, bytes)
+}
+
+/// [`write_atomically`] for any file `name` in `dir`, with the same protection; the family's
+/// `install.json` is written this way too (family.rs).
+pub fn replace_private(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
     }
-    let temp = dir.join(format!(".{FILE_NAME}.tmp"));
-    let written =
-        write_private(&temp, bytes).and_then(|()| std::fs::rename(&temp, dir.join(FILE_NAME)));
+    let temp = dir.join(format!(".{name}.tmp"));
+    let written = write_private(&temp, bytes).and_then(|()| std::fs::rename(&temp, dir.join(name)));
     if written.is_err() {
         let _ = std::fs::remove_file(&temp);
     }
