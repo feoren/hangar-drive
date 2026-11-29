@@ -10,6 +10,12 @@ the way the installed app checks it.
 Release steps (the owner's release machine; docs/wiki/pages/decisions/0002-version-scheme.md,
 section "Signed updates"):
 
+0. Everything below runs in a fresh clone of the tested tag outside of every Hangar Drive sync
+   root, with its own `pnpm install --frozen-lockfile` and its own `target`. A synced working copy
+   shares node_modules and target with every device of the account without git seeing them, so
+   one device could swap the Tauri CLI that gets the key or the verifier that checks its output.
+   Every step except --hash refuses to run when the repository or a folder above it holds
+   `.hangar-drive`.
 1. `pnpm tauri build` builds the installer. The build never gets the updater key:
    `bundle.createUpdaterArtifacts` stays off and no TAURI_SIGNING_PRIVATE_KEY* variable is set,
    so no build script or dependency can read it.
@@ -80,7 +86,10 @@ ROOT = Path(__file__).resolve().parent.parent
 TAURI_CONF = ROOT / "src-tauri" / "tauri.conf.json"
 APP_MANIFEST = ROOT / "src-tauri" / "Cargo.toml"
 CHANGELOG = ROOT / "src" / "changelog.json"
-TAURI_JS = ROOT / "node_modules" / "@tauri-apps" / "cli" / "tauri.js"
+TAURI_CLI = Path("node_modules", "@tauri-apps", "cli", "tauri.js")
+TAURI_JS = ROOT / TAURI_CLI
+# The folder Hangar Drive reserves in every sync root it syncs.
+SYNC_MARKER = ".hangar-drive"
 MANIFEST_NAME = "latest.json"
 VERIFIER_NAME = "verify_update_sig"
 # Only the Windows installer ships so far; macOS and Linux get their keys once they do.
@@ -253,6 +262,31 @@ def safe_program(name: str, cwd: Path | None = None) -> str:
     return str(path)
 
 
+def sync_root(folder: Path) -> Path | None:
+    """The nearest folder at or above `folder` that holds a `.hangar-drive` folder, or None."""
+    resolved = Path(folder).resolve()
+    for candidate in (resolved, *resolved.parents):
+        if (candidate / SYNC_MARKER).is_dir():
+            return candidate
+    return None
+
+
+def refuse_sync_root(root: Path) -> None:
+    """Stops a signing run whose code comes from a folder that other devices write to.
+
+    In a sync root, node_modules and target reach every device of the account without git
+    seeing them: a device that swapped tauri.js or a compiled library there would run its own
+    code with the updater key, or fake the verifier, and ship a validly signed update.
+    """
+    synced = sync_root(root)
+    if synced is not None:
+        raise ManifestError(
+            f"{root} lies in the Hangar Drive sync root {synced} (it holds {SYNC_MARKER}): "
+            "its node_modules and target come from every synced device. Build, verify and sign "
+            "in a fresh clone outside of every sync root; nothing was built or signed"
+        )
+
+
 def without_updater_key(environ: dict) -> dict:
     """A copy of `environ` without any updater key variable (Windows names ignore case)."""
     return {
@@ -293,15 +327,16 @@ def verifier_from_cargo_output(output: str) -> Path | None:
     return executable
 
 
-def build_verifier(cargo: str) -> Verifier:
+def build_verifier(cargo: str, root: Path = ROOT) -> Verifier:
     """Builds src-tauri/examples/verify_update_sig.rs, without any key in Cargo's environment."""
+    refuse_sync_root(root)
     command = [
         cargo, "build", "--locked", "--offline", "--message-format=json",
-        "--manifest-path", str(APP_MANIFEST), "--example", VERIFIER_NAME,
+        "--manifest-path", str(root / APP_MANIFEST.relative_to(ROOT)), "--example", VERIFIER_NAME,
     ]
     result = subprocess.run(
         command,
-        cwd=ROOT,
+        cwd=root,
         env=without_updater_key(dict(os.environ)),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
@@ -428,13 +463,16 @@ def sign_release(
     ask_password: Callable[[], str],
     run: Runner,
     verify: Verify,
+    root: Path = ROOT,
 ) -> tuple[Path, str]:
     """Signs the release's installer as its own step; returns the `.sig` and the installer hash.
 
     The key's content and its password go only into the signer's own, reduced environment (the
     content avoids trouble with spaces in the path). The password is always set there: without
-    it the signer assumes an empty one (Tauri CLI 2.12.4, as the sister app found).
+    it the signer assumes an empty one (Tauri CLI 2.12.4, as the sister app found). `root` is the
+    checkout whose Tauri CLI signs; it must lie outside of every sync root.
     """
+    refuse_sync_root(root)
     problem = password_variable_problem(environ)
     if problem:
         raise ManifestError(problem)
@@ -455,7 +493,7 @@ def sign_release(
     # A stale signature must never pass for a fresh one.
     signature.unlink(missing_ok=True)
     try:
-        code = run(signer_command(node, TAURI_JS, version, installer), env)
+        code = run(signer_command(node, root / TAURI_CLI, version, installer), env)
     finally:
         env.clear()
     try:
@@ -577,8 +615,9 @@ def main(argv: list[str]) -> int:
             raise ManifestError("--version and --tag are needed")
         conf = json.loads(TAURI_CONF.read_text(encoding="utf-8"))
         expected = expected_hash(args.expect_sha256)
-        # Fails early, before anything is built, while updates are off.
+        # Fails early, before anything is built, while updates are off or in a sync root.
         updater_config(conf)
+        refuse_sync_root(ROOT)
         # Built before the key is used, so nothing compiles afterwards.
         verify = program_verify(build_verifier(safe_program("cargo")))
         if args.sign:

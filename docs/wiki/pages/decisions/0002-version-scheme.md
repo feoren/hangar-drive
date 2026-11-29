@@ -145,6 +145,14 @@ repository.
   then writes `latest.json`, which is uploaded as the release's last file. node and cargo are
   taken from PATH only outside the working folder and the repository. A shipped test keeps the block as
   described (`src-tauri/src/updater.rs`, `the_shipped_updater_configuration_points_at_the_public_release_only`).
+- **Release clone outside of every sync root (amendment 2026-11-29, security review):** build,
+  verifier and signature run in a fresh clone of the tested commit with its own
+  `pnpm install --frozen-lockfile` and its own `target`, outside of every Hangar Drive sync root.
+  A synced working copy shares `node_modules/` and `target/` with every device of the account
+  without git seeing them, so one compromised device could swap the Tauri CLI that gets the key,
+  or a compiled library, and ship a validly signed update to every user.
+  `tools/update_manifest.py` refuses every step but `--hash` when the repository or a folder above
+  it holds `.hangar-drive` (`refuse_sync_root`).
 - **Window:** the window never talks to the plugin; `check_update` and `install_update` are app
   commands, the capability grants no plugin permission. It looks 5 s after the start and then every
   6 hours (a setting, on by default, never in a development build), silently; the menu item

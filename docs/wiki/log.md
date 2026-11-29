@@ -269,3 +269,6 @@ pages/decisions/0002-version-scheme.md: the first signing key (key id `DD750AEB8
 
 ## [2026-11-29] update | The settings window in four calm groups
 pages/syntheses/ux-concept.md 11 and 13.10: on the owner's request for a settings window that is user-friendly, simple and beautiful, it shows four groups as cards of rows (Allgemein, Updates, Konto, Bei Problemen) with a fixed title and close button; the version sits next to the update check, the account as label and value pairs with a storage bar, the error report and the reset as rows with a title and a short button, the reset set apart at the bottom. "Über Hangar Drive" and the heading "Hilfe" over the reset are gone; the text catalog names the new keys.
+
+## [2026-11-29] update | Release builds in a clone outside every sync root
+pages/decisions/0002-version-scheme.md: new item "Release clone outside of every sync root" from the deep security review: build, verifier and signature run in a fresh clone of the tested commit with its own `pnpm install --frozen-lockfile` and `target`, because a synced working copy shares `node_modules/` and `target/` with every device of the account without git seeing them; `tools/update_manifest.py` refuses every step but `--hash` below a `.hangar-drive` folder (`refuse_sync_root`).

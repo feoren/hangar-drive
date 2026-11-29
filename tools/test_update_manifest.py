@@ -225,20 +225,65 @@ class SignTest(Base):
         (home / ".tauri" / "hangar-drive.key").write_text("FAKE key file for the test", encoding="utf-8")
         return home
 
-    def sign(self, run, environ=None, configuration=None, password="FAKE password", verify=None):
-        return um.sign_release(
-            TMP,
-            "1.2.3+45",
-            "v1.2.3",
-            configuration or conf(),
-            PAYLOAD_SHA,
-            environ or {},
-            TMP / "home",
-            "C:\\node\\node.exe",
-            lambda: password,
-            run,
-            verify or Recorder(),
-        )
+    def sign(self, run, environ=None, configuration=None, password="FAKE password", verify=None,
+             root=None):
+        def call():
+            return um.sign_release(
+                TMP,
+                "1.2.3+45",
+                "v1.2.3",
+                configuration or conf(),
+                PAYLOAD_SHA,
+                environ or {},
+                TMP / "home",
+                "C:\\node\\node.exe",
+                lambda: password,
+                run,
+                verify or Recorder(),
+                root=root or um.ROOT,
+            )
+
+        if root is not None:
+            return call()
+        # Everything below tests/.tmp lies in this working copy, which may itself be a sync root;
+        # these cases stand for the release clone outside of every sync root.
+        with mock.patch.object(um, "sync_root", return_value=None):
+            return call()
+
+    def test_refuses_to_sign_in_a_sync_root_before_any_program_runs(self) -> None:
+        # A synced working copy shares node_modules and target with every device of the account:
+        # one changed tauri.js there would sign whatever it likes with the key it is handed.
+        self.release(signed=False)
+        self.key()
+        synced = TMP / "synced folder"
+        (synced / ".hangar-drive").mkdir(parents=True)
+        root = synced / "hangar-drive"
+        (root / "node_modules").mkdir(parents=True)
+
+        def never(*args, **kwargs):
+            raise AssertionError("no program may start in a sync root")
+
+        with mock.patch.object(um.subprocess, "run", never):
+            with self.assertRaisesRegex(um.ManifestError, "sync root") as caught:
+                self.sign(never, verify=never, root=root, password=None)
+            with self.assertRaisesRegex(um.ManifestError, "sync root"):
+                um.build_verifier("cargo", root=root)
+        self.assertIn(str(synced), str(caught.exception))
+        self.assertFalse((TMP / "Hangar.Drive_1.2.3_x64-setup.exe.sig").exists())
+
+    def test_finds_the_nearest_sync_root_above_a_folder(self) -> None:
+        outer = TMP / "outer"
+        inner = outer / "inner"
+        (outer / ".hangar-drive").mkdir(parents=True)
+        (inner / ".hangar-drive").mkdir(parents=True)
+        (inner / "repo" / "src").mkdir(parents=True)
+        self.assertEqual(um.sync_root(inner / "repo" / "src"), inner.resolve())
+        self.assertEqual(um.sync_root(inner), inner.resolve())
+        # A file of that name marks no sync root.
+        plain = TMP / "plain"
+        plain.mkdir()
+        (plain / ".hangar-drive").write_text("FAKE", encoding="utf-8")
+        self.assertNotEqual(um.sync_root(plain), plain.resolve())
 
     def test_signs_as_its_own_step_with_the_key_only_there(self) -> None:
         installer = self.release(signed=False)
@@ -397,6 +442,10 @@ class VerifierTest(Base):
         self.assertIn("changed after it was built", verify(installer, installer, "k", "1.2.3+45"))
 
     @unittest.skipUnless(shutil.which("cargo"), "needs cargo on PATH")
+    @unittest.skipIf(
+        um.sync_root(um.ROOT) is not None,
+        "this working copy is a sync root, where the verifier is never built (release clone only)",
+    )
     def test_the_built_verifier_accepts_the_right_version_only(self) -> None:
         verifier = um.build_verifier(um.safe_program("cargo"))
         verify = um.program_verify(verifier)
