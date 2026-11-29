@@ -7,7 +7,7 @@
 //!
 //! | Layer | Modules |
 //! | --- | --- |
-//! | Pure core | [`tree`] (the three trees), [`merge`] (ADR 3 merge and the join), [`names`] (conflict and restore labels, N6), [`planner`] (one round), [`apply`] (the disk in a working order) |
+//! | Pure core | [`tree`] (the three trees), [`merge`] (ADR 3 merge and the join), [`names`] (conflict and restore labels, N6), [`planner`] (one round), [`apply`] (the disk in a working order), [`changes`] (a folder's recent changes, file by file, in pages) |
 //! | Folder loop | [`folder`] (scan, pull and verify, merge, publish with compare-and-swap and side commit, apply, re-anchor, restore, barrier) |
 //! | Account | [`account`] (log, epochs, rings, records, counter), [`removal`] (removal as a resumable job, N1, N2 and H1), [`recovery`] (the recovery device's one append) |
 //! | Rules | [`paging`] (every paged list, M1), [`roots`] (which folders may be sync roots, M4), [`links`] (invite, pairing and recovery links), [`reminder`] (when to remind of the recovery sheet) |
@@ -50,6 +50,7 @@
 //! | `listConflicts`, `keepConflictVersion`, `keepBothConflict` | same names |
 //! | `listNameIssues`, `renameNameIssue`, `ignoreNameIssue` | same names |
 //! | `getTimeline`, `getTreeAt`, `restoreFile`, `resetFolder`, `findBeforeDevice`, `getTrash`, `restoreTrash` | same names |
+//! | `getChanges` | `get_changes` with [`changes::PAGE`]; a deleted row's `trashId` goes to `restoreTrash` |
 //! | `listDevices`, `renameDevice`, `setDeviceName`, `getSafetyNumber`, `removeDevice` | `list_devices` (reads the server's last seen times at most once an hour; `device_list` without a call), `rename_device`, `get_safety_number`, `remove_device` |
 //! | `createPairingOffer`, `answerPairRequest` | same names; requests arrive as `pairRequest` |
 //! | `renewRecoveryCode` | same name; the new code replaces the old one at `confirmRecoveryGroup`; also offered by the `noRecoveryCode` warning |
@@ -64,6 +65,7 @@
 pub mod account;
 pub mod api;
 pub mod apply;
+pub mod changes;
 pub mod chunker;
 pub mod codec;
 pub mod download;

@@ -930,6 +930,62 @@ pub struct TrashItem {
     pub device: String,
 }
 
+/// What happened to an item between two heads (UX 9.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ChangeKind {
+    /// A new file.
+    Added,
+    /// Its content changed.
+    Changed,
+    /// The file is gone.
+    Deleted,
+    /// Same place, another name.
+    Renamed,
+    /// Another parent directory.
+    Moved,
+}
+
+/// One row of a folder's recent changes (`getChanges`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangeEntry {
+    /// Unique within the list: the head and the item.
+    pub id: String,
+    /// Path in the folder, "/" separated; a deleted item's last path.
+    pub path: String,
+    /// Its name.
+    pub name: String,
+    /// File or directory.
+    pub kind: TreeNodeKind,
+    /// What happened.
+    pub change: ChangeKind,
+    /// The old name of a renamed item, the old parent path of a moved one ("" for the top).
+    pub from: Option<String>,
+    /// The old name of a moved item that was renamed in the same step.
+    pub from_name: Option<String>,
+    /// The writing device's name from the verified device list, "" when it is no longer there.
+    pub device: String,
+    /// When this device saw the change.
+    pub at: Millis,
+    /// The timeline entry before the change, for "earlier version".
+    pub before_id: String,
+    /// A deleted file that is still gone: its trash item ID for `restoreTrash`.
+    pub trash_id: Option<String>,
+}
+
+/// One page of a folder's recent changes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangePage {
+    /// Newest first.
+    pub entries: Vec<ChangeEntry>,
+    /// The cursor of the next page; `None` at the end.
+    pub next: Option<String>,
+    /// Pairs of versions on this page whose trees the server no longer holds.
+    pub expired_count: u64,
+}
+
 /// The kind of device, for the icon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

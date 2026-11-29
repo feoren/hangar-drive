@@ -4266,10 +4266,10 @@ impl EngineCore {
         f(&mut lf.sync, &mut cx)
     }
 
-    /// The folder's history, newest first, at most `limit` entries (`getTimeline`).
-    pub fn get_timeline(&mut self, folder: &str, limit: usize) -> Result<Timeline, SyncError> {
-        let names: BTreeMap<DeviceId, String> = self
-            .account
+    /// The names of the devices the verified log lists as current, for the restore views; a
+    /// device no longer in it has none.
+    fn current_device_names(&self) -> BTreeMap<DeviceId, String> {
+        self.account
             .as_ref()
             .map(|a| {
                 a.state()
@@ -4277,7 +4277,12 @@ impl EngineCore {
                     .map(|d| (d.id, a.device_display_name(&d.id).unwrap_or_default()))
                     .collect()
             })
-            .unwrap_or_default();
+            .unwrap_or_default()
+    }
+
+    /// The folder's history, newest first, at most `limit` entries (`getTimeline`).
+    pub fn get_timeline(&mut self, folder: &str, limit: usize) -> Result<Timeline, SyncError> {
+        let names = self.current_device_names();
         self.with_ctx(folder, |sync, cx| {
             let heads: Vec<crate::folder::TimelineRec> = sync
                 .meta()
@@ -4630,16 +4635,7 @@ impl EngineCore {
 
     /// Items deleted within the retained history (`getTrash`), at most `depth` heads back.
     pub fn get_trash(&mut self, folder: &str, depth: usize) -> Result<Vec<TrashItem>, SyncError> {
-        let names: BTreeMap<DeviceId, String> = self
-            .account
-            .as_ref()
-            .map(|a| {
-                a.state()
-                    .current_devices()
-                    .map(|d| (d.id, a.device_display_name(&d.id).unwrap_or_default()))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let names = self.current_device_names();
         self.with_ctx(folder, |sync, cx| {
             let heads: Vec<crate::folder::TimelineRec> = sync
                 .meta()
@@ -4679,6 +4675,97 @@ impl EngineCore {
                 newer = Some(t);
             }
             Ok(out)
+        })
+    }
+
+    /// A page of the folder's recent changes (`getChanges`, UX 9.5): file by file, newest
+    /// first, each head compared with the head before it ([`crate::changes`]). `cursor` is the
+    /// `next` of the page before; one that does not parse or whose head left the timeline is
+    /// refused. A deleted file that is still gone carries its trash item ID, so it comes back
+    /// through [`Self::restore_trash`] and its rules.
+    pub fn get_changes(
+        &mut self,
+        folder: &str,
+        cursor: Option<&str>,
+        limits: crate::changes::Limits,
+    ) -> Result<ChangePage, SyncError> {
+        let names = self.current_device_names();
+        self.with_ctx(folder, |sync, cx| {
+            let heads: Vec<crate::folder::TimelineRec> = sync
+                .meta()
+                .timeline
+                .iter()
+                .filter(|t| !t.side)
+                .rev()
+                .cloned()
+                .collect();
+            let (start, skip) = match cursor {
+                None => (0, 0),
+                Some(text) => {
+                    let cursor =
+                        crate::changes::Cursor::parse(text).ok_or(SyncError::Invalid("cursor"))?;
+                    let start = heads
+                        .iter()
+                        .position(|h| h.commit == cursor.head)
+                        .ok_or(SyncError::Invalid("cursor"))?;
+                    (start, cursor.skip)
+                }
+            };
+            let raw = crate::changes::page(heads.len(), start, skip, limits, |i| {
+                let Some(head) = heads.get(i) else {
+                    return Ok(None);
+                };
+                match sync.tree_at(cx, &head.commit) {
+                    Ok(tree) => Ok(Some(tree)),
+                    Err(e) if e.is_offline() => Err(e),
+                    // Expired on the server, as the timeline counts it.
+                    Err(_) => Ok(None),
+                }
+            })?;
+            let current = sync.remote();
+            let entries = raw
+                .rows
+                .into_iter()
+                .filter_map(|(i, change)| {
+                    let newer = heads.get(i)?;
+                    let older = heads.get(i + 1)?;
+                    let gone = change.kind == ChangeKind::Deleted
+                        && !change.dir
+                        && !current.contains(&change.item);
+                    Some(ChangeEntry {
+                        id: format!("{}:{}", newer.commit.to_hex(), change.item.to_hex()),
+                        trash_id: gone
+                            .then(|| format!("{}:{}", older.commit.to_hex(), change.item.to_hex())),
+                        path: change.path,
+                        name: change.name,
+                        kind: if change.dir {
+                            TreeNodeKind::Dir
+                        } else {
+                            TreeNodeKind::File
+                        },
+                        change: change.kind,
+                        from: change.from,
+                        from_name: change.from_name,
+                        device: names.get(&newer.device).cloned().unwrap_or_default(),
+                        at: newer.seen_at_ms,
+                        before_id: older.commit.to_hex(),
+                    })
+                })
+                .collect();
+            let next = raw.next.and_then(|(i, skip)| {
+                heads.get(i).map(|h| {
+                    crate::changes::Cursor {
+                        head: h.commit,
+                        skip,
+                    }
+                    .encode()
+                })
+            });
+            Ok(ChangePage {
+                entries,
+                next,
+                expired_count: raw.expired,
+            })
         })
     }
 
