@@ -710,11 +710,15 @@ fn park_one(
             continue;
         }
         // Parking helps only if the target parent exists or will: never for a parent the run
-        // skips (a delayed delete), whose child would stay parked.
+        // skips (a delayed delete), whose child would stay parked. A parent below a parked
+        // directory comes back with it: a directory that goes below its own grandchild, which
+        // takes its name, waits for exactly that (`sub/sub/x` to `sub/x/dir1`; before, both
+        // directories stayed blocked for good, fault simulation seed 765).
         let parent_reachable = want.parent == ROOT
             || work.contains(&want.parent)
             || pending.contains(&want.parent)
-            || parked.roots.contains_key(&want.parent);
+            || parked.roots.contains_key(&want.parent)
+            || parked.members.contains(&want.parent);
         if !parent_reachable {
             continue;
         }
@@ -976,6 +980,22 @@ pub(crate) mod tests {
     fn swaps_are_broken_by_parking() {
         let from = tree(&[(1, 0, "a", Some(1)), (2, 0, "b", Some(2))]);
         let to = tree(&[(1, 0, "b", Some(1)), (2, 0, "a", Some(2))]);
+        let (disk, work, report) = run(&from, &to);
+        assert!(report.failed.is_empty(), "{report:?}");
+        assert_eq!(work, to);
+        assert_eq!(disk, PathDisk::of(&to));
+        assert!(disk.parked.is_empty());
+    }
+
+    /// A directory goes below what is now its own grandchild, which takes its name: `sub/sub/x`
+    /// becomes `sub/x/dir1` (directory A at the root with B inside and C inside B, then B at
+    /// the root, C in B, A in C). No order of plain renames does it, since A cannot go below
+    /// its own descendant while it holds B, and B cannot take A's name; the executor must still
+    /// get there (found by the fault simulation, seed 765).
+    #[test]
+    fn a_directory_moved_below_its_grandchild_that_takes_its_name_is_resolved() {
+        let from = tree(&[(1, 0, "sub", None), (2, 1, "sub", None), (3, 2, "x", None)]);
+        let to = tree(&[(2, 0, "sub", None), (3, 2, "x", None), (1, 3, "dir1", None)]);
         let (disk, work, report) = run(&from, &to);
         assert!(report.failed.is_empty(), "{report:?}");
         assert_eq!(work, to);
