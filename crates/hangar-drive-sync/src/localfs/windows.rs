@@ -64,7 +64,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_SYSTEM, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
     FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES,
     FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE, FILE_WRITE_ATTRIBUTES,
-    SYNCHRONIZE,
+    READ_CONTROL, SYNCHRONIZE, WRITE_DAC,
 };
 
 use super::{io_error, is_backup, millis, name_problem, RECOVERED_DIR, TEMP_DIR};
@@ -534,26 +534,51 @@ impl Spot {
     }
 
     /// Gives this (new) file the creation time and the [`KEPT_ATTRIBUTES`] of `old`, as
-    /// `ReplaceFileW` did for a replace. Best effort: a failure leaves the new file as it is.
-    pub(super) fn inherit_from(&self, old: &Spot) {
-        let read = nt::Open {
-            access: FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+    /// `ReplaceFileW` did for a replace, and the DACL the person set on `old`
+    /// ([`nt::copy_own_dacl`]: one with an entry of its own; security review "an incoming
+    /// replace drops the local permissions"). Everything is read through one handle of `old`,
+    /// and only when that handle's file ID is `expected`, the one the replace checked: a file
+    /// swapped in after the check gives the new file neither rights nor attributes (follow-up
+    /// review), and without a known file ID nothing is copied. Best effort: the new
+    /// file keeps what could not be copied. Returns false when a DACL of the person's could
+    /// not be kept (or could not be read), so the caller can count it; never with a path.
+    pub(super) fn inherit_from(&self, old: &Spot, expected: Option<u128>) -> bool {
+        let open = |access: u32| nt::Open {
+            access,
             share: SHARE_ALL,
             disposition: FILE_OPEN,
             options: FILE_NON_DIRECTORY_FILE,
             attributes: 0,
         };
-        let write = nt::Open {
-            access: FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE,
-            ..read
+        let full = open(FILE_READ_ATTRIBUTES | READ_CONTROL | SYNCHRONIZE);
+        let (from, dacl_readable) = match old.dir.open_entry(&old.name, full) {
+            Ok(h) => (h, true),
+            Err(_) => match old
+                .dir
+                .open_entry(&old.name, open(FILE_READ_ATTRIBUTES | SYNCHRONIZE))
+            {
+                Ok(h) => (h, false),
+                Err(_) => return true,
+            },
         };
-        let (Ok(from), Ok(to)) = (
-            old.dir.open_entry(&old.name, read),
-            self.dir.open_entry(&self.name, write),
-        ) else {
-            return;
+        let write = open(
+            FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | READ_CONTROL | WRITE_DAC | SYNCHRONIZE,
+        );
+        let Ok(to) = self.dir.open_entry(&self.name, write) else {
+            return !dacl_readable;
         };
+        // Nothing of a file that is not provably the one checked: neither times and attributes
+        // nor its DACL (a file swapped in after the check, or one without a known file ID).
+        let checked = expected.is_some()
+            && nt::info(from.as_handle()).is_ok_and(|info| info.stat().file_id == expected);
+        if !checked {
+            return true;
+        }
         let _ = nt::inherit(from.as_handle(), to.as_handle(), KEPT_ATTRIBUTES);
+        if !dacl_readable {
+            return false;
+        }
+        nt::copy_own_dacl(from.as_handle(), to.as_handle()).is_ok()
     }
 }
 
@@ -832,6 +857,12 @@ mod nt {
         ERROR_NOT_SUPPORTED, ERROR_NO_MORE_FILES, HANDLE, NTSTATUS, OBJ_CASE_INSENSITIVE,
         STATUS_OBJECT_NAME_NOT_FOUND, STATUS_OBJECT_PATH_NOT_FOUND, UNICODE_STRING,
     };
+    use windows_sys::Win32::Security::{
+        AclSizeInformation, GetAce, GetAclInformation, GetKernelObjectSecurity,
+        GetSecurityDescriptorControl, GetSecurityDescriptorDacl, SetKernelObjectSecurity,
+        ACE_HEADER, ACL, ACL_SIZE_INFORMATION, DACL_SECURITY_INFORMATION, INHERITED_ACE,
+        PSECURITY_DESCRIPTOR, SE_DACL_AUTO_INHERITED,
+    };
     use windows_sys::Win32::Storage::FileSystem::{
         FileAttributeTagInfo, FileBasicInfo, FileDispositionInfo, FileDispositionInfoEx,
         FileFullDirectoryInfo, FileFullDirectoryRestartInfo, FileIdInfo,
@@ -844,6 +875,122 @@ mod nt {
     use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
     use super::Info;
+
+    /// Copies the DACL of `from` (open with `READ_CONTROL`) to `to` (open with `WRITE_DAC`),
+    /// with its protection from inheritance, when it is one with automatic inheritance and an
+    /// entry that was not inherited; returns whether it did. The DACL is read and written as
+    /// stored (`GetKernelObjectSecurity`, `SetKernelObjectSecurity`): `GetSecurityInfo` on a
+    /// handle reports every entry of a file made by handle as its own and the DACL as protected
+    /// (measured on NTFS), which would freeze inherited entries.
+    pub(super) fn copy_own_dacl(
+        from: BorrowedHandle<'_>,
+        to: BorrowedHandle<'_>,
+    ) -> io::Result<bool> {
+        // u64 cells, so the self-relative descriptor is aligned for its fields.
+        let mut buf: Vec<u64> = vec![0; 128];
+        loop {
+            let bytes = u32::try_from(buf.len() * 8).unwrap_or(u32::MAX);
+            let mut needed = 0u32;
+            // SAFETY: `buf` is writable memory of `bytes` bytes, as passed; `from` is open for
+            // the call; `needed` is a local.
+            let ok = unsafe {
+                GetKernelObjectSecurity(
+                    from.as_raw_handle() as HANDLE,
+                    DACL_SECURITY_INFORMATION,
+                    buf.as_mut_ptr().cast(),
+                    bytes,
+                    &mut needed,
+                )
+            };
+            if ok != 0 {
+                break;
+            }
+            let error = io::Error::last_os_error();
+            if needed <= bytes || needed > 1 << 20 {
+                return Err(error);
+            }
+            buf.resize((needed as usize).div_ceil(8), 0);
+        }
+        let descriptor: PSECURITY_DESCRIPTOR = buf.as_mut_ptr().cast();
+        let mut present = 0;
+        let mut defaulted = 0;
+        let mut dacl: *mut ACL = std::ptr::null_mut();
+        // SAFETY: `descriptor` is the valid self-relative descriptor in `buf`, which outlives
+        // every use of `dacl` (a pointer into it); the out pointers are locals.
+        if unsafe { GetSecurityDescriptorDacl(descriptor, &mut present, &mut dacl, &mut defaulted) }
+            == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        // No DACL, or a NULL one (everyone may do everything): nothing to keep.
+        if present == 0 || dacl.is_null() {
+            return Ok(false);
+        }
+        let mut control = 0u16;
+        let mut revision = 0u32;
+        // SAFETY: as above; the out pointers are locals.
+        if unsafe { GetSecurityDescriptorControl(descriptor, &mut control, &mut revision) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // Without automatic inheritance the entries carry no inherited flag at all: a file this
+        // app made by handle has such a DACL (measured on NTFS; Explorer and icacls compute its
+        // inheritance from the parent), so it says nothing about a choice of the person.
+        if control & SE_DACL_AUTO_INHERITED == 0 || !has_own_entry(dacl)? {
+            return Ok(false);
+        }
+        // The descriptor as read, with nothing but the DACL and its control bits: set as it is,
+        // so the new file has exactly the old one's entries, inherited ones included, and its
+        // protection from inheritance. `SetSecurityInfo` would add the inheritable entries of
+        // the temporary directory the new file still sits in.
+        // SAFETY: `to` is an open handle for the call; `descriptor` is the valid descriptor in
+        // `buf`, alive across the call.
+        if unsafe {
+            SetKernelObjectSecurity(
+                to.as_raw_handle() as HANDLE,
+                DACL_SECURITY_INFORMATION,
+                descriptor,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(true)
+    }
+
+    /// Whether the DACL `dacl` (non-null, valid) has an entry without `INHERITED_ACE`.
+    fn has_own_entry(dacl: *const ACL) -> io::Result<bool> {
+        let mut size = ACL_SIZE_INFORMATION {
+            AceCount: 0,
+            AclBytesInUse: 0,
+            AclBytesFree: 0,
+        };
+        // SAFETY: `dacl` is a valid ACL; `size` is a local of the size passed.
+        let ok = unsafe {
+            GetAclInformation(
+                dacl,
+                (&mut size as *mut ACL_SIZE_INFORMATION).cast(),
+                std::mem::size_of::<ACL_SIZE_INFORMATION>() as u32,
+                AclSizeInformation,
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        for index in 0..size.AceCount {
+            let mut ace: *mut core::ffi::c_void = std::ptr::null_mut();
+            // SAFETY: `index` is below the ACL's entry count; `ace` is a local out pointer.
+            if unsafe { GetAce(dacl, index, &mut ace) } == 0 || ace.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            // SAFETY: every ACE starts with an ACE_HEADER, and `ace` points at one inside the
+            // ACL, which outlives this read; `read_unaligned` needs no alignment.
+            let header = unsafe { std::ptr::read_unaligned(ace.cast::<ACE_HEADER>()) };
+            if u32::from(header.AceFlags) & INHERITED_ACE == 0 {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
 
     /// A failed `NTSTATUS`.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]

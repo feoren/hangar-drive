@@ -223,6 +223,24 @@ impl Spot {
         }
     }
 
+    /// The permission bits (`mode & 0o777`) of the entry if it is a regular file; never the
+    /// setuid, setgid or sticky bits.
+    pub(super) fn permission_bits(&self) -> Option<u32> {
+        raw_at(self.dir.fd(), &self.name)
+            .ok()
+            .filter(|raw| raw.kind == FileType::RegularFile)
+            .map(|raw| raw.mode & 0o777)
+    }
+
+    /// [`Self::permission_bits`] of the entry only if its file ID is `expected`: the bits and
+    /// the ID come from one stat, so they belong to the same file.
+    pub(super) fn checked_permission_bits(&self, expected: u128) -> Option<u32> {
+        raw_at(self.dir.fd(), &self.name)
+            .ok()
+            .filter(|raw| raw.kind == FileType::RegularFile && unix_id(raw) == expected)
+            .map(|raw| raw.mode & 0o777)
+    }
+
     /// The stat of the entry itself (a link is reported as a link); `None` if it does not exist.
     pub(super) fn stat(&self) -> Result<Option<Stat>, FsError> {
         match raw_at(self.dir.fd(), &self.name) {

@@ -352,8 +352,11 @@ impl LocalFs {
 
     /// Puts the written file `temp` at `target`: synced to the disk, with its modification time
     /// and execute flag, then renamed over the target (which must still match `replace`) or
-    /// onto a free name. The common end of [`FileSystem::write_atomic`] and
-    /// [`FileSystem::partial_finish`].
+    /// onto a free name. A replace keeps the old file's permissions (security review "an
+    /// incoming replace drops the local permissions"): on Unix its permission bits, with only
+    /// the execute flag following the version; on Windows a DACL the person set
+    /// ([`plat::Spot::inherit_from`]). A new file gets the defaults. The common end of
+    /// [`FileSystem::write_atomic`] and [`FileSystem::partial_finish`].
     fn commit_file(
         &self,
         temp: &plat::Spot,
@@ -366,14 +369,38 @@ impl LocalFs {
         file.sync_all().map_err(|e| io_error(&e))?;
         file.set_modified(system_time(mtime_ms))
             .map_err(|e| io_error(&e))?;
-        set_executable(&file, executable).map_err(|e| io_error(&e))?;
+        // Unix, a replace: before the new file is visible it gets the old file's bits as read
+        // from its name, but never more than the defaults it was made with, since that file is
+        // not checked yet; the exact bits follow once the file moved aside proves to be the one
+        // checked (follow-up review of the permissions on replace).
+        #[cfg(unix)]
+        let kept = match replace.and_then(|_| target.permission_bits()) {
+            Some(old) => Some(old & own_bits(&file).map_err(|e| io_error(&e))?),
+            None => None,
+        };
+        #[cfg(not(unix))]
+        let kept: Option<u32> = None;
+        match kept {
+            Some(bits) => set_permission_bits(&file, bits, executable),
+            None => set_executable(&file, executable),
+        }
+        .map_err(|e| io_error(&e))?;
+        // Unix keeps the handle, so the exact bits go to this file whatever its name is then;
+        // Windows renames it by a handle of its own, which an open one would block.
+        #[cfg(not(unix))]
         drop(file);
         match replace {
             Some(expect) => {
                 if !self.matches(target, expect)? {
                     return Err(FsError::Changed);
                 }
-                self.replace_checked(temp, target, expect)?;
+                #[cfg(test)]
+                race::after_check(&[race::REPLACE_CHECKED.to_owned()]);
+                let _checked = self.replace_checked(temp, target, expect)?;
+                #[cfg(unix)]
+                if let Some(bits) = _checked {
+                    set_permission_bits(&file, bits, executable).map_err(|e| io_error(&e))?;
+                }
             }
             // No placeholder: the rename itself claims the name or reports it taken
             // (security review N3, L2).
@@ -423,21 +450,29 @@ impl LocalFs {
 
     /// Replaces `target` with `temp` and keeps the old file when it changed after the check
     /// (module docs, L3).
+    /// On Unix it returns the permission bits of the old file when the file moved aside is
+    /// provably the one checked (its file ID is `expect`'s), for the caller to give the new
+    /// file; Windows takes the old file's rights here ([`plat::Spot::inherit_from`]).
     fn replace_checked(
         &self,
         temp: &plat::Spot,
         target: &plat::Spot,
         expect: Expect,
-    ) -> Result<(), FsError> {
+    ) -> Result<Option<u32>, FsError> {
         #[cfg(windows)]
         {
             // Windows has no swap of two names by handle (`ReplaceFileW` takes paths), so the
             // swap is two renames by handle, neither of which replaces: the old file moves into
             // `tmp`, then the new one takes the freed name. Nothing is lost in between; for that
-            // moment the name is free.
-            temp.inherit_from(target);
+            // moment the name is free. The new file takes the old one's times, attributes and
+            // DACL from the file moved aside, through one handle whose file ID is the one
+            // checked, so a file swapped in after the check gives it nothing (follow-up review
+            // of the permissions on replace).
             let aside = self.reserved_dir(&[TEMP_DIR])?;
             let backup = self.move_aside(target, &aside)?;
+            if !temp.inherit_from(&backup, expect.file_id) {
+                PERMISSIONS_NOT_KEPT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
             #[cfg(test)]
             race::after_check(&[race::REPLACE_SWAPPED.to_owned()]);
             if let Err(e) = with_lock_retry(|| temp.rename_noreplace(target)) {
@@ -451,7 +486,7 @@ impl LocalFs {
                     other => other,
                 });
             }
-            self.settle_old(&backup, target, expect)
+            self.settle_old(&backup, target, expect).map(|()| None)
         }
         #[cfg(not(windows))]
         {
@@ -465,7 +500,11 @@ impl LocalFs {
                 Ok(true) => {
                     #[cfg(test)]
                     race::after_check(&[race::REPLACE_SWAPPED.to_owned()]);
-                    return self.settle_old(&backup, target, expect);
+                    let checked = expect
+                        .file_id
+                        .and_then(|id| backup.checked_permission_bits(id));
+                    self.settle_old(&backup, target, expect)?;
+                    return Ok(checked);
                 }
                 Ok(false) => with_lock_retry(|| backup.rename(target)),
                 Err(e) => Err(e),
@@ -474,7 +513,7 @@ impl LocalFs {
                 // Still the new content: nothing to keep.
                 let _ = backup.remove_file();
             }
-            result
+            result.map(|()| None)
         }
     }
 
@@ -583,6 +622,40 @@ fn set_executable(file: &File, on: bool) -> io::Result<()> {
 
 #[cfg(not(unix))]
 fn set_executable(_file: &File, _on: bool) -> io::Result<()> {
+    Ok(())
+}
+
+/// Replaces on Windows whose old DACL, set by the person, could not be given to the new file
+/// (the replace went on with the new file's own rights): see [`permissions_not_kept`].
+static PERMISSIONS_NOT_KEPT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// How many replaces in this process could not keep the old file's permissions (Windows: a DACL
+/// the person set that could not be read or written). The replace itself went on; the count
+/// names no file, so the shell can log it as it is.
+pub fn permissions_not_kept() -> u64 {
+    PERMISSIONS_NOT_KEPT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Gives `file` the permission bits `bits` (`& 0o777`, so never setuid, setgid or sticky) of the
+/// file it replaces, with the execute flag of the version: set for the owner when `on`, cleared
+/// for everyone otherwise.
+#[cfg(unix)]
+fn set_permission_bits(file: &File, bits: u32, on: bool) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let bits = bits & 0o777;
+    let mode = if on { bits | 0o100 } else { bits & !0o111 };
+    file.set_permissions(std::fs::Permissions::from_mode(mode))
+}
+
+/// The permission bits `file` has now (`& 0o777`).
+#[cfg(unix)]
+fn own_bits(file: &File) -> io::Result<u32> {
+    use std::os::unix::fs::PermissionsExt;
+    Ok(file.metadata()?.permissions().mode() & 0o777)
+}
+
+#[cfg(not(unix))]
+fn set_permission_bits(_file: &File, _bits: u32, _on: bool) -> io::Result<()> {
     Ok(())
 }
 
@@ -1331,6 +1404,216 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// The DACL of `path` as `icacls` lists it, without the path.
+    #[cfg(windows)]
+    fn dacl(path: &Path) -> String {
+        let out = std::process::Command::new("icacls")
+            .arg(path)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let text = String::from_utf8_lossy(&out.stdout).replace(&*path.to_string_lossy(), "");
+        text.lines()
+            .take_while(|l| !l.trim().is_empty())
+            .map(str::trim)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Follow-up review LOW: someone who may write the folder swaps the checked old file for one
+    /// with a DACL of their own (everyone may do everything) right after the check, before the
+    /// replace moves it aside. The new file takes no rights from that file: they are read from
+    /// the handle of the file moved aside, and only when its file ID is the one checked. The
+    /// swapped file is kept as a conflict copy, as any changed old file.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_swapped_in_after_the_check_gives_the_new_one_no_rights() {
+        let dir = scratch_root("dacl-swap");
+        let local = LocalFs::new(&dir).unwrap();
+        let target = local.root().join("plan.txt");
+        fs::write(&target, b"old").unwrap();
+        let stat = local.stat(&["plan.txt".to_owned()]).unwrap().unwrap();
+        let expect = Expect {
+            size: stat.size,
+            mtime_ms: stat.mtime_ms,
+            file_id: stat.file_id,
+        };
+        // The other file: same size and time, everyone may do everything, set explicitly.
+        let evil = dir.join("evil.txt");
+        fs::write(&evil, b"bad").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&evil)
+            .unwrap()
+            .set_modified(system_time(stat.mtime_ms))
+            .unwrap();
+        let set = std::process::Command::new("icacls")
+            .arg(&evil)
+            .args(["/inheritance:r", "/grant:r", "*S-1-1-0:(F)"])
+            .output()
+            .unwrap();
+        assert!(set.status.success(), "{set:?}");
+        let evil_dacl = dacl(&evil);
+        // Hidden as well: the new file takes no attribute of it either.
+        let hide = std::process::Command::new("attrib")
+            .arg("+H")
+            .arg(&evil)
+            .output()
+            .unwrap();
+        assert!(hide.status.success(), "{hide:?}");
+        let (from, to) = (evil.clone(), target.clone());
+        let _hook = race::arm(move |path| {
+            if path == [race::REPLACE_CHECKED] {
+                fs::remove_file(&to).unwrap();
+                fs::rename(&from, &to).unwrap();
+            }
+        });
+        let mut fill = |w: &mut dyn Write| w.write_all(b"new").map_err(|e| io_error(&e));
+        local
+            .write_atomic(&["plan.txt".to_owned()], &mut fill, 0, false, Some(expect))
+            .unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"new");
+        assert_ne!(dacl(&target), evil_dacl, "the swapped file's rights");
+        use std::os::windows::fs::MetadataExt;
+        let hidden = 0x2;
+        assert_eq!(
+            fs::metadata(&target).unwrap().file_attributes() & hidden,
+            0,
+            "the swapped file's attributes"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The mode of `path` without the file type bits.
+    #[cfg(unix)]
+    fn mode_of(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(path).unwrap().permissions().mode() & 0o7777
+    }
+
+    /// The mode a new file gets here (`0o666` less the umask).
+    #[cfg(unix)]
+    fn default_mode(dir: &Path) -> u32 {
+        let plain = dir.join("plain-default");
+        fs::write(&plain, b"x").unwrap();
+        let mode = mode_of(&plain);
+        fs::remove_file(&plain).unwrap();
+        mode
+    }
+
+    /// Follow-up review LOW, Unix: the old file's permission bits widen the new file's beyond
+    /// the defaults only when the old file is provably the one checked (its file ID, read from
+    /// the file moved aside after the swap). A file of someone else's with mode 0666 in its
+    /// place, unchecked or swapped in right after the check, gives the new file nothing wider.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_swapped_in_after_the_check_widens_no_bits() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch_root("mode-swap");
+        let local = LocalFs::new(&dir).unwrap();
+        let default = default_mode(&dir);
+        let target = local.root().join("plan.txt");
+        let wide = |path: &Path| {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o666)).unwrap();
+        };
+        let mut fill = |w: &mut dyn Write| w.write_all(b"new").map_err(|e| io_error(&e));
+
+        // Without a file ID the old file cannot be told from another one.
+        fs::write(&target, b"old").unwrap();
+        wide(&target);
+        let stat = local.stat(&["plan.txt".to_owned()]).unwrap().unwrap();
+        let unchecked = Expect {
+            size: stat.size,
+            mtime_ms: stat.mtime_ms,
+            file_id: None,
+        };
+        local
+            .write_atomic(
+                &["plan.txt".to_owned()],
+                &mut fill,
+                0,
+                false,
+                Some(unchecked),
+            )
+            .unwrap();
+        assert_eq!(
+            mode_of(&target) & !default,
+            0,
+            "unchecked: {:o}",
+            mode_of(&target)
+        );
+
+        // Swapped in after the check: the real file is 0600, the other one 0666.
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
+        let stat = local.stat(&["plan.txt".to_owned()]).unwrap().unwrap();
+        let checked = Expect {
+            size: stat.size,
+            mtime_ms: stat.mtime_ms,
+            file_id: stat.file_id,
+        };
+        let evil = dir.join("evil.txt");
+        fs::write(&evil, b"new").unwrap();
+        wide(&evil);
+        fs::File::options()
+            .write(true)
+            .open(&evil)
+            .unwrap()
+            .set_modified(system_time(stat.mtime_ms))
+            .unwrap();
+        let (from, to) = (evil.clone(), target.clone());
+        let _hook = race::arm(move |path| {
+            if path == [race::REPLACE_CHECKED] {
+                fs::rename(&from, &to).unwrap();
+            }
+        });
+        let mut fill = |w: &mut dyn Write| w.write_all(b"newer").map_err(|e| io_error(&e));
+        local
+            .write_atomic(&["plan.txt".to_owned()], &mut fill, 0, false, Some(checked))
+            .unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"newer");
+        assert_eq!(
+            mode_of(&target) & !default,
+            0,
+            "swapped: {:o}",
+            mode_of(&target)
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A DACL of the person's that cannot be read (the owner was given no right to read it):
+    /// the replace goes on with the new file's own rights, and the count the shell can log goes
+    /// up, naming no file.
+    #[cfg(windows)]
+    #[test]
+    fn a_dacl_that_cannot_be_kept_is_counted() {
+        let dir = scratch_root("dacl-count");
+        let local = LocalFs::new(&dir).unwrap();
+        let target = local.root().join("plan.txt");
+        fs::write(&target, b"old").unwrap();
+        // Owner rights without READ_CONTROL: the file can be read, moved and deleted, but its
+        // DACL cannot be read.
+        let set = std::process::Command::new("icacls")
+            .arg(&target)
+            .args(["/inheritance:r", "/grant:r", "*S-1-3-4:(D,RA,WA,RD,WD,S)"])
+            .output()
+            .unwrap();
+        assert!(set.status.success(), "{set:?}");
+        let stat = local.stat(&["plan.txt".to_owned()]).unwrap().unwrap();
+        let expect = Expect {
+            size: stat.size,
+            mtime_ms: stat.mtime_ms,
+            file_id: stat.file_id,
+        };
+        let before = permissions_not_kept();
+        let mut fill = |w: &mut dyn Write| w.write_all(b"new").map_err(|e| io_error(&e));
+        local
+            .write_atomic(&["plan.txt".to_owned()], &mut fill, 0, false, Some(expect))
+            .unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"new");
+        assert!(permissions_not_kept() > before);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn temporary_names_are_random() {
         let a = random_name(".part").unwrap();
@@ -1352,6 +1635,9 @@ mod race {
     /// The path the hook sees right after the swap of a replace, before the old file is
     /// settled (Windows: after the old file moved aside; Linux and macOS: after the exchange).
     pub(super) const REPLACE_SWAPPED: &str = ":replace-swapped";
+
+    /// The path the hook sees after a replace checked the old file and before it moves it.
+    pub(super) const REPLACE_CHECKED: &str = ":replace-checked";
 
     /// The path the hook sees between the file ID check of a rename onto the same file (a
     /// case-only rename) and the rename itself; no real name holds a colon.

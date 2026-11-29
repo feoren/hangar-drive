@@ -1011,3 +1011,160 @@ fn names_windows_refuses_stay_in_the_folder_for_the_other_device() {
     assert_eq!(a_folder.cannot_sync().len(), refused.len());
     assert!(b_folder.in_sync());
 }
+
+/// Security review "an incoming replace drops the local permissions": a file another device
+/// changed keeps the permission bits the person gave it here (0600 stays 0600), never with
+/// setuid or setgid; only the execute flag follows the version. A new file gets the defaults.
+#[cfg(unix)]
+#[test]
+fn a_replace_keeps_the_permission_bits_of_the_old_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tmp("replace-mode");
+    let fs = LocalFs::new(&dir).unwrap();
+    let mode = |name: &str| {
+        std::fs::metadata(dir.join(name))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o7777
+    };
+    let expect = |name: &str| {
+        let s = fs.stat(&p(&[name])).unwrap().unwrap();
+        Expect {
+            size: s.size,
+            mtime_ms: s.mtime_ms,
+            file_id: s.file_id,
+        }
+    };
+    write(&fs, &p(&["secret.txt"]), b"one", None).unwrap();
+    std::fs::set_permissions(
+        dir.join("secret.txt"),
+        std::fs::Permissions::from_mode(0o600),
+    )
+    .unwrap();
+    write(&fs, &p(&["secret.txt"]), b"two", Some(expect("secret.txt"))).unwrap();
+    assert_eq!(std::fs::read(dir.join("secret.txt")).unwrap(), b"two");
+    assert_eq!(mode("secret.txt"), 0o600);
+
+    // setuid and setgid are never carried over; the execute flag follows the version.
+    write(&fs, &p(&["tool"]), b"one", None).unwrap();
+    std::fs::set_permissions(dir.join("tool"), std::fs::Permissions::from_mode(0o6750)).unwrap();
+    fs.write_atomic(
+        &p(&["tool"]),
+        &mut |w| w.write_all(b"two").map_err(|e| FsError::Io(e.to_string())),
+        1_700_000_000_000,
+        true,
+        Some(expect("tool")),
+    )
+    .unwrap();
+    assert_eq!(mode("tool"), 0o750);
+    write(&fs, &p(&["tool"]), b"three", Some(expect("tool"))).unwrap();
+    assert_eq!(mode("tool"), 0o640, "not executable any more");
+
+    // A new file gets the defaults, as before.
+    write(&fs, &p(&["new.txt"]), b"x", None).unwrap();
+    let plain = dir.join("plain.txt");
+    std::fs::write(&plain, b"x").unwrap();
+    assert_eq!(
+        mode("new.txt"),
+        std::fs::metadata(&plain).unwrap().permissions().mode() & 0o7777
+    );
+}
+
+/// The DACL of `path` as `icacls` lists it, without the path.
+#[cfg(windows)]
+fn dacl(path: &std::path::Path) -> String {
+    let out = std::process::Command::new("icacls")
+        .arg(path)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8_lossy(&out.stdout).replace(&*path.to_string_lossy(), "");
+    text.lines()
+        .take_while(|l| !l.trim().is_empty())
+        .map(str::trim)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Security review "an incoming replace drops the local permissions", Windows: a file the
+/// person gave an explicit DACL here (only its owner and the system, nothing inherited) keeps
+/// it when another device's version replaces it. A new file gets the inherited defaults.
+#[cfg(windows)]
+#[test]
+fn a_replace_keeps_an_explicit_dacl_of_the_old_file() {
+    let dir = tmp("replace-dacl");
+    let fs = LocalFs::new(&dir).unwrap();
+    write(&fs, &p(&["secret.txt"]), b"one", None).unwrap();
+    let file = dir.join("secret.txt");
+    let set = std::process::Command::new("icacls")
+        .arg(&file)
+        .args([
+            "/inheritance:r",
+            "/grant:r",
+            "*S-1-3-4:(F)",
+            "*S-1-5-18:(F)",
+        ])
+        .output()
+        .unwrap();
+    assert!(set.status.success(), "{set:?}");
+    let before = dacl(&file);
+    let s = fs.stat(&p(&["secret.txt"])).unwrap().unwrap();
+    write(
+        &fs,
+        &p(&["secret.txt"]),
+        b"two",
+        Some(Expect {
+            size: s.size,
+            mtime_ms: s.mtime_ms,
+            file_id: s.file_id,
+        }),
+    )
+    .unwrap();
+    assert_eq!(std::fs::read(&file).unwrap(), b"two");
+    assert_eq!(dacl(&file), before);
+
+    // An entry of the person's own next to the inherited ones: both stay as they are.
+    write(&fs, &p(&["shared.txt"]), b"one", None).unwrap();
+    let shared = dir.join("shared.txt");
+    let set = std::process::Command::new("icacls")
+        .arg(&shared)
+        .args(["/grant", "*S-1-5-32-545:(M)"])
+        .output()
+        .unwrap();
+    assert!(set.status.success(), "{set:?}");
+    let before_shared = dacl(&shared);
+    assert!(before_shared.contains("(I)"), "{before_shared}");
+    let s = fs.stat(&p(&["shared.txt"])).unwrap().unwrap();
+    write(
+        &fs,
+        &p(&["shared.txt"]),
+        b"two",
+        Some(Expect {
+            size: s.size,
+            mtime_ms: s.mtime_ms,
+            file_id: s.file_id,
+        }),
+    )
+    .unwrap();
+    assert_eq!(dacl(&shared), before_shared);
+
+    // A new file gets the inherited defaults, not that DACL.
+    write(&fs, &p(&["new.txt"]), b"x", None).unwrap();
+    assert_ne!(dacl(&dir.join("new.txt")), before);
+    // And a replace of a file with only inherited entries leaves the new file's own ones.
+    let inherited = dacl(&dir.join("new.txt"));
+    let s = fs.stat(&p(&["new.txt"])).unwrap().unwrap();
+    write(
+        &fs,
+        &p(&["new.txt"]),
+        b"y",
+        Some(Expect {
+            size: s.size,
+            mtime_ms: s.mtime_ms,
+            file_id: s.file_id,
+        }),
+    )
+    .unwrap();
+    assert_eq!(dacl(&dir.join("new.txt")), inherited);
+}
