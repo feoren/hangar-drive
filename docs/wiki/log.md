@@ -293,3 +293,6 @@ pages/decisions/0001-foundation.md: new amendment. The app shell feeds the hold 
 
 ## [2026-11-29] update | UX concept: energy saver line, last seen to the hour, recovery sheet reminder
 pages/syntheses/ux-concept.md: 6.1 the waiting line follows the hold reason (metered network or energy saver); 10.1 a last seen time within the last hour reads without minutes; 10.3 the recovery sheet reminder as the calmest banner, the expected answer as the main button ("Neu drucken" for an old sheet, "Ich habe es noch" for the periodic one), asked at start, after each dialog and once a day; text tables 13.4 and 13.9.
+
+## [2026-11-29] update | Folder handover: the sender's side and two mismatches
+pages/decisions/0004-hangar-folder-handover.md: new amendment. Hangar's side read against the contract: nothing to add in Hangar Drive (link handler, registration, question, list); a start reaches the flow only with the link as the one argument (Windows, Linux) or as an open URL event (macOS). Mismatch 1: Hangar reads `folders.json` below `data_local_dir`, Hangar Drive writes it below `config_local_dir`, which differ on Linux; Hangar follows. Mismatch 2: Hangar Drive refuses invisible characters, Hangar checks control characters only; Hangar mirrors the rule. Two tests in `src-tauri/src/lib.rs` pin the sender's encoding and the place of the list.

@@ -6,7 +6,7 @@ superseded_by:
 tags: [hangar, deep-link, security, contract, windows, macos, linux]
 sources: []
 created: 2026-11-28
-updated: 2026-11-28
+updated: 2026-11-29
 ---
 
 # ADR 0004: Folder handover from Hangar
@@ -181,3 +181,49 @@ its content as a permission or as a reason to skip a question.
   `src/backend/tauri/tauriBackend.test.ts`.
 - Security review of the handover, 2026-11-28: findings M1, M2, N1 to N4, I1, I3 and the mapped
   drive measurement, recorded in this page.
+
+## Amendment 2026-11-29: the sender's side and two mismatches
+Hangar has built its side (its ADR 0024): "Back up with Hangar Drive ..." in the session menu and
+on each project card, the link built in its backend, the marks read from `folders.json` whenever
+its window comes back to the front. Reading Hangar's code against this page (read only) showed
+that Hangar Drive needs nothing new for the handover, and two places where the sides differ.
+
+- **Nothing to add on this side.** The link handler, the registration, the question, the notices
+  and the list are in place. Whether a folder is synced already reaches Hangar twice: through
+  `folders.json` (a project folder inside a listed folder counts as in it) and, should a link
+  come anyway, through the notice `alreadySynced`. A reply channel to the sender would add a
+  listener without a gain, so there is none.
+- **Registration.** A release build registers the scheme on every start (`register_all`, Windows
+  and Linux). tauri-plugin-deep-link 2.6.3 writes
+  `HKCU\Software\Classes\hangar-drive\shell\open\command` as `"<exe>" "%1"`, the form Hangar
+  accepts, and on Linux a desktop entry made the default through `xdg-mime` (code reading of the
+  plugin's `lib.rs`, `register`). A start with the link reaches the flow only when the link is
+  the program's one and only argument (`handle_cli_arguments` skips a start with more): on the
+  first start through `get_current`, on a later one through the single instance plugin's
+  `deep-link` feature. Hangar hands it over with exactly that one argument: on Windows it starts
+  the program with the link alone, on Linux `xdg-open` runs the desktop entry's
+  `Exec="<exe>" %u`, which gives one argument as well. On macOS the link comes as an open URL
+  event, not as an argument (`on_open_url`), so the rule does not apply there.
+- **Mismatch 1, the place of the list on Linux.** `folders.json` lies next to the index, below
+  `dirs::config_local_dir()`: `%LOCALAPPDATA%` on Windows, `~/Library/Application Support` on
+  macOS, `$XDG_CONFIG_HOME` or `~/.config` on Linux (dirs 7.0.0, `lin.rs`, `mac.rs`). Hangar
+  reads it below `dirs::data_local_dir()`, the same folder on Windows and macOS but
+  `$XDG_DATA_HOME` or `~/.local/share` on Linux, so on Linux Hangar would never find the list and
+  never offer Hangar Drive. The place stays (moving it would move the index of every
+  installation); Hangar reads `config_local_dir`. The test
+  `the_folder_list_lies_where_the_contract_says` (`src-tauri/src/lib.rs`) pins the place.
+- **Mismatch 2, invisible characters.** `parse` refuses a path with a format character, a space
+  other than the plain one, a line or paragraph separator, a variation selector, the combining
+  grapheme joiner or a Hangul filler (`handover::invisible`, see above), and a malformed link is
+  dropped without a word. Hangar checks control characters only, so a project whose canonical
+  path holds, say, a no-break space would get the offer and the click would do nothing. Hangar
+  mirrors the rule. Hangar Drive stays silent on such a link: a link that does not parse names
+  no folder the person could decide on.
+- **The sender's encoding.** Hangar escapes every byte outside the RFC 3986 unreserved set as
+  upper case `%XX`. The test `a_link_encoded_as_hangar_encodes_it_names_the_same_folder`
+  (`src-tauri/src/lib.rs`) runs that encoding with `#`, `&`, `=`, `%` and the other reserved
+  characters through the plugin's URL parser and `parse` and gets the same folder back.
+
+Evidence: `src-tauri/src/lib.rs` (the two tests), tauri-plugin-deep-link 2.6.3
+(`handle_cli_arguments`, `register`), dirs 7.0.0, Hangar's ADR 0024 and its
+`src-tauri/src/hangar_drive.rs` (`folders_file`, `parts`), read on 2026-11-29.
