@@ -35,7 +35,7 @@ of the [Hangar](https://github.com/feoren/hangar) family of desktop apps.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-drive-light.png">
-  <img alt="The Hangar Drive window with four synced folders: Documents with 1,234 files and 2.4 GB, up to date; Photos with 18,406 files, uploading 117; Projects with 5,912 files, downloading 3; and Music with 4,870 files, up to date. Each folder is one line with its path, its files and size and its status, and Add folder sits next to the search above the list. The header shows the version 0.2.1 with a beta badge, the upload at 4.1 MB/s and the download at 1.5 MB/s as small graphs of the last minute, and the status Syncing 120 files" src="docs/images/hangar-drive-dark.png">
+  <img alt="The Hangar Drive window with four synced folders: Documents with 1,234 files and 2.4 GB, up to date; Photos with 18,406 files, uploading 117; Projects with 5,912 files, downloading 3; and Music with 4,870 files, up to date. Each folder is one line with its path, its files and size and its status, and Add folder sits next to the search above the list. The header shows the version 0.2.2 with a beta badge, the upload at 4.1 MB/s and the download at 1.5 MB/s as small graphs of the last minute, and the status Syncing 120 files" src="docs/images/hangar-drive-dark.png">
 </picture>
 
 **Status:** beta. The current version for Windows 10 and 11 (x64) is on the
@@ -134,14 +134,14 @@ planned is listed below.
     <td width="50%" valign="top">
       <picture>
         <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-drive-devices-light.png">
-        <img alt="The dialog Your devices with the button Add device: Work laptop marked as This device, Office PC last seen 5 min. ago, and Old laptop last seen 3 mo. ago with the note Not seen for a long time. Remove it if you no longer have it, and a Remove button; below them the recovery code, created on Oct 28, with the button Create new" src="docs/images/hangar-drive-devices-dark.png">
+        <img alt="The dialog Your devices with the button Add device: Work laptop marked as This device, Office PC last seen within the past hour, and Old laptop last seen 3 mo. ago with the note Not seen for a long time. Remove it if you no longer have it, and a Remove button; below them the recovery code, created on Oct 28, with the button Create new" src="docs/images/hangar-drive-devices-dark.png">
       </picture>
       <br><sub>Your devices at a glance; one that has been gone for months is offered for removal.</sub>
     </td>
     <td width="50%" valign="top">
       <picture>
         <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-drive-versions-light.png">
-        <img alt="The dialog Earlier versions of Documents with the tabs Versions and Trash: on the left a timeline with four versions from today and yesterday, each with its time, its device and what changed, such as 02:05 PM Work laptop, 3 files changed; on the right the chosen state compared to now, Report.docx different and Notes.txt missing now, each with a Restore button, and the button Reset the whole folder to this state" src="docs/images/hangar-drive-versions-dark.png">
+        <img alt="The dialog Earlier versions of Documents with the tabs Changes, Versions and Trash: on the left a timeline with four versions from today and yesterday, each with its time, its device and what changed, such as 02:05 PM Work laptop, 3 files changed; on the right the chosen state compared to now, Report.docx different and Notes.txt missing now, each with a Restore button, and the button Reset the whole folder to this state" src="docs/images/hangar-drive-versions-dark.png">
       </picture>
       <br><sub>Pick a point in time, see what differs from now and restore single files or everything.</sub>
     </td>
