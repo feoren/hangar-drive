@@ -2,7 +2,7 @@
 title: "ADR 0001: Foundation: scope, sync model, server and encryption"
 type: decision
 tags: [scope, sync, server, backup, e2e, crypto, architecture, merge, restore, quota, performance]
-sources: ["[[sync-prior-art-research]]", "[[threat-model-and-crypto-design]]", "[[unix-inode-reuse-measurement]]", "[[tauri-nsis-uninstall-code-reading]]", "[[merge-collision-benchmark]]", "[[transfer-responsiveness-measurement]]"]
+sources: ["[[sync-prior-art-research]]", "[[threat-model-and-crypto-design]]", "[[unix-inode-reuse-measurement]]", "[[tauri-nsis-uninstall-code-reading]]", "[[merge-collision-benchmark]]", "[[transfer-responsiveness-measurement]]", "[[sync-throughput-measurement]]", "[[sync-throughput-follow-up-measurement]]"]
 status: accepted
 superseded_by:
 created: 2026-11-26
@@ -5536,3 +5536,123 @@ button (no overlay; the row stays one control), `role="progressbar"` with `aria-
 `src-tauri/src/commands.rs`; `src/domain/preparation.test.ts` (ratio, moving average, first
 minute, 30 seconds, rounding, the header's sum); `src/main/FolderList.test.ts` (look per state,
 alerts, texts); `src/main/preparation.test.tsx` (the mock scenario `preparing` in the window).
+
+## Amendment 2026-11-30: sync throughput and several engines
+
+**Context.** The owner asked for files to sync fast, "with 10, 20 or 50 engines if one is not
+enough". His situation: many folders, one of 184,000 files and 163 GB (a Rust `target`
+directory among them) in its first hash, a server in Docker on a NAS behind a reverse proxy.
+The measurement [[sync-throughput-measurement]] (`raw/2026-11-30-sync-throughput-measurement.md`)
+ran the engine against the real server on one machine, from a micro benchmark of hashing up to
+a whole first sync of 20,000 files and the preparation of 184,000.
+
+**Findings.**
+
+1. Per small file the hashing cost was overhead, not the keyed hash: mostly clearing a 4 MiB
+   buffer for every file of a few KiB, and 15 to 18 % the opens (each `LocalFs` call opens
+   every directory from the root down, security review L1; a hash opened the chain three
+   times). The first record named only the opens; the follow-up
+   (`raw/2026-11-30-sync-throughput-follow-up-measurement.md`) found the buffer.
+2. Hashing scales to about eight workers on this machine (16,128 small files/s at eight,
+   17,732 at sixteen after the follow-up); large files reach the disk and memory bandwidth at
+   four.
+3. The passes of a cut first scan listed every directory that held a file waiting for its hash
+   again, so a long preparation walked most of the folder in every pass.
+4. In a large folder the walk from the index and the identification of all items take 1 to
+   1.5 s per pass at 184,000 files before anything is hashed, and hashing got only a quarter of
+   the budget after that: about 180 files/s.
+5. The server stores about 370 objects a second on an NVMe disk: a flush of the staged file and
+   one SQLite commit with `synchronous = FULL` per object, all commits through the one write
+   path. 4 or 8 upload workers make no difference; on a NAS disk the figure will be lower.
+6. On a real server the upload rate limit decides first: 1,200 uploads a minute per account by
+   default, so 10 small files a second, 4 to 5 hours for the owner's large folder.
+7. Planning and publishing a pass grows with the tree (4 to 8 s at 184,000 items) and does not
+   stop for a waiting command.
+
+**Decision (done).**
+
+- `FileSystem::open_read` and `OpenFile`: the hash takes stat, change stamp and content from
+  one open file (`LocalFs`: one walk and one handle; the default goes through the path calls,
+  so test doubles are unchanged). A write while the file is open still shows in its stat, so a
+  file written meanwhile is still refused; a file renamed over the name meanwhile is hashed as
+  the file that was opened, and the next scan finds the new one by its file ID. The open never
+  goes through a link or reparse point, as every read (N6). Tests: `tests/localfs.rs`
+  `a_file_opened_once_reads_as_the_path_calls_do`,
+  `a_file_opened_once_keeps_reading_it_after_a_rename_over_it` and the link case in
+  `a_link_in_place_of_a_file_is_not_read`.
+- Follow-up of the security review of this change:
+  - **The hash checks more and holds less** (N2, hardening): it compares the change stamp of the
+    open file before and after the read (a write that keeps size and modification time), and
+    every 64 MiB (`chunker::REOPEN_CHUNKS`) it gives the file back and opens it again by its
+    path, which must name the same file (stat and stamp unchanged), else `ChunkError::Changed`.
+    So a handle never holds a large file for minutes, and a file renamed over a large one ends
+    its hash at the next reopen instead of after the whole old file. Tests
+    `chunker::tests::a_long_hash_notices_a_file_renamed_over_it_at_the_next_reopen` and
+    `chunker::tests::a_write_during_the_read_that_keeps_size_and_time_is_refused`.
+  - **The version takes what the hash read** (N1): file ID and execute flag of a hashed file
+    come from the hash's stat, not from the walk's (which for a waiting file is carried from an
+    earlier walk). A hash whose file ID differs from the walk's read another file than the walk
+    saw: nothing of it is taken, the known version stays, and the next scan lists the directory
+    again. Tests in `tests/engine_budget.rs`:
+    `a_waiting_file_changed_without_a_report_goes_up_as_it_is_now` (a second device gets the
+    new bytes; with the version built from the walk's stat it fails) and
+    `a_waiting_file_replaced_without_a_report_is_listed_again`.
+  - **The test file system opens like a real one** (N3): `MemFs::open_read` is bound to the
+    file's ID, not to its path: a write in place or a move shows, a file renamed over the name or
+    a delete leaves the open file reading what it held. The simulation and the seed tests thus
+    see the semantics of `LocalFs`. Test `a_file_replaced_while_it_is_hashed_goes_up_as_the_new_one`:
+    a file renamed over the name at the first read of its hash, without a watcher report, ends
+    up on the server with the new bytes, which a second device gets; the upload's check that a
+    chunk seals to its ID is what brings it there (without that check the test fails).
+  - **No buffer clearing per small file** (performance): a hash reads at most what is left of
+    the file (`chunker::read_chunk_with`), so a file of a few KiB no longer clears 4 MiB first.
+- `chunker::default_hash_threads`: one hashing worker per logical CPU but one, at most
+  `MAX_HASH_THREADS` (8), instead of a fixed 4. Memory: one 4 MiB buffer per worker, 32 MiB at
+  most; the backpressure of `hash_many` is unchanged.
+- `FolderSync::deferred` keeps the stat each waiting file had in the walk; a partial scan takes
+  such a file from there for a directory it takes from the index and lists only directories the
+  index does not know or the watcher named. A file changed since is read with its current stat
+  by the hash; one deleted since is not found and drops out. Test: `tests/engine_budget.rs`
+  `passes_after_a_cut_first_scan_list_no_directory_again`.
+- `Budget::hash_until`: hashing gets at least three times what the walk of the pass took, at
+  most 5 s beyond the budget. A pass of a very large folder gets longer (8 to 17 s at 184,000
+  files instead of 2 to 9 s); a waiting command still ends the hashing at the next file or
+  chunk, and the other folders wait at most that much longer for each such folder in the pass
+  (the grant is per folder, not shared like the budget). Unit test
+  `folder::tests::a_long_walk_grants_hashing_a_multiple_of_its_time`.
+- Upload and download workers stay at 4 (at most 8): more did not help against this server, and
+  the server allows 8 uploads in flight per account (`HANGAR_DRIVE_UPLOADS_PER_ACCOUNT`), which a
+  second device of the account shares. Downloads were not measured.
+
+Measured effect: hashing small files 15 to 18 % faster at one to four workers from the single
+open, and another 5.7 times on one worker with the follow-up (1,021 files/s before the change,
+1,207 with the single open, 6,894 after the follow-up, [[sync-throughput-follow-up-measurement]]);
+the preparation of 20,000 files in 5.6 to 6.7 s instead of 30 to 63 s; the preparation of
+184,000 files in 208 s instead of more than 684 s (about 885 instead of 180 files/s,
+measured before the follow-up).
+
+**Several engines (proposed, not built).** A thread per folder, or a pool, would let one
+folder hash while another uploads and keep a large folder's long passes from delaying the
+others. It does not raise the limits that decide a first sync now: the server's upload rate per
+account and its flush per stored object are shared by all folders of the account, and hashing
+already uses the CPUs inside one folder. Four folders on the one engine thread measured within
+the spread of one folder (120.8 s against 131.5 s before this change, 142.4 s against 134.4 and
+136.1 s after it). Ten, twenty or fifty
+engines would add threads that wait for the same server. The change would also be large: the
+engine owns the account, the server connection, the index and the device's commit allowance on
+one thread (amendment "the engine stays responsive"), and every folder round would need its own
+store connection, its share of the commit limit and a consistent view of the account. In the
+order that pays off:
+
+1. Server, an operator setting without code: `HANGAR_DRIVE_UPLOADS_PER_MINUTE=12000` on a server
+   with few trusted accounts (`docs/self-hosting.md`); for the owner's first sync the biggest
+   single step (4 to 5 hours down to the pace of the disk and the line).
+2. Server: store several uploads in one SQLite commit (group commit), so the flush per object
+   becomes a flush per batch, with the same guarantee ("a committed row has its file").
+3. Engine: incremental planning, so a pass of a large folder no longer plans and encodes the
+   whole tree (finding 7); this bounds large folders now, not the hashing.
+4. Engine: a worker per folder for scan and hash only, the planning and publishing staying on
+   the engine thread; it overlaps the hashing of one folder with the uploads of another. Worth
+   measuring again once 1 to 3 are in.
+
+**Evidence.** [[sync-throughput-measurement]], [[sync-throughput-follow-up-measurement]].

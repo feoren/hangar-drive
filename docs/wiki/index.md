@@ -3,10 +3,10 @@
 Catalog of all wiki pages. Updated on every ingest.
 
 ## Overview
-- [[overview]]: state of knowledge, open risks and questions (sources: 7, updated: 2026-11-28)
+- [[overview]]: state of knowledge, open risks and questions (sources: 9, updated: 2026-11-30)
 
 ## Decisions
-- [[0001-foundation]]: scope, non-goals, sync model (one head per folder, merge commits, conflict rules, change feed), server, end-to-end encryption, backup, restore and quota rules, name policy and synced file types of version 1, performance under load (sources: 6, updated: 2026-11-30)
+- [[0001-foundation]]: scope, non-goals, sync model (one head per folder, merge commits, conflict rules, change feed), server, end-to-end encryption, backup, restore and quota rules, name policy and synced file types of version 1, performance under load (sources: 8, updated: 2026-11-30)
 - [[0002-version-scheme]]: version scheme X.Y.Z-B of the Hangar family, internal X.Y.Z+B, build number from the commit count, the code carries the upcoming version, changelog and version tests, signed updates and their delivery through the public GitHub release, the manual release checklist (sources: 3, updated: 2026-11-29)
 - [[0004-hangar-folder-handover]]: folder handover from Hangar: the `hangar-drive://add-folder` link (strict parsing, same checks as the picker, always a native question, one open proposal and a pause), the public folder list `public/folders.json` (contract `drive-folders 1`, written atomically and only on change, readable by the same user by the owner's decision); Hangar's side read against it, two mismatches (place of the list on Linux, invisible characters) (sources: 0, updated: 2026-11-29)
 
@@ -25,6 +25,8 @@ _None yet._
 - [[merge-collision-benchmark]]: own measurement of the merge's and the executor's collision handling before and after the linear time fix (unchanged folders, case variants, joins, new files, up to 262,144 entries) on Windows 11 (sources: 0, updated: 2026-11-26)
 - [[recycle-bin-measurement]]: own measurement of `IFileOperation` recycling (plain, verbatim and long paths, a subst drive) and of file IDs through `ReplaceFileW` on Windows 11 (sources: 0, updated: 2026-11-26)
 - [[sync-prior-art-research]]: prior art (Syncthing, Seafile, Nextcloud, Dropbox Nucleus and others), `notify`, chunking, placeholders, storage and transport, Windows pitfalls, ransomware protection (sources: 0, updated: 2026-11-26)
+- [[sync-throughput-follow-up-measurement]]: own follow-up measurement after the review: hashing small files without clearing a 4 MiB buffer per file, reopening every 64 MiB, preparing 20,000 files, on Windows 11 (sources: 0, updated: 2026-11-30)
+- [[sync-throughput-measurement]]: own measurement of a first sync against the real server on localhost: hashing, walk, uploads, several folders, 20,000 and 184,000 files, on Windows 11 (sources: 0, updated: 2026-11-30)
 - [[tauri-nsis-uninstall-code-reading]]: code reading of the Tauri NSIS template (tauri-cli 2.12.6) on upgrade and uninstall, `/UPDATE`, the "delete app data" box, custom language files, and a makensis harness run of the hook (sources: 0, updated: 2026-11-26)
 - [[tauri-version-handling-code-reading]]: code reading of Tauri's NSIS file version and the updater's version comparison with build metadata (sources: 0, updated: 2026-11-26)
 - [[threat-model-and-crypto-design]]: threat model per attacker, key hierarchy, object and commit formats, rollback protection, retention, pairing, recovery, reuse options, risks (sources: 0, updated: 2026-11-26)

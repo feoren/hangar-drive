@@ -2,9 +2,9 @@
 title: Overview
 type: overview
 tags: []
-sources: ["[[llm-wiki-pattern]]", "[[sync-prior-art-research]]", "[[threat-model-and-crypto-design]]", "[[version-number-wikipedia]]", "[[tauri-version-handling-code-reading]]", "[[tauri-nsis-uninstall-code-reading]]", "[[transfer-responsiveness-measurement]]"]
+sources: ["[[llm-wiki-pattern]]", "[[sync-prior-art-research]]", "[[threat-model-and-crypto-design]]", "[[version-number-wikipedia]]", "[[tauri-version-handling-code-reading]]", "[[tauri-nsis-uninstall-code-reading]]", "[[transfer-responsiveness-measurement]]", "[[sync-throughput-measurement]]", "[[sync-throughput-follow-up-measurement]]"]
 created: 2026-11-25
-updated: 2026-11-28
+updated: 2026-11-30
 ---
 
 # Overview
@@ -28,6 +28,11 @@ that only the operator sets, and an account quota that counts only live data.
   parallel downloads in parts with a check before they land, live progress, the HTTP client's
   limits and the server's writer queue: amendment "transfers that never hold the engine thread"
   in [[0001-foundation]], measured in [[transfer-responsiveness-measurement]].
+- Throughput of a first sync: hashing through one open file on up to eight workers, waiting
+  files carried over between passes, hashing time in proportion to the walk; the server's
+  upload rate limit and its flush per stored object decide a whole first sync, not the number
+  of client engines: amendment "sync throughput and several engines" in [[0001-foundation]],
+  measured in [[sync-throughput-measurement]] and [[sync-throughput-follow-up-measurement]].
 
 ## Open risks
 - The protocol is built by hand and not reviewed externally; the review blocks the first release.
@@ -39,8 +44,9 @@ that only the operator sets, and an account quota that counts only live data.
 - The installer flow (upgrade, downgrade, uninstall with and without the tick) is verified only
   in a makensis harness, not with a real installer; it is a manual check of the release checklist
   in [[0002-version-scheme]].
-- Transfer speed is measured only against the in-memory server with simulated delays; uploads
-  and downloads per second against a real server over a network are not measured yet.
+- Transfer speed is measured against the in-memory server with simulated delays and, for
+  uploads, against the real server on `localhost` ([[sync-throughput-measurement]]); downloads,
+  and any transfer over a real network, a reverse proxy or a NAS disk, are not measured yet.
 
 ## Open questions
 > [!question] Unverified
