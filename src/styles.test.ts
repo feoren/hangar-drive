@@ -79,6 +79,33 @@ describe("token contrast", () => {
     });
   }
 
+  // The folder icon's tones (FolderList.tsx `folderLook`): graphics need 3 : 1 on every surface a
+  // row sits on, its hover and marked tints included, and the sign on the badge 3 : 1 against
+  // the tone. --busy is the download blue.
+  for (const [name, theme] of THEMES) {
+    it(`keeps the folder icon's tones at 3 : 1 (${name})`, () => {
+      expect(css).toContain("--busy: var(--traffic-down);");
+      const tones = { ok: "ok", busy: "traffic-down", quiet: "muted", ask: "warn", error: "error" };
+      const failures: string[] = [];
+      for (const [tone, token] of Object.entries(tones)) {
+        const color = theme.get(token) ?? "";
+        for (const surface of [...SURFACES, "hover"]) {
+          const ratio = contrast(color, theme.get(surface) ?? "");
+          if (ratio < 3) failures.push(`${tone} on ${surface}: ${ratio.toFixed(2)}`);
+        }
+        const sign = contrast(theme.get("bg") ?? "", color);
+        if (sign < 3) failures.push(`sign on ${tone}: ${sign.toFixed(2)}`);
+      }
+      expect(failures).toEqual([]);
+    });
+  }
+
+  it("tells done from work by hue, not only by the sign", () => {
+    for (const [, theme] of THEMES) {
+      expect(theme.get("traffic-down")).not.toBe(theme.get("ok"));
+    }
+  });
+
   it("uses the logo's green as accent and for done, the error red at the same lightness", () => {
     const logo = readFileSync(join(import.meta.dirname, "../src-tauri/app-icon.svg"), "utf8");
     expect(logo).toContain(`fill="${dark.get("accent") ?? ""}"`);

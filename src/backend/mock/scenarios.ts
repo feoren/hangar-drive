@@ -65,6 +65,8 @@ export const SCENARIOS = [
   { id: "setup", label: "First start (setup)" },
   { id: "empty", label: "No folder yet" },
   { id: "syncing", label: "Syncing 120 files" },
+  { id: "preparing", label: "Large folders being prepared (38 %)" },
+  { id: "folderStates", label: "One folder per icon state" },
   { id: "paused", label: "Paused until tomorrow" },
   { id: "offline", label: "Offline (no network)" },
   { id: "serverSilent", label: "Server silent (5 min)" },
@@ -169,6 +171,7 @@ function manyFolders(): Folder[] {
       name,
       path: deep ? `C:\\Users\\sam\\Geteilt\\Familie\\2026\\${name}` : `D:\\${name}`,
       status,
+      phase: { kind: "idle" },
       freezeDays: i === 1 ? 14 : null,
       notSyncedCount: i === 1 || i === 7 ? 3 : 0,
       heldCount: 0,
@@ -320,6 +323,108 @@ function setFolderStatus(state: MockState, folderId: string, status: Folder["sta
   );
 }
 
+const GB = 1_000_000_000;
+
+/**
+ * The first sync of large folders (ADR 0001, amendment "preparation progress and folder status
+ * icon"): the engine reads and hashes 180 GB in 441,168 files before anything goes up. Without the
+ * phase the row said "Uploading · 441,168" at 0 B/s. The mock moves the counters on every second.
+ */
+function preparingState(state: MockState): void {
+  const photos = { files: 441_168, bytes: 180 * GB };
+  const [main, photosFolder] = fx.folders();
+  if (!main || !photosFolder) return;
+  state.folders = [
+    {
+      ...main,
+      status: { kind: "uploading", count: 9_740 },
+      phase: {
+        kind: "preparing",
+        filesDone: 6_123,
+        filesTotal: 9_740,
+        bytesDone: 1.8 * GB,
+        bytesTotal: 2.4 * GB,
+      },
+    },
+    {
+      ...photosFolder,
+      status: { kind: "uploading", count: photos.files },
+      phase: {
+        kind: "preparing",
+        filesDone: Math.round(photos.files * 0.38),
+        filesTotal: photos.files,
+        bytesDone: photos.bytes * 0.38,
+        bytesTotal: photos.bytes,
+      },
+      bytes: photos.bytes,
+      fileCount: photos.files,
+    },
+    {
+      id: "f-music",
+      name: "Musik",
+      path: "D:\\Musik",
+      status: { kind: "upToDate" },
+      phase: { kind: "scanning" },
+      freezeDays: null,
+      notSyncedCount: 0,
+      heldCount: 0,
+      bytes: null,
+      fileCount: null,
+      excludedCount: 0,
+    },
+  ];
+  state.remoteFolders = [];
+  state.sync.pendingFiles = 9_740 + photos.files;
+  state.sync.bytesLeft = photos.bytes + 2.4 * GB;
+}
+
+/** Every state of the folder icon next to each other: done, work, gray, a question, an error. */
+function folderStatesState(state: MockState): void {
+  const [base] = fx.folders();
+  if (!base) return;
+  const one = (id: string, name: string, extra: Partial<Folder>): Folder => ({
+    ...base,
+    id,
+    name,
+    path: `D:\\${name}`,
+    ...extra,
+  });
+  state.folders = [
+    one("f-ok", "Dokumente", {}),
+    one("f-up", "Fotos", { status: { kind: "uploading", count: 117 } }),
+    one("f-down", "Projekte", { status: { kind: "downloading", count: 3 } }),
+    one("f-prep", "Videos", {
+      status: { kind: "uploading", count: 2_100 },
+      phase: {
+        kind: "preparing",
+        filesDone: 800,
+        filesTotal: 2_100,
+        bytesDone: 38 * GB,
+        bytesTotal: 100 * GB,
+      },
+    }),
+    one("f-paused", "Archiv", { status: { kind: "paused" } }),
+    one("f-wait", "Rohdaten", { phase: { kind: "waiting", reason: "meteredNetwork" } }),
+    one("f-ask", "Code", {}),
+    one("f-held", "Scans", { status: { kind: "stopped", reason: "suspicious" } }),
+    one("f-missing", "USB-Stick", { status: { kind: "stopped", reason: "missing" } }),
+  ];
+  state.warnings = [
+    {
+      kind: "generated",
+      id: "w-generated",
+      folderId: "f-ask",
+      folderName: "Code",
+      entries: fx.generated(),
+    },
+    { kind: "missingFolder", id: "w-missing", folderId: "f-missing", folderName: "USB-Stick" },
+  ];
+  state.sync.pendingFiles = 117 + 3 + 2_100;
+  state.sync.bytesLeft = 900_000_000;
+  state.sync.waitingMetered = 1;
+  state.sync.waitingReason = "meteredNetwork";
+}
+
 /** The state of a scenario. Conflicts and name issues exist in the data of every scenario, but
  *  their banners appear only in the scenarios that are about them. */
 export function scenarioState(id: ScenarioId, now: Millis): MockState {
@@ -346,6 +451,12 @@ export function scenarioState(id: ScenarioId, now: Millis): MockState {
       state.sync.bytesLeft = 840_000_000;
       setFolderStatus(state, "f-photos", { kind: "uploading", count: 117 });
       setFolderStatus(state, "f-main", { kind: "downloading", count: 3 });
+      break;
+    case "preparing":
+      preparingState(state);
+      break;
+    case "folderStates":
+      folderStatesState(state);
       break;
     case "paused": {
       const tomorrow = new Date(now);

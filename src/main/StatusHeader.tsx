@@ -6,15 +6,17 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
+import { preparingFolders } from "../domain/preparation";
 import { formatSize, formatTime } from "../format";
 import { useLanguage, useT } from "../i18n";
 import { stateText, waitingLines, type TrayState } from "../tray/trayModel";
 import { useBackend, useNow, useSnapshot } from "../ui/backendContext";
-import { useTrayState } from "../ui/appContext";
+import { usePreparations, useTrayState } from "../ui/appContext";
 import { Feedback } from "../ui/parts";
 import { useFitWindow } from "../ui/fitWindow";
 import { StatusMark } from "../ui/StatusMark";
 import { errorText, useAction } from "../ui/useAsync";
+import { estimateText } from "./FolderList";
 
 export function markTone(state: TrayState, danger: boolean): string {
   switch (state.kind) {
@@ -42,9 +44,26 @@ function useStatus() {
   const snapshot = useSnapshot();
   const state = useTrayState();
   const now = useNow();
-  const sentence = stateText(state, t, language, now);
-  // Only the offline sentence is long; its short form is the one word.
-  const short = state.kind === "offline" ? t("main.status.offline") : sentence;
+  const preparations = usePreparations();
+  // While folders are only prepared, the files to sync would read as a hang at 0 B/s: the header
+  // names the preparation and its time left instead (ADR 0001, amendment 2026-11-30).
+  const preparing = state.kind === "syncing" ? preparingFolders(snapshot.folders) : null;
+  const estimate = estimateText(preparations.all, language, t);
+  const sentence =
+    preparing === null
+      ? stateText(state, t, language, now)
+      : `${t("main.status.preparing", { count: preparing })} · ${estimate}`;
+  // The offline sentence and the preparation's are too long for the header: their short forms
+  // leave out the reason and the number of folders, which the tooltip and the name keep. A
+  // preparation without an estimate yet says only that it prepares.
+  const short =
+    state.kind === "offline"
+      ? t("main.status.offline")
+      : preparing === null
+        ? sentence
+        : preparations.all.kind === "estimating"
+          ? t("main.status.preparingShort.estimating")
+          : t("main.status.preparingShort", { time: estimate });
 
   const { sync } = snapshot;
   const lines: string[] = [];

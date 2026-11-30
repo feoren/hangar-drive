@@ -615,7 +615,7 @@ describe("banners", () => {
 
   // UX 12: never color alone. The short status names only the reason, so the icon's shape says
   // stopped.
-  it("marks a stopped folder with its own icon shape, a running one keeps the plain folder", async () => {
+  it("marks a stopped folder with an exclamation mark in its icon, a running one without", async () => {
     await renderApp("treeLimit");
     const rows = Array.from(document.querySelectorAll(".folder-row"));
     const stopped = rows.filter((row) => row.classList.contains("is-stopped"));
@@ -623,10 +623,13 @@ describe("banners", () => {
     expect(stopped.length).toBeGreaterThan(0);
     expect(others.length).toBeGreaterThan(0);
     for (const row of stopped) {
-      expect(row.querySelector(".row-icon svg.icon-alert[aria-hidden='true']")).not.toBeNull();
+      const icon = row.querySelector(".row-icon");
+      expect(icon?.getAttribute("data-sign")).toBe("alert");
+      expect(icon?.getAttribute("data-tone")).toBe("error");
+      expect(icon?.querySelector("svg[aria-hidden='true'] .sign-glyph")).not.toBeNull();
     }
     for (const row of others) {
-      expect(row.querySelector(".row-icon svg.icon-alert")).toBeNull();
+      expect(row.querySelector(".row-icon")?.getAttribute("data-sign")).not.toBe("alert");
       expect(row.querySelector(".row-icon svg")).not.toBeNull();
     }
   });
@@ -1075,14 +1078,16 @@ describe("folders", () => {
     expect(document.activeElement).toBe(first);
   });
 
-  it("marks each status with its own shape next to the words", async () => {
+  it("shows each status in the folder icon, never as a second mark next to the words", async () => {
     await renderApp("syncing");
-    const marks = all(".folder-row .row-mark").map((mark) => mark.getAttribute("data-mark"));
-    expect(marks.length).toBeGreaterThan(0);
-    expect(marks.every((mark) => mark === "up" || mark === "down")).toBe(true);
-    expect(all(".folder-row .row-mark").every((mark) => mark.getAttribute("aria-hidden"))).toBe(
+    const icons = all(".folder-row .row-icon");
+    expect(icons.length).toBeGreaterThan(0);
+    expect(icons.map((icon) => icon.getAttribute("data-tone"))).toContain("busy");
+    // The row names the state in words already: the icon stays out of the accessibility tree.
+    expect(icons.every((icon) => icon.querySelector("svg")?.getAttribute("aria-hidden"))).toBe(
       true,
     );
+    expect(all(".folder-row .row-mark")).toEqual([]);
   });
 
   it("invites to add the first folder", async () => {

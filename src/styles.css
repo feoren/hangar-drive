@@ -22,6 +22,9 @@
      of the sister app's accent, both told apart by their arrows as well. */
   --traffic-up: #4fd1a5;
   --traffic-down: #5aa9ff;
+  /* Work under way in a folder's icon and bar: the blue of the download tile, since the accent is
+     the green of "done" and the two must differ by hue as well as by sign. */
+  --busy: var(--traffic-down);
   /* The logo's own colors (src-tauri/app-icon.svg), the same in both themes. */
   --logo-tile: #141a24;
   --logo-fold: #4fd1a5;
@@ -1555,16 +1558,35 @@ code.command {
   }
 }
 
+/* The folder icon carries the state (FolderList.tsx `folderLook`): its color and the sign in its
+   badge come from the same state as the words. Every tone keeps 3 : 1 on every surface in both
+   themes (styles.test.ts), and the sign is drawn in the page color on the badge. */
 .folder-row .row-icon {
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   border-radius: 0;
   color: var(--muted);
   background: none;
 }
 
-.folder-row.is-stopped .row-icon {
+.folder-row .row-icon[data-tone="ok"] {
+  color: var(--ok);
+}
+
+.folder-row .row-icon[data-tone="busy"] {
+  color: var(--busy);
+}
+
+.folder-row .row-icon[data-tone="ask"] {
+  color: var(--warn);
+}
+
+.folder-row .row-icon[data-tone="error"] {
   color: var(--error);
+}
+
+.folder-row .row-icon .sign-glyph {
+  stroke: var(--bg);
 }
 
 /* Name, path and hints on one line. The hints always stay whole (a narrow list shows only their
@@ -1657,7 +1679,7 @@ code.command {
 }
 
 /* The end of a row: the files and the size, right-aligned so the numbers line up, then the status
-   in a column of its own width, so the marks of all rows stand one below the other. */
+   in a column of its own width, so the status words of all rows stand one below the other. */
 .row-end {
   display: flex;
   flex-direction: row-reverse;
@@ -1692,8 +1714,9 @@ code.command {
   white-space: nowrap;
 }
 
-/* Only work and trouble stand out: "Aktuell" stays muted next to its dot, the work is in the text
-   color, a stopped folder in red. The words always say the same, color is never alone (UX 12). */
+/* Only work and trouble stand out: "up to date" stays muted, the work is in the text color, a
+   question in yellow, a stopped folder in red. The icon says the same with its sign, so color is
+   never alone (UX 12). */
 .is-active .row-status {
   color: var(--text);
 }
@@ -1702,59 +1725,42 @@ code.command {
   color: var(--error);
 }
 
-/* The mark, one shape per state: a dot (filled only while the server answers, a ring otherwise),
-   an arrow up or down in the colors of the traffic tiles, two bars, an exclamation mark. Drawn
-   with borders, so the shapes stay in Windows high contrast. */
-.row-mark {
-  display: inline-grid;
-  flex: none;
-  place-items: center;
-  width: 12px;
-  height: 12px;
-  font-size: 13px;
-  font-weight: 700;
-  line-height: 1;
+.is-asking .row-status {
+  color: var(--warn);
 }
 
-.row-mark[data-mark="ok"]::before,
-.row-mark[data-mark="quiet"]::before {
-  content: "";
-  width: 7px;
-  height: 7px;
-  border: 3.5px solid var(--ok);
-  border-radius: 50%;
+/* A preparation's progress: a thin bar at the foot of the row or card, never an overlay, so the
+   row stays usable. The width moves with each snapshot; without motion it simply jumps. */
+.row-progress {
+  position: absolute;
+  right: 10px;
+  bottom: 3px;
+  left: 39px;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--busy) 22%, transparent);
+  pointer-events: none;
 }
 
-.row-mark[data-mark="quiet"]::before {
-  border-width: 1.5px;
-  border-color: var(--muted);
+.is-grid .row-progress {
+  right: 12px;
+  bottom: 6px;
+  left: 12px;
 }
 
-.row-mark[data-mark="up"] {
-  color: var(--traffic-up);
+.row-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--busy);
+  transition: width 600ms var(--ease-out);
 }
 
-.row-mark[data-mark="down"] {
-  color: var(--traffic-down);
-}
-
-.row-mark[data-mark="paused"]::before {
-  content: "";
-  width: 7px;
-  height: 9px;
-  border-inline: 2px solid var(--muted);
-}
-
-.row-mark[data-mark="stopped"]::before {
-  content: "!";
-  display: grid;
-  place-items: center;
-  width: 12px;
-  height: 12px;
-  border: 1.5px solid var(--error);
-  border-radius: 50%;
-  font-size: 9px;
-  color: var(--error);
+@media (prefers-reduced-motion: reduce) {
+  .row-progress-fill {
+    transition: none;
+  }
 }
 
 /* The "…" of a row: with a mouse it stays faint in the list and hidden on a card until the
@@ -1921,11 +1927,6 @@ code.command {
 
 .is-grid .row-state {
   width: auto;
-}
-
-/* Under the status words, not under the mark. */
-.is-grid .row-size {
-  padding-left: 19px;
 }
 
 .is-grid .row-menu-button {
@@ -3611,6 +3612,28 @@ label.setting-text {
   .code-groups,
   .number-rows {
     border: 1px solid CanvasText;
+  }
+
+  /* The folder icon's badge: the tone is a color forced colors drop, so the badge keeps its shape
+     in the text color with the sign cut out in the canvas color. */
+  .folder-row .row-icon,
+  .folder-row .row-icon[data-tone] {
+    forced-color-adjust: none;
+    color: CanvasText;
+  }
+
+  .folder-row .row-icon .sign-glyph {
+    stroke: Canvas;
+  }
+
+  .row-progress {
+    forced-color-adjust: none;
+    border: 1px solid CanvasText;
+    background: Canvas;
+  }
+
+  .row-progress-fill {
+    background: Highlight;
   }
 
   /* Marks and the drop target are tints, which forced colors drop: outline them in Highlight. */

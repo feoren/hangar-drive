@@ -5,6 +5,7 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { BackendEvent, Snapshot } from "../backend/types";
+import { NO_PREPARATIONS, observeAll, type Preparations } from "../domain/preparation";
 import type { Language } from "../i18n";
 import { SyncHysteresis, trayState, type TrayState } from "../tray/trayModel";
 import { useBackend } from "./backendContext";
@@ -108,4 +109,25 @@ export function useBackendEvent(handler: (event: BackendEvent) => void): void {
       }),
     [backend, ref],
   );
+}
+
+export const PreparationsContext = createContext<Preparations>(NO_PREPARATIONS);
+
+/** The estimates of the folders' preparations, for the rows and the header. */
+export function usePreparations(): Preparations {
+  return useContext(PreparationsContext);
+}
+
+/**
+ * The estimates after every snapshot (domain/preparation.ts): each snapshot is one observation of
+ * the counters at the time it arrived; the rate and the time left come from them alone.
+ */
+export function useComputedPreparations(snapshot: Snapshot): Preparations {
+  const [preparations, setPreparations] = useState<Preparations>(NO_PREPARATIONS);
+  useEffect(() => {
+    // An observation needs the time it arrived at, so it is taken here and not during render.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setPreparations((before) => observeAll(before, snapshot.folders, Date.now()));
+  }, [snapshot.folders]);
+  return preparations;
 }

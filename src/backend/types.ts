@@ -76,6 +76,25 @@ export type FolderStatus =
   | { readonly kind: "stopped"; readonly reason: StopReason };
 
 /**
+ * A folder's local work before its files can go up (ADR 0001, amendment "preparation progress and
+ * folder status icon"); the transfers themselves stay in `FolderStatus`. "scanning": the first walk
+ * lists the folder, its size is not known yet. "preparing": files are read and hashed over several
+ * rounds, counted against what is left. "waiting": nothing else to do, but large files wait for the
+ * device's conditions.
+ */
+export type FolderPhase =
+  | { readonly kind: "idle" }
+  | { readonly kind: "scanning" }
+  | {
+      readonly kind: "preparing";
+      readonly filesDone: number;
+      readonly filesTotal: number;
+      readonly bytesDone: Bytes;
+      readonly bytesTotal: Bytes;
+    }
+  | { readonly kind: "waiting"; readonly reason: HoldReason };
+
+/**
  * Why a folder stopped: its folder is missing, the server shows an older state (UX 8.6),
  * changes of a removed device wait for the person's decision (UX 8.9, security review H1), or
  * the server's newest version of the folder is too deep or too large to be one (security review
@@ -104,6 +123,7 @@ export interface Folder {
   readonly name: string;
   readonly path: string;
   readonly status: FolderStatus;
+  readonly phase: FolderPhase;
   /** Days without news from the other devices (section 8.7), null below the threshold. */
   readonly freezeDays: number | null;
   /**

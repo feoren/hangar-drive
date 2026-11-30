@@ -93,6 +93,13 @@ const folderStatus = union("kind", {
   },
 });
 
+const folderPhase = union("kind", {
+  idle: {},
+  scanning: {},
+  preparing: { filesDone: num, filesTotal: num, bytesDone: num, bytesTotal: num },
+  waiting: { reason: literal("meteredNetwork", "energySaver") },
+});
+
 const fileAction = literal(
   "changed",
   "added",
@@ -212,6 +219,7 @@ export const snapshot = object({
       name: str,
       path: str,
       status: folderStatus,
+      phase: orDefault(folderPhase, { kind: "idle" } as const),
       freezeDays: nullable(num),
       notSyncedCount: num,
       heldCount: num,

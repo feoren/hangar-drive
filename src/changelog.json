@@ -2,7 +2,36 @@
   {
     "version": "0.2.3",
     "date": null,
-    "items": []
+    "items": [
+      {
+        "de": "Beim ersten Synchronisieren eines großen Ordners zeigt die Zeile „Wird vorbereitet“ mit Prozent und einem dünnen Fortschrittsbalken, statt scheinbar bei 0 Byte/s hochzuladen. Die Kopfzeile fasst zusammen und nennt eine ruhig gerundete Restzeit.",
+        "en": "When a large folder syncs for the first time, its row shows “Preparing” with a percentage and a thin progress bar instead of seeming to upload at 0 bytes/s. The header sums it up with a calmly rounded time left.",
+        "el": "Όταν ένας μεγάλος φάκελος συγχρονίζεται για πρώτη φορά, η γραμμή του δείχνει «Προετοιμασία» με ποσοστό και μια λεπτή γραμμή προόδου, αντί να φαίνεται ότι ανεβαίνει με 0 byte/s. Η κεφαλίδα συνοψίζει με έναν ήρεμα στρογγυλεμένο υπόλοιπο χρόνο.",
+        "es": "Cuando una carpeta grande se sincroniza por primera vez, su fila muestra «Preparando» con un porcentaje y una barra de progreso fina, en lugar de parecer que sube a 0 bytes/s. El encabezado lo resume con un tiempo restante redondeado con calma.",
+        "fr": "Quand un grand dossier se synchronise pour la première fois, sa ligne affiche « Préparation » avec un pourcentage et une fine barre de progression, au lieu de sembler envoyer à 0 octet/s. L’en-tête résume le tout avec un temps restant arrondi sans s’agiter.",
+        "it": "Quando una cartella grande si sincronizza per la prima volta, la sua riga mostra «Preparazione» con una percentuale e una sottile barra di avanzamento, invece di sembrare un caricamento a 0 byte/s. L’intestazione riassume con un tempo rimanente arrotondato con calma.",
+        "ja": "大きなフォルダーを初めて同期するとき、行は 0 バイト/秒でアップロードしているように見えるのではなく、「準備中」と割合、細い進行状況バーを表示します。ヘッダーには、落ち着いて丸めた残り時間とともにまとめて表示されます。",
+        "pl": "Gdy duży folder synchronizuje się po raz pierwszy, jego wiersz pokazuje „Przygotowywanie” z procentem i cienkim paskiem postępu, zamiast wyglądać na wysyłanie z prędkością 0 bajtów/s. Nagłówek podsumowuje to ze spokojnie zaokrąglonym pozostałym czasem.",
+        "pt": "Quando uma pasta grande é sincronizada pela primeira vez, a linha dela mostra “Preparando” com uma porcentagem e uma barra de progresso fina, em vez de parecer enviar a 0 bytes/s. O cabeçalho resume tudo com um tempo restante arredondado com calma.",
+        "ru": "Когда большая папка синхронизируется впервые, её строка показывает «Подготовка» с процентом и тонкой полосой прогресса, а не будто бы отправку со скоростью 0 байт/с. Заголовок подводит итог со спокойно округлённым оставшимся временем.",
+        "tr": "Büyük bir klasör ilk kez eşitlendiğinde satırı, 0 bayt/sn hızla yükleniyor gibi görünmek yerine yüzde ve ince bir ilerleme çubuğuyla “Hazırlanıyor” gösterir. Başlık bunu sakin biçimde yuvarlanmış kalan süreyle özetler.",
+        "zh": "首次同步大文件夹时，该行会显示“正在准备”、百分比和一条细进度条，而不再看起来像以 0 字节/秒上传。标题栏会汇总显示，并给出平稳取整的剩余时间。"
+      },
+      {
+        "de": "Das Ordner-Icon zeigt den Zustand: grün mit Häkchen ist aktuell, blau mit Pfeil wird übertragen oder vorbereitet, grau mit Pause wartet, gelb mit Ausrufezeichen braucht deine Entscheidung, rot mit Ausrufezeichen hat einen Fehler. Das Zeichen im Icon hilft auch ohne Farben, etwa im Kontrastmodus.",
+        "en": "The folder icon shows its state: green with a check is up to date, blue with an arrow is transferring or preparing, gray with a pause is waiting, yellow with an exclamation mark needs your decision, red with an exclamation mark has an error. The sign in the icon helps without colors too, for example in contrast mode.",
+        "el": "Το εικονίδιο του φακέλου δείχνει την κατάστασή του: πράσινο με τικ σημαίνει ενημερωμένο, μπλε με βέλος μεταφέρεται ή προετοιμάζεται, γκρι με παύση περιμένει, κίτρινο με θαυμαστικό χρειάζεται την απόφασή σου, κόκκινο με θαυμαστικό έχει σφάλμα. Το σύμβολο στο εικονίδιο βοηθά και χωρίς χρώματα, για παράδειγμα σε λειτουργία αντίθεσης.",
+        "es": "El icono de la carpeta muestra su estado: verde con una marca está al día, azul con una flecha se está transfiriendo o preparando, gris con una pausa está esperando, amarillo con un signo de exclamación necesita tu decisión y rojo con un signo de exclamación tiene un error. El símbolo del icono ayuda también sin colores, por ejemplo en el modo de contraste.",
+        "fr": "L’icône du dossier montre son état : vert avec une coche, il est à jour ; bleu avec une flèche, il est transféré ou préparé ; gris avec une pause, il attend ; jaune avec un point d’exclamation, il attend ta décision ; rouge avec un point d’exclamation, il a une erreur. Le symbole dans l’icône aide aussi sans couleurs, par exemple en mode contraste.",
+        "it": "L’icona della cartella mostra il suo stato: verde con un segno di spunta è aggiornata, blu con una freccia è in trasferimento o in preparazione, grigia con una pausa è in attesa, gialla con un punto esclamativo aspetta una tua decisione, rossa con un punto esclamativo ha un errore. Il simbolo nell’icona aiuta anche senza colori, per esempio in modalità contrasto.",
+        "ja": "フォルダーのアイコンが状態を示します。緑のチェックは最新、青の矢印は転送中または準備中、灰色の一時停止は待機中、黄色の感嘆符は判断が必要、赤の感嘆符はエラーです。アイコン内の記号は、コントラスト モードなど色がない場合にも役立ちます。",
+        "pl": "Ikona folderu pokazuje jego stan: zielona z ptaszkiem jest aktualna, niebieska ze strzałką jest przesyłana lub przygotowywana, szara z pauzą czeka, żółta z wykrzyknikiem potrzebuje twojej decyzji, czerwona z wykrzyknikiem ma błąd. Znak w ikonie pomaga też bez kolorów, na przykład w trybie kontrastu.",
+        "pt": "O ícone da pasta mostra o estado dela: verde com um visto está atualizada, azul com uma seta está transferindo ou preparando, cinza com pausa está aguardando, amarelo com ponto de exclamação precisa da sua decisão, vermelho com ponto de exclamação tem um erro. O símbolo no ícone ajuda também sem cores, por exemplo no modo de contraste.",
+        "ru": "Значок папки показывает её состояние: зелёный с галочкой значит, что всё актуально; синий со стрелкой: идёт передача или подготовка; серый с паузой: ожидание; жёлтый с восклицательным знаком: нужно твоё решение; красный с восклицательным знаком: ошибка. Знак в значке помогает и без цвета, например в режиме контрастности.",
+        "tr": "Klasör simgesi durumunu gösterir: onay işaretli yeşil güncel, oklu mavi aktarılıyor veya hazırlanıyor, duraklatma işaretli gri bekliyor, ünlemli sarı senin kararını bekliyor, ünlemli kırmızı bir hata içeriyor. Simgedeki işaret, örneğin karşıtlık modunda, renkler olmadan da yardımcı olur.",
+        "zh": "文件夹图标会显示状态：绿色带勾表示已是最新，蓝色带箭头表示正在传输或准备，灰色带暂停表示正在等待，黄色带感叹号表示需要你做决定，红色带感叹号表示出现错误。即使没有颜色（例如在对比度模式下），图标中的符号也能帮助辨认。"
+      }
+    ]
   },
   {
     "version": "0.2.2",

@@ -178,3 +178,25 @@ export function formatSize(language: Language, bytes: number): string {
     (value): value is Intl.NumberFormat => value instanceof Intl.NumberFormat,
   ).format(value);
 }
+
+function numberFormat(language: Language, options: Intl.NumberFormatOptions): Intl.NumberFormat {
+  return cached(
+    "number",
+    language,
+    options,
+    () => new Intl.NumberFormat(LOCALES[language], options),
+    (value): value is Intl.NumberFormat => value instanceof Intl.NumberFormat,
+  );
+}
+
+/** "38 %", from a whole percent. */
+export function formatPercent(language: Language, percent: number): string {
+  return numberFormat(language, { style: "percent", maximumFractionDigits: 0 }).format(
+    percent / 100,
+  );
+}
+
+/** "20 Min." or "2 Std.": a span of whole minutes or hours, in the short unit of the language. */
+export function formatSpan(language: Language, value: number, unit: "minute" | "hour"): string {
+  return numberFormat(language, { style: "unit", unit, unitDisplay: "short" }).format(value);
+}

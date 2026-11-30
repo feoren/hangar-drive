@@ -12,7 +12,15 @@
 import { Fragment, memo, useEffect, useRef, useState } from "react";
 
 import type { Folder, FolderId, FolderView, StopReason } from "../backend/types";
-import { formatSize } from "../format";
+import {
+  folderEstimate,
+  preparationRatio,
+  roundLeft,
+  shownPercent,
+  type Estimate,
+} from "../domain/preparation";
+import type { ShownWarning } from "../domain/warnings";
+import { formatPercent, formatSize, formatSpan } from "../format";
 import {
   displayName,
   LOCALES,
@@ -22,8 +30,16 @@ import {
   type MessageKey,
   type Translate,
 } from "../i18n";
+import { usePreparations } from "../ui/appContext";
 import { useBackend } from "../ui/backendContext";
-import { ClockIcon, FolderAlertIcon, FolderIcon, GridIcon, InfoIcon, ListIcon } from "../ui/icons";
+import {
+  ClockIcon,
+  FolderStateIcon,
+  GridIcon,
+  InfoIcon,
+  ListIcon,
+  type FolderSign,
+} from "../ui/icons";
 import { RowMenu, type MenuItem } from "../ui/Menu";
 import { Feedback, PathText } from "../ui/parts";
 import { isMenuKey, useRoving } from "../ui/roving";
@@ -59,8 +75,55 @@ const STOP_SHORT_TEXT: Readonly<Record<StopReason, MessageKey>> = {
   unreadable: "folder.short.stopped.unreadable",
 };
 
-export function folderStatusText(folder: Folder, t: Translate): string {
+/** The percent of a preparing folder as text ("38 %"), null in any other phase. */
+export function preparedPercentText(folder: Folder, language: Language): string | null {
+  const ratio = preparationRatio(folder.phase);
+  return ratio === null ? null : formatPercent(language, shownPercent(ratio));
+}
+
+/**
+ * What the local work says, when there is any: the preparation (with its percent once known) or
+ * the wait for the device's conditions. Null for a folder without local work, which then names
+ * its transfers.
+ */
+function phaseText(
+  folder: Folder,
+  language: Language,
+  t: Translate,
+  short: boolean,
+): string | null {
+  const phase = folder.phase;
+  switch (phase.kind) {
+    case "idle":
+      return null;
+    case "scanning":
+      return short ? t("folder.short.scanning") : t("folder.status.scanning");
+    case "preparing": {
+      const percent = preparedPercentText(folder, language) ?? "";
+      return short
+        ? t("folder.short.preparing", { percent })
+        : t("folder.status.preparing", { percent });
+    }
+    case "waiting":
+      if (short) return t("folder.short.waiting");
+      return t(phase.reason === "energySaver" ? "tray.energySaver" : "tray.metered");
+  }
+}
+
+/**
+ * The full status sentence. A banner about a running folder (`alert`) speaks first, so the words
+ * say what the icon's exclamation mark says; a stopped folder names its own reason.
+ */
+export function folderStatusText(
+  folder: Folder,
+  t: Translate,
+  language: Language,
+  alert: FolderAlert | null = null,
+): string {
   const status = folder.status;
+  if (alert !== null && status.kind !== "stopped") return t("folder.status.needsYou");
+  const local = phaseText(folder, language, t, false);
+  if (local !== null && status.kind !== "paused" && status.kind !== "stopped") return local;
   switch (status.kind) {
     case "upToDate":
       return folder.heldCount > 0
@@ -85,8 +148,16 @@ export function folderStatusText(folder: Folder, t: Translate): string {
  * folder names only its reason; "Aktuell" and "Angehalten" are short already.
  * The full sentence stays the row's accessible name and tooltip.
  */
-export function folderShortStatusText(folder: Folder, t: Translate): string {
+export function folderShortStatusText(
+  folder: Folder,
+  t: Translate,
+  language: Language,
+  alert: FolderAlert | null = null,
+): string {
   const status = folder.status;
+  if (alert !== null && status.kind !== "stopped") return t("folder.short.needsYou");
+  const local = phaseText(folder, language, t, true);
+  if (local !== null && status.kind !== "paused" && status.kind !== "stopped") return local;
   switch (status.kind) {
     case "uploading":
       return t("folder.short.uploading", { count: status.count });
@@ -99,9 +170,9 @@ export function folderShortStatusText(folder: Folder, t: Translate): string {
       // entries that are never synced (the status itself opens their list then).
       return folder.heldCount > 0
         ? t("names.notSynced.short", { count: folder.notSyncedCount })
-        : folderStatusText(folder, t);
+        : folderStatusText(folder, t, language);
     default:
-      return folderStatusText(folder, t);
+      return folderStatusText(folder, t, language);
   }
 }
 
@@ -129,25 +200,105 @@ export function folderContentParts(
 }
 
 /**
- * The small mark before the status words, one shape per state so color is never the only signal
- * (UX 12): a dot for done (filled and green only while the server answers, a ring offline), an
- * arrow for the work, two bars for paused, an exclamation mark for a folder that needs the person.
+ * What a folder's icon shows: a color and a sign, one per state, so color is never the only signal
+ * (UX 12). Green with a check: up to date. Blue with an arrow: uploading, downloading or being
+ * prepared. Gray: paused or waiting (two bars), offline or files held back (no sign, nothing can be
+ * confirmed). Yellow with "!": a question waits for the person. Red with "!": an error, the folder
+ * stopped, is missing or could not be opened. The row's words come from the same state, so the
+ * icon and the words never disagree.
  */
-export type FolderMark = "ok" | "quiet" | "up" | "down" | "paused" | "stopped";
+export type FolderTone = "ok" | "busy" | "quiet" | "ask" | "error";
 
-export function folderMark(folder: Folder, online: boolean): FolderMark {
-  switch (folder.status.kind) {
-    case "upToDate":
-      return online ? "ok" : "quiet";
-    case "uploading":
-      return "up";
-    case "downloading":
-      return "down";
-    case "paused":
-      return "paused";
-    case "stopped":
-      return "stopped";
+export interface FolderLook {
+  readonly tone: FolderTone;
+  readonly sign: FolderSign;
+}
+
+/** What a banner about one folder makes of it: a question (yellow) or an error (red). */
+export type FolderAlert = "ask" | "error";
+
+/**
+ * The folders the banners are about, by ID: deletes waiting for a decision, generated directories,
+ * changes of a removed device and files that look encrypted ask a question; suspected ransomware
+ * and the states a folder stops in are errors. Banners without a folder (conflicts, names) stay
+ * with the header's attention state.
+ */
+export function folderAlerts(
+  warnings: readonly ShownWarning[],
+): ReadonlyMap<FolderId, FolderAlert> {
+  const alerts = new Map<FolderId, FolderAlert>();
+  for (const warning of warnings) {
+    switch (warning.kind) {
+      case "massDelete":
+      case "incomingDelete":
+      case "generated":
+      case "removedHeads":
+      case "suspiciousChanges":
+        if (alerts.get(warning.folderId) !== "error") alerts.set(warning.folderId, "ask");
+        break;
+      case "suspect":
+      case "missingFolder":
+      case "olderState":
+      case "treeLimit":
+        alerts.set(warning.folderId, "error");
+        break;
+      default:
+        break;
+    }
   }
+  return alerts;
+}
+
+export function folderLook(folder: Folder, online: boolean, alert: FolderAlert | null): FolderLook {
+  const status = folder.status;
+  // A stopped folder syncs nothing until the person acts, also when the stop asks a question (files
+  // that look encrypted, changes of a removed device): red, as the card for the icon says.
+  if (status.kind === "stopped") return { tone: "error", sign: "alert" };
+  if (alert !== null) return { tone: alert, sign: "alert" };
+  if (status.kind === "paused") return { tone: "quiet", sign: "pause" };
+  switch (folder.phase.kind) {
+    // Local work goes on without the server.
+    case "scanning":
+    case "preparing":
+      return { tone: "busy", sign: "up" };
+    case "waiting":
+      return { tone: "quiet", sign: "pause" };
+    case "idle":
+      break;
+  }
+  // Offline nothing moves: the arrow still says there is work, the gray that it waits.
+  if (status.kind === "uploading") return { tone: online ? "busy" : "quiet", sign: "up" };
+  if (status.kind === "downloading") return { tone: online ? "busy" : "quiet", sign: "down" };
+  if (!online || folder.heldCount > 0) return { tone: "quiet", sign: "none" };
+  return { tone: "ok", sign: "check" };
+}
+
+/** The row's color class for its words, from the same look as the icon. */
+export function folderTone(look: FolderLook): string {
+  switch (look.tone) {
+    case "ok":
+      return "is-ok";
+    case "busy":
+      return "is-active";
+    case "quiet":
+      return "is-quiet";
+    case "ask":
+      return "is-asking";
+    case "error":
+      return "is-stopped";
+  }
+}
+
+/**
+ * The time left of a preparation in words: "about 20 min left", "almost done", or, in its first
+ * minute and without a steady rate, "Estimating time left …".
+ */
+export function estimateText(estimate: Estimate, language: Language, t: Translate): string {
+  if (estimate.kind === "estimating") return t("prep.estimating");
+  const left = roundLeft(estimate.ms);
+  return left.unit === "almostDone"
+    ? t("prep.almostDone")
+    : t("prep.left", { time: formatSpan(language, left.value, left.unit) });
 }
 
 /**
@@ -164,25 +315,6 @@ export function folderCountText(
   if (total === 0) return null;
   if (!searching) return new Intl.NumberFormat(LOCALES[language]).format(total);
   return t("main.folders.count", { shown, total });
-}
-
-/**
- * The row's color class: green ("is-ok") only for a folder that is done while the server is
- * reachable, since offline nothing can be confirmed; red ("is-stopped") for every state that
- * needs the person; neutral otherwise.
- */
-export function folderTone(folder: Folder, online: boolean): string {
-  switch (folder.status.kind) {
-    case "upToDate":
-      return online ? "is-ok" : "is-quiet";
-    case "uploading":
-    case "downloading":
-      return "is-active";
-    case "stopped":
-      return "is-stopped";
-    case "paused":
-      return "is-quiet";
-  }
 }
 
 /** A hint in a folder's row: what it says in short, the sentence behind it, what it opens. */
@@ -342,6 +474,7 @@ export interface SelectionActions {
 }
 
 const NO_SELECTION: ReadonlySet<FolderId> = new Set();
+const NO_ALERTS: ReadonlyMap<FolderId, FolderAlert> = new Map();
 
 export function FolderList({
   folders,
@@ -352,6 +485,7 @@ export function FolderList({
   hasGroups = false,
   selected = NO_SELECTION,
   selection = null,
+  alerts = NO_ALERTS,
 }: {
   readonly folders: readonly Folder[];
   readonly view?: FolderView;
@@ -366,8 +500,11 @@ export function FolderList({
   readonly selected?: ReadonlySet<FolderId>;
   /** Marking; without it a click only focuses, as before. */
   readonly selection?: SelectionActions | null;
+  /** The folders the banners are about (`folderAlerts`). */
+  readonly alerts?: ReadonlyMap<FolderId, FolderAlert>;
 }) {
   const roving = useRoving(folders.length);
+  const preparations = usePreparations();
   return (
     <div
       className={view === "grid" ? "folder-list is-grid" : "list folder-list"}
@@ -396,6 +533,8 @@ export function FolderList({
           onItemFocus={roving.onItemFocus}
           markedCount={selected.has(folder.id) ? selected.size : 0}
           selection={selection}
+          alert={alerts.get(folder.id) ?? null}
+          estimate={folderEstimate(preparations, folder.id)}
         />
       ))}
     </div>
@@ -417,6 +556,10 @@ interface FolderRowProps {
   /** How many folders are marked when this one is, 0 when it is not: the menu names the count. */
   readonly markedCount: number;
   readonly selection: SelectionActions | null;
+  /** A banner about this folder: its icon asks or warns. */
+  readonly alert: FolderAlert | null;
+  /** The time left of its preparation; kept by the window across snapshots. */
+  readonly estimate: Estimate;
 }
 
 /**
@@ -435,6 +578,8 @@ export function sameRowProps(a: FolderRowProps, b: FolderRowProps): boolean {
     a.onItemFocus === b.onItemFocus &&
     a.markedCount === b.markedCount &&
     a.selection === b.selection &&
+    a.alert === b.alert &&
+    (a.estimate === b.estimate || JSON.stringify(a.estimate) === JSON.stringify(b.estimate)) &&
     (a.folder === b.folder || JSON.stringify(a.folder) === JSON.stringify(b.folder))
   );
 }
@@ -455,6 +600,8 @@ function FolderRowView({
   onItemFocus,
   markedCount,
   selection,
+  alert,
+  estimate,
 }: FolderRowProps) {
   const t = useT();
   const language = useLanguage();
@@ -462,11 +609,16 @@ function FolderRowView({
   const action = useAction();
   const [menuOpen, setMenuOpen] = useState(false);
   const main = useRef<HTMLButtonElement>(null);
-  const status = folderStatusText(folder, t);
-  const shortStatus = folderShortStatusText(folder, t);
+  const status = folderStatusText(folder, t, language, alert);
+  const shortStatus = folderShortStatusText(folder, t, language, alert);
   const size = folderContentText(folder, language, t);
   const content = folderContentParts(folder, language, t);
-  const mark = folderMark(folder, online);
+  const look = folderLook(folder, online, alert);
+  // A banner about the folder speaks instead of its preparation; then the bar steps back too.
+  const ratio = alert === null ? preparationRatio(folder.phase) : null;
+  const left = ratio === null ? null : estimateText(estimate, language, t);
+  // The time left goes with the status wherever the sentence is read: the tooltip and the name.
+  const statusLine = left === null ? status : `${status}, ${left}`;
   const paused = folder.status.kind === "paused";
   const hints = folderHints(folder, t);
   const marked = markedCount > 0;
@@ -597,7 +749,7 @@ function FolderRowView({
   return (
     <div
       role="listitem"
-      className={`row folder-row ${folderTone(folder, online)}${marked ? " is-marked" : ""}`}
+      className={`row folder-row ${folderTone(look)}${marked ? " is-marked" : ""}`}
       onContextMenu={(event) => {
         // A right click opens the row menu, as in Explorer; the "…" stays faint until hover.
         event.preventDefault();
@@ -622,7 +774,7 @@ function FolderRowView({
           aria-label={[
             folder.name,
             displayName(folder.path),
-            status,
+            statusLine,
             size,
             ...hints.map((hint) => hint.sentence),
             marked ? t("folder.marked") : null,
@@ -671,12 +823,9 @@ function FolderRowView({
             }
           }}
         >
-          <span className="row-icon">
-            {folder.status.kind === "stopped" ? (
-              <FolderAlertIcon size={18} />
-            ) : (
-              <FolderIcon size={18} />
-            )}
+          {/* The icon says what the words say; the row's name carries the words already. */}
+          <span className="row-icon" data-tone={look.tone} data-sign={look.sign}>
+            <FolderStateIcon sign={look.sign} size={20} />
           </span>
           <span className="row-text">
             {/* Name and path in one line of their own: a path without room drops out whole
@@ -711,12 +860,9 @@ function FolderRowView({
           </span>
           <span className="row-end">
             <span className="row-state">
-              <span className="row-mark" data-mark={mark} aria-hidden="true">
-                {mark === "up" ? "↑" : mark === "down" ? "↓" : null}
-              </span>
               <span
                 className="row-status"
-                title={status}
+                title={statusLine}
                 data-hint={heldInStatus(folder) ? "notSynced" : undefined}
               >
                 {shortStatus}
@@ -743,7 +889,42 @@ function FolderRowView({
           returnFocus={main}
         />
       </div>
+      {ratio !== null && (
+        <PreparationBar
+          percent={shownPercent(ratio)}
+          label={t("folder.prepareLabel", { name: folder.name })}
+          text={[preparedPercentText(folder, language), left].filter(Boolean).join(", ")}
+        />
+      )}
       {action.error !== null && <Feedback tone="error">{errorText(action.error, t)}</Feedback>}
+    </div>
+  );
+}
+
+/**
+ * The thin bar at the foot of a row or card while its folder is prepared: no overlay, the row stays
+ * usable. Outside the row's button, so assistive technology reads it as a progress bar of its own.
+ */
+function PreparationBar({
+  percent,
+  label,
+  text,
+}: {
+  readonly percent: number;
+  readonly label: string;
+  readonly text: string;
+}) {
+  return (
+    <div
+      className="row-progress"
+      role="progressbar"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={percent}
+      aria-valuetext={text}
+    >
+      <span className="row-progress-fill" style={{ width: `${String(percent)}%` }} />
     </div>
   );
 }

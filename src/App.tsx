@@ -12,9 +12,11 @@ import { SetupFlow } from "./setup/SetupFlow";
 import { parseActionId, trayModel } from "./tray/trayModel";
 import {
   LanguageSettingContext,
+  PreparationsContext,
   TrafficSettingContext,
   TrayStateContext,
   useBackendEvent,
+  useComputedPreparations,
   useComputedTrayState,
 } from "./ui/appContext";
 import { BackendContext, SnapshotContext, useBackend } from "./ui/backendContext";
@@ -172,6 +174,7 @@ function Shell({
 }) {
   const backend = useBackend();
   const state = useComputedTrayState(snapshot);
+  const preparations = useComputedPreparations(snapshot);
   const [focus, setFocus] = useState<FocusRequest>({ warningId: null, at: 0 });
   // Keeps the setup on screen for "All set" after the account came into being.
   const [holdSetup, setHoldSetup] = useState(false);
@@ -247,7 +250,13 @@ function Shell({
           }}
         />
       ) : (
-        <MainWindow focus={focus} link={route && !route.setup ? route.link : null} heads={heads} />
+        <PreparationsContext.Provider value={preparations}>
+          <MainWindow
+            focus={focus}
+            link={route && !route.setup ? route.link : null}
+            heads={heads}
+          />
+        </PreparationsContext.Provider>
       )}
     </TrayStateContext.Provider>
   );

@@ -36,15 +36,30 @@ export function FolderIcon(props: IconProps) {
   );
 }
 
+/** The sign in a folder's status icon (FolderList.tsx `folderLook`). */
+export type FolderSign = "check" | "up" | "down" | "pause" | "alert" | "none";
+
+/** The glyph of each sign, inside the badge circle at (15, 14.5). */
+const SIGN_PATHS: Readonly<Record<Exclude<FolderSign, "none">, string>> = {
+  check: "m12.9 14.6 1.45 1.45 2.75-3",
+  up: "M15 16.9v-4.6m-2 2 2-2 2 2",
+  down: "M15 12.1v4.6m-2-2 2 2 2-2",
+  pause: "M13.95 12.6v3.8m2.1-3.8v3.8",
+  alert: "M15 12.2v2.6m0 2.1v.01",
+};
+
 /**
- * The folder with an exclamation mark: a stopped folder's row, so the state has a shape of its own
- * besides the red tone (UX 12: never color alone).
+ * A folder with its state as a sign in a small badge at its lower right corner, so the state has
+ * a shape of its own besides the color (UX 12). With a badge the outline stops short of it, so no
+ * mask (and no document-wide ID) is needed. Without a sign it is the plain folder.
  */
-export function FolderAlertIcon(props: IconProps) {
+export function FolderStateIcon({ sign, ...props }: IconProps & { readonly sign: FolderSign }) {
+  if (sign === "none") return <FolderIcon {...props} />;
   return (
-    <Svg {...props} className={props.className ? `icon-alert ${props.className}` : "icon-alert"}>
-      <path d="M2.75 5.5a1.75 1.75 0 0 1 1.75-1.75h3.1l1.9 2h6a1.75 1.75 0 0 1 1.75 1.75v6.75a1.75 1.75 0 0 1-1.75 1.75h-11a1.75 1.75 0 0 1-1.75-1.75z" />
-      <path d="M10 8.4v2.8M10 13.6v.01" />
+    <Svg {...props}>
+      <path d="M9.5 16.25h-5a1.75 1.75 0 0 1-1.75-1.75v-9a1.75 1.75 0 0 1 1.75-1.75h3.1l1.9 2h6a1.75 1.75 0 0 1 1.75 1.75v1.5" />
+      <circle className="sign-badge" cx="15" cy="14.5" r="4.75" fill="currentColor" stroke="none" />
+      <path className="sign-glyph" d={SIGN_PATHS[sign]} strokeWidth="1.5" />
     </Svg>
   );
 }

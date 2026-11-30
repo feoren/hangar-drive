@@ -1,13 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import type { Folder, FolderStatus } from "../backend/types";
+import type { Folder, FolderPhase, FolderStatus, Warning } from "../backend/types";
 import { createTranslator, LANGUAGES, type Language } from "../i18n";
 import {
+  estimateText,
+  folderAlerts,
   folderContentParts,
   folderContentText,
   folderCountText,
   folderHints,
-  folderMark,
+  folderLook,
   folderShortStatusText,
   folderStatusText,
   folderTone,
@@ -23,6 +25,7 @@ function folder(status: FolderStatus): Folder {
     name: "Docs",
     path: "C:\\Docs",
     status,
+    phase: { kind: "idle" },
     freezeDays: null,
     notSyncedCount: 0,
     heldCount: 0,
@@ -32,51 +35,197 @@ function folder(status: FolderStatus): Folder {
   };
 }
 
-describe("folder tone", () => {
-  it("is green only for a folder that is done while the server answers", () => {
-    expect(folderTone(folder({ kind: "upToDate" }), true)).toBe("is-ok");
-    expect(folderTone(folder({ kind: "upToDate" }), false)).toBe("is-quiet");
+function preparing(done: number, total: number): FolderPhase {
+  return {
+    kind: "preparing",
+    filesDone: done,
+    filesTotal: total,
+    bytesDone: done * 1000,
+    bytesTotal: total * 1000,
+  };
+}
+
+describe("folder look", () => {
+  const look = (status: FolderStatus, online = true, phase: FolderPhase = { kind: "idle" }) =>
+    folderLook({ ...folder(status), phase }, online, null);
+
+  it("is green with a check only for a folder that is done while the server answers", () => {
+    expect(look({ kind: "upToDate" })).toEqual({ tone: "ok", sign: "check" });
+    // Offline nothing can be confirmed; held files are no "up to date" either.
+    expect(look({ kind: "upToDate" }, false)).toEqual({ tone: "quiet", sign: "none" });
+    expect(folderLook({ ...folder({ kind: "upToDate" }), heldCount: 2 }, true, null)).toEqual({
+      tone: "quiet",
+      sign: "none",
+    });
   });
 
-  it("is red for every state that needs the person, online or not", () => {
+  it("is blue with an arrow while uploading, downloading or preparing", () => {
+    expect(look({ kind: "uploading", count: 3 })).toEqual({ tone: "busy", sign: "up" });
+    expect(look({ kind: "downloading", count: 3 })).toEqual({ tone: "busy", sign: "down" });
+    expect(look({ kind: "uploading", count: 3 }, true, preparing(1, 4))).toEqual({
+      tone: "busy",
+      sign: "up",
+    });
+    expect(look({ kind: "upToDate" }, true, { kind: "scanning" })).toEqual({
+      tone: "busy",
+      sign: "up",
+    });
+    // A preparation reads the disk, which needs no server; a transfer waits offline.
+    expect(look({ kind: "uploading", count: 3 }, false, preparing(1, 4)).tone).toBe("busy");
+    expect(look({ kind: "uploading", count: 3 }, false)).toEqual({ tone: "quiet", sign: "up" });
+  });
+
+  it("is gray with two bars while paused or waiting for the device's conditions", () => {
+    expect(look({ kind: "paused" })).toEqual({ tone: "quiet", sign: "pause" });
+    for (const reason of ["meteredNetwork", "energySaver"] as const) {
+      expect(look({ kind: "upToDate" }, true, { kind: "waiting", reason })).toEqual({
+        tone: "quiet",
+        sign: "pause",
+      });
+    }
+  });
+
+  it("is yellow for a question and red for every stop, each with an exclamation mark", () => {
+    // A stop syncs nothing until the person acts, also one that asks a question: always red.
     for (const reason of [
       "missing",
       "olderState",
       "removedHeads",
+      "suspicious",
       "treeLimit",
       "tooLarge",
-      "suspicious",
       "unknown",
       "unreadable",
     ] as const) {
       for (const online of [true, false]) {
-        expect(folderTone(folder({ kind: "stopped", reason }), online)).toBe("is-stopped");
+        expect(look({ kind: "stopped", reason }, online)).toEqual({ tone: "error", sign: "alert" });
       }
     }
+    // A banner about the folder wins over its work, and an error over a question.
+    expect(folderLook(folder({ kind: "uploading", count: 3 }), true, "ask")).toEqual({
+      tone: "ask",
+      sign: "alert",
+    });
+    expect(folderLook(folder({ kind: "paused" }), true, "error")).toEqual({
+      tone: "error",
+      sign: "alert",
+    });
+    // A question about a stopped folder does not soften its stop.
+    expect(folderLook(folder({ kind: "stopped", reason: "suspicious" }), true, "ask")).toEqual({
+      tone: "error",
+      sign: "alert",
+    });
   });
 
-  it("stays neutral while syncing or paused", () => {
-    expect(folderTone(folder({ kind: "uploading", count: 3 }), true)).toBe("is-active");
-    expect(folderTone(folder({ kind: "downloading", count: 3 }), true)).toBe("is-active");
-    expect(folderTone(folder({ kind: "paused" }), true)).toBe("is-quiet");
+  it("gives every tone its own sign, so color is never the only signal", () => {
+    const signs = new Map<string, Set<string>>();
+    const looks = [
+      look({ kind: "upToDate" }),
+      look({ kind: "uploading", count: 1 }),
+      look({ kind: "paused" }),
+      folderLook(folder({ kind: "upToDate" }), true, "ask"),
+      look({ kind: "stopped", reason: "missing" }),
+    ];
+    for (const { tone, sign } of looks) signs.set(tone, (signs.get(tone) ?? new Set()).add(sign));
+    expect([...signs.keys()]).toEqual(["ok", "busy", "quiet", "ask", "error"]);
+    // Yellow and red share the shape; the words and the hue tell them apart.
+    expect(looks.map((l) => l.sign)).toEqual(["check", "up", "pause", "alert", "alert"]);
+  });
+
+  it("colors the words from the same look", () => {
+    expect(folderTone(look({ kind: "upToDate" }))).toBe("is-ok");
+    expect(folderTone(look({ kind: "uploading", count: 1 }))).toBe("is-active");
+    expect(folderTone(look({ kind: "paused" }))).toBe("is-quiet");
+    expect(folderTone(folderLook(folder({ kind: "upToDate" }), true, "ask"))).toBe("is-asking");
+    expect(folderTone(look({ kind: "stopped", reason: "missing" }))).toBe("is-stopped");
   });
 });
 
-describe("folder mark", () => {
-  it("gives every state its own shape, so color is never the only signal", () => {
-    const marks = [
-      folderMark(folder({ kind: "upToDate" }), true),
-      folderMark(folder({ kind: "uploading", count: 3 }), true),
-      folderMark(folder({ kind: "downloading", count: 3 }), true),
-      folderMark(folder({ kind: "paused" }), true),
-      folderMark(folder({ kind: "stopped", reason: "missing" }), true),
+describe("folder alerts", () => {
+  it("asks about questions and warns about errors, by folder", () => {
+    const warnings: Warning[] = [
+      { kind: "generated", id: "g", folderId: "a", folderName: "A", entries: [] },
+      { kind: "massDelete", id: "m", folderId: "b", folderName: "B", count: 3, sample: [] },
+      { kind: "missingFolder", id: "x", folderId: "b", folderName: "B" },
+      { kind: "conflicts", id: "c", count: 2 },
     ];
-    expect(marks).toEqual(["ok", "up", "down", "paused", "stopped"]);
+    const alerts = folderAlerts(warnings);
+    expect(alerts.get("a")).toBe("ask");
+    expect(alerts.get("b")).toBe("error");
+    expect(alerts.size).toBe(2);
   });
 
-  it("shows a done folder as quiet while the server does not answer", () => {
-    expect(folderMark(folder({ kind: "upToDate" }), false)).toBe("quiet");
-    expect(folderMark(folder({ kind: "stopped", reason: "tooLarge" }), false)).toBe("stopped");
+  // The icon's exclamation mark and the words never disagree: a running folder with a banner says
+  // that it needs the person, a stopped one keeps its own reason.
+  it("makes the words of a folder with a banner say that it needs the person", () => {
+    const de = createTranslator("de");
+    const running = folder({ kind: "upToDate" });
+    expect(folderShortStatusText(running, de, "de", "ask")).toBe("Braucht dich");
+    expect(folderStatusText(running, de, "de", "ask")).toBe(
+      "Braucht deine Hilfe, sieh dir den Hinweis oben an",
+    );
+    expect(folderShortStatusText(folder({ kind: "uploading", count: 3 }), de, "de", "error")).toBe(
+      "Braucht dich",
+    );
+    const missing = folder({ kind: "stopped", reason: "missing" });
+    expect(folderShortStatusText(missing, de, "de", "error")).toBe("Ordner fehlt");
+    for (const language of LANGUAGES) {
+      const t = createTranslator(language);
+      const short = folderShortStatusText(running, t, language, "ask");
+      expect(short.length, language).toBeLessThanOrEqual(22);
+      expect(short, language).not.toBe(folderShortStatusText(running, t, language));
+    }
+  });
+});
+
+describe("preparation in the row", () => {
+  const de = createTranslator("de");
+
+  it("says how far the preparation is instead of the files to upload", () => {
+    const row = { ...folder({ kind: "uploading", count: 441_168 }), phase: preparing(38, 100) };
+    expect(folderShortStatusText(row, de, "de")).toBe("Wird vorbereitet · 38\u00a0%");
+    expect(folderStatusText(row, de, "de")).toBe("Ordner wird vorbereitet, 38\u00a0% erledigt");
+    const walk = { ...folder({ kind: "upToDate" }), phase: { kind: "scanning" } as const };
+    expect(folderShortStatusText(walk, de, "de")).toBe("Wird vorbereitet …");
+  });
+
+  it("keeps a pause or a stop in front of the preparation", () => {
+    const paused = { ...folder({ kind: "paused" }), phase: preparing(1, 2) };
+    expect(folderShortStatusText(paused, de, "de")).toBe("Angehalten");
+  });
+
+  it("names the wait for the device's conditions", () => {
+    const waiting = {
+      ...folder({ kind: "upToDate" }),
+      phase: { kind: "waiting", reason: "energySaver" } as const,
+    };
+    expect(folderShortStatusText(waiting, de, "de")).toBe("Wartet");
+    expect(folderStatusText(waiting, de, "de")).toContain("Energiesparmodus");
+  });
+
+  it("rounds the time left and never counts seconds", () => {
+    expect(estimateText({ kind: "estimating" }, "de", de)).toBe("Restzeit wird geschätzt …");
+    expect(estimateText({ kind: "left", ms: 20 * 60_000 }, "de", de)).toBe("noch etwa 20 Min.");
+    expect(estimateText({ kind: "left", ms: 3 * 3_600_000 }, "de", de)).toBe("noch etwa 3 Std.");
+    expect(estimateText({ kind: "left", ms: 40_000 }, "de", de)).toBe("gleich fertig");
+    expect(estimateText({ kind: "left", ms: 20 * 60_000 }, "en", createTranslator("en"))).toBe(
+      "about 20 min left",
+    );
+  });
+
+  it("stays short on a card in every language", () => {
+    const row = { ...folder({ kind: "uploading", count: 9 }), phase: preparing(99, 100) };
+    for (const language of LANGUAGES) {
+      const t = createTranslator(language);
+      for (const phase of [preparing(99, 100), { kind: "scanning" } as const]) {
+        const short = folderShortStatusText({ ...row, phase }, t, language);
+        // "Wird vorbereitet · 99 %" is the owner's wording; a card shows it whole (checked in
+        // the browser at 640 px).
+        expect(short.length, language).toBeLessThanOrEqual(23);
+      }
+      const waiting = { ...row, phase: { kind: "waiting", reason: "meteredNetwork" } as const };
+      expect(folderShortStatusText(waiting, t, language).length, language).toBeLessThanOrEqual(22);
+    }
   });
 });
 
@@ -114,16 +263,18 @@ describe("folder status line", () => {
 
   it("says the work and the files left in a few words, the sentence stays the long form", () => {
     const up = folder({ kind: "uploading", count: 9222 });
-    expect(folderShortStatusText(up, de)).toBe("Lädt hoch · 9.222");
-    expect(folderStatusText(up, de)).toBe("9.222 Dateien werden hochgeladen");
+    expect(folderShortStatusText(up, de, "de")).toBe("Lädt hoch · 9.222");
+    expect(folderStatusText(up, de, "de")).toBe("9.222 Dateien werden hochgeladen");
     const down = folder({ kind: "downloading", count: 1 });
-    expect(folderShortStatusText(down, de)).toBe("Lädt herunter · 1");
-    expect(folderShortStatusText(up, createTranslator("en"))).toBe("Uploading · 9,222");
+    expect(folderShortStatusText(down, de, "de")).toBe("Lädt herunter · 1");
+    expect(folderShortStatusText(up, createTranslator("en"), "en")).toBe("Uploading · 9,222");
   });
 
   it("keeps the states that are short already", () => {
     for (const status of [{ kind: "upToDate" }, { kind: "paused" }] as const) {
-      expect(folderShortStatusText(folder(status), de)).toBe(folderStatusText(folder(status), de));
+      expect(folderShortStatusText(folder(status), de, "de")).toBe(
+        folderStatusText(folder(status), de, "de"),
+      );
     }
   });
 
@@ -131,19 +282,19 @@ describe("folder status line", () => {
   // "up to date"; the status names them as skipped, and the hint would only say it twice.
   it("names files held back instead of 'up to date'", () => {
     const held = { ...folder({ kind: "upToDate" }), notSyncedCount: 3, heldCount: 2 };
-    expect(folderShortStatusText(held, de)).toBe("3 ausgelassen");
-    expect(folderStatusText(held, de)).toBe("Aktuell, 2 Dateien zurückgehalten");
+    expect(folderShortStatusText(held, de, "de")).toBe("3 ausgelassen");
+    expect(folderStatusText(held, de, "de")).toBe("Aktuell, 2 Dateien zurückgehalten");
     expect(heldInStatus(held)).toBe(true);
     expect(folderHints(held, de)).toEqual([]);
     // Without held files the skipped entries stay a hint next to "up to date".
     const skipped = { ...held, heldCount: 0 };
-    expect(folderShortStatusText(skipped, de)).toBe("Aktuell");
+    expect(folderShortStatusText(skipped, de, "de")).toBe("Aktuell");
     expect(folderHints(skipped, de).map((hint) => hint.short)).toEqual(["3 ausgelassen"]);
     for (const language of LANGUAGES) {
       const t = createTranslator(language);
-      const upToDate = folderStatusText(folder({ kind: "upToDate" }), t);
+      const upToDate = folderStatusText(folder({ kind: "upToDate" }), t, language);
       for (const count of [1, 2, 5, 22]) {
-        const text = folderStatusText({ ...held, heldCount: count }, t);
+        const text = folderStatusText({ ...held, heldCount: count }, t, language);
         expect(text, language).not.toBe(upToDate);
         expect(text, language).toContain(String(count));
       }
@@ -155,18 +306,22 @@ describe("folder status line", () => {
   it("tells a damaged folder from one a newer version stopped", () => {
     const damaged = folder({ kind: "stopped", reason: "unreadable" });
     const newer = folder({ kind: "stopped", reason: "unknown" });
-    expect(folderShortStatusText(damaged, de)).toBe("Zustand beschädigt");
-    expect(folderShortStatusText(newer, de)).toBe("Aktualisierung nötig");
-    expect(folderStatusText(damaged, de)).toBe("Angehalten: gespeicherter Zustand nicht lesbar");
+    expect(folderShortStatusText(damaged, de, "de")).toBe("Zustand beschädigt");
+    expect(folderShortStatusText(newer, de, "de")).toBe("Aktualisierung nötig");
+    expect(folderStatusText(damaged, de, "de")).toBe(
+      "Angehalten: gespeicherter Zustand nicht lesbar",
+    );
     expect(unopened(damaged) && unopened(newer)).toBe(true);
     expect(unopened(folder({ kind: "stopped", reason: "missing" }))).toBe(false);
   });
 
   it("names a stopped folder's reason in a few words", () => {
     const stopped = folder({ kind: "stopped", reason: "removedHeads" });
-    expect(folderShortStatusText(stopped, de)).toBe("Gerät entfernt");
-    expect(folderStatusText(stopped, de)).toBe("Angehalten: Änderungen eines entfernten Geräts");
-    expect(folderShortStatusText(folder({ kind: "stopped", reason: "missing" }), de)).toBe(
+    expect(folderShortStatusText(stopped, de, "de")).toBe("Gerät entfernt");
+    expect(folderStatusText(stopped, de, "de")).toBe(
+      "Angehalten: Änderungen eines entfernten Geräts",
+    );
+    expect(folderShortStatusText(folder({ kind: "stopped", reason: "missing" }), de, "de")).toBe(
       "Ordner fehlt",
     );
   });
@@ -192,10 +347,12 @@ describe("folder status line", () => {
       const t = createTranslator(language);
       for (const status of statuses) {
         const what = `${language} ${status.kind} ${"reason" in status ? status.reason : ""}`;
-        const short = folderShortStatusText(folder(status), t);
+        const short = folderShortStatusText(folder(status), t, language);
         // A Chinese or Japanese sentence is about as short as its words; the others lose a word.
         if (language !== "zh" && language !== "ja") {
-          expect(short.length, what).toBeLessThan(folderStatusText(folder(status), t).length);
+          expect(short.length, what).toBeLessThan(
+            folderStatusText(folder(status), t, language).length,
+          );
         }
         // A card's status line holds about this many characters (styles.css .row-status); a
         // browser measurement at 640 and 1100 px, list and grid, confirmed it.
@@ -281,6 +438,8 @@ describe("folder row memo", () => {
     onItemFocus,
     markedCount: 0,
     selection: null,
+    alert: null,
+    estimate: { kind: "estimating" } as const,
   });
 
   // Every snapshot brings new folder objects; a row draws again only when its folder changed.

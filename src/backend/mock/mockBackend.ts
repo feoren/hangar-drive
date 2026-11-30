@@ -209,6 +209,8 @@ export class MockBackend implements Backend {
   private readonly random: () => number;
   private timers = new Set<ReturnType<typeof setTimeout>>();
   private ticker: ReturnType<typeof setInterval> | null = null;
+  /** Seconds the mock's first walk of a folder has taken so far. */
+  private walkTicks = 0;
   private recovery: RecoveryCode | null = null;
   /** The code of a recovery between `recoverAccount` and `finishRecoveryCleanup`. */
   private recovering: string | null = null;
@@ -428,6 +430,11 @@ export class MockBackend implements Backend {
       this.pushTraffic(up, down);
     }, 1000);
     this.ticker = setInterval(() => {
+      // A preparation reads the disk; nothing is transferred meanwhile.
+      if (this.advancePreparations()) {
+        this.emitSnapshot();
+        return;
+      }
       const sync = this.state.sync;
       if (sync.pendingFiles === 0 || sync.pause || sync.connection.kind !== "online") return;
       const step = Math.min(sync.pendingFiles, 7);
@@ -445,6 +452,57 @@ export class MockBackend implements Backend {
       }
       this.emitSnapshot();
     }, 1000);
+  }
+
+  /**
+   * Moves every preparation on by about 95 MB of reading per second, a usual disk; a finished one
+   * goes idle, and the first walk of a folder turns into its preparation after a few seconds.
+   * Returns whether any folder still prepares.
+   */
+  private advancePreparations(): boolean {
+    let any = false;
+    this.state.folders = this.state.folders.map((folder) => {
+      const phase = folder.phase;
+      if (folder.status.kind === "paused" || folder.status.kind === "stopped") return folder;
+      if (phase.kind === "scanning") {
+        any = true;
+        this.walkTicks += 1;
+        if (this.walkTicks < 8) return folder;
+        const files = 15_678;
+        const bytes = 24_000_000_000;
+        this.state.sync.pendingFiles += files;
+        this.state.sync.bytesLeft += bytes;
+        return {
+          ...folder,
+          status: { kind: "uploading", count: files },
+          phase: {
+            kind: "preparing",
+            filesDone: 0,
+            filesTotal: files,
+            bytesDone: 0,
+            bytesTotal: bytes,
+          },
+          bytes,
+          fileCount: files,
+        };
+      }
+      if (phase.kind !== "preparing") return folder;
+      any = true;
+      const step = 95_000_000;
+      const bytesDone = Math.min(phase.bytesTotal, phase.bytesDone + step);
+      if (bytesDone >= phase.bytesTotal) {
+        // The mock sends what was prepared at once.
+        this.state.sync.pendingFiles = Math.max(0, this.state.sync.pendingFiles - phase.filesTotal);
+        this.state.sync.bytesLeft = Math.max(0, this.state.sync.bytesLeft - phase.bytesTotal);
+        return { ...folder, status: { kind: "upToDate" }, phase: { kind: "idle" } };
+      }
+      const filesDone = Math.min(
+        phase.filesTotal,
+        Math.round((phase.filesTotal * bytesDone) / Math.max(1, phase.bytesTotal)),
+      );
+      return { ...folder, phase: { ...phase, bytesDone, filesDone } };
+    });
+    return any;
   }
 
   private id(prefix: string): string {
@@ -705,6 +763,7 @@ export class MockBackend implements Backend {
           name,
           path,
           status: { kind: "upToDate" },
+          phase: { kind: "idle" },
           freezeDays: null,
           notSyncedCount: 0,
           heldCount: 0,
@@ -805,6 +864,7 @@ export class MockBackend implements Backend {
         name: all.find((folder) => folder.id === choice.folderId)?.name ?? choice.folderId,
         path: this.placeOf(choice.token, "joinFolders").path,
         status: { kind: "downloading", count: 240 },
+        phase: { kind: "idle" },
         freezeDays: null,
         notSyncedCount: 0,
         heldCount: 0,
@@ -1003,6 +1063,7 @@ export class MockBackend implements Backend {
         name,
         path,
         status: { kind: "uploading", count: 12 },
+        phase: { kind: "idle" },
         freezeDays: null,
         notSyncedCount: 0,
         heldCount: 0,
@@ -1030,6 +1091,7 @@ export class MockBackend implements Backend {
         name,
         path,
         status: { kind: "downloading", count: 86 },
+        phase: { kind: "idle" },
         freezeDays: null,
         notSyncedCount: 0,
         heldCount: 0,

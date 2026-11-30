@@ -55,7 +55,13 @@ import {
   useFolderGroups,
   type FolderGroups,
 } from "./FolderGroups";
-import { FolderList, FolderViewSwitch, folderCountText, useFolderView } from "./FolderList";
+import {
+  folderAlerts,
+  FolderList,
+  FolderViewSwitch,
+  folderCountText,
+  useFolderView,
+} from "./FolderList";
 import {
   addGroup,
   ALL_TAB,
@@ -146,6 +152,7 @@ export function MainWindow({
   }, [dialog]);
   const warnings = shownWarnings(snapshot, now);
   const danger = warnings.some((warning) => warning.kind === "suspect");
+  const alerts = folderAlerts(warnings);
 
   const [handledLink, setHandledLink] = useState(0);
   if (link && link.at !== handledLink) {
@@ -486,6 +493,7 @@ export function MainWindow({
                     hasGroups={hasGroups}
                     selected={marks.selected}
                     selection={marks.actions}
+                    alerts={alerts}
                   />
                 )}
               </div>
