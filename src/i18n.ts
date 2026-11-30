@@ -562,6 +562,7 @@ const de = {
   "generated.files.one": "{count} Datei",
   "generated.files.other": "{count} Dateien",
   "generated.filesMore": "mehr als {count} Dateien",
+  "generated.counting": "Dateien werden gezählt …",
   "generated.excludeAll": "Alle ausnehmen",
   "generated.full":
     "Hier sind schon so viele Ordner ausgenommen, dass kein weiterer dazukommen kann. Synchronisiere erst einen anderen wieder.",
@@ -1620,6 +1621,7 @@ const en: Dictionary = {
   "generated.files.one": "{count} file",
   "generated.files.other": "{count} files",
   "generated.filesMore": "more than {count} files",
+  "generated.counting": "Counting files …",
   "generated.excludeAll": "Exclude all",
   "generated.full":
     "So many folders are excluded here already that no more can be added. Sync another one again first.",
@@ -2634,6 +2636,7 @@ const el: Dictionary = {
   "generated.files.one": "{count} αρχείο",
   "generated.files.other": "{count} αρχεία",
   "generated.filesMore": "περισσότερα από {count} αρχεία",
+  "generated.counting": "Μέτρηση αρχείων …",
   "generated.excludeAll": "Εξαίρεση όλων",
   "generated.full":
     "Εδώ έχουν ήδη εξαιρεθεί τόσοι φάκελοι που δεν χωράει άλλος. Συγχρόνισε πρώτα ξανά κάποιον άλλο.",
@@ -3701,6 +3704,7 @@ const es: Dictionary = {
   "generated.files.many": "{count} de archivos",
   "generated.files.other": "{count} archivos",
   "generated.filesMore": "más de {count} archivos",
+  "generated.counting": "Contando archivos …",
   "generated.excludeAll": "Excluir todas",
   "generated.full":
     "Aquí ya hay tantas carpetas excluidas que no cabe ninguna más. Vuelve a sincronizar otra primero.",
@@ -4793,6 +4797,7 @@ const fr: Dictionary = {
   "generated.files.many": "{count} de fichiers",
   "generated.files.other": "{count} fichiers",
   "generated.filesMore": "plus de {count} fichiers",
+  "generated.counting": "Comptage des fichiers …",
   "generated.excludeAll": "Tout exclure",
   "generated.full":
     "Il y a déjà tant de dossiers exclus ici qu’aucun autre ne peut s’ajouter. Synchronise d’abord à nouveau un autre dossier.",
@@ -5898,6 +5903,7 @@ const it: Dictionary = {
   "generated.files.many": "{count} di file",
   "generated.files.other": "{count} file",
   "generated.filesMore": "più di {count} file",
+  "generated.counting": "Conteggio dei file …",
   "generated.excludeAll": "Escludi tutte",
   "generated.full":
     "Qui ci sono già così tante cartelle escluse che non se ne può aggiungere un’altra. Prima sincronizzane di nuovo una.",
@@ -6936,6 +6942,7 @@ const ja: Dictionary = {
     "フォルダーごとに決めてください。除外はこのデバイスだけに適用され、ほかのデバイスとサーバーでは何も変わりません。",
   "generated.files.other": "{count} 個のファイル",
   "generated.filesMore": "{count} 個を超えるファイル",
+  "generated.counting": "ファイルを数えています…",
   "generated.excludeAll": "すべて除外",
   "generated.full":
     "除外しているフォルダーが上限に達したため、これ以上追加できません。先にほかのフォルダーを再び同期してください。",
@@ -7995,6 +8002,7 @@ const pl: Dictionary = {
   "generated.files.many": "{count} plików",
   "generated.files.other": "{count} pliku",
   "generated.filesMore": "ponad {count} plików",
+  "generated.counting": "Liczenie plików …",
   "generated.excludeAll": "Wyklucz wszystkie",
   "generated.full":
     "Wykluczono tu już tyle folderów, że nie można dodać kolejnego. Najpierw synchronizuj ponownie inny.",
@@ -9141,6 +9149,7 @@ const pt: Dictionary = {
   "generated.files.many": "{count} de arquivos",
   "generated.files.other": "{count} arquivos",
   "generated.filesMore": "mais de {count} arquivos",
+  "generated.counting": "Contando arquivos …",
   "generated.excludeAll": "Deixar todas de fora",
   "generated.full":
     "Já há tantas pastas deixadas de fora aqui que não cabe mais nenhuma. Sincronize outra de novo primeiro.",
@@ -10282,6 +10291,7 @@ const ru: Dictionary = {
   "generated.files.many": "{count} файлов",
   "generated.files.other": "{count} файла",
   "generated.filesMore": "больше {count} файлов",
+  "generated.counting": "Подсчёт файлов …",
   "generated.excludeAll": "Исключить все",
   "generated.full":
     "Здесь уже исключено столько папок, что больше добавить нельзя. Сначала снова синхронизируй другую.",
@@ -11384,6 +11394,7 @@ const tr: Dictionary = {
   "generated.files.one": "{count} dosya",
   "generated.files.other": "{count} dosya",
   "generated.filesMore": "{count} dosyadan fazla",
+  "generated.counting": "Dosyalar sayılıyor …",
   "generated.excludeAll": "Tümünü hariç tut",
   "generated.full":
     "Burada zaten o kadar çok klasör hariç tutuluyor ki başka eklenemez. Önce başka birini yeniden eşitle.",
@@ -12330,6 +12341,7 @@ const zh: Dictionary = {
     "请为每个文件夹分别决定。排除只适用于此设备；其他设备和服务器上的一切保持不变。",
   "generated.files.other": "{count} 个文件",
   "generated.filesMore": "超过 {count} 个文件",
+  "generated.counting": "正在统计文件…",
   "generated.excludeAll": "全部排除",
   "generated.full": "此处已排除的文件夹太多，无法再添加。请先重新同步另一个文件夹。",
   "excluded.includeAsk": "要重新同步“{path}”吗？",

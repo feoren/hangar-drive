@@ -110,15 +110,18 @@ describe("tauri backend", () => {
     const bridge = backendWith({ get_snapshot: JSON.parse(JSON.stringify(state)) });
     await expect(bridge.backend.getSnapshot()).resolves.toEqual(state);
     const list = [{ id: "x-1", path: "web/node_modules", kind: "nodeModules", files: null }];
-    const counted = [{ ...list[0], files: 1234 }];
+    const counted = [
+      { id: "g-1", files: 1234 },
+      { id: "g-2", files: null },
+    ];
     const { backend, calls } = backendWith({
       list_exclusions: list,
-      list_generated: counted,
+      count_generated: counted,
       answer_generated: { kind: "done", count: 2 },
       include_excluded: false,
     });
     await expect(backend.listExclusions("f-main")).resolves.toEqual(list);
-    await expect(backend.listGenerated("f-main")).resolves.toEqual(counted);
+    await expect(backend.countGenerated("f-main")).resolves.toEqual(counted);
     await expect(backend.answerGenerated("f-main", ["g-1", "g-2"], true)).resolves.toEqual({
       kind: "done",
       count: 2,
@@ -127,7 +130,7 @@ describe("tauri backend", () => {
     await expect(backend.includeExcluded("f-main", "x-1")).resolves.toBe(false);
     expect(calls).toEqual([
       { command: "list_exclusions", args: { folderId: "f-main" } },
-      { command: "list_generated", args: { folderId: "f-main" } },
+      { command: "count_generated", args: { folderId: "f-main" } },
       {
         command: "answer_generated",
         args: { folderId: "f-main", entryIds: ["g-1", "g-2"], exclude: true },
@@ -137,9 +140,13 @@ describe("tauri backend", () => {
     // A kind this window does not know is no exclusion it could show.
     const odd = backendWith({
       list_exclusions: [{ ...list[0], kind: "build" }],
+      count_generated: [{ id: "g-1", files: "many" }],
       answer_generated: { kind: "partly" },
     });
     await expect(odd.backend.listExclusions("f-main")).rejects.toMatchObject({
+      code: "badResponse",
+    });
+    await expect(odd.backend.countGenerated("f-main")).rejects.toMatchObject({
       code: "badResponse",
     });
     await expect(odd.backend.answerGenerated("f-main", [], true)).rejects.toMatchObject({

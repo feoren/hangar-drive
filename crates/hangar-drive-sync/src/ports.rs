@@ -194,6 +194,16 @@ pub struct Expect {
     pub file_id: Option<u128>,
 }
 
+/// A read-only view of a sync root that may leave the engine thread: it only lists, with the
+/// same checks as [`FileSystem::list`] (the names, every directory on the way, never a link).
+/// The file count of the person's list of generated directories walks the disk with it on a
+/// thread of its own, so the engine neither waits for that walk nor is held up by it
+/// ([`crate::exclusions::FileCountJob`]).
+pub trait DirLister: Send + Sync {
+    /// The entries of a directory.
+    fn list(&self, path: &[String]) -> Result<Vec<ListEntry>, FsError>;
+}
+
 /// A sync root on disk. Paths are lists of names below the root; the implementation checks
 /// every name before it builds a platform path from it (ADR 0001, section 7).
 pub trait FileSystem: Sync {
@@ -320,9 +330,20 @@ pub trait FileSystem: Sync {
         let _ = path;
         None
     }
+    /// A [`DirLister`] of this root for another thread; `None` when the root offers none, and
+    /// then nothing is counted off the engine thread. The default offers none.
+    fn lister(&self) -> Option<std::sync::Arc<dyn DirLister>> {
+        None
+    }
 }
 
-impl<T: FileSystem + Send + ?Sized> FileSystem for std::sync::Arc<T> {
+impl<T: FileSystem + Send + ?Sized> DirLister for std::sync::Arc<T> {
+    fn list(&self, path: &[String]) -> Result<Vec<ListEntry>, FsError> {
+        (**self).list(path)
+    }
+}
+
+impl<T: FileSystem + Send + ?Sized + 'static> FileSystem for std::sync::Arc<T> {
     fn stat(&self, path: &[String]) -> Result<Option<Stat>, FsError> {
         (**self).stat(path)
     }
@@ -416,6 +437,12 @@ impl<T: FileSystem + Send + ?Sized> FileSystem for std::sync::Arc<T> {
     }
     fn change_stamp(&self, path: &[String]) -> Option<u64> {
         (**self).change_stamp(path)
+    }
+    fn lister(&self) -> Option<std::sync::Arc<dyn DirLister>> {
+        // A shared root can always list through the very value the engine holds.
+        (**self)
+            .lister()
+            .or_else(|| Some(std::sync::Arc::new(std::sync::Arc::clone(self))))
     }
 }
 

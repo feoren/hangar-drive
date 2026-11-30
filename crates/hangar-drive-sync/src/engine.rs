@@ -51,6 +51,7 @@ use crate::account::{Account, Genesis};
 use crate::api::*;
 use crate::chunker::DynEntropy;
 use crate::error::SyncError;
+use crate::exclusions::{CountStop, FileCountJob};
 use crate::folder::{Ctx, FolderSettings, FolderState, FolderSync, StopReason, UndoState};
 use crate::http::{HttpServer, ServerConfig, SessionIdentity};
 use crate::interrupt::Interrupt;
@@ -362,6 +363,9 @@ struct LocalFolder {
     /// The window's numbers of the folder with the key they were computed for
     /// ([`EngineCore::sums`]): a snapshot walks the trees only after they changed.
     sums: std::cell::RefCell<Option<(crate::folder::SummaryKey, FolderSums)>>,
+    /// Ends the file counts handed out for the folder ([`EngineCore::generated_count`]) once it
+    /// goes with this value or moves to another place.
+    counts: CountStop,
 }
 
 /// A folder of the stored list that did not open ([`EngineCore::open`]).
@@ -870,6 +874,7 @@ impl EngineCore {
                 last_error: None,
                 disk_full: BTreeMap::new(),
                 sums: std::cell::RefCell::new(None),
+                counts: CountStop::default(),
             },
         );
         self.unopened.remove(&id);
@@ -3748,23 +3753,20 @@ impl EngineCore {
             .collect())
     }
 
-    /// The open findings of a folder with the files below each on this disk
-    /// (`listGenerated`), for the person to decide one by one.
-    pub fn list_generated(&mut self, folder: &str) -> Result<Vec<GeneratedEntry>, SyncError> {
-        let id = parse_folder(folder)?;
-        let f = self
-            .folders
-            .get_mut(&id)
-            .ok_or(SyncError::Invalid("unknown folder"))?;
-        let open = f.sync.exclusions().open.clone();
-        let mut budget = crate::exclusions::COUNT_BUDGET;
-        Ok(open
+    /// What counting the files below a folder's open findings needs (`countGenerated`): the
+    /// counts the tree knows and the paths to list, with a read-only view of the root. The
+    /// caller runs the job on a thread of its own ([`FileCountJob::run`]), so the walk of a
+    /// large directory neither waits for this thread nor holds it up.
+    pub fn generated_count(&self, folder: &str) -> Result<FileCountJob, SyncError> {
+        let f = self.folder(folder)?;
+        let entries = f
+            .sync
+            .exclusions()
+            .open
             .iter()
-            .map(|o| GeneratedEntry {
-                files: f.sync.files_below(&*f.fs, &o.place, &mut budget),
-                ..generated_entry(&f.sync, &o.place, o.kind)
-            })
-            .collect())
+            .map(|o| (o.place.key(), f.sync.count_step(&o.place)))
+            .collect();
+        Ok(FileCountJob::new(f.fs.lister(), entries, f.counts.flag()))
     }
 
     /// The person's answer to a folder's generated directories (`answerGenerated`): `ids` are
@@ -3907,6 +3909,8 @@ impl EngineCore {
             .get_mut(&id)
             .ok_or(SyncError::Invalid("unknown folder"))?;
         f.sync.discard_partials(&*f.fs);
+        // A count of the old place lists nothing more there.
+        f.counts.renew();
         f.fs = fs;
         f.watcher = watcher;
         f.path = path.to_owned();

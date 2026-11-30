@@ -634,8 +634,18 @@ pub struct GeneratedEntry {
     pub path: String,
     /// Why it counts as generated.
     pub kind: crate::exclusions::GeneratedKind,
-    /// Files below it on this disk where counted (`listGenerated`, at most
-    /// [`crate::exclusions::COUNT_LIMIT`]); `None` elsewhere.
+    /// Files below it on this disk; the warning and the list of exclusions do not count them
+    /// (`countGenerated` does), so `None` there.
+    pub files: Option<u64>,
+}
+
+/// The files below one open generated directory on this disk (`countGenerated`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GeneratedFiles {
+    /// The finding's ID, as in the `generated` warning.
+    pub id: String,
+    /// At most [`crate::exclusions::COUNT_LIMIT`]; `None` where the count did not reach it.
     pub files: Option<u64>,
 }
 

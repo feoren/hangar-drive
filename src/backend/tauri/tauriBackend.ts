@@ -313,8 +313,8 @@ export class TauriBackend implements Backend {
   listExclusions(folderId: FolderId) {
     return this.call("listExclusions", { folderId }, d.exclusions);
   }
-  listGenerated(folderId: FolderId) {
-    return this.call("listGenerated", { folderId }, d.exclusions);
+  countGenerated(folderId: FolderId) {
+    return this.call("countGenerated", { folderId }, d.generatedFiles);
   }
   answerGenerated(folderId: FolderId, entryIds: readonly string[], exclude: boolean) {
     return this.call("answerGenerated", { folderId, entryIds, exclude }, d.generatedAnswer);

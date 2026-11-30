@@ -154,7 +154,15 @@ export interface GeneratedEntry {
   /** Its path in the folder, "/" separated. */
   readonly path: string;
   readonly kind: GeneratedKind;
-  /** Files below it on this disk, at most 100,000 (`listGenerated`); null elsewhere. */
+  /** Null in the warning and the list of exclusions; `countGenerated` counts the files. */
+  readonly files: number | null;
+}
+
+/** The files below one open generated directory on this disk (`countGenerated`). */
+export interface GeneratedFiles {
+  /** The entry's id, as in the `generated` warning. */
+  readonly id: string;
+  /** At most 100,000; null where the count did not reach it. */
   readonly files: number | null;
 }
 
@@ -1161,8 +1169,11 @@ export interface Backend {
   listNotSynced(folderId: FolderId): Promise<readonly NotSyncedEntry[]>;
   /** The directories this device leaves out of a folder. */
   listExclusions(folderId: FolderId): Promise<readonly GeneratedEntry[]>;
-  /** A folder's open generated directories with the files below each, to decide one by one. */
-  listGenerated(folderId: FolderId): Promise<readonly GeneratedEntry[]>;
+  /**
+   * The files below each of a folder's open generated directories. The dialog lists them from
+   * the warning at once; the counts come after, from a walk that may take a while.
+   */
+  countGenerated(folderId: FolderId): Promise<readonly GeneratedFiles[]>;
   /** The answer for exactly the entries the window showed. */
   answerGenerated(
     folderId: FolderId,

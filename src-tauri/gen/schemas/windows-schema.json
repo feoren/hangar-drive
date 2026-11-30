@@ -291,6 +291,12 @@
           "markdownDescription": "Enables the copy_recovery_code command without any pre-configured scope."
         },
         {
+          "description": "Enables the count_generated command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-count-generated",
+          "markdownDescription": "Enables the count_generated command without any pre-configured scope."
+        },
+        {
           "description": "Enables the count_local_files command without any pre-configured scope.",
           "type": "string",
           "const": "allow-count-local-files",
@@ -505,12 +511,6 @@
           "type": "string",
           "const": "allow-list-exclusions",
           "markdownDescription": "Enables the list_exclusions command without any pre-configured scope."
-        },
-        {
-          "description": "Enables the list_generated command without any pre-configured scope.",
-          "type": "string",
-          "const": "allow-list-generated",
-          "markdownDescription": "Enables the list_generated command without any pre-configured scope."
         },
         {
           "description": "Enables the list_incoming_delete command without any pre-configured scope.",
@@ -951,6 +951,12 @@
           "markdownDescription": "Denies the copy_recovery_code command without any pre-configured scope."
         },
         {
+          "description": "Denies the count_generated command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-count-generated",
+          "markdownDescription": "Denies the count_generated command without any pre-configured scope."
+        },
+        {
           "description": "Denies the count_local_files command without any pre-configured scope.",
           "type": "string",
           "const": "deny-count-local-files",
@@ -1165,12 +1171,6 @@
           "type": "string",
           "const": "deny-list-exclusions",
           "markdownDescription": "Denies the list_exclusions command without any pre-configured scope."
-        },
-        {
-          "description": "Denies the list_generated command without any pre-configured scope.",
-          "type": "string",
-          "const": "deny-list-generated",
-          "markdownDescription": "Denies the list_generated command without any pre-configured scope."
         },
         {
           "description": "Denies the list_incoming_delete command without any pre-configured scope.",

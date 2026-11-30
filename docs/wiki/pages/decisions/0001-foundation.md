@@ -4935,7 +4935,7 @@ not closes,** the HIGH finding of the deep security review that a synced working
 package or a compiled library there, and the next build on another device runs it). The owner
 decided that exclusions hold per device, not for the account. Code in
 `crates/hangar-drive-sync/src/exclusions.rs`, `ignored.rs`, `planner.rs`, `folder.rs`,
-`engine.rs` and `index.rs`; shell commands `list_exclusions`, `list_generated`,
+`engine.rs` and `index.rs`; shell commands `list_exclusions`, `count_generated`,
 `answer_generated`, `include_excluded` (with a native question, `confirm::include_excluded`);
 window `src/main/BannerArea.tsx` (`generated`) and `src/main/FolderDialogs.tsx`
 (`GeneratedDialog`, `ExcludedDialog`).
@@ -5005,19 +5005,28 @@ as content, not as a place to build from.
 - One quiet banner per folder (`Warning::Generated`, after "names", never raises the tray).
   **The banner answers only what it names in full** (M1): up to three findings it names and
   answers with "Ausnehmen" or "Weiter synchronisieren". From the fourth on it names three and has
-  only "Ansehen", which opens the list (`listGenerated`): every directory with its path, its kind
-  and the files below it on this disk (counted to 100,000, `COUNT_LIMIT`), each with its own two
-  buttons, and "Alle ausnehmen" below the whole list, where everything it answers is in view.
-  Once everything is answered the dialog stays and says "Alles beantwortet." under the last
-  answer's line: closing by itself would take the place away under the cursor and the screen
-  reader's focus.
+  only "Ansehen", which opens the list: every directory with its path, its kind and the files
+  below it on this disk (counted to 100,000, `COUNT_LIMIT`), each with its own two buttons, and
+  "Alle ausnehmen" below the whole list, where everything it answers is in view. Once everything
+  is answered the dialog stays and says "Alles beantwortet." under the last answer's line:
+  closing by itself would take the place away under the cursor and the screen reader's focus.
+- **The list never waits for the engine** (2026-11-30, after the owner's report that "Ansehen"
+  took very long while the engine hashed a 163 GB `target`): the engine thread answers commands
+  only between slices of work, and the count used to walk up to 200,000 entries on it. Now the
+  rows come from the warning in the snapshot at once; the counts follow from `countGenerated`,
+  whose engine call only hands out a `FileCountJob` (the tree's counts, the paths to list and a
+  read-only `DirLister` of the root, a clone of `LocalFs` that shares its directory IDs, L1); the
+  shell runs the walk on a blocking thread, one count at a time. A count stops before its next
+  listing once its folder is stopped, removed or moved (`CountStop`). An answered row leaves at
+  once and comes back with the error if the answer fails or the list is full.
 - **The count is bounded** (security re-check N-new-1): a finding the local tree holds is counted
-  from the tree; one that waits is listed at most `COUNT_DEPTH` = 64 levels deep, and every entry
-  read (directory or file) takes one from a budget of `COUNT_BUDGET` = 200,000 shared by all
-  findings of one call. A finding not counted to the end shows its kind alone. A count is kept
-  until the next scan, so a window that asks again reads nothing, and it goes as soon as the
-  watcher reports a change below its directory, also one inside a held directory that the scan
-  ignores (security re-check N-new-4).
+  from the tree, without collecting it, up to `COUNT_LIMIT` files and `COUNT_BUDGET` items
+  visited; one that waits is listed at most `COUNT_DEPTH` = 64 levels deep, every entry read
+  (directory or file) takes one from a budget of `COUNT_BUDGET` = 200,000 shared by all findings
+  of one call, and every listing as many as the directories it opens from the root; counts run
+  one at a time, a second waits for the first. A finding not counted to the end shows its kind
+  alone. No count is kept: each opening of the list counts anew, so it
+  never shows an old number after a change below the directory (security re-check N-new-4).
 - The window passes the ids it showed; an id the engine does not hold open answers nothing, so
   the window can never exclude a directory the scan did not find. At most 64 open findings per
   folder (`MAX_OPEN`).

@@ -23,12 +23,16 @@
 //! is not one: people keep real work under those names.
 
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use hangar_drive_protocol::ids::ItemId;
-use hangar_drive_protocol::name::CaseKeys;
+use hangar_drive_protocol::name::{is_ignored, CaseKeys};
 use serde::{Deserialize, Serialize};
 
+use crate::api::GeneratedFiles;
 use crate::names::case_keys;
+use crate::ports::{DirLister, EntryType, FsError, ListEntry};
 use crate::tree::{Tree, ROOT};
 
 /// The name of a cache directory tag (<https://bford.info/cachedir/>).
@@ -83,6 +87,183 @@ pub const COUNT_LIMIT: u64 = 100_000;
 pub const COUNT_BUDGET: u64 = 200_000;
 /// How deep that count descends below a finding.
 pub const COUNT_DEPTH: usize = 64;
+
+/// How the files below one open finding are counted
+/// ([`crate::folder::FolderSync::count_step`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CountStep {
+    /// Known without the disk: the local tree's count ([`count_tree_files`]).
+    Known(u64),
+    /// Listed on the disk from this path below the root ([`count_files`]).
+    Walk(Vec<String>),
+    /// No number: no tree holds the directory above it, or the tree's count passed its bound.
+    Unknown,
+}
+
+/// The files below directory `dir` of `tree`, at most `limit`, visiting at most `budget` items
+/// on the way; `None` when the budget ran out first. Nothing is collected: a directory of a
+/// hundred thousand files costs the engine thread no list of them, and a tree of many empty
+/// directories no walk without a bound.
+pub fn count_tree_files(tree: &Tree, dir: &ItemId, limit: u64, mut budget: u64) -> Option<u64> {
+    let mut count = 0u64;
+    let mut stack = vec![*dir];
+    while let Some(at) = stack.pop() {
+        for child in tree.children(&at) {
+            if budget == 0 {
+                return None;
+            }
+            budget -= 1;
+            match tree.get(child) {
+                Some(node) if node.is_dir() => stack.push(*child),
+                Some(_) => count += 1,
+                None => {}
+            }
+            if count >= limit {
+                return Some(limit);
+            }
+        }
+    }
+    Some(count)
+}
+
+/// The regular files below `path` on the disk, at most [`COUNT_LIMIT`], as `list` names them:
+/// it lists only, never follows a link, never enters an ignored entry and descends at most
+/// [`COUNT_DEPTH`] levels. Every entry listed (directory or file) takes one from `budget`, and
+/// every listing as many as the directories it opens on its way from the root (security review
+/// L2), so a deep tree of few entries costs what it makes the disk do. `None`: the budget ran
+/// out, or `stop` was set, before the end.
+pub fn count_files(
+    list: impl Fn(&[String]) -> Result<Vec<ListEntry>, FsError>,
+    path: Vec<String>,
+    budget: &mut u64,
+    stop: &AtomicBool,
+) -> Option<u64> {
+    let mut count = 0u64;
+    let mut dirs = vec![(path, 0usize)];
+    while let Some((dir, depth)) = dirs.pop() {
+        if stop.load(Ordering::Relaxed) {
+            return None;
+        }
+        let opens = (dir.len() as u64).max(1);
+        if *budget < opens {
+            *budget = 0;
+            return None;
+        }
+        *budget -= opens;
+        let Ok(entries) = list(&dir) else {
+            continue;
+        };
+        for entry in entries {
+            if *budget == 0 {
+                return None;
+            }
+            *budget -= 1;
+            let Some(name) = entry.name else {
+                continue;
+            };
+            if is_ignored(&name, false) {
+                continue;
+            }
+            match entry.stat.kind {
+                EntryType::File => count += 1,
+                EntryType::Directory if depth < COUNT_DEPTH => {
+                    let mut child = dir.clone();
+                    child.push(name);
+                    dirs.push((child, depth + 1));
+                }
+                _ => {}
+            }
+            if count >= COUNT_LIMIT {
+                return Some(count);
+            }
+        }
+    }
+    Some(count)
+}
+
+/// Ends the file counts handed out for one folder ([`FileCountJob`]) when the folder goes
+/// (stopped, removed, the account reset) or moves to another place (security review L2): the
+/// engine keeps one per folder, and dropping or renewing it sets the flag every running count of
+/// the folder checks before each listing.
+#[derive(Debug, Default)]
+pub struct CountStop(Arc<AtomicBool>);
+
+impl CountStop {
+    /// The flag a new count of the folder checks.
+    pub fn flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.0)
+    }
+
+    /// Stops every count handed out so far; later ones get a new flag.
+    pub fn renew(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+        self.0 = Arc::default();
+    }
+}
+
+impl Drop for CountStop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// The file counts of a folder's open findings, taken from the engine in one short call
+/// ([`crate::engine::EngineCore::generated_count`]) and run on a thread of the caller's
+/// ([`Self::run`]): the walk of a large directory then neither waits for the engine thread,
+/// which answers only between slices of work, nor holds it up. Every run reads at most
+/// [`COUNT_BUDGET`] entries in all (security re-check N-new-1), lists only through the root's
+/// [`DirLister`], which keeps every check of the engine's own listing, and ends once its folder
+/// goes ([`CountStop`]).
+pub struct FileCountJob {
+    lister: Option<Arc<dyn DirLister>>,
+    entries: Vec<(String, CountStep)>,
+    stop: Arc<AtomicBool>,
+}
+
+impl std::fmt::Debug for FileCountJob {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FileCountJob")
+            .field("lister", &self.lister.is_some())
+            .field("entries", &self.entries)
+            .field("stop", &self.stop)
+            .finish()
+    }
+}
+
+impl FileCountJob {
+    /// A job over `entries` (finding ID and how to count it); without a `lister` a walk counts
+    /// nothing, and once `stop` is set none lists any further.
+    pub fn new(
+        lister: Option<Arc<dyn DirLister>>,
+        entries: Vec<(String, CountStep)>,
+        stop: Arc<AtomicBool>,
+    ) -> Self {
+        Self {
+            lister,
+            entries,
+            stop,
+        }
+    }
+
+    /// Counts every finding in order, sharing one budget of [`COUNT_BUDGET`] entries.
+    pub fn run(self) -> Vec<GeneratedFiles> {
+        let mut budget = COUNT_BUDGET;
+        let (lister, stop) = (self.lister, self.stop);
+        self.entries
+            .into_iter()
+            .map(|(id, step)| {
+                let files = match (step, &lister) {
+                    (CountStep::Known(count), _) => Some(count),
+                    (CountStep::Walk(path), Some(lister)) => {
+                        count_files(|p| lister.list(p), path, &mut budget, &stop)
+                    }
+                    (CountStep::Walk(_), None) | (CountStep::Unknown, _) => None,
+                };
+                GeneratedFiles { id, files }
+            })
+            .collect()
+    }
+}
 
 /// An answer to exclude that would pass [`MAX_EXCLUDED`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -584,6 +765,154 @@ mod tests {
             parent,
             name: name.into(),
         }
+    }
+
+    /// A root with `a/one.js`, `a/two.js` and `b/three.js`.
+    fn counted_disk() -> Arc<crate::memory::MemFs> {
+        let fs = Arc::new(crate::memory::MemFs::new(true));
+        assert!(fs.user_mkdir(&p(&["a"])));
+        assert!(fs.user_write(&p(&["a", "one.js"]), b"1"));
+        assert!(fs.user_write(&p(&["a", "two.js"]), b"2"));
+        assert!(fs.user_mkdir(&p(&["b"])));
+        assert!(fs.user_write(&p(&["b", "three.js"]), b"3"));
+        fs
+    }
+
+    #[test]
+    fn a_count_job_runs_on_another_thread_and_shares_one_budget() {
+        let fs = counted_disk();
+        let lister: Arc<dyn DirLister> = Arc::new(Arc::clone(&fs));
+        let job = FileCountJob::new(
+            Some(lister),
+            vec![
+                ("tree".into(), CountStep::Known(7)),
+                ("a".into(), CountStep::Walk(p(&["a"]))),
+                ("gone".into(), CountStep::Unknown),
+                ("b".into(), CountStep::Walk(p(&["b"]))),
+            ],
+            Arc::default(),
+        );
+        let counts = std::thread::spawn(move || job.run()).join().unwrap();
+        let files: Vec<(&str, Option<u64>)> =
+            counts.iter().map(|c| (c.id.as_str(), c.files)).collect();
+        assert_eq!(
+            files,
+            [
+                ("tree", Some(7)),
+                ("a", Some(2)),
+                ("gone", None),
+                ("b", Some(1))
+            ]
+        );
+    }
+
+    #[test]
+    fn a_count_job_without_a_lister_counts_only_what_it_knows() {
+        let job = FileCountJob::new(
+            None,
+            vec![
+                ("tree".into(), CountStep::Known(3)),
+                ("a".into(), CountStep::Walk(p(&["a"]))),
+            ],
+            Arc::default(),
+        );
+        let files: Vec<Option<u64>> = job.run().into_iter().map(|c| c.files).collect();
+        assert_eq!(files, [Some(3), None]);
+    }
+
+    #[test]
+    fn counting_stops_at_the_budget_and_never_enters_an_ignored_entry() {
+        let fs = counted_disk();
+        let go = AtomicBool::new(false);
+        assert!(fs.user_mkdir(&p(&["a", ".git"])));
+        assert!(fs.user_write(&p(&["a", ".git", "HEAD"]), b"ref"));
+        let mut budget = COUNT_BUDGET;
+        assert_eq!(
+            count_files(|d| fs.list(d), p(&["a"]), &mut budget, &go),
+            Some(2)
+        );
+        // One open for `a`, then `one.js`, `two.js` and `.git`; `HEAD` below `.git` was not
+        // listed.
+        assert_eq!(budget, COUNT_BUDGET - 4);
+        let mut budget = 2;
+        assert_eq!(
+            count_files(|d| fs.list(d), p(&["a"]), &mut budget, &go),
+            None
+        );
+        // A directory that is gone counts nothing and fails nothing.
+        let mut budget = COUNT_BUDGET;
+        assert_eq!(
+            count_files(|d| fs.list(d), p(&["none"]), &mut budget, &go),
+            Some(0)
+        );
+    }
+
+    /// Security review L2: every listing costs as many as the directories it opens from the
+    /// root, so a deep chain of empty directories ends at the budget, not at its bottom.
+    #[test]
+    fn a_deep_listing_pays_for_every_directory_on_its_way() {
+        let fs = Arc::new(crate::memory::MemFs::new(true));
+        let mut path = Vec::new();
+        for level in 0..20 {
+            path.push(format!("d{level}"));
+            assert!(fs.user_mkdir(&path));
+        }
+        let go = AtomicBool::new(false);
+        // Each of the 20 levels lists one directory entry, and level n opens n + 1 directories:
+        // 20 entries and 210 opens in all.
+        let mut budget = COUNT_BUDGET;
+        assert_eq!(
+            count_files(|d| fs.list(d), p(&["d0"]), &mut budget, &go),
+            Some(0)
+        );
+        assert_eq!(COUNT_BUDGET - budget, 19 + 210);
+        let mut budget = 100;
+        assert_eq!(
+            count_files(|d| fs.list(d), p(&["d0"]), &mut budget, &go),
+            None
+        );
+        assert_eq!(budget, 0);
+    }
+
+    /// Security review L2: a count whose folder goes stops before its next listing.
+    #[test]
+    fn a_count_ends_when_its_folder_goes() {
+        let fs = counted_disk();
+        let mut stop = CountStop::default();
+        let job = FileCountJob::new(
+            Some(Arc::new(Arc::clone(&fs)) as Arc<dyn DirLister>),
+            vec![
+                ("tree".into(), CountStep::Known(4)),
+                ("a".into(), CountStep::Walk(p(&["a"]))),
+            ],
+            stop.flag(),
+        );
+        // The folder moved: the job handed out before counts nothing more on the disk.
+        stop.renew();
+        let files: Vec<Option<u64>> = job.run().into_iter().map(|c| c.files).collect();
+        assert_eq!(files, [Some(4), None]);
+        // A new job of the folder runs, until the folder itself goes.
+        let flag = stop.flag();
+        assert!(!flag.load(Ordering::Relaxed));
+        drop(stop);
+        assert!(flag.load(Ordering::Relaxed));
+    }
+
+    /// Security review L1: the tree's count stops at its limit and at its budget of items
+    /// visited, without collecting the subtree.
+    #[test]
+    fn the_tree_count_stops_at_its_limit_and_budget() {
+        let mut t = Tree::new();
+        t.insert(id(1), Node::dir(ROOT, "target"));
+        t.insert(id(2), Node::dir(id(1), "debug"));
+        for n in 0..10u8 {
+            t.insert(id(10 + n), Node::file(id(2), format!("f{n}"), file(10 + n)));
+        }
+        assert_eq!(count_tree_files(&t, &id(1), 100, 100), Some(10));
+        assert_eq!(count_tree_files(&t, &id(1), 3, 100), Some(3));
+        // `debug` and three files visited, then the budget is gone.
+        assert_eq!(count_tree_files(&t, &id(1), 100, 4), None);
+        assert_eq!(count_tree_files(&t, &id(2), 100, 10), Some(10));
     }
 
     /// `web/` with `package.json`, `node_modules/left-pad/index.js` and `src/a.js`.

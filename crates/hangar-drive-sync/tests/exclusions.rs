@@ -7,6 +7,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::atomic::AtomicBool;
 
 use hangar_drive_crypto::devicelog::LogDevice;
 use hangar_drive_crypto::identity::DeviceIdentity;
@@ -14,12 +15,12 @@ use hangar_drive_protocol::ids::{AccountId, DeviceId, FolderId, InviteToken};
 use hangar_drive_sync::account::Account;
 use hangar_drive_sync::api::GeneratedAnswer;
 use hangar_drive_sync::chunker::DynEntropy;
-use hangar_drive_sync::exclusions::GeneratedKind;
+use hangar_drive_sync::exclusions::{count_files, CountStep, GeneratedKind};
 use hangar_drive_sync::folder::{Ctx, FolderSettings, FolderSync};
 use hangar_drive_sync::memory::{
     ManualClock, MemFs, MemKeychain, MemServer, MemStore, SeededRandom, ServerState,
 };
-use hangar_drive_sync::ports::Clock;
+use hangar_drive_sync::ports::{Clock, FileSystem};
 use hangar_drive_sync::tree::Tree;
 
 const ACCOUNT: AccountId = AccountId::from_bytes([0xac; 16]);
@@ -808,25 +809,31 @@ fn syncing_again_counts_every_entry_on_both_sides() {
     );
 }
 
-/// Security re-check N-new-1: the count for the person's list shares one budget of entries
-/// read, and a finished count is kept until the next scan.
+/// Security re-check N-new-1: the count for the person's list lists the disk from the held
+/// directory's path and shares one budget of entries read.
 #[test]
-fn the_count_of_a_finding_is_bounded_and_kept_until_the_next_scan() {
+fn the_count_of_a_finding_is_bounded() {
     let mut w = World::new(16);
     write_project(w.fs(0), "web");
     w.settle();
     let place = w.folder(0).exclusions().open[0].place.clone();
-    let Device { fs, folder, .. } = &mut w.devices[0];
-    let fs = &*fs;
-    // Too small a budget: not counted to the end, and nothing kept.
-    let mut budget = 2;
-    assert_eq!(folder.files_below(fs, &place, &mut budget), None);
+    let step = w.folder(0).count_step(&place);
+    assert_eq!(step, CountStep::Walk(p(&["web", "node_modules"])));
+    let CountStep::Walk(path) = step else {
+        unreachable!("checked above");
+    };
+    let fs = w.fs(0);
+    let go = AtomicBool::new(false);
+    // Too small a budget: not counted to the end.
+    let mut budget = 3;
+    assert_eq!(
+        count_files(|d| fs.list(d), path.clone(), &mut budget, &go),
+        None
+    );
     assert_eq!(budget, 0);
     let mut budget = 1000;
-    assert_eq!(folder.files_below(fs, &place, &mut budget), Some(2));
-    // Kept: the next ask reads nothing.
-    let mut none = 0;
-    assert_eq!(folder.files_below(fs, &place, &mut none), Some(2));
+    assert_eq!(count_files(|d| fs.list(d), path, &mut budget, &go), Some(2));
+    assert!(budget < 1000, "every entry listed takes one");
 }
 
 /// Security re-check M-new-2: the person makes `proj/.venv` here, which waits for the answer. A
@@ -896,13 +903,31 @@ fn a_count_goes_with_a_change_below_its_directory() {
     write_project(w.fs(0), "web");
     w.settle();
     let place = w.folder(0).exclusions().open[0].place.clone();
+    let count = |w: &World| {
+        let CountStep::Walk(path) = w.folder(0).count_step(&place) else {
+            panic!("a held directory is listed on the disk");
+        };
+        let mut budget = 1000;
+        count_files(
+            |d| w.fs(0).list(d),
+            path,
+            &mut budget,
+            &AtomicBool::new(false),
+        )
+    };
+    assert_eq!(count(&w), Some(2));
     let Device { fs, folder, .. } = &mut w.devices[0];
-    let mut budget = 1000;
-    assert_eq!(folder.files_below(&*fs, &place, &mut budget), Some(2));
     assert!(fs.user_write(&p(&["web", "node_modules", "extra.js"]), b"1"));
     folder.note_changes(fs.take_events());
-    let mut budget = 1000;
-    assert_eq!(folder.files_below(&*fs, &place, &mut budget), Some(3));
+    assert_eq!(count(&w), Some(3));
+}
+
+/// A finding the folder synced already is counted from the local tree, without the disk.
+#[test]
+fn a_synced_finding_is_counted_from_the_tree() {
+    let w = synced_modules(20);
+    let place = w.folder(0).exclusions().open[0].place.clone();
+    assert_eq!(w.folder(0).count_step(&place), CountStep::Known(1));
 }
 
 #[test]

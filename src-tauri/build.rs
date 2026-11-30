@@ -53,7 +53,7 @@ const COMMANDS: &[&str] = &[
     "delete_folder_everywhere",
     "list_not_synced",
     "list_exclusions",
-    "list_generated",
+    "count_generated",
     "answer_generated",
     "include_excluded",
     "get_folder_number",

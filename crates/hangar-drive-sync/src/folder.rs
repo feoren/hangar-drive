@@ -47,7 +47,7 @@ use crate::chunker::{hash_many, ChunkError, HashJob, PartialHash};
 use crate::codec::{self, CodecError, Encoded, FolderCrypto};
 use crate::download::{FetchLane, Fetched, DOWNLOAD_WORKERS, FETCH_WINDOW_BYTES};
 use crate::error::SyncError;
-use crate::exclusions::{Excluded, ExcludedPaths, Exclusions, Place};
+use crate::exclusions::{CountStep, Excluded, ExcludedPaths, Exclusions, Place};
 use crate::ignored::{
     carry_ignored, ignored_items, leaving_for_ignored, remove_ignored, same_without_ignored,
     with_ignored_of, without_ignored, without_items,
@@ -922,9 +922,6 @@ pub struct FolderSync {
     round_commits: u32,
     /// The running round stopped at its budget somewhere ([`RoundReport::more`]). Not stored.
     cut: bool,
-    /// Files counted below open findings for the person's list ([`Self::files_below`]), until
-    /// the next scan. Not stored.
-    file_counts: BTreeMap<Place, u64>,
 }
 
 /// The objects one upload still has to send, kept across rounds, so a round cut at its budget
@@ -2186,7 +2183,6 @@ impl FolderSync {
             commits_sent: 0,
             round_commits: 0,
             cut: false,
-            file_counts: BTreeMap::new(),
         }
     }
 
@@ -2273,7 +2269,6 @@ impl FolderSync {
             commits_sent: 0,
             round_commits: 0,
             cut: false,
-            file_counts: BTreeMap::new(),
         }))
     }
 
@@ -2500,28 +2495,6 @@ impl FolderSync {
         // Changes in a directory this device excludes are none of its business: an
         // `npm install` writes thousands of files there, and none of them starts a round.
         let excluded = self.excluded().paths_in(&self.local);
-        let paths: Vec<Vec<String>> = paths.into_iter().collect();
-        // A count of the person's list goes with any change below its directory, also one the
-        // filter below drops (a held directory), so the list never shows an old number
-        // (security re-check N-new-4).
-        if !self.file_counts.is_empty() {
-            let stale: Vec<Place> = self
-                .file_counts
-                .keys()
-                .filter(|place| {
-                    let Some(at) = self.place_path(place) else {
-                        return true;
-                    };
-                    let mut below = ExcludedPaths::default();
-                    below.push(at);
-                    paths.iter().any(|p| below.covers(p))
-                })
-                .cloned()
-                .collect();
-            for place in stale {
-                self.file_counts.remove(&place);
-            }
-        }
         if let ScanScope::Paths(set) = &mut self.scan_scope {
             set.extend(paths.into_iter().filter(|p| !excluded.covers(p)));
             if set.len() > crate::watch::MAX_CHANGED_PATHS {
@@ -3702,8 +3675,6 @@ impl FolderSync {
             self.note_local_deletes(cx.clock.now_ms());
             return Ok(());
         }
-        // The disk is read again: the counts of the person's list are counted anew.
-        self.file_counts.clear();
         self.expect_directories(cx.fs);
         self.recover_parked(cx.fs)?;
         let reader = cx.account.folder_reader(&self.folder)?;
@@ -7245,75 +7216,30 @@ impl FolderSync {
         Ok(true)
     }
 
-    /// The regular files below a place on this disk, at most
-    /// [`crate::exclusions::COUNT_LIMIT`]: what the person sees before deciding. Lists only,
-    /// never follows a link, never enters an ignored entry.
-    ///
-    /// A directory the local tree holds (a finding that synced already) is counted from the tree,
-    /// without the disk. One that waits is listed, at most [`crate::exclusions::COUNT_DEPTH`]
-    /// levels deep, and every entry listed (directory or file) takes one from `budget`, which the
-    /// caller shares over all findings of one call ([`crate::exclusions::COUNT_BUDGET`]), so a
-    /// window that asks again and again never walks the disk without a bound (security re-check
-    /// N-new-1). A count is kept until the next scan. `None`: not counted to the end.
-    pub fn files_below(
-        &mut self,
-        fs: &dyn FileSystem,
-        place: &Place,
-        budget: &mut u64,
-    ) -> Option<u64> {
-        use crate::exclusions::{COUNT_DEPTH, COUNT_LIMIT};
-        if let Some(count) = self.file_counts.get(place) {
-            return Some(*count);
-        }
+    /// How the regular files below a place on this disk are counted for the person's list,
+    /// before deciding ([`crate::exclusions::FileCountJob`]). A directory the local tree holds (a
+    /// finding that synced already) is counted from the tree at once, at most
+    /// [`crate::exclusions::COUNT_LIMIT`], without the disk; one that waits is listed on the disk
+    /// from its path ([`crate::exclusions::count_files`]), off the engine thread. No count is
+    /// kept: each listing counts anew, so it never shows an old number after a change below the
+    /// directory (security re-check N-new-4).
+    pub fn count_step(&self, place: &Place) -> CountStep {
         let in_tree = place
             .path_in(&self.local)
             .and_then(|p| self.local.lookup_exact(&p));
         if let Some(id) = in_tree {
-            let count = self
-                .local
-                .subtree(&id)
-                .iter()
-                .filter(|i| self.local.get(i).is_some_and(|n| !n.is_dir()))
-                .count() as u64;
-            let count = count.min(COUNT_LIMIT);
-            self.file_counts.insert(place.clone(), count);
-            return Some(count);
-        }
-        let path = self.place_path(place)?;
-        let mut count = 0u64;
-        let mut dirs = vec![(path, 0usize)];
-        while let Some((dir, depth)) = dirs.pop() {
-            let Ok(entries) = fs.list(&dir) else {
-                continue;
+            use crate::exclusions::{count_tree_files, COUNT_BUDGET, COUNT_LIMIT};
+            // Bounded, and nothing collected: up to 64 findings are counted on the engine
+            // thread in one call (security review L1).
+            return match count_tree_files(&self.local, &id, COUNT_LIMIT, COUNT_BUDGET) {
+                Some(count) => CountStep::Known(count),
+                None => CountStep::Unknown,
             };
-            for entry in entries {
-                if *budget == 0 {
-                    return None;
-                }
-                *budget -= 1;
-                let Some(name) = entry.name else {
-                    continue;
-                };
-                if is_ignored(&name, false) {
-                    continue;
-                }
-                match entry.stat.kind {
-                    EntryType::File => count += 1,
-                    EntryType::Directory if depth < COUNT_DEPTH => {
-                        let mut child = dir.clone();
-                        child.push(name);
-                        dirs.push((child, depth + 1));
-                    }
-                    _ => {}
-                }
-                if count >= COUNT_LIMIT {
-                    self.file_counts.insert(place.clone(), count);
-                    return Some(count);
-                }
-            }
         }
-        self.file_counts.insert(place.clone(), count);
-        Some(count)
+        match self.place_path(place) {
+            Some(path) => CountStep::Walk(path),
+            None => CountStep::Unknown,
+        }
     }
 
     /// What syncing an exclusion again ([`Self::include_excluded`]) may keep twice: the server's

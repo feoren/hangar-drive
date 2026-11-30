@@ -45,7 +45,7 @@
     "allow-delete-folder-everywhere",
     "allow-list-not-synced",
     "allow-list-exclusions",
-    "allow-list-generated",
+    "allow-count-generated",
     "allow-answer-generated",
     "allow-include-excluded",
     "allow-get-folder-number",

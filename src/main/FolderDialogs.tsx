@@ -23,6 +23,13 @@ import { FolderIcon, PlusIcon } from "../ui/icons";
 import { Feedback, Loading, NumberRows } from "../ui/parts";
 import { errorText, useAction, useLoad } from "../ui/useAsync";
 import { folderRefusalText } from "./BannerArea";
+import {
+  filesLine,
+  openRows,
+  withAnswered,
+  withoutAnswered,
+  type FilesLine,
+} from "./generatedList";
 
 export function StopFolderDialog({
   folder,
@@ -235,18 +242,29 @@ export function ExcludedDialog({
   );
 }
 
-/** "1.234 Dateien", or "mehr als 100.000 Dateien" at the counting limit. */
-function filesText(files: number | null, t: Translate): string | null {
-  if (files === null) return null;
-  return files >= GENERATED_COUNT_LIMIT
-    ? t("generated.filesMore", { count: files })
-    : t("generated.files", { count: files });
+/** "1.234 Dateien", "mehr als 100.000 Dateien" at the counting limit, or that they are counted. */
+function filesText(line: FilesLine, t: Translate): string | null {
+  switch (line.kind) {
+    case "counting":
+      return t("generated.counting");
+    case "counted":
+      return line.files >= GENERATED_COUNT_LIMIT
+        ? t("generated.filesMore", { count: line.files })
+        : t("generated.files", { count: line.files });
+    case "none":
+      return null;
+  }
 }
 
 /**
  * A folder's generated directories when there are more than the banner names (security review
  * M1): each with its path, what it is and how many files it holds, decided on its own. "Exclude
  * all" sits below the full list only, so nothing is answered that the person has not seen.
+ *
+ * Nothing here waits for the engine, which answers only between slices of its work (hashing a
+ * large folder can hold it for a while): the rows are the warning's, as the snapshot holds it
+ * now; the file counts follow from a walk off the engine thread; and an answered row leaves at
+ * once and comes back with the error if the answer fails.
  */
 export function GeneratedDialog({
   warning,
@@ -257,38 +275,49 @@ export function GeneratedDialog({
 }) {
   const t = useT();
   const backend = useBackend();
+  const snapshot = useSnapshot();
   const titleId = useId();
   const bodyId = useId();
-  const [round, setRound] = useState(0);
+  const [answered, setAnswered] = useState<ReadonlySet<string>>(() => new Set());
   const [done, setDone] = useState<string | null>(null);
-  const action = useAction();
+  const [failure, setFailure] = useState<unknown>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const [loaded] = useLoad(
-    () => backend.listGenerated(warning.folderId),
-    [backend, warning.folderId, round],
+  const [counts] = useLoad(
+    () => backend.countGenerated(warning.folderId),
+    [backend, warning.folderId],
   );
-  // What is still open; the warning the dialog opened with counts what the banner saw.
-  const open =
-    loaded.status === "ready" && loaded.data.length > 0
-      ? loaded.data.length
-      : warning.entries.length;
+  // The folder's warning as the engine holds it now; gone once nothing is open any more.
+  const current = snapshot.warnings.find(
+    (w): w is Extract<Warning, { kind: "generated" }> =>
+      w.kind === "generated" && w.folderId === warning.folderId,
+  );
+  const rows = openRows(current?.entries ?? [], answered);
+  // What is still open; once all are answered the title keeps what the banner saw.
+  const open = rows.length > 0 ? rows.length : warning.entries.length;
   const answer = (entries: readonly GeneratedEntry[], exclude: boolean) => {
-    void action.run(async () => {
-      const ids = entries.map((entry) => entry.id);
-      const outcome = await backend.answerGenerated(warning.folderId, ids, exclude);
-      if (outcome.kind === "full") {
-        setDone(t("generated.full"));
-        return;
-      }
-      setDone(
-        exclude
-          ? t("generated.excluded", { count: outcome.count })
-          : t("generated.kept", { count: outcome.count }),
-      );
-      // The answered rows and their buttons go with the reload: focus stays in the dialog.
-      heading.current?.focus();
-      setRound((n) => n + 1);
-    });
+    const ids = entries.map((entry) => entry.id);
+    setAnswered((before) => withAnswered(before, ids));
+    setFailure(null);
+    // The answered rows and their buttons are gone at once: focus stays in the dialog.
+    heading.current?.focus();
+    void backend.answerGenerated(warning.folderId, ids, exclude).then(
+      (outcome) => {
+        if (outcome.kind === "full") {
+          setAnswered((before) => withoutAnswered(before, ids));
+          setDone(t("generated.full"));
+          return;
+        }
+        setDone(
+          exclude
+            ? t("generated.excluded", { count: outcome.count })
+            : t("generated.kept", { count: outcome.count }),
+        );
+      },
+      (caught: unknown) => {
+        setAnswered((before) => withoutAnswered(before, ids));
+        setFailure(caught);
+      },
+    );
   };
   return (
     <Dialog labelledBy={titleId} describedBy={bodyId} size="medium" onClose={onClose}>
@@ -298,19 +327,15 @@ export function GeneratedDialog({
       <p id={bodyId} className="dialog-body">
         {t("generated.dialogBody")}
       </p>
-      {loaded.status === "loading" && <Loading />}
-      {loaded.status === "failed" && <Feedback tone="error">{errorText(loaded.error, t)}</Feedback>}
       {/* All answered: the dialog stays and says so, with the last answer's line below. Closing
           by itself would take the person's place away under the cursor and the screen reader's
           focus; one sentence and "Schließen" is calmer. */}
-      {loaded.status === "ready" && loaded.data.length === 0 && (
-        <p className="dialog-body">{t("generated.allAnswered")}</p>
-      )}
-      {loaded.status === "ready" && loaded.data.length > 0 && (
+      {rows.length === 0 && <p className="dialog-body">{t("generated.allAnswered")}</p>}
+      {rows.length > 0 && (
         <ul className="plain-list">
-          {loaded.data.map((entry) => {
+          {rows.map((entry) => {
             const name = displayName(entry.path);
-            const files = filesText(entry.files, t);
+            const files = filesText(filesLine(counts, entry.id), t);
             return (
               <li key={entry.id} className="plain-item with-action">
                 <span className="plain-text">
@@ -324,7 +349,6 @@ export function GeneratedDialog({
                 <button
                   type="button"
                   className="button secondary"
-                  disabled={action.pending}
                   aria-label={`${t("generated.keep")}: ${name}`}
                   onClick={() => {
                     answer([entry], false);
@@ -335,7 +359,6 @@ export function GeneratedDialog({
                 <button
                   type="button"
                   className="button secondary"
-                  disabled={action.pending}
                   aria-label={`${t("generated.exclude")}: ${name}`}
                   onClick={() => {
                     answer([entry], true);
@@ -349,15 +372,14 @@ export function GeneratedDialog({
         </ul>
       )}
       {done !== null && <Feedback tone="ok">{done}</Feedback>}
-      {action.error !== null && <Feedback tone="error">{errorText(action.error, t)}</Feedback>}
+      {failure !== null && <Feedback tone="error">{errorText(failure, t)}</Feedback>}
       <div className="dialog-actions">
-        {loaded.status === "ready" && loaded.data.length > 1 && (
+        {rows.length > 1 && (
           <button
             type="button"
             className="button secondary"
-            disabled={action.pending}
             onClick={() => {
-              answer(loaded.data, true);
+              answer(rows, true);
             }}
           >
             {t("generated.excludeAll")}

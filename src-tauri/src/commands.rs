@@ -11,10 +11,10 @@ use std::time::Duration;
 use hangar_drive_sync::api::{
     AcceptedHeads, ApiResult, BeginError, ChangePage, ConflictGroup, Device, DeviceList,
     DeviceNameError, FixServerError, FolderRefusal, FolderRefusalView, GeneratedAnswer,
-    GeneratedEntry, InspectedLink, InviteCheck, InviteError, LinkProblem, NameError, NameIssue,
-    NotSyncedEntry, NumberRows, PairError, PauseDuration, QrMatrix, RecoverError, RecoveryCodeView,
-    RecoveryReminder, RenameError, RestoreOutcome, ServerNumberView, SetupState, Snapshot,
-    Timeline, TrashItem, VersionTree, Warning,
+    GeneratedEntry, GeneratedFiles, InspectedLink, InviteCheck, InviteError, LinkProblem,
+    NameError, NameIssue, NotSyncedEntry, NumberRows, PairError, PauseDuration, QrMatrix,
+    RecoverError, RecoveryCodeView, RecoveryReminder, RenameError, RestoreOutcome,
+    ServerNumberView, SetupState, Snapshot, Timeline, TrashItem, VersionTree, Warning,
 };
 use hangar_drive_sync::error::SyncError;
 use serde::{Deserialize, Serialize};
@@ -1715,16 +1715,29 @@ pub async fn list_exclusions(
         .await
 }
 
-/// A folder's open generated directories with the files below each, for the dialog that
-/// decides them one by one.
+/// The files below each of a folder's open generated directories, for the dialog that decides
+/// them one by one. The dialog lists the directories from the warning at once; the counts come
+/// after.
 #[tauri::command]
-pub async fn list_generated(
+pub async fn count_generated(
     shell: State<'_, Shell>,
     folder_id: String,
-) -> Answer<Vec<GeneratedEntry>> {
-    shell
-        .engine(move |core| core.list_generated(&folder_id))
+) -> Answer<Vec<GeneratedFiles>> {
+    count_generated_with(&shell, folder_id).await
+}
+
+/// The engine hands out what to count in one short call; the walk of the disk runs on a
+/// blocking thread of its own, so it neither waits for a busy engine thread (which answers only
+/// between slices of work) nor holds it up. Walks run one at a time: a second waits for the
+/// first instead of being refused, so a window that opens the list again still gets its numbers.
+async fn count_generated_with(shell: &Shell, folder_id: String) -> Answer<Vec<GeneratedFiles>> {
+    let job = shell
+        .engine(move |core| core.generated_count(&folder_id))
+        .await?;
+    let _turn = shell.counting.lock().await;
+    tauri::async_runtime::spawn_blocking(move || job.run())
         .await
+        .map_err(|e| CommandError::unexpected(e.to_string()))
 }
 
 /// The answer to a folder's `generated` warning: exclude the listed directories on this device
@@ -3067,7 +3080,7 @@ macro_rules! command_handler {
             $crate::commands::delete_folder_everywhere,
             $crate::commands::list_not_synced,
             $crate::commands::list_exclusions,
-            $crate::commands::list_generated,
+            $crate::commands::count_generated,
             $crate::commands::answer_generated,
             $crate::commands::include_excluded,
             $crate::commands::get_folder_number,
@@ -3182,7 +3195,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "delete_folder_everywhere",
     "list_not_synced",
     "list_exclusions",
-    "list_generated",
+    "count_generated",
     "answer_generated",
     "include_excluded",
     "get_folder_number",
@@ -3867,6 +3880,53 @@ mod tests {
         )
         .unwrap());
         (shell, events)
+    }
+
+    // The dialog of generated directories gets its counts from a walk on a blocking thread, not
+    // on the engine thread; a second count while one runs waits for it.
+    #[test]
+    fn generated_directories_are_counted_off_the_engine_thread() {
+        let disk = std::sync::Arc::new(hangar_drive_sync::memory::MemFs::new(true));
+        let (shell, _events) = set_up_shell_on(Some(std::sync::Arc::clone(&disk)));
+        let p = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+        assert!(disk.user_mkdir(&p(&["web"])));
+        assert!(disk.user_write(&p(&["web", "package.json"]), b"{}"));
+        assert!(disk.user_mkdir(&p(&["web", "node_modules"])));
+        assert!(disk.user_mkdir(&p(&["web", "node_modules", "a"])));
+        assert!(disk.user_write(&p(&["web", "node_modules", "a", "index.js"]), b"1"));
+        assert!(disk.user_write(&p(&["web", "node_modules", "a", "package.json"]), b"{}"));
+        let folder = tauri::async_runtime::block_on(shell.engine(|core| {
+            let folder = core.add_folder("mem:/Docs", "Docs")?;
+            core.tick();
+            core.tick();
+            Ok(folder)
+        }))
+        .unwrap();
+
+        // A walk runs already: two more counts wait for it instead of being refused, and both
+        // get their numbers once it is done.
+        let running = shell.counting.try_lock().expect("no count runs yet");
+        let (first, second) = std::thread::scope(|scope| {
+            let count = || {
+                let folder = folder.clone();
+                let shell = &shell;
+                scope.spawn(move || {
+                    tauri::async_runtime::block_on(count_generated_with(shell, folder))
+                })
+            };
+            let (first, second) = (count(), count());
+            std::thread::sleep(Duration::from_millis(200));
+            assert!(!first.is_finished() && !second.is_finished(), "they wait");
+            drop(running);
+            (first.join().unwrap(), second.join().unwrap())
+        });
+        for counts in [first.unwrap(), second.unwrap()] {
+            assert_eq!(counts.len(), 1);
+            let shown = serde_json::to_value(&counts[0]).unwrap();
+            assert_eq!(shown["files"], json!(2));
+            assert!(shown["id"].is_string());
+        }
+        assert!(shell.counting.try_lock().is_ok(), "free again");
     }
 
     fn setup_state(shell: &Shell) -> serde_json::Value {

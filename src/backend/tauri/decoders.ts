@@ -20,6 +20,7 @@ import type {
   FolderPlace,
   GeneratedAnswer,
   GeneratedEntry,
+  GeneratedFiles,
   HeadsAnswer,
   InspectedLink,
   InviteCheck,
@@ -337,6 +338,10 @@ export const recoveryReminder = object({
 }) satisfies Decoder<RecoveryReminder>;
 
 export const exclusions = array(generatedEntry);
+
+export const generatedFiles = array(
+  object({ id: str, files: nullable(num) }) satisfies Decoder<GeneratedFiles>,
+);
 
 export const notSynced = array(
   object({

@@ -48,6 +48,7 @@ import type {
   NameIssue,
   GeneratedAnswer,
   GeneratedEntry,
+  GeneratedFiles,
   NotSyncedEntry,
   NumberRows,
   PairAnswer,
@@ -135,6 +136,11 @@ export interface MockControls {
   nativeConfirm: "yes" | "no";
   /** The folder's list of exclusions is full: an answer to exclude comes back "full". */
   exclusionsFull: boolean;
+  /**
+   * `countGenerated` and `answerGenerated` wait until `releaseGenerated()`, as they do while the
+   * engine hashes a large folder.
+   */
+  holdGenerated: boolean;
   /** What "Update now" finds; "off" is a build without an updater key (`About.updates`). */
   update: "upToDate" | "installed" | "off";
   /** How a new device answers the next pairing offer of this device. */
@@ -175,6 +181,7 @@ const DEFAULT_CONTROLS: MockControls = {
   save: "saved",
   nativeConfirm: "yes",
   exclusionsFull: false,
+  holdGenerated: false,
   pairLookAlike: null,
   update: "installed",
   pairAnswer: "link",
@@ -224,6 +231,8 @@ export class MockBackend implements Backend {
   private places = new Map<string, { path: string; name: string }>();
   private hiddenTrash = new Set<string>();
   private counter = 0;
+  /** Calls of generated directories held by `controls.holdGenerated`. */
+  private heldGenerated: (() => void)[] = [];
   /** Events sent before the window listened, delivered when it subscribes (like the shell). */
   private held: BackendEvent[] = [];
   private readonly trafficListeners = new Set<(sample: TrafficSample) => void>();
@@ -1161,8 +1170,23 @@ export class MockBackend implements Backend {
     return [...(this.state.exclusions[folderId] ?? [])];
   }
 
-  async listGenerated(folderId: FolderId): Promise<readonly GeneratedEntry[]> {
-    await this.call(`listGenerated:${folderId}`);
+  /** Lets every held call of generated directories go on (`controls.holdGenerated`). */
+  releaseGenerated(): void {
+    const held = this.heldGenerated;
+    this.heldGenerated = [];
+    for (const resume of held) resume();
+  }
+
+  private async waitIfHeld(): Promise<void> {
+    if (!this.controls.holdGenerated) return;
+    await new Promise<void>((resolve) => {
+      this.heldGenerated.push(resolve);
+    });
+  }
+
+  async countGenerated(folderId: FolderId): Promise<readonly GeneratedFiles[]> {
+    await this.call(`countGenerated:${folderId}`);
+    await this.waitIfHeld();
     const warning = this.state.warnings.find(
       (w) => w.kind === "generated" && w.folderId === folderId,
     );
@@ -1170,7 +1194,7 @@ export class MockBackend implements Backend {
     // A stable count per entry, the first at the limit ("more than"), and from the fifth on
     // none: the engine's counting budget of one listing ran out before them.
     return warning.entries.map((entry, index) => ({
-      ...entry,
+      id: entry.id,
       files: index === 0 ? GENERATED_COUNT_LIMIT : index >= 4 ? null : 40 + index * 1_311,
     }));
   }
@@ -1181,6 +1205,7 @@ export class MockBackend implements Backend {
     exclude: boolean,
   ): Promise<GeneratedAnswer> {
     await this.call(`answerGenerated:${folderId}:${entryIds.join(",")}:${String(exclude)}`);
+    await this.waitIfHeld();
     const warning = this.state.warnings.find(
       (w) => w.kind === "generated" && w.folderId === folderId,
     );

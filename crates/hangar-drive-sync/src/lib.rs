@@ -42,7 +42,8 @@
 //! | `disconnectThisDevice` | `disconnect_this_device` |
 //! | `resetDevice`, `resetDeviceDiscardingRecovery` | `reset_device` (refused with `RecoveryPending` while a recovery is pending), `reset_device_discarding_recovery` |
 //! | `listNotSynced`, `getFolderNumber` | same names |
-//! | `listExclusions`, `listGenerated`, `answerGenerated`, `includeExcluded` | same names, after the `generated` warning ([`exclusions`]) |
+//! | `listExclusions`, `answerGenerated`, `includeExcluded` | same names, after the `generated` warning ([`exclusions`]) |
+//! | `countGenerated` | `generated_count`, whose job the app runs off the engine thread ([`exclusions::FileCountJob`]) |
 //! | `listMassDelete`, `resolveMassDelete` | same names (folder ID from the warning) |
 //! | `listIncomingDelete`, `resolveIncomingDelete` | same names, with `incoming_delete_revision` read before the app's native confirmation |
 //! | `resolveSuspicious` | `resolve_suspicious`, with `suspicious_revision` read before the app's native confirmation (folder ID from the warning) |

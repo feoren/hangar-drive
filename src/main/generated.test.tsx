@@ -12,6 +12,7 @@ import {
   click,
   dialog,
   dialogTitle,
+  flush,
   maybeButton,
   renderApp,
 } from "../test/harness";
@@ -100,6 +101,61 @@ describe("generated directories", () => {
     expect(dialog()?.textContent).toContain("Alles beantwortet.");
     expect(dialog()?.textContent).toContain("3 Ordner sind auf diesem Gerät ausgenommen.");
     expect(maybeButton("Alle ausnehmen")).toBeUndefined();
+  });
+
+  it("lists the directories at once while the engine is busy, and answers without waiting", async () => {
+    const { mock } = await renderApp("generatedMany");
+    // The engine hashes a large folder: neither the count nor an answer comes back yet.
+    mock.controls.holdGenerated = true;
+    await click("Ansehen");
+    expect(mock.calls).toContain("countGenerated:f-main");
+    expect(dialogTitle()).toBe("5 erzeugte Ordner in „Hangar Drive“");
+    const rows = all(".plain-item").map((row) => row.textContent);
+    expect(rows).toHaveLength(5);
+    expect(rows[0]).toContain("Node.js-Pakete · Dateien werden gezählt …");
+    // An answered row leaves at once, before the engine has answered.
+    await click(button("Ausnehmen: target"));
+    expect(mock.calls).toContain("answerGenerated:f-main:g-target:true");
+    expect(all(".plain-item")).toHaveLength(4);
+    expect(dialogTitle()).toBe("4 erzeugte Ordner in „Hangar Drive“");
+    expect(document.activeElement).toBe(document.querySelector('[role="dialog"] h2'));
+    // "Exclude all" needs no count either: it names exactly the rows still shown.
+    await click("Alle ausnehmen");
+    expect(mock.calls).toContain(
+      "answerGenerated:f-main:g-web-modules,g-venv,g-app-modules,g-docs-cache:true",
+    );
+    expect(dialog()?.textContent).toContain("Alles beantwortet.");
+    // The engine catches up: the answers land, and the counts of the rows that are left.
+    mock.controls.holdGenerated = false;
+    mock.releaseGenerated();
+    await flush();
+    expect(dialog()?.textContent).toContain("4 Ordner sind auf diesem Gerät ausgenommen.");
+    expect(all(".plain-item")).toHaveLength(0);
+  });
+
+  it("shows the counts once they are there", async () => {
+    const { mock } = await renderApp("generatedMany");
+    mock.controls.holdGenerated = true;
+    await click("Ansehen");
+    expect(all(".plain-item")[1]?.textContent).toContain("Dateien werden gezählt");
+    mock.controls.holdGenerated = false;
+    mock.releaseGenerated();
+    await flush();
+    const rows = all(".plain-item").map((row) => row.textContent);
+    expect(rows[0]).toContain("mehr als 100.000 Dateien");
+    expect(rows[1]).toContain("1.351 Dateien");
+    expect(rows[4]).not.toContain("Dateien");
+  });
+
+  it("brings a row back with the error when its answer fails", async () => {
+    const { mock } = await renderApp("generatedMany");
+    await click("Ansehen");
+    mock.controls.failNext = "unexpected";
+    await click(button("Ausnehmen: target"));
+    expect(all(".plain-item")).toHaveLength(5);
+    expect(button("Ausnehmen: target")).toBeDefined();
+    expect(dialog()?.querySelector(".feedback-error")?.textContent).toBeTruthy();
+    expect(dialog()?.textContent).not.toContain("ausgenommen.");
   });
 
   it("says so when the folder cannot exclude more", async () => {

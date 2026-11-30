@@ -69,7 +69,7 @@ use hangar_drive_protocol::name::check_name;
 
 use crate::names::{conflict_copy_name, date_label, LabelWords};
 use crate::ports::{
-    EntryType, Expect, FileSystem, FsError, ListEntry, PartialCheck, PartialFile, Stat,
+    DirLister, EntryType, Expect, FileSystem, FsError, ListEntry, PartialCheck, PartialFile, Stat,
 };
 use crate::trash::{Trashed, QUARANTINE_DIR};
 
@@ -1080,6 +1080,21 @@ impl FileSystem for LocalFs {
     fn change_stamp(&self, path: &[String]) -> Option<u64> {
         self.locate(path).ok()??.change_stamp().ok()?
     }
+
+    fn lister(&self) -> Option<Arc<dyn DirLister>> {
+        // A clone shares the directory IDs the index knows (L1), so a listing on another thread
+        // checks the same directories as the engine's own.
+        Some(Arc::new(Lister(self.clone())))
+    }
+}
+
+/// [`LocalFs::lister`]: lists and does nothing else.
+struct Lister(LocalFs);
+
+impl DirLister for Lister {
+    fn list(&self, path: &[String]) -> Result<Vec<ListEntry>, FsError> {
+        self.0.list(path)
+    }
 }
 
 #[cfg(test)]
@@ -1926,6 +1941,11 @@ mod link_swap_tests {
             );
             assert_eq!(fs.stat(&p(&["a", "f"])), Err(FsError::Changed));
             assert_eq!(fs.list(&p(&["a"])), Err(FsError::Changed));
+            // The view for the count off the engine thread checks the same.
+            let lister = fs
+                .lister()
+                .expect("a local root lists off the engine thread");
+            assert_eq!(lister.list(&p(&["a"])), Err(FsError::Changed));
 
             assert_eq!(scene.outside_state(), before);
             assert!(scene.root.join("b0").exists());

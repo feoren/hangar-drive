@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-count-generated"
+description = "Enables the count_generated command without any pre-configured scope."
+commands.allow = ["count_generated"]
+
+[[permission]]
+identifier = "deny-count-generated"
+description = "Denies the count_generated command without any pre-configured scope."
+commands.deny = ["count_generated"]

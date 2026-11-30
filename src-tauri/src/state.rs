@@ -133,6 +133,11 @@ pub struct Shell {
     pub policy: Mutex<Policy>,
     /// A file dialog is open; a second one waits for nothing and is refused as busy.
     pub dialog_open: AtomicBool,
+    /// Taken while the files below generated directories are counted off the engine thread
+    /// (`count_generated`): counts walk the disk one at a time, a second waits for the first, so
+    /// asking again and again never walks it more than once at once (security re-check N-new-1).
+    /// The async lock lets a waiting count hold no blocking thread.
+    pub counting: tauri::async_runtime::Mutex<()>,
     /// Counts clipboard writes, so a delayed clear never removes what was copied after it.
     pub clipboard_writes: Arc<AtomicU64>,
     /// The code or link last copied, cleared from the clipboard before the app ends (security
@@ -182,6 +187,7 @@ impl Shell {
             snapshot: Mutex::new(None),
             policy: Mutex::new(Policy::default()),
             dialog_open: AtomicBool::new(false),
+            counting: tauri::async_runtime::Mutex::new(()),
             clipboard_writes: Arc::new(AtomicU64::new(0)),
             clipboard_secret: crate::clipboard::HeldSecret::default(),
             places: Places::default(),

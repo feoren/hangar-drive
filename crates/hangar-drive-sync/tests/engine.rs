@@ -958,3 +958,62 @@ fn a_folder_shows_the_size_of_its_files_after_the_first_scan() {
     a.tick();
     assert_eq!(a.snapshot().folders[0].bytes, Some(300));
 }
+
+/// The files below a folder's open generated directories are counted off the engine thread:
+/// the engine hands out a job with a read-only view of the root, and another thread runs it,
+/// while the engine works on.
+#[test]
+fn generated_directories_are_counted_off_the_engine_thread() {
+    use hangar_drive_sync::api::{GeneratedFiles, Warning};
+    let shared = MemServer::new_shared();
+    let disks: Disks = Rc::default();
+    let clock = ManualClock::at(1_795_651_200_000);
+    let mut a = core(&shared, &disks, &clock, 1);
+    set_up(&mut a);
+    a.add_folder("mem:/a/Docs", "Docs").unwrap();
+    let fs = disk(&disks, "mem:/a/Docs");
+    assert!(fs.user_mkdir(&p(&["web"])));
+    assert!(fs.user_write(&p(&["web", "package.json"]), b"{}"));
+    assert!(fs.user_mkdir(&p(&["web", "node_modules"])));
+    assert!(fs.user_mkdir(&p(&["web", "node_modules", "left-pad"])));
+    assert!(fs.user_write(&p(&["web", "node_modules", "left-pad", "index.js"]), b"1"));
+    assert!(fs.user_write(
+        &p(&["web", "node_modules", "left-pad", "package.json"]),
+        b"{}"
+    ));
+    a.tick();
+    a.tick();
+    let snapshot = a.snapshot();
+    let Some(Warning::Generated {
+        folder_id, entries, ..
+    }) = snapshot
+        .warnings
+        .iter()
+        .find(|w| matches!(w, Warning::Generated { .. }))
+    else {
+        panic!("the scan asks about node_modules");
+    };
+    assert_eq!(entries.len(), 1);
+
+    let job = a.generated_count(folder_id).unwrap();
+    let counting = std::thread::spawn(move || job.run());
+    // The engine is free meanwhile; the count is of the disk as the job lists it.
+    a.tick();
+    let counts = counting.join().expect("the count thread");
+    assert_eq!(
+        counts,
+        vec![GeneratedFiles {
+            id: entries[0].id.clone(),
+            files: Some(2),
+        }]
+    );
+    assert!(a.generated_count("not-a-folder").is_err());
+
+    // A count handed out before the folder is stopped lists nothing more.
+    let job = a.generated_count(folder_id).unwrap();
+    a.stop_folder(folder_id).unwrap();
+    let counts = std::thread::spawn(move || job.run())
+        .join()
+        .expect("the count thread");
+    assert_eq!(counts[0].files, None);
+}
