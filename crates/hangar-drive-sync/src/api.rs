@@ -200,6 +200,37 @@ pub enum FolderStatus {
     },
 }
 
+/// The local work of an active folder before its files can go up (ADR 0001, amendment
+/// "preparation progress and folder status icon"): the transfers themselves stay in
+/// [`FolderStatus`]. Counts only what the scan reads anyway, never an extra pass over the disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum FolderPhase {
+    /// No local work beyond the usual checks, or the folder is not active.
+    Idle,
+    /// The first walk of a folder lists its directories; how much there is to read is not known
+    /// yet. Only a live snapshot during the walk shows it.
+    Scanning,
+    /// Files are read and hashed over several rounds, so they can be sealed and uploaded.
+    #[serde(rename_all = "camelCase")]
+    Preparing {
+        /// Files hashed since the preparation began.
+        files_done: u64,
+        /// Files hashed plus the files still to hash.
+        files_total: u64,
+        /// Bytes read for hashing since the preparation began, parts of large files included.
+        bytes_done: u64,
+        /// Bytes read plus the bytes of the files still to hash.
+        bytes_total: u64,
+    },
+    /// Nothing else to do, but large files of the folder wait for the device's conditions (a
+    /// metered network, the energy saver); the summary's waiting line says how many.
+    Waiting {
+        /// Why they wait.
+        reason: crate::ports::HoldReason,
+    },
+}
+
 /// One synced folder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -212,6 +243,8 @@ pub struct Folder {
     pub path: String,
     /// Its status.
     pub status: FolderStatus,
+    /// Its local work before files can go up.
+    pub phase: FolderPhase,
     /// Days without news from the other devices, above the threshold.
     pub freeze_days: Option<u32>,
     /// Entries never synced, with the files of [`Self::held_count`].

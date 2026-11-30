@@ -549,6 +549,7 @@ mod tests {
                 status: FolderStatus::Stopped {
                     reason: StopReasonApi::OlderState,
                 },
+                phase: hangar_drive_sync::api::FolderPhase::Idle,
                 freeze_days: None,
                 not_synced_count: 2,
                 held_count: 0,

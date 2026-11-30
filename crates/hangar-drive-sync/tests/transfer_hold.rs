@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use hangar_drive_protocol::ids::{base64url, DeviceId};
-use hangar_drive_sync::api::{ApiResult, BackendEvent, PairResult};
+use hangar_drive_sync::api::{ApiResult, BackendEvent, FolderPhase, PairResult};
 use hangar_drive_sync::engine::{EngineCore, EnginePorts, EngineSettings};
 use hangar_drive_sync::memory::{
     ManualClock, MemFs, MemServer, MemStore, SeededRandom, ServerState, SharedKeychain,
@@ -209,6 +209,13 @@ fn large_uploads_wait_while_held_and_go_once_released() {
         Some(HoldReason::MeteredNetwork),
         "the summary names the reason for the window"
     );
+    // The row says it waits instead of reading as up to date.
+    assert_eq!(
+        a.snapshot().folders[0].phase,
+        FolderPhase::Waiting {
+            reason: HoldReason::MeteredNetwork
+        }
+    );
     // A change to a held file keeps it held; the old content was never sent.
     disk.user_write(&p(&["big.bin"]), &large(2));
     world.settle(&mut [&mut a, &mut b]);
@@ -255,6 +262,12 @@ fn large_downloads_wait_while_held_and_small_ones_go() {
         b.snapshot().sync.waiting_reason,
         Some(HoldReason::EnergySaver)
     );
+    assert_eq!(
+        b.snapshot().folders[0].phase,
+        FolderPhase::Waiting {
+            reason: HoldReason::EnergySaver
+        }
+    );
     // B's own small change still goes up while the large download waits.
     b_disk.user_write(&p(&["from-b.txt"]), b"b");
     world.settle(&mut [&mut a, &mut b]);
@@ -267,4 +280,5 @@ fn large_downloads_wait_while_held_and_small_ones_go() {
     world.settle(&mut [&mut a, &mut b]);
     assert_eq!(b_disk.read_all(&p(&["big.bin"])).unwrap(), large(5));
     assert_eq!(b.snapshot().sync.waiting_metered, 0);
+    assert_eq!(b.snapshot().folders[0].phase, FolderPhase::Idle);
 }

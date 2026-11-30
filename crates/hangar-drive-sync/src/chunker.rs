@@ -80,6 +80,13 @@ pub struct PartialHash {
 }
 
 impl PartialHash {
+    /// The bytes of the file read so far: the chunks hashed, at most the file's size.
+    pub fn bytes_read(&self) -> u64 {
+        (self.chunks.len() as u64)
+            .saturating_mul(CHUNK_SIZE)
+            .min(self.stat.size)
+    }
+
     /// Whether hashing may go on from these chunks for a file that now has `stat` and change
     /// stamp `changed` (module docs).
     fn fits(

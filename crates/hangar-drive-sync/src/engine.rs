@@ -1628,6 +1628,19 @@ impl EngineCore {
         }
     }
 
+    /// A folder's local work ([`FolderSync::phase`]); a folder with nothing else to do whose
+    /// large files wait for the device's conditions shows as waiting, so its row does not read
+    /// as up to date.
+    fn folder_phase(f: &LocalFolder) -> FolderPhase {
+        match (f.sync.phase(), Self::folder_status(f)) {
+            (FolderPhase::Idle, FolderStatus::UpToDate) => match f.sync.held_transfers() {
+                (count, Some(reason)) if count > 0 => FolderPhase::Waiting { reason },
+                _ => FolderPhase::Idle,
+            },
+            (phase, _) => phase,
+        }
+    }
+
     /// The window's numbers of a folder: kept with the folder's [`crate::folder::SummaryKey`]
     /// and computed again only when it changed, so a snapshot of an unchanged folder of 100,000
     /// files does not walk its trees.
@@ -1788,6 +1801,7 @@ impl EngineCore {
                 name: meta.name.clone(),
                 path: f.path.clone(),
                 status: Self::folder_status(f),
+                phase: Self::folder_phase(f),
                 freeze_days: None,
                 not_synced_count: (meta.not_synced.len() as u64).saturating_add(held),
                 held_count: held,
@@ -1927,6 +1941,7 @@ impl EngineCore {
                 name: u.name.clone(),
                 path: u.path.clone(),
                 status: FolderStatus::Stopped { reason: u.reason },
+                phase: FolderPhase::Idle,
                 freeze_days: None,
                 not_synced_count: 0,
                 held_count: 0,

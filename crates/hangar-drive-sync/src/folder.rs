@@ -41,6 +41,7 @@ pub use pull::MAX_PULL_COMMITS;
 pub(crate) use pull::{PullMode, PullVerdict, Pulled};
 
 use crate::account::Account;
+use crate::api::FolderPhase;
 use crate::apply::{apply, ActionError, DiskActions};
 use crate::chunker::{hash_many, ChunkError, HashJob, PartialHash};
 use crate::codec::{self, CodecError, Encoded, FolderCrypto};
@@ -893,6 +894,12 @@ pub struct FolderSync {
     /// progress does not drive the loop without its pause (security review of the client
     /// changes, LOW 3). Not stored.
     hashed_in_scan: bool,
+    /// The counters of a preparation that spans rounds: files left unhashed at the budget
+    /// make the next rounds go on with it ([`crate::progress::Preparation`]). Not stored.
+    preparation: Option<crate::progress::Preparation>,
+    /// The first walk of the folder is under way (the local tree does not show the disk yet).
+    /// Only within a round. Not stored.
+    scanning: bool,
     /// The commits a round of this folder may still make at once, and when the bucket was last
     /// filled ([`FolderSettings::publish_interval_ms`]). Not stored.
     publish_tokens: u32,
@@ -2167,6 +2174,8 @@ impl FolderSync {
             sending_in_flight: false,
             saved_meta: None,
             hashed_in_scan: false,
+            preparation: None,
+            scanning: false,
             publish_tokens: PUBLISH_BURST,
             publish_filled_ms: None,
             hold_until: None,
@@ -2252,6 +2261,8 @@ impl FolderSync {
             sending_in_flight: false,
             saved_meta,
             hashed_in_scan: false,
+            preparation: None,
+            scanning: false,
             publish_tokens: PUBLISH_BURST,
             publish_filled_ms: None,
             hold_until: None,
@@ -2807,6 +2818,8 @@ impl FolderSync {
         };
         self.commits_sent = 0;
         let result = self.round_inner(cx);
+        // The walk is over either way; a live snapshot showed it while it ran.
+        self.scanning = false;
         self.gated = false;
         self.commits_left = None;
         self.round_commits = std::mem::take(&mut self.commits_sent);
@@ -2873,6 +2886,26 @@ impl FolderSync {
             .values()
             .fold(0u64, |s, b| s.saturating_add(*b));
         (self.deferred.len() as u64, bytes)
+    }
+
+    /// The folder's local work for the window ([`FolderPhase`]): the first walk, or a
+    /// preparation that spans rounds, with the bytes already read of large files hashed in
+    /// parts. Idle while the folder is not active, so a pause or a stop shows its own status.
+    pub fn phase(&self) -> FolderPhase {
+        if self.meta.state != FolderState::Active {
+            return FolderPhase::Idle;
+        }
+        if self.scanning {
+            return FolderPhase::Scanning;
+        }
+        match &self.preparation {
+            Some(p) => p.phase(
+                self.partial_hashes
+                    .values()
+                    .fold(0u64, |sum, h| sum.saturating_add(h.bytes_read())),
+            ),
+            None => FolderPhase::Idle,
+        }
     }
 
     /// Whether the round's budget is spent at `until`, or a command waits for the engine
@@ -3084,6 +3117,7 @@ impl FolderSync {
         self.meta.state = FolderState::Stopped(StopReason::LocalTooLarge);
         self.scan_scope = ScanScope::Paths(BTreeSet::new());
         self.too_large_at = Some(now);
+        self.preparation = None;
     }
 
     /// Whether a folder stopped as too large tries again now: after the hourly full scan was
@@ -3703,6 +3737,14 @@ impl FolderSync {
                     Some(set)
                 }
             };
+        // The first walk of a folder can list hundreds of thousands of entries before anything
+        // is hashed: the window learns it at once instead of after the pass.
+        if relist.is_none() && !self.local_known {
+            self.scanning = true;
+            cx.settings
+                .progress
+                .phase(&self.folder.to_string(), FolderPhase::Scanning);
+        }
         let mut found: Vec<(Vec<String>, Stat)> = Vec::new();
         let mut unreadable: Vec<Vec<String>> = Vec::new();
         let mut not_synced: Vec<(String, String)> = match &relist {
@@ -4310,6 +4352,23 @@ impl FolderSync {
             deferrable = order.iter().map(|i| deferrable[*i]).collect();
         }
         self.hashed_in_scan = !jobs.is_empty();
+        // What is left to hash is the preparation's remaining work: counted from the stats the
+        // walk read anyway, so the progress costs no extra pass over the disk.
+        if !jobs.is_empty() {
+            let left = job_items
+                .iter()
+                .fold(0u64, |sum, (_, _, stat)| sum.saturating_add(stat.size));
+            self.preparation
+                .get_or_insert_with(Default::default)
+                .plan(jobs.len() as u64, left);
+        }
+        // The walk is over: the live snapshots of the rest of the pass (its uploads) must not
+        // keep showing it. Throttled like any phase report; a later live snapshot carries it.
+        if std::mem::take(&mut self.scanning) {
+            cx.settings
+                .progress
+                .phase(&self.folder.to_string(), self.phase());
+        }
 
         // 4. Hash, in parallel with backpressure, in batches so the round's work budget is
         // checked between them. `None`: left for the next scan.
@@ -4392,6 +4451,19 @@ impl FolderSync {
                 self.cut = true;
                 break;
             }
+        }
+        // A file left for the next scan keeps the preparation going; without one it is over.
+        let mut left_for_next = false;
+        if let Some(prep) = &mut self.preparation {
+            for ((_, _, stat), result) in job_items.iter().zip(&results) {
+                match result {
+                    Some(_) => prep.hashed(stat.size),
+                    None => left_for_next = true,
+                }
+            }
+        }
+        if !left_for_next {
+            self.preparation = None;
         }
         // The files hashed now, for the check whether they look encrypted.
         let mut shapes: Vec<(ItemId, Vec<String>, Option<Sample>, ContentKey)> = Vec::new();

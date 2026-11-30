@@ -259,6 +259,7 @@ mod tests {
             name: name.into(),
             path: path.into(),
             status,
+            phase: hangar_drive_sync::api::FolderPhase::Idle,
             freeze_days: None,
             not_synced_count: 0,
             held_count: 0,

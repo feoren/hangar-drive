@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hangar_drive_protocol::ids::*;
-use hangar_drive_sync::api::{ApiResult, BackendEvent, FolderStatus, Snapshot};
+use hangar_drive_sync::api::{ApiResult, BackendEvent, FolderPhase, FolderStatus, Snapshot};
 use hangar_drive_sync::engine::{Engine, EngineCore, EnginePorts, EngineSettings};
 use hangar_drive_sync::memory::{
     MemFs, MemServer, MemStore, SeededRandom, ServerState, SharedClock, SharedKeychain,
@@ -337,6 +337,84 @@ fn a_large_first_scan_hashes_in_slices_and_commits_every_file() {
     assert!(snapshot.sync.last_sync.is_some());
     let (most, _, _) = world.objects(&folder);
     assert_eq!(most, 1, "an object was uploaded twice");
+}
+
+#[test]
+fn a_large_first_scan_reports_its_preparation_until_every_file_is_hashed() {
+    const FILES: usize = 100;
+    let world = World::new(SharedClock::at(START_MS));
+    let mut core = world.device(1, &SharedKeychain::default(), &MemStore::new());
+    account_with_files(&world, &mut core, FILES);
+    world
+        .disk("mem:/a/Docs")
+        .set_read_cost(Some(world.clock.cost(20, Duration::ZERO)));
+    assert_eq!(core.snapshot().folders[0].phase, FolderPhase::Idle);
+    let total: u64 = (0..FILES)
+        .map(|i| format!("content of file {i}").len() as u64)
+        .sum();
+
+    core.tick();
+    let FolderPhase::Preparing {
+        files_done,
+        files_total,
+        bytes_done,
+        bytes_total,
+    } = core.snapshot().folders[0].phase
+    else {
+        panic!("the cut scan shows its preparation");
+    };
+    assert_eq!(files_total, FILES as u64);
+    assert_eq!(bytes_total, total);
+    assert!(files_done > 0 && files_done < files_total, "{files_done}");
+    assert!(bytes_done > 0 && bytes_done < bytes_total, "{bytes_done}");
+    // The transfer stays in the status: the files still count as uploads.
+    assert!(matches!(
+        folder_status(&core.snapshot()),
+        FolderStatus::Uploading { .. }
+    ));
+
+    // The counters only grow while the scan goes on, and the total holds.
+    let mut last = bytes_done;
+    let mut passes = 1;
+    while core.has_more_work() {
+        core.tick();
+        passes += 1;
+        assert!(passes < 100, "the scan did not finish");
+        match core.snapshot().folders[0].phase {
+            FolderPhase::Preparing {
+                bytes_done,
+                bytes_total,
+                ..
+            } => {
+                assert_eq!(bytes_total, total);
+                assert!(bytes_done >= last, "{bytes_done} < {last}");
+                last = bytes_done;
+            }
+            FolderPhase::Idle => {}
+            other => panic!("unexpected phase {other:?}"),
+        }
+    }
+    assert_eq!(core.snapshot().folders[0].phase, FolderPhase::Idle);
+    let json = serde_json::to_value(core.snapshot()).unwrap();
+    assert_eq!(json["folders"][0]["phase"]["kind"], "idle");
+}
+
+#[test]
+fn a_paused_folder_shows_no_preparation() {
+    let world = World::new(SharedClock::at(START_MS));
+    let mut core = world.device(1, &SharedKeychain::default(), &MemStore::new());
+    let folder = account_with_files(&world, &mut core, 100);
+    world
+        .disk("mem:/a/Docs")
+        .set_read_cost(Some(world.clock.cost(20, Duration::ZERO)));
+    core.tick();
+    assert!(matches!(
+        core.snapshot().folders[0].phase,
+        FolderPhase::Preparing { .. }
+    ));
+    core.set_folder_paused(&folder.to_string(), true).unwrap();
+    assert_eq!(core.snapshot().folders[0].phase, FolderPhase::Idle);
+    assert_eq!(folder_status(&core.snapshot()), FolderStatus::Paused);
 }
 
 #[test]
@@ -1034,4 +1112,76 @@ fn progress_arrives_several_times_per_second_within_a_round() {
         "bytes left go down: {left:?}"
     );
     drop(handle);
+}
+
+#[test]
+fn the_first_walk_of_a_folder_shows_at_once_as_scanning() {
+    let (handle, events) = Engine::spawn(
+        || {
+            let world = World::new(SharedClock::at(START_MS));
+            let mut core = world.device(1, &SharedKeychain::default(), &MemStore::new());
+            account_with_files(&world, &mut core, 40);
+            Ok(core)
+        },
+        Duration::from_secs(5),
+    )
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut seen = Vec::new();
+    loop {
+        assert!(
+            Instant::now() < deadline,
+            "no live snapshot of the walk: {seen:?}"
+        );
+        if let Ok(BackendEvent::Snapshot { snapshot }) = events.recv_timeout(Duration::from_secs(5))
+        {
+            let phase = snapshot.folders[0].phase;
+            seen.push(phase);
+            if phase == FolderPhase::Scanning {
+                break;
+            }
+        }
+    }
+    // The walk ends within the pass: the snapshot after it shows no walk any more.
+    loop {
+        assert!(Instant::now() < deadline, "the walk never ended: {seen:?}");
+        if let Ok(BackendEvent::Snapshot { snapshot }) = events.recv_timeout(Duration::from_secs(5))
+        {
+            if snapshot.folders[0].phase != FolderPhase::Scanning {
+                break;
+            }
+        }
+    }
+    drop(handle);
+}
+
+#[test]
+fn live_snapshots_after_the_first_walk_no_longer_show_it() {
+    let world = World::new(SharedClock::at(START_MS));
+    let mut core = world.device(1, &SharedKeychain::default(), &MemStore::new());
+    account_with_files(&world, &mut core, 8);
+    // The uploads after the walk take real time, so the pass sends live snapshots of its bytes.
+    let uploads = world.shared.borrow_mut().enable_parallel_uploads();
+    uploads.lock().delay = Duration::from_millis(250);
+    let (tx, events) = std::sync::mpsc::channel();
+    core.send_live_events(tx);
+    let _ = core.first_snapshot();
+    core.tick();
+    let phases: Vec<FolderPhase> = events
+        .try_iter()
+        .filter_map(|e| match e {
+            BackendEvent::Snapshot { snapshot } => Some(snapshot.folders[0].phase),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(phases.first(), Some(&FolderPhase::Scanning), "{phases:?}");
+    assert!(
+        phases.len() >= 2,
+        "no live snapshot during the uploads: {phases:?}"
+    );
+    // The walk ended before the uploads: their snapshots must not say it still runs.
+    assert!(
+        phases[1..].iter().all(|p| *p != FolderPhase::Scanning),
+        "{phases:?}"
+    );
 }

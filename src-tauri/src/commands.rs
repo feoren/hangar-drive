@@ -3395,6 +3395,7 @@ mod tests {
             name: "Docs".into(),
             path: "C:\\Docs".into(),
             status: hangar_drive_sync::api::FolderStatus::UpToDate,
+            phase: hangar_drive_sync::api::FolderPhase::Idle,
             freeze_days: None,
             not_synced_count: 0,
             held_count: 0,
@@ -3409,6 +3410,7 @@ mod tests {
                 "name": "Docs",
                 "path": "C:\\Docs",
                 "status": { "kind": "upToDate" },
+                "phase": { "kind": "idle" },
                 "freezeDays": null,
                 "notSyncedCount": 0,
                 "heldCount": 0,
@@ -3416,6 +3418,34 @@ mod tests {
                 "fileCount": 12,
                 "excludedCount": 2
             })
+        );
+        // A preparation, as the row and the header read it.
+        assert_eq!(
+            serde_json::to_value(hangar_drive_sync::api::FolderPhase::Preparing {
+                files_done: 1,
+                files_total: 4,
+                bytes_done: 380,
+                bytes_total: 1_000,
+            })
+            .unwrap(),
+            json!({
+                "kind": "preparing",
+                "filesDone": 1,
+                "filesTotal": 4,
+                "bytesDone": 380,
+                "bytesTotal": 1000
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(hangar_drive_sync::api::FolderPhase::Scanning).unwrap(),
+            json!({ "kind": "scanning" })
+        );
+        assert_eq!(
+            serde_json::to_value(hangar_drive_sync::api::FolderPhase::Waiting {
+                reason: hangar_drive_sync::ports::HoldReason::EnergySaver,
+            })
+            .unwrap(),
+            json!({ "kind": "waiting", "reason": "energySaver" })
         );
         // The generated directories of a folder, as the banner and the list read them.
         assert_eq!(
