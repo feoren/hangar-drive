@@ -41,7 +41,7 @@ backups, updates and the server key number.
 
    ```sh
    curl http://localhost:8080/api/v1/health
-   # {"version":"0.2.1","protocol_version":1}
+   # {"version":"0.2.2","protocol_version":1}
    ```
 
    The port is bound to `127.0.0.1` only. Devices never talk to it directly.

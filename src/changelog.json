@@ -1,7 +1,7 @@
 [
   {
     "version": "0.2.2",
-    "date": null,
+    "date": "2026-11-30",
     "items": [
       {
         "de": "Ordner, die Programme selbst anlegen (zum Beispiel heruntergeladene Pakete oder Build-Ergebnisse), erkennt die App und fragt einmal, ob sie auf diesem Gerät ausgenommen werden sollen; auf deinen anderen Geräten bleibt alles, wie es ist. Ein target-Ordner, der schon vor diesem Update synchronisiert wurde, wird erst nach cargo clean erkannt.",
