@@ -62,6 +62,12 @@ planned is listed below.
 - **You see what is happening.** Each folder shows its size and number of files. While data moves,
   the header shows upload and download rates of the last minute, with the totals since start in
   its tooltip. The window stays responsive during a long first sync.
+- **Easy on metered networks.** On Windows, large files wait while you are on a network with a data
+  limit or on battery with the energy saver on; small files keep syncing, and _Sync now_ sends the
+  rest anyway.
+- **Generated folders stay on their device.** Folders that programs create themselves, such as
+  `node_modules`, a Rust `target` or a Python environment, are recognised, and the app asks once
+  whether to exclude them on this device. Your other devices are not affected.
 
 ### Nothing is lost silently
 
@@ -74,8 +80,12 @@ planned is listed below.
 - **Mass deletions ask first.** When many files disappear at once, on this computer or from another
   device, Hangar Drive holds the deletions and asks you. The question names the device and since
   when it belongs to your account, so a stolen device cannot pass for another one.
-- **Ransomware protection on the server.** A sudden burst of replaced files makes the server pin the
-  last good state for up to 90 days and warn every device.
+- **Recent changes per folder.** See which file was added, changed, deleted, renamed or moved, when
+  and on which device, and bring a deleted file back with one click.
+- **Ransomware protection on your device and on the server.** Files that suddenly look encrypted
+  are held back for a day instead of being uploaded; from 20 such files the folder stops and asks
+  you, and one click fetches the server's state back. A sudden burst of replaced files also makes
+  the server pin the last good state for up to 90 days and warn every device.
 - **A missing folder pauses.** An unplugged drive or a renamed folder never looks like "delete
   everything".
 
@@ -96,7 +106,9 @@ planned is listed below.
 - **Twelve languages.** English, German, Spanish, French, Italian, Portuguese, Polish, Russian,
   Turkish, Greek, Japanese and Chinese.
 - **Accessible.** Every action works by keyboard and screen reader, down to a window of 640 × 420.
-- **Two settings.** Start at sign-in, and language. Everything else has a sensible default.
+- **Few settings.** Start at sign-in, language, whether the header shows network activity, and
+  whether to check for updates. Signed updates install with one click. Everything else has a
+  sensible default.
 - **Light and dark**, following your system, in the look of the Hangar family.
 
 ## Screenshots
@@ -220,6 +232,7 @@ inside.
 | When objects are uploaded, replaced and fetched                             | File and folder names, paths          |
 | Which device made a change, and how many devices and folders an account has | Folder structure                      |
 | The IP addresses devices connect from                                       | Keys, the recovery code, device names |
+| The hour each device was last seen                                          |                                       |
 
 ### What it does not protect
 
