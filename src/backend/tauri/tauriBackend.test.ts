@@ -105,6 +105,52 @@ describe("tauri backend", () => {
     }
   });
 
+  it("decodes the generated directories and sends exactly the answered entries", async () => {
+    const state = await new MockBackend({ scenario: "generated" }).getSnapshot();
+    const bridge = backendWith({ get_snapshot: JSON.parse(JSON.stringify(state)) });
+    await expect(bridge.backend.getSnapshot()).resolves.toEqual(state);
+    const list = [{ id: "x-1", path: "web/node_modules", kind: "nodeModules", files: null }];
+    const counted = [{ ...list[0], files: 1234 }];
+    const { backend, calls } = backendWith({
+      list_exclusions: list,
+      list_generated: counted,
+      answer_generated: { kind: "done", count: 2 },
+      include_excluded: false,
+    });
+    await expect(backend.listExclusions("f-main")).resolves.toEqual(list);
+    await expect(backend.listGenerated("f-main")).resolves.toEqual(counted);
+    await expect(backend.answerGenerated("f-main", ["g-1", "g-2"], true)).resolves.toEqual({
+      kind: "done",
+      count: 2,
+    });
+    // "No" in the shell's native question about conflict copies.
+    await expect(backend.includeExcluded("f-main", "x-1")).resolves.toBe(false);
+    expect(calls).toEqual([
+      { command: "list_exclusions", args: { folderId: "f-main" } },
+      { command: "list_generated", args: { folderId: "f-main" } },
+      {
+        command: "answer_generated",
+        args: { folderId: "f-main", entryIds: ["g-1", "g-2"], exclude: true },
+      },
+      { command: "include_excluded", args: { folderId: "f-main", entryId: "x-1" } },
+    ]);
+    // A kind this window does not know is no exclusion it could show.
+    const odd = backendWith({
+      list_exclusions: [{ ...list[0], kind: "build" }],
+      answer_generated: { kind: "partly" },
+    });
+    await expect(odd.backend.listExclusions("f-main")).rejects.toMatchObject({
+      code: "badResponse",
+    });
+    await expect(odd.backend.answerGenerated("f-main", [], true)).rejects.toMatchObject({
+      code: "badResponse",
+    });
+    const full = backendWith({ answer_generated: { kind: "full" } });
+    await expect(full.backend.answerGenerated("f-main", ["g-1"], true)).resolves.toEqual({
+      kind: "full",
+    });
+  });
+
   it("sends the cursor of the recent changes and decodes their page", async () => {
     const page = await new MockBackend().getChanges("f-main", null);
     const { backend, calls } = backendWith({ get_changes: JSON.parse(JSON.stringify(page)) });

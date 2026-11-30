@@ -52,6 +52,10 @@ const COMMANDS: &[&str] = &[
     "stop_folder",
     "delete_folder_everywhere",
     "list_not_synced",
+    "list_exclusions",
+    "list_generated",
+    "answer_generated",
+    "include_excluded",
     "get_folder_number",
     "list_mass_delete",
     "resolve_mass_delete",
@@ -239,6 +243,10 @@ const TEXT_KEYS: &[&str] = &[
     "recover.cleanup.askBody",
     "recover.cleanup.device",
     "pair.request.lookAlike",
+    // Syncing an excluded directory again (ADR 0001, generated directories).
+    "excluded.includeAsk",
+    "excluded.includeCopies.",
+    "excluded.include",
     "devices.lookAlike.question",
     "devices.lookAlike.yes",
 ];

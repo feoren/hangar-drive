@@ -7,6 +7,7 @@ import type {
   DeletedFolder,
   Device,
   Folder,
+  GeneratedEntry,
   Millis,
   NameIssue,
   RemoteFolder,
@@ -48,6 +49,8 @@ export interface MockState {
   removedHeads: { readonly folderId: string; readonly heads: readonly RemovedHead[] } | null;
   /** Whether this build can update itself (`About.updates`); false without an updater key. */
   updates: boolean;
+  /** The directories this device excludes, per folder (`listExclusions`). */
+  exclusions: Record<string, GeneratedEntry[]>;
 }
 
 /** Links the deep link scenarios start with. */
@@ -72,6 +75,9 @@ export const SCENARIOS = [
   { id: "storage", label: "Storage above 80 % and notices" },
   { id: "conflicts", label: "Two versions" },
   { id: "names", label: "Names Windows refuses" },
+  { id: "generated", label: "Generated directories found" },
+  { id: "generatedMany", label: "Many generated directories found" },
+  { id: "excluded", label: "Directories excluded on this device" },
   { id: "freeze", label: "No news from other devices" },
   { id: "massDelete", label: "342 files deleted" },
   { id: "incomingDelete", label: "Another device deleted 342 files" },
@@ -164,6 +170,7 @@ function manyFolders(): Folder[] {
       notSyncedCount: i === 1 || i === 7 ? 3 : 0,
       bytes: 120_000_000 + i * 1_870_000_000,
       fileCount: 40 + i * 1311,
+      excludedCount: i === 3 ? 2 : 0,
     });
   }
   return out;
@@ -212,6 +219,7 @@ export function baseState(now: Millis): MockState {
     startLink: null,
     removedHeads: null,
     updates: true,
+    exclusions: {},
   };
 }
 
@@ -251,6 +259,13 @@ function removedHeadsState(state: MockState, devices: readonly string[]): void {
 }
 
 const warn = {
+  generated: (): Warning => ({
+    kind: "generated",
+    id: "w-generated",
+    folderId: "f-main",
+    folderName: "Hangar Drive",
+    entries: fx.generated(),
+  }),
   massDelete: (): Warning => ({
     kind: "massDelete",
     id: "w-delete",
@@ -372,6 +387,26 @@ export function scenarioState(id: ScenarioId, now: Millis): MockState {
       break;
     case "names":
       state.warnings = [namesBanner];
+      break;
+    case "generated":
+      state.warnings = [warn.generated()];
+      break;
+    case "generatedMany":
+      state.warnings = [
+        {
+          kind: "generated",
+          id: "w-generated",
+          folderId: "f-main",
+          folderName: "Hangar Drive",
+          entries: fx.generatedMany(),
+        },
+      ];
+      break;
+    case "excluded":
+      state.exclusions = { "f-main": fx.exclusions() };
+      state.folders = state.folders.map((folder) =>
+        folder.id === "f-main" ? { ...folder, excludedCount: fx.exclusions().length } : folder,
+      );
       break;
     case "freeze":
       state.folders = state.folders.map((folder, index) =>

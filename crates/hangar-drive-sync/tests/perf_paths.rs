@@ -291,6 +291,7 @@ fn measure_the_planner_on_large_trees() {
                 local: &local,
                 delayed: &empty,
                 restore: &empty,
+                excluded: &hangar_drive_sync::exclusions::Excluded::none(),
             },
             &labels,
             &mut Ids(0),

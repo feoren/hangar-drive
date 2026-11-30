@@ -46,6 +46,7 @@ use crate::chunker::{hash_many, ChunkError, HashJob, PartialHash};
 use crate::codec::{self, CodecError, Encoded, FolderCrypto};
 use crate::download::{FetchLane, Fetched, DOWNLOAD_WORKERS, FETCH_WINDOW_BYTES};
 use crate::error::SyncError;
+use crate::exclusions::{Excluded, ExcludedPaths, Exclusions, Place};
 use crate::ignored::{
     carry_ignored, ignored_items, leaving_for_ignored, remove_ignored, same_without_ignored,
     with_ignored_of, without_ignored, without_items,
@@ -547,6 +548,16 @@ pub struct FolderMeta {
     /// Publishes with rekeys whose answer this device has not seen ([`InFlightRec`]).
     #[serde(default)]
     pub in_flight: Vec<InFlightRec>,
+    /// Generated directories this device leaves out, the open findings and the answers
+    /// ([`crate::exclusions`]): this device's rule alone, never sent anywhere.
+    #[serde(default)]
+    pub exclusions: Exclusions,
+    /// The folder's index was made anew here (a folder added or joined, a reset device, a
+    /// restore of the index) and its first round has not ended yet: it has no synced tree, so the
+    /// server's tree tells what came from there ([`Detection::finding`]). Cleared after the first
+    /// round that brought the disk to a plan; an index of an older version loads it as false.
+    #[serde(default)]
+    pub fresh_index: bool,
 }
 
 /// A local change propagated or a remote change applied in a round.
@@ -870,6 +881,9 @@ pub struct FolderSync {
     round_commits: u32,
     /// The running round stopped at its budget somewhere ([`RoundReport::more`]). Not stored.
     cut: bool,
+    /// Files counted below open findings for the person's list ([`Self::files_below`]), until
+    /// the next scan. Not stored.
+    file_counts: BTreeMap<Place, u64>,
 }
 
 /// The objects one upload still has to send, kept across rounds, so a round cut at its budget
@@ -1130,6 +1144,8 @@ const CHUNK_CACHE_BYTES: u64 = 64 * 1024 * 1024;
 /// The executor's disk: the sync root plus the content from the server.
 struct FsDisk<'a> {
     fs: &'a dyn FileSystem,
+    /// The directories this device excludes, as paths: refused like ignored entries.
+    excluded: ExcludedPaths,
     server: &'a mut dyn ServerApi,
     /// Read for chunk lists and plaintexts; written with every finished operation
     /// ([`DiskActions::settled`]).
@@ -1208,7 +1224,7 @@ impl FsDisk<'_> {
         version: &FileVersion,
         expect: Option<&FileVersion>,
     ) -> Result<(), ActionError> {
-        refuse_ignored(path)?;
+        self.refuse(path)?;
         // The run was cut (budget, a waiting command): no other download starts in it, so the
         // files still to come do not each wait for their content.
         if self.cut {
@@ -1636,6 +1652,207 @@ fn partial_name(content: &ContentKey) -> String {
     content.0.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// What the scan reads to tell whether a directory is generated ([`crate::exclusions::detect`]).
+struct Detection<'a, 'i> {
+    fs: &'a dyn FileSystem,
+    local: &'i Tree,
+    local_index: &'a NameIndex<'i>,
+    synced: &'i Tree,
+    synced_index: &'a std::cell::OnceCell<NameIndex<'i>>,
+    remote: &'i Tree,
+    remote_index: &'a std::cell::OnceCell<NameIndex<'i>>,
+    /// The index is new ([`FolderMeta::fresh_index`]): the server's tree stands in for the
+    /// synced one.
+    fresh: bool,
+    /// Directories whose listing in this scan holds a `package.json`.
+    package_dirs: &'a BTreeSet<Vec<String>>,
+}
+
+impl Detection<'_, '_> {
+    /// Whether the directory at `dir` (never the root) is generated, and whether it waits for
+    /// the answer: a directory the folder synced already keeps syncing until then, a new one
+    /// waits. `children` are its regular files and directories (name, is a directory).
+    ///
+    /// A directory the folder synced already counts by a `CACHEDIR.TAG` or a `pyvenv.cfg` only
+    /// when that file is this disk's own work (new or changed here since the last sync): one
+    /// that came from another device could make a real working directory look generated, and
+    /// a hostile device must not get it left out here by one click. A `node_modules` next to a
+    /// `package.json` counts either way: nobody keeps real work under that name.
+    fn finding(
+        &self,
+        dir: &[String],
+        children: &[(&str, bool)],
+    ) -> Option<(crate::exclusions::GeneratedKind, bool)> {
+        use crate::exclusions::{
+            detect, is_cachedir_tag, python_env, GeneratedKind, Listing, CACHEDIR_SIGNATURE,
+            CACHEDIR_TAG, PACKAGE_JSON, PYVENV_CFG,
+        };
+        let (name, parent) = dir.split_last()?;
+        let mut manifest = parent.to_vec();
+        manifest.push(PACKAGE_JSON.to_owned());
+        let parent_has_package_json = self.package_dirs.contains(parent)
+            || self
+                .local_index
+                .lookup_exact(&manifest)
+                .and_then(|id| self.local.get(&id))
+                .is_some_and(|n| !n.is_dir());
+        let listing = Listing {
+            name,
+            parent_has_package_json,
+            python_env: python_env(children.iter().copied()),
+            has_cachedir_tag: children
+                .iter()
+                .any(|(n, is_dir)| *n == CACHEDIR_TAG && !is_dir),
+        };
+        let kind = detect(listing, || {
+            let mut tag = dir.to_vec();
+            tag.push(CACHEDIR_TAG.to_owned());
+            let mut start = [0u8; CACHEDIR_SIGNATURE.len()];
+            self.fs
+                .read_at(&tag, 0, &mut start)
+                .is_ok_and(|n| is_cachedir_tag(&start[..n]))
+        })?;
+        // Known to the server counts as synced only while the index is new (a reset device, a
+        // restored backup, a folder just added): it has no synced tree yet, and the server's tree
+        // tells what came from there (security re-check N-new-3). Afterwards the synced tree
+        // alone decides, so a directory the person makes here waits for the answer whatever
+        // another device uploads at its path (security re-check M-new-2).
+        let synced_index = self
+            .synced_index
+            .get_or_init(|| NameIndex::new(self.synced));
+        let remote_index = self
+            .remote_index
+            .get_or_init(|| NameIndex::new(self.remote));
+        let dir_in = |tree: &Tree, index: &NameIndex<'_>, path: &[String]| {
+            index
+                .lookup_exact(path)
+                .and_then(|id| tree.get(&id))
+                .is_some_and(Node::is_dir)
+        };
+        let synced_here = dir_in(self.synced, synced_index, dir)
+            || (self.fresh && dir_in(self.remote, remote_index, dir));
+        if synced_here {
+            let signal = match kind {
+                GeneratedKind::NodeModules => None,
+                GeneratedKind::CacheTag => Some(CACHEDIR_TAG),
+                GeneratedKind::PythonEnv => Some(PYVENV_CFG),
+            };
+            if let Some(signal) = signal {
+                let mut path = dir.to_vec();
+                path.push(signal.to_owned());
+                let server = self
+                    .fresh
+                    .then(|| (self.remote, remote_index.lookup_exact(&path)));
+                let disk = self.fs.stat(&path).ok().flatten();
+                if signal_from_sync(
+                    self.local,
+                    self.local_index.lookup_exact(&path),
+                    self.synced,
+                    server,
+                    disk,
+                    self.fs.mtime_tolerance_ms(),
+                ) {
+                    return None;
+                }
+            }
+        }
+        Some((kind, !synced_here))
+    }
+}
+
+/// Whether a signal file (`CACHEDIR.TAG`, `pyvenv.cfg`) came through the sync rather than being
+/// this disk's own work: the local tree holds it as the synced tree has it. With the server's tree
+/// (`server`, only for an index made anew) also when the local tree holds it as the server has it,
+/// or does not know it while the server holds a file at its path with the size and the time of
+/// the file on this disk (`disk`, compared with the file system's `tolerance`); a file of another
+/// size or time is this disk's own (security re-check M-new-2). A file new or changed here is
+/// own work.
+fn signal_from_sync(
+    local: &Tree,
+    local_item: Option<ItemId>,
+    synced: &Tree,
+    server: Option<(&Tree, Option<ItemId>)>,
+    disk: Option<Stat>,
+    tolerance: i64,
+) -> bool {
+    match local_item.and_then(|id| local.get(&id).map(|n| (id, n))) {
+        // The same content as the synced (or the server's) version: what came down, whatever
+        // time the disk gave it. A join keeps the server's metadata, so after it the local and
+        // the synced row of one file can differ in their time alone.
+        Some((id, node)) => {
+            let content = |tree: &Tree| {
+                tree.get(&id)
+                    .and_then(|n| n.kind.file())
+                    .map(|v| (v.content, v.size))
+            };
+            let here = node.kind.file().map(|v| (v.content, v.size));
+            here.is_some()
+                && (content(synced) == here
+                    || server.is_some_and(|(remote, _)| content(remote) == here))
+        }
+        None => {
+            let Some((remote, Some(item))) = server else {
+                return false;
+            };
+            let (Some(version), Some(stat)) = (remote.get(&item).and_then(|n| n.kind.file()), disk)
+            else {
+                return false;
+            };
+            stat.kind == EntryType::File
+                && stat.size == version.size
+                && (stat.mtime_ms - version.mtime_ms).abs() <= tolerance
+        }
+    }
+}
+
+/// Whether the directory at `path` on this disk is still a generated directory of `kind`, read
+/// from the disk itself (it is not in the local tree while it is excluded).
+fn generated_on_disk(
+    fs: &dyn FileSystem,
+    path: &[String],
+    kind: crate::exclusions::GeneratedKind,
+) -> bool {
+    use crate::exclusions::{
+        is_cachedir_tag, python_env, GeneratedKind, CACHEDIR_SIGNATURE, CACHEDIR_TAG, PACKAGE_JSON,
+    };
+    let is_dir = |p: &[String]| {
+        fs.stat(p)
+            .ok()
+            .flatten()
+            .is_some_and(|s| s.kind == EntryType::Directory)
+    };
+    if !is_dir(path) {
+        return false;
+    }
+    let mut child = path.to_vec();
+    match kind {
+        GeneratedKind::NodeModules => {
+            child.pop();
+            child.push(PACKAGE_JSON.to_owned());
+            fs.stat(&child)
+                .ok()
+                .flatten()
+                .is_some_and(|s| s.kind == EntryType::File)
+        }
+        GeneratedKind::CacheTag => {
+            child.push(CACHEDIR_TAG.to_owned());
+            let mut start = [0u8; CACHEDIR_SIGNATURE.len()];
+            fs.read_at(&child, 0, &mut start)
+                .is_ok_and(|n| is_cachedir_tag(&start[..n]))
+        }
+        GeneratedKind::PythonEnv => fs.list(path).is_ok_and(|entries| {
+            python_env(entries.iter().filter_map(|e| {
+                let name = e.name.as_deref()?;
+                match e.stat.kind {
+                    EntryType::File => Some((name, false)),
+                    EntryType::Directory => Some((name, true)),
+                    _ => None,
+                }
+            }))
+        }),
+    }
+}
+
 /// Downloads in parts a folder keeps at once; the executor writes one file at a time, so one
 /// more covers a file it went past and comes back to.
 const MAX_PARTIAL_DOWNLOADS: usize = 2;
@@ -1644,11 +1861,12 @@ const MAX_PARTIAL_DOWNLOADS: usize = 2;
 const ONLY_IGNORED_DEPTH: usize = 32;
 
 /// Whether the directory at `path` holds something, and nothing but entries on the ignore list
-/// (`.git`, `desktop.ini`, `Thumbs.db`) or directories that hold only such entries in turn. It
-/// lists, never descends into an ignored entry and never changes anything. An empty directory,
-/// a file or link the scan would see, or a directory it cannot read holds something else.
-fn holds_only_ignored(fs: &dyn FileSystem, path: &[String]) -> bool {
-    fn walk(fs: &dyn FileSystem, path: &[String], depth: usize) -> bool {
+/// (`.git`, `desktop.ini`, `Thumbs.db`), directories this device excludes, or directories that
+/// hold only such entries in turn. It lists, never descends into an ignored entry and never
+/// changes anything. An empty directory, a file or link the scan would see, or a directory it
+/// cannot read holds something else.
+fn holds_only_ignored(fs: &dyn FileSystem, path: &[String], excluded: &ExcludedPaths) -> bool {
+    fn walk(fs: &dyn FileSystem, path: &[String], depth: usize, excluded: &ExcludedPaths) -> bool {
         if depth > ONLY_IGNORED_DEPTH {
             return false;
         }
@@ -1663,27 +1881,33 @@ fn holds_only_ignored(fs: &dyn FileSystem, path: &[String]) -> bool {
                 if is_ignored(&name, path.is_empty()) {
                     return true;
                 }
+                let mut child = path.to_vec();
+                child.push(name);
+                if excluded.covers(&child) {
+                    return true;
+                }
                 if entry.stat.kind != EntryType::Directory {
                     return false;
                 }
-                let mut child = path.to_vec();
-                child.push(name);
-                walk(fs, &child, depth + 1)
+                walk(fs, &child, depth + 1, excluded)
             })
     }
-    walk(fs, path, 0)
+    walk(fs, path, 0, excluded)
 }
 
-/// The last line of defense for ignored entries (`crate::ignored`): the planner keeps every one
-/// of them out of the executor's work, and no disk operation ever reaches a path on or below
-/// one either, so a local `.git` is never created, written, renamed, deleted or parked.
-fn refuse_ignored(path: &[String]) -> Result<(), ActionError> {
-    if is_ignored_path(path) {
-        return Err(ActionError::CannotSync(
-            "the name is reserved on this device".into(),
-        ));
+impl FsDisk<'_> {
+    /// The last line of defense for ignored entries (`crate::ignored`): the planner keeps every
+    /// one of them out of the executor's work, and no disk operation ever reaches a path on or
+    /// below one either, so a local `.git` or an excluded `node_modules` is never created,
+    /// written, renamed, deleted or parked.
+    fn refuse(&self, path: &[String]) -> Result<(), ActionError> {
+        if is_ignored_path(path) || self.excluded.covers(path) {
+            return Err(ActionError::CannotSync(
+                "the name is reserved on this device".into(),
+            ));
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 impl DiskActions for FsDisk<'_> {
@@ -1738,7 +1962,7 @@ impl DiskActions for FsDisk<'_> {
     }
 
     fn create_dir(&mut self, path: &[String]) -> Result<(), ActionError> {
-        refuse_ignored(path)?;
+        self.refuse(path)?;
         self.fs
             .create_dir(path)
             .map_err(|e| self.taken(path, action_error(e)))
@@ -1762,7 +1986,7 @@ impl DiskActions for FsDisk<'_> {
         version: &FileVersion,
         expect: &FileVersion,
     ) -> Result<(), ActionError> {
-        refuse_ignored(path)?;
+        self.refuse(path)?;
         self.fs
             .set_meta(
                 path,
@@ -1774,8 +1998,8 @@ impl DiskActions for FsDisk<'_> {
     }
 
     fn rename(&mut self, from: &[String], to: &[String]) -> Result<(), ActionError> {
-        refuse_ignored(from)?;
-        refuse_ignored(to)?;
+        self.refuse(from)?;
+        self.refuse(to)?;
         self.fs
             .rename(from, to)
             .map_err(|e| self.taken(to, action_error(e)))
@@ -1787,7 +2011,7 @@ impl DiskActions for FsDisk<'_> {
         path: &[String],
         expect: &FileVersion,
     ) -> Result<(), ActionError> {
-        refuse_ignored(path)?;
+        self.refuse(path)?;
         // Another device deleted it: the recycle bin or the quarantine, never into nothing
         // (security review M2).
         self.fs
@@ -1801,19 +2025,19 @@ impl DiskActions for FsDisk<'_> {
     }
 
     fn remove_dir(&mut self, path: &[String]) -> Result<(), ActionError> {
-        refuse_ignored(path)?;
+        self.refuse(path)?;
         match self.fs.remove_dir(path) {
             // Another device deleted the directory, and what keeps it on this disk is only what
             // this device never syncs (a `.git`, `desktop.ini`): it stays on the disk untouched,
             // and the delete counts as done, so the folder does not try again in every round
             // (`holds_only_ignored`; the scan does not take it in again either).
-            Err(FsError::NotEmpty) if holds_only_ignored(self.fs, path) => Ok(()),
+            Err(FsError::NotEmpty) if holds_only_ignored(self.fs, path, &self.excluded) => Ok(()),
             other => other.map_err(action_error),
         }
     }
 
     fn park(&mut self, item: &ItemId, path: &[String]) -> Result<(), ActionError> {
-        refuse_ignored(path)?;
+        self.refuse(path)?;
         self.ensure_park_dir();
         self.fs
             .rename(path, &Self::park_path(item))
@@ -1821,7 +2045,7 @@ impl DiskActions for FsDisk<'_> {
     }
 
     fn unpark(&mut self, item: &ItemId, path: &[String]) -> Result<(), ActionError> {
-        refuse_ignored(path)?;
+        self.refuse(path)?;
         self.fs
             .rename(&Self::park_path(item), path)
             .map_err(|e| self.taken(path, action_error(e)))
@@ -1878,6 +2102,7 @@ impl FolderSync {
             file_ids_dirty: BTreeMap::new(),
             meta: FolderMeta {
                 name: name.to_owned(),
+                fresh_index: true,
                 ..FolderMeta::default()
             },
             view: FolderView::new(*account.id(), folder),
@@ -1917,6 +2142,7 @@ impl FolderSync {
             commits_sent: 0,
             round_commits: 0,
             cut: false,
+            file_counts: BTreeMap::new(),
         }
     }
 
@@ -1942,9 +2168,11 @@ impl FolderSync {
         // holds it in the local tree; it leaves at once, not only with the first scan, so no
         // command that works on the local tree (such as "keep this version" of a conflict)
         // reaches it in between (security review of the `.git` exclusion, N1).
+        // The same holds for a directory this device excludes.
         let mut local = Tree::from_nodes(stored.local);
-        let dropped = ignored_items(&local);
-        remove_ignored(&mut local);
+        let rule = meta.exclusions.rule();
+        let dropped = ignored_items(&local, &rule);
+        remove_ignored(&mut local, &rule);
         let mut file_ids: BTreeMap<ItemId, u128> = stored.file_ids.into_iter().collect();
         let mut file_ids_dirty = BTreeMap::new();
         for id in &dropped {
@@ -1998,6 +2226,7 @@ impl FolderSync {
             commits_sent: 0,
             round_commits: 0,
             cut: false,
+            file_counts: BTreeMap::new(),
         }))
     }
 
@@ -2203,8 +2432,33 @@ impl FolderSync {
     /// [`crate::watch::MAX_CHANGED_PATHS`] (changes that pile up while rounds wait) the next
     /// scan reads everything instead.
     pub fn note_changes(&mut self, paths: impl IntoIterator<Item = Vec<String>>) {
+        // Changes in a directory this device excludes are none of its business: an
+        // `npm install` writes thousands of files there, and none of them starts a round.
+        let excluded = self.excluded().paths_in(&self.local);
+        let paths: Vec<Vec<String>> = paths.into_iter().collect();
+        // A count of the person's list goes with any change below its directory, also one the
+        // filter below drops (a held directory), so the list never shows an old number
+        // (security re-check N-new-4).
+        if !self.file_counts.is_empty() {
+            let stale: Vec<Place> = self
+                .file_counts
+                .keys()
+                .filter(|place| {
+                    let Some(at) = self.place_path(place) else {
+                        return true;
+                    };
+                    let mut below = ExcludedPaths::default();
+                    below.push(at);
+                    paths.iter().any(|p| below.covers(p))
+                })
+                .cloned()
+                .collect();
+            for place in stale {
+                self.file_counts.remove(&place);
+            }
+        }
         if let ScanScope::Paths(set) = &mut self.scan_scope {
-            set.extend(paths);
+            set.extend(paths.into_iter().filter(|p| !excluded.covers(p)));
             if set.len() > crate::watch::MAX_CHANGED_PATHS {
                 self.scan_scope = ScanScope::Full;
             }
@@ -2379,7 +2633,7 @@ impl FolderSync {
         // The topmost of them carries its subtree along. Where the place is gone or its name
         // taken meanwhile, it stays below `.git`: it still leaves the disk, so the next round
         // holds it again and the person is asked anew about what is left.
-        let in_git = ignored_items(&tree);
+        let in_git = ignored_items(&tree, &self.excluded());
         let mut moved_back = 0u64;
         for item in &self.meta.incoming_held {
             let (Some(node), true) = (base.get(item), in_git.contains(item)) else {
@@ -2415,7 +2669,7 @@ impl FolderSync {
             .filter(|(id, n)| !n.is_dir() && !self.remote.contains(id))
             .count() as u64
             + moved_back;
-        let tree = carry_ignored(&tree, &self.remote);
+        let tree = carry_ignored(&tree, &self.remote, &self.excluded());
         if tree != self.remote {
             self.publish_tree(cx, tree)?;
             // Brought back from a question, not an action with its own undo.
@@ -2432,9 +2686,11 @@ impl FolderSync {
     pub fn in_sync(&self) -> bool {
         let skip = |id: &ItemId| self.meta.cannot_sync.contains_key(id);
         // Ignored entries (a `.git` an older device synced) are on the server's tree and never
-        // on this disk; they keep no folder from being in sync (`crate::ignored`).
+        // on this disk; they keep no folder from being in sync (`crate::ignored`). Nor do the
+        // directories this device excludes.
+        let rule = self.excluded();
         let strip = |t: &Tree| -> Vec<(ItemId, Node)> {
-            let ignored = ignored_items(t);
+            let ignored = ignored_items(t, &rule);
             t.iter()
                 .filter(|(id, _)| !skip(id) && !ignored.contains(id))
                 .map(|(id, n)| (*id, n.clone()))
@@ -2717,7 +2973,14 @@ impl FolderSync {
         self.take_rekeys(&rekey_recs(&p));
         self.save(cx.store)?;
         self.apply_plan(cx, p, &mut report)?;
-        if same_without_ignored(&self.remote, &self.synced) {
+        // After this round's plan, so what was held stays carried in it, and the next scan
+        // reads it as an ordinary directory that joins the server's. The index is no longer new
+        // once a round brought the disk to a plan that knew the server's tree.
+        self.recheck_findings_against_remote(cx.fs);
+        if self.view.frontier().is_some() || self.meta.sync_base.is_some() {
+            self.meta.fresh_index = false;
+        }
+        if same_without_ignored(&self.remote, &self.synced, &self.excluded()) {
             if let Some(frontier) = self.view.frontier() {
                 if let Some(root) = self.meta.remote_root {
                     self.meta.sync_base = Some(SyncBase {
@@ -2815,7 +3078,7 @@ impl FolderSync {
         // Ignored files of the base (a `.git` an older device synced, carried over and never on
         // this disk) are left out: tens of thousands of them would dilute the share rule until
         // a real mass delete passes unasked (security review of the `.git` exclusion, M1).
-        let ignored = ignored_items(&self.synced);
+        let ignored = ignored_items(&self.synced, &self.excluded());
         let count = self
             .synced
             .iter()
@@ -2875,8 +3138,8 @@ impl FolderSync {
     /// ignored entry (a directory renamed to `.git` by version 0.1.0) leaves this disk all the
     /// same ([`leaving_for_ignored`]), so it counts as an incoming delete too.
     fn guard_incoming(&mut self, now: i64, files: u64, own: DeviceId, p: &mut Plan) {
+        let leaving = leaving_for_ignored(&p.merged, &p.disk, &self.excluded());
         let (synced, remote) = (&self.synced, &self.remote);
-        let leaving = leaving_for_ignored(&p.merged, &p.disk);
         let incoming: BTreeSet<ItemId> = p
             .disk
             .ids()
@@ -2960,6 +3223,7 @@ impl FolderSync {
             device: &device_name,
             date: &date,
         };
+        let excluded = self.excluded();
         let mut ids = EntropyIds::new(cx.entropy);
         let mut p = plan(
             PlanInput {
@@ -2968,6 +3232,7 @@ impl FolderSync {
                 local: &self.local,
                 delayed: &delayed,
                 restore: &restore,
+                excluded: &excluded,
             },
             &labels,
             &mut ids,
@@ -3007,6 +3272,7 @@ impl FolderSync {
                     local: &self.local,
                     delayed: &delayed,
                     restore: &restore,
+                    excluded: &excluded,
                 },
                 &labels,
                 &mut ids,
@@ -3090,6 +3356,8 @@ impl FolderSync {
             self.note_local_deletes(cx.clock.now_ms());
             return Ok(());
         }
+        // The disk is read again: the counts of the person's list are counted anew.
+        self.file_counts.clear();
         self.expect_directories(cx.fs);
         self.recover_parked(cx.fs)?;
         let reader = cx.account.folder_reader(&self.folder)?;
@@ -3150,6 +3418,41 @@ impl FolderSync {
         let local_index = NameIndex::new(&self.local);
         let remote_index = std::cell::OnceCell::new();
         let local_dir_ids: std::cell::OnceCell<BTreeSet<u128>> = std::cell::OnceCell::new();
+        // Generated directories (`crate::exclusions`). The excluded ones and the findings held
+        // for their answer are left out like ignored entries, at their place as the index
+        // knows it; one whose directory above was renamed in this very scan is caught after
+        // the items are identified (step 2). Below a finding, an exclusion or a directory the
+        // person keeps syncing nothing is looked for: a `node_modules` holds many more.
+        let rule = self.excluded();
+        let excluded_paths = rule.paths_in(&self.local);
+        let mut quiet_paths = Excluded::of(
+            self.meta
+                .exclusions
+                .kept
+                .iter()
+                .chain(self.meta.exclusions.open.iter().map(|f| &f.place)),
+        )
+        .paths_in(&self.local);
+        let synced_index = std::cell::OnceCell::new();
+        // Directories whose listing holds a `package.json`, for a `node_modules` below them.
+        let mut package_dirs: BTreeSet<Vec<String>> = BTreeSet::new();
+        // Findings of this scan, by path, and whether each waits for its answer.
+        let mut generated: Vec<(Vec<String>, crate::exclusions::GeneratedKind, bool)> = Vec::new();
+        let mut held_dirs: BTreeSet<Vec<String>> = BTreeSet::new();
+        // The parents of the held findings as the index knows them, with the directories their
+        // listing holds: a held finding whose directory is gone leaves the question.
+        let held_parents: BTreeMap<Vec<String>, Vec<Place>> = {
+            let mut map: BTreeMap<Vec<String>, Vec<Place>> = BTreeMap::new();
+            for f in self.meta.exclusions.open.iter().filter(|f| f.held) {
+                if let Some(path) = f.place.path_in(&self.local) {
+                    map.entry(path[..path.len() - 1].to_vec())
+                        .or_default()
+                        .push(f.place.clone());
+                }
+            }
+            map
+        };
+        let mut vanished: Vec<Place> = Vec::new();
         // The limits of a folder (follow-up check N-4), checked while walking, so a folder far
         // beyond them is not read to its end: more items than a device decodes, or an item
         // deeper than it decodes.
@@ -3171,6 +3474,36 @@ impl FolderSync {
                         .filter(|id| self.local.path(id).as_deref() == Some(&dir[..]))
                 };
                 if let (false, Some(parent)) = (set.contains(&dir), known) {
+                    // A directory taken from the index is looked at as well: one that came
+                    // down from another device is found without a full scan.
+                    if !quiet_paths.covers(&dir) {
+                        let children: Vec<(&str, bool)> = self
+                            .local
+                            .children(&parent)
+                            .filter_map(|c| self.local.get(c))
+                            .map(|n| (n.name.as_str(), n.is_dir()))
+                            .collect();
+                        let finding = Detection {
+                            fs: cx.fs,
+                            local: &self.local,
+                            local_index: &local_index,
+                            synced: &self.synced,
+                            synced_index: &synced_index,
+                            remote: &self.remote,
+                            remote_index: &remote_index,
+                            fresh: self.meta.fresh_index,
+                            package_dirs: &package_dirs,
+                        }
+                        .finding(&dir, &children);
+                        if let Some((kind, held)) = finding {
+                            generated.push((dir.clone(), kind, held));
+                            quiet_paths.push(dir.clone());
+                            if held {
+                                held_dirs.insert(dir.clone());
+                                continue;
+                            }
+                        }
+                    }
                     for child in self.local.children(&parent) {
                         let Some(node) = self.local.get(child) else {
                             continue;
@@ -3182,6 +3515,9 @@ impl FolderSync {
                         }
                         let mut path = dir.clone();
                         path.push(node.name.clone());
+                        if excluded_paths.covers(&path) {
+                            continue;
+                        }
                         let file_id = self.file_ids.get(child).copied();
                         match &node.kind {
                             NodeKind::Directory => {
@@ -3220,6 +3556,61 @@ impl FolderSync {
                 }
                 Err(e) => return Err(e.into()),
             };
+            {
+                let holds_file = |name: &str| {
+                    entries
+                        .iter()
+                        .any(|e| e.stat.kind == EntryType::File && e.name.as_deref() == Some(name))
+                };
+                if holds_file(crate::exclusions::PACKAGE_JSON) {
+                    package_dirs.insert(dir.clone());
+                }
+                for place in held_parents.get(&dir).into_iter().flatten() {
+                    let keys = crate::names::case_keys(&place.name);
+                    let there = entries.iter().any(|e| {
+                        e.stat.kind == EntryType::Directory
+                            && e.name.as_deref().is_some_and(|n| {
+                                n == place.name || crate::names::case_keys(n).collides(&keys)
+                            })
+                    });
+                    if !there {
+                        vanished.push(place.clone());
+                    }
+                }
+                if !quiet_paths.covers(&dir) {
+                    let children: Vec<(&str, bool)> = entries
+                        .iter()
+                        .filter_map(|e| {
+                            let name = e.name.as_deref()?;
+                            match e.stat.kind {
+                                EntryType::File => Some((name, false)),
+                                EntryType::Directory => Some((name, true)),
+                                _ => None,
+                            }
+                        })
+                        .collect();
+                    let finding = Detection {
+                        fs: cx.fs,
+                        local: &self.local,
+                        local_index: &local_index,
+                        synced: &self.synced,
+                        synced_index: &synced_index,
+                        remote: &self.remote,
+                        remote_index: &remote_index,
+                        fresh: self.meta.fresh_index,
+                        package_dirs: &package_dirs,
+                    }
+                    .finding(&dir, &children);
+                    if let Some((kind, held)) = finding {
+                        generated.push((dir.clone(), kind, held));
+                        quiet_paths.push(dir.clone());
+                        if held {
+                            held_dirs.insert(dir.clone());
+                            continue;
+                        }
+                    }
+                }
+            }
             for entry in entries {
                 let Some(name) = entry.name else {
                     not_synced.push((entry.display, "name".into()));
@@ -3230,6 +3621,9 @@ impl FolderSync {
                 }
                 let mut path = dir.clone();
                 path.push(name);
+                if excluded_paths.covers(&path) {
+                    continue;
+                }
                 match entry.stat.kind {
                     EntryType::File => found.push((path, entry.stat)),
                     // A directory this device does not know and the server's tree does not
@@ -3255,7 +3649,7 @@ impl FolderSync {
                                 .get_or_init(|| NameIndex::new(&self.remote))
                                 .lookup_exact(&path)
                                 .is_none()
-                            && holds_only_ignored(cx.fs, &path) => {}
+                            && holds_only_ignored(cx.fs, &path, &excluded_paths) => {}
                     EntryType::Directory => {
                         found.push((path.clone(), entry.stat));
                         dirs.push(path);
@@ -3272,6 +3666,11 @@ impl FolderSync {
         if beyond(&found) {
             self.stop_too_large(cx.clock.now_ms());
             return Ok(());
+        }
+        // A finding held for its answer stays out like an excluded directory; its parent's
+        // listing put it in before its own listing told what it is.
+        if !held_dirs.is_empty() {
+            found.retain(|(path, _)| !held_dirs.contains(path));
         }
         found.sort_by(|a, b| a.0.len().cmp(&b.0.len()).then(a.0.cmp(&b.0)));
         // One file ID at several paths is a hard link, or an entry the person moved while the
@@ -3418,6 +3817,65 @@ impl FolderSync {
             };
             by_path.insert(path.clone(), item);
             items.push((item, path.clone(), *stat));
+        }
+        // An excluded directory whose directory above was renamed in this scan is at a new
+        // path the walk did not know: it leaves the scan now, before anything is hashed.
+        if !rule.is_empty() {
+            let dirs_at: BTreeMap<ItemId, &Vec<String>> = items
+                .iter()
+                .filter(|(_, _, stat)| stat.kind == EntryType::Directory)
+                .map(|(item, path, _)| (*item, path))
+                .collect();
+            let mut moved = ExcludedPaths::default();
+            for place in self
+                .meta
+                .exclusions
+                .excluded
+                .iter()
+                .map(|e| &e.place)
+                .chain(
+                    self.meta
+                        .exclusions
+                        .open
+                        .iter()
+                        .filter(|f| f.held)
+                        .map(|f| &f.place),
+                )
+            {
+                let Some(parent) = dirs_at.get(&place.parent) else {
+                    continue;
+                };
+                let mut path = (*parent).clone();
+                path.push(place.name.clone());
+                if !excluded_paths.covers(&path) {
+                    moved.push(path);
+                }
+            }
+            if !moved.is_empty() {
+                items.retain(|(_, path, _)| !moved.covers(path));
+                by_path.retain(|path, _| !moved.covers(path));
+            }
+        }
+        // The findings of the walk, by the item that holds each.
+        for (path, kind, held) in generated {
+            let Some((name, parent_path)) = path.split_last() else {
+                continue;
+            };
+            let parent = if parent_path.is_empty() {
+                Some(ROOT)
+            } else {
+                by_path.get(parent_path).copied()
+            };
+            if let Some(parent) = parent {
+                let place = Place {
+                    parent,
+                    name: name.clone(),
+                };
+                self.meta.exclusions.note(place, kind, held);
+            }
+        }
+        for place in &vanished {
+            self.meta.exclusions.forget_open(place);
         }
 
         // 3. Which files need hashing. An unchanged file whose chunks an upload could not seal
@@ -3789,6 +4247,29 @@ impl FolderSync {
             }
         }
         self.file_ids = file_ids;
+        // A question whose directory above is gone from every tree went with it; an exclusion
+        // keeps its last path and binds to a directory found there again.
+        let (local, synced, remote) = (&self.local, &self.synced, &self.remote);
+        let known = |id: &ItemId| local.contains(id) || synced.contains(id) || remote.contains(id);
+        self.meta.exclusions.prune(known);
+        let fs = cx.fs;
+        self.meta.exclusions.refresh_paths(
+            local,
+            known,
+            |path| {
+                local
+                    .lookup_exact(path)
+                    .filter(|id| local.get(id).is_some_and(Node::is_dir))
+            },
+            |path, kind| generated_on_disk(fs, path, kind),
+            |path| {
+                fs.stat(path)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|s| s.kind == EntryType::Directory)
+            },
+            cx.clock.now_ms(),
+        );
         self.note_local_deletes(cx.clock.now_ms());
         self.local_known = true;
         Ok(())
@@ -3797,8 +4278,8 @@ impl FolderSync {
     /// Local deletes: remembers when each was first seen.
     fn note_local_deletes(&mut self, now: i64) {
         // Ignored entries of the base are never on the scan's tree and never a delete
-        // (`crate::ignored`).
-        let ignored = ignored_items(&self.synced);
+        // (`crate::ignored`), and neither are the directories this device excludes.
+        let ignored = ignored_items(&self.synced, &self.excluded());
         let deleted: BTreeSet<ItemId> = self
             .synced
             .ids()
@@ -5164,6 +5645,9 @@ impl FolderSync {
             // A no-op after a publish in the same round, whose apply rebuilds the local tree
             // from the plan's disk; after a lost reply the scan has the old IDs.
             self.local.rekey(&rekey.from, rekey.to);
+            // An exclusion names its directory by the item that holds it, which a join gives
+            // the server's ID.
+            self.meta.exclusions.rekey(&rekey.from, rekey.to);
         }
     }
 
@@ -5291,11 +5775,12 @@ impl FolderSync {
     ) -> Result<(), SyncError> {
         let now = cx.clock.now_ms();
         let mut skip: BTreeSet<ItemId> = p.skip.clone();
+        let rule = self.excluded();
         // What the disk holds under a real name and the target moves into an ignored entry
         // leaves the disk: the executor works toward the target without those items, so it
         // deletes them as it would an incoming delete, unless the incoming guard holds them
         // (then they are in `p.skip`). The merged tree still carries them for the server.
-        let leaving = leaving_for_ignored(&p.merged, &p.disk);
+        let leaving = leaving_for_ignored(&p.merged, &p.disk, &rule);
         let target: Cow<'_, Tree> = if leaving.is_empty() {
             Cow::Borrowed(&p.merged)
         } else {
@@ -5305,10 +5790,12 @@ impl FolderSync {
         // root, editor lock files, `desktop.ini` and the like) is never written: it could
         // overwrite the root marker or a quarantined file, and the scan would never see it
         // (security review L5). The planner skips them already; a `.git` is expected in the
-        // trees of older devices and stays out of the cannot-sync list, silently.
+        // trees of older devices and stays out of the cannot-sync list, silently, and so does a
+        // directory this device excludes.
         for (id, node) in p.merged.iter() {
-            if is_ignored(&node.name, node.parent == ROOT) {
-                if !is_git_dir(&node.name) {
+            let excluded = rule.matches(&node.parent, &node.name);
+            if excluded || is_ignored(&node.name, node.parent == ROOT) {
+                if !excluded && !is_git_dir(&node.name) {
                     self.meta
                         .cannot_sync
                         .insert(*id, "the name is reserved on this device".into());
@@ -5321,6 +5808,9 @@ impl FolderSync {
                 );
             }
         }
+        // An item this device now carries for an excluded directory is no "cannot sync".
+        let carried = crate::exclusions::excluded_items(&p.merged, &rule);
+        self.meta.cannot_sync.retain(|id, _| !carried.contains(id));
         skip.extend(
             self.meta
                 .cannot_sync
@@ -5482,8 +5972,13 @@ impl FolderSync {
             None => FetchLane::inline(self.folder),
         };
         lane.ahead(ahead);
+        // The executor's last guard sees paths: the excluded places as the target and the disk
+        // place them.
+        let mut excluded = rule.paths_in(&target);
+        excluded.extend(rule.paths_in(&work));
         let mut disk = FsDisk {
             fs: cx.fs,
+            excluded,
             server: &mut *cx.server,
             store: &mut *cx.store,
             crypto: &reader,
@@ -5594,6 +6089,47 @@ impl FolderSync {
             .filter(|id| !p.merged.contains(id) && !self.local.contains(id))
             .copied()
             .collect();
+        // Ignored entries are never applied, so the base keeps the version of them this device
+        // last had (or never had): it must not learn what never reached this disk, or a delete
+        // of the directory above them here would take along what another device wrote there
+        // meanwhile (fault simulation with an excluded directory, seed 11). A directory of them
+        // that the target drops stays in the base while an entry of the base below it stays: a
+        // package renamed inside an excluded `node_modules` on another device, with its old
+        // directory deleted, otherwise left the base with an entry whose directory it no longer
+        // held, and the folder was never in sync again (the same simulation, seed 1).
+        let ignored_base = ignored_items(&self.synced, &rule);
+        let mut dropped: BTreeSet<ItemId> = dropped.into_iter().collect();
+        // An item of the base that the target moves into an ignored entry while this disk does
+        // not hold it (the person deleted it here as another device moved it into an excluded
+        // `node_modules`) leaves the base: it is carried for the server from now on, and its
+        // old place in the base kept the folder from ever being in sync (fault simulation with
+        // an excluded directory, seed 24).
+        let ignored_target = ignored_items(&p.merged, &rule);
+        dropped.extend(
+            self.synced
+                .ids()
+                .filter(|id| {
+                    ignored_target.contains(id)
+                        && !ignored_base.contains(id)
+                        && !self.local.contains(id)
+                })
+                .copied(),
+        );
+        loop {
+            let held: Vec<ItemId> = self
+                .synced
+                .iter()
+                .filter(|(id, _)| !dropped.contains(id))
+                .map(|(_, n)| n.parent)
+                .filter(|parent| dropped.contains(parent) && ignored_base.contains(parent))
+                .collect();
+            if held.is_empty() {
+                break;
+            }
+            for id in held {
+                dropped.remove(&id);
+            }
+        }
         for id in dropped {
             self.synced.remove(&id);
         }
@@ -5607,7 +6143,83 @@ impl FolderSync {
             .incoming_approved
             .retain(|id| synced.contains(id) && local.contains(id));
         self.applied_timeline = self.meta.timeline.len();
+        // A generated directory that came down from another device is asked about now, not
+        // only at the next full scan: the scan of an unchanged folder reads no directory.
+        let arrived: Vec<ItemId> = report
+            .changes
+            .iter()
+            .filter(|c| c.incoming && c.dir && c.action == ChangeAction::Added)
+            .map(|c| c.item)
+            .collect();
+        self.note_generated_arrivals(&arrived);
         Ok(())
+    }
+
+    /// Notes the generated directories among `dirs`, directories the apply just created, from
+    /// the local tree and the disk. They are synced, so they keep syncing until the answer.
+    ///
+    /// Only a `node_modules` next to a `package.json` counts here: a `CACHEDIR.TAG` or a
+    /// `pyvenv.cfg` that came from another device is no signal ([`Detection::finding`]).
+    fn note_generated_arrivals(&mut self, dirs: &[ItemId]) {
+        use crate::exclusions::{detect, Listing, PACKAGE_JSON};
+        if dirs.is_empty() {
+            return;
+        }
+        let mut dirs: Vec<(usize, ItemId)> = dirs
+            .iter()
+            .map(|id| (self.local.depth(id), *id))
+            .filter(|(depth, _)| *depth > 0)
+            .collect();
+        // Top down, so nothing below a finding of this call is found as well.
+        dirs.sort();
+        for (_, id) in dirs {
+            let Some(node) = self.local.get(&id).filter(|n| n.is_dir()) else {
+                continue;
+            };
+            let known = &self.meta.exclusions;
+            let quiet = Excluded::of(
+                known
+                    .kept
+                    .iter()
+                    .chain(known.open.iter().map(|f| &f.place))
+                    .chain(known.excluded.iter().map(|e| &e.place)),
+            );
+            let mut at = Some((id, node));
+            let mut below_known = false;
+            while let Some((_, n)) = at {
+                if quiet.matches(&n.parent, &n.name) {
+                    below_known = true;
+                    break;
+                }
+                at = (n.parent != ROOT)
+                    .then(|| self.local.get(&n.parent).map(|p| (n.parent, p)))
+                    .flatten();
+            }
+            if below_known {
+                continue;
+            }
+            let holds_file = |parent: &ItemId, name: &str| {
+                self.local.children(parent).any(|c| {
+                    self.local
+                        .get(c)
+                        .is_some_and(|n| n.name == name && !n.is_dir())
+                })
+            };
+            let listing = Listing {
+                name: &node.name,
+                parent_has_package_json: holds_file(&node.parent, PACKAGE_JSON),
+                python_env: false,
+                has_cachedir_tag: false,
+            };
+            let kind = detect(listing, || false);
+            if let Some(kind) = kind {
+                let place = Place {
+                    parent: node.parent,
+                    name: node.name.clone(),
+                };
+                self.meta.exclusions.note(place, kind, false);
+            }
+        }
     }
 
     // -- Person's actions -------------------------------------------------------------------
@@ -5667,7 +6279,7 @@ impl FolderSync {
     /// server's tree carried over in place of its own (`crate::ignored`), published as a
     /// normal commit.
     fn publish_action(&mut self, cx: &mut Ctx<'_>, tree: Tree) -> Result<(), SyncError> {
-        let tree = carry_ignored(&tree, &self.remote);
+        let tree = carry_ignored(&tree, &self.remote, &self.excluded());
         self.publish_tree(cx, tree)
     }
 
@@ -5683,9 +6295,10 @@ impl FolderSync {
             .map(|t| t.root)
             .ok_or(SyncError::Invalid("unknown timeline entry"))?;
         let reader = cx.account.folder_reader(&self.folder)?;
-        Ok(without_ignored(&codec::decode(
-            &root, &reader, cx.store, cx.server,
-        )?))
+        Ok(without_ignored(
+            &codec::decode(&root, &reader, cx.store, cx.server)?,
+            &self.excluded(),
+        ))
     }
 
     /// Restores the whole folder to `commit` (pull first, then a commit with the old tree).
@@ -5766,7 +6379,11 @@ impl FolderSync {
         if report.offline {
             return Err(SyncError::Net(NetError::Unreachable));
         }
-        let tree = carry_ignored(&undo.apply_to(&self.remote)?, &self.remote);
+        let tree = carry_ignored(
+            &undo.apply_to(&self.remote)?,
+            &self.remote,
+            &self.excluded(),
+        );
         if tree == self.remote {
             return Ok(());
         }
@@ -5887,9 +6504,10 @@ impl FolderSync {
         let mut ids = EntropyIds::new(cx.entropy);
         // As in every round, the ignored entries of the base are present and unchanged, so the
         // re-anchor never publishes their absence from the scan as a delete (`crate::ignored`).
-        let local = with_ignored_of(&self.local, &base_tree);
+        let rule = self.excluded();
+        let local = with_ignored_of(&self.local, &base_tree, &rule);
         let mut merged = crate::merge::merge3(&base_tree, &remote, &local, &labels, &mut ids);
-        remove_ignored(&mut merged.local);
+        remove_ignored(&mut merged.local, &rule);
         ids.check()?;
         let crypto = cx
             .account
@@ -6137,6 +6755,253 @@ impl FolderSync {
     ) -> Result<(), SyncError> {
         self.meta.cannot_sync.remove(item);
         self.save(store)
+    }
+
+    // -- Generated directories --------------------------------------------------------------
+
+    /// The directories this device leaves out now ([`crate::exclusions`]): every exclusion and
+    /// every finding held for its answer.
+    pub fn excluded(&self) -> Excluded {
+        self.meta.exclusions.rule()
+    }
+
+    /// This folder's exclusions, open findings and answers.
+    pub fn exclusions(&self) -> &Exclusions {
+        &self.meta.exclusions
+    }
+
+    /// Where a place is on this device, for display: as the local tree has its parent, else
+    /// the synced tree.
+    pub fn place_path(&self, place: &Place) -> Option<Vec<String>> {
+        place
+            .path_in(&self.local)
+            .or_else(|| place.path_in(&self.synced))
+    }
+
+    /// The person's answer to the open findings `keys` ([`Place::key`]): exclude them on this
+    /// device or keep syncing them. Returns how many were answered; a key that names no open
+    /// finding answers nothing, so the window can never exclude a directory the scan did not
+    /// find. An excluded directory the folder synced already leaves the local tree and the
+    /// file IDs at once: from now on the base's version of it is carried over unchanged, which
+    /// deletes nothing on any device. A held one the person keeps is read by the next scan.
+    pub fn answer_generated(
+        &mut self,
+        keys: &[String],
+        exclude: bool,
+        now_ms: i64,
+        store: &mut dyn Store,
+    ) -> Result<crate::api::GeneratedAnswer, SyncError> {
+        let Ok(answered) = self.meta.exclusions.answer(keys, exclude, now_ms) else {
+            return Ok(crate::api::GeneratedAnswer::Full);
+        };
+        if exclude {
+            self.drop_excluded_from_local();
+        } else {
+            let paths: Vec<Vec<String>> = answered
+                .iter()
+                .filter(|f| f.held)
+                .filter_map(|f| self.place_path(&f.place))
+                .collect();
+            self.note_changes(paths);
+        }
+        self.save(store)?;
+        Ok(crate::api::GeneratedAnswer::Done {
+            count: answered.len() as u64,
+        })
+    }
+
+    /// Syncs an excluded directory again ("sync again"); `false` when `key` names no exclusion.
+    /// The base forgets the server's items below it, so the next merge meets them and the
+    /// disk's entries as new on both sides, the way a join does: equal files are taken once,
+    /// directories are merged by name, and a file that differs is kept as a conflict copy.
+    /// Nothing on this disk or on the server is deleted for it, whether the disk still holds
+    /// the directory or not; what the disk lacks comes down.
+    pub fn include_excluded(
+        &mut self,
+        key: &str,
+        store: &mut dyn Store,
+    ) -> Result<bool, SyncError> {
+        let Some(gone) = self.meta.exclusions.include(key) else {
+            return Ok(false);
+        };
+        let place = Excluded::of([&gone.place]);
+        for id in crate::exclusions::excluded_items(&self.synced, &place) {
+            self.synced.remove(&id);
+            self.meta.deleted_seen.remove(&id);
+        }
+        if let Some(path) = self.place_path(&gone.place) {
+            self.note_changes([path]);
+        }
+        self.save(store)?;
+        Ok(true)
+    }
+
+    /// The regular files below a place on this disk, at most
+    /// [`crate::exclusions::COUNT_LIMIT`]: what the person sees before deciding. Lists only,
+    /// never follows a link, never enters an ignored entry.
+    ///
+    /// A directory the local tree holds (a finding that synced already) is counted from the tree,
+    /// without the disk. One that waits is listed, at most [`crate::exclusions::COUNT_DEPTH`]
+    /// levels deep, and every entry listed (directory or file) takes one from `budget`, which the
+    /// caller shares over all findings of one call ([`crate::exclusions::COUNT_BUDGET`]), so a
+    /// window that asks again and again never walks the disk without a bound (security re-check
+    /// N-new-1). A count is kept until the next scan. `None`: not counted to the end.
+    pub fn files_below(
+        &mut self,
+        fs: &dyn FileSystem,
+        place: &Place,
+        budget: &mut u64,
+    ) -> Option<u64> {
+        use crate::exclusions::{COUNT_DEPTH, COUNT_LIMIT};
+        if let Some(count) = self.file_counts.get(place) {
+            return Some(*count);
+        }
+        let in_tree = place
+            .path_in(&self.local)
+            .and_then(|p| self.local.lookup_exact(&p));
+        if let Some(id) = in_tree {
+            let count = self
+                .local
+                .subtree(&id)
+                .iter()
+                .filter(|i| self.local.get(i).is_some_and(|n| !n.is_dir()))
+                .count() as u64;
+            let count = count.min(COUNT_LIMIT);
+            self.file_counts.insert(place.clone(), count);
+            return Some(count);
+        }
+        let path = self.place_path(place)?;
+        let mut count = 0u64;
+        let mut dirs = vec![(path, 0usize)];
+        while let Some((dir, depth)) = dirs.pop() {
+            let Ok(entries) = fs.list(&dir) else {
+                continue;
+            };
+            for entry in entries {
+                if *budget == 0 {
+                    return None;
+                }
+                *budget -= 1;
+                let Some(name) = entry.name else {
+                    continue;
+                };
+                if is_ignored(&name, false) {
+                    continue;
+                }
+                match entry.stat.kind {
+                    EntryType::File => count += 1,
+                    EntryType::Directory if depth < COUNT_DEPTH => {
+                        let mut child = dir.clone();
+                        child.push(name);
+                        dirs.push((child, depth + 1));
+                    }
+                    _ => {}
+                }
+                if count >= COUNT_LIMIT {
+                    self.file_counts.insert(place.clone(), count);
+                    return Some(count);
+                }
+            }
+        }
+        self.file_counts.insert(place.clone(), count);
+        Some(count)
+    }
+
+    /// What syncing an exclusion again ([`Self::include_excluded`]) may keep twice: the server's
+    /// entries below it whose path this disk holds as well, a file on either side (security
+    /// re-check N-new-2: not only a file of another size, since equal sizes and times say
+    /// nothing about the content, and a file against a directory is a change of type). Where
+    /// they differ, the merge keeps both. Equal ones are taken once, so the number is an upper
+    /// bound of the copies. `None` when `key` names no exclusion.
+    pub fn include_conflicts(&self, fs: &dyn FileSystem, key: &str) -> Option<u64> {
+        let exclusion = self
+            .meta
+            .exclusions
+            .excluded
+            .iter()
+            .find(|e| e.place.is(key))?;
+        let place = Excluded::of([&exclusion.place]);
+        let both = crate::exclusions::excluded_items(&self.remote, &place)
+            .into_iter()
+            .filter_map(|id| {
+                let node = self.remote.get(&id)?;
+                let path = self.remote.path(&id)?;
+                let stat = fs.stat(&path).ok().flatten()?;
+                let disk_dir = stat.kind == EntryType::Directory;
+                (!node.is_dir() || !disk_dir).then_some(())
+            })
+            .count();
+        Some(both as u64)
+    }
+
+    /// After a pull: an open finding by a `CACHEDIR.TAG` or a `pyvenv.cfg` whose directory and
+    /// signal file the server's tree holds as well came through the sync, not from this disk. The
+    /// scan of an index made anew runs before its first pull and could not tell (security
+    /// re-check N-new-3): such a finding is dropped, and one held for its answer is read by the
+    /// next scan as an ordinary directory.
+    ///
+    /// Only while the index is new ([`FolderMeta::fresh_index`]), and for a held finding only
+    /// then: afterwards a directory the person made here keeps waiting for the answer whatever
+    /// another device uploads at its path. Freeing it then let a hostile device's `pyvenv.cfg`
+    /// and a `.pth` file take over a local environment, and silently merged two devices' own
+    /// environments (security re-check M-new-2).
+    fn recheck_findings_against_remote(&mut self, fs: &dyn FileSystem) {
+        use crate::exclusions::{GeneratedKind, CACHEDIR_TAG, PYVENV_CFG};
+        if !self.meta.fresh_index || self.meta.exclusions.open.is_empty() || self.remote.is_empty()
+        {
+            return;
+        }
+        let remote_index = NameIndex::new(&self.remote);
+        let local_index = NameIndex::new(&self.local);
+        let mut dropped = Vec::new();
+        for f in &self.meta.exclusions.open {
+            let signal = match f.kind {
+                GeneratedKind::NodeModules => continue,
+                GeneratedKind::CacheTag => CACHEDIR_TAG,
+                GeneratedKind::PythonEnv => PYVENV_CFG,
+            };
+            let Some(dir) = self.place_path(&f.place) else {
+                continue;
+            };
+            let dir_known = remote_index
+                .lookup_exact(&dir)
+                .and_then(|id| self.remote.get(&id))
+                .is_some_and(Node::is_dir);
+            let mut path = dir.clone();
+            path.push(signal.to_owned());
+            if dir_known
+                && signal_from_sync(
+                    &self.local,
+                    local_index.lookup_exact(&path),
+                    &self.synced,
+                    Some((&self.remote, remote_index.lookup_exact(&path))),
+                    fs.stat(&path).ok().flatten(),
+                    fs.mtime_tolerance_ms(),
+                )
+            {
+                dropped.push((f.place.clone(), f.held, dir));
+            }
+        }
+        for (place, held, dir) in dropped {
+            // Kept, not only forgotten: the next scan, no longer of a new index, would find it
+            // again before the synced tree holds it, and hold it once more.
+            self.meta.exclusions.release(&place);
+            if held {
+                self.note_changes([dir]);
+            }
+        }
+    }
+
+    /// Takes everything the rule now leaves out off the local tree and its file IDs, as the
+    /// load does for an index written before.
+    fn drop_excluded_from_local(&mut self) {
+        let rule = self.excluded();
+        for id in crate::exclusions::excluded_items(&self.local, &rule) {
+            self.local.remove(&id);
+            if self.file_ids.remove(&id).is_some() {
+                self.file_ids_dirty.insert(id, None);
+            }
+        }
     }
 }
 

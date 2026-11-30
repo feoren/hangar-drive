@@ -46,6 +46,8 @@ import type {
   DeviceNameError,
   NameError,
   NameIssue,
+  GeneratedAnswer,
+  GeneratedEntry,
   NotSyncedEntry,
   NumberRows,
   PairAnswer,
@@ -77,6 +79,7 @@ import type {
   UpdateOutcome,
   VersionTree,
 } from "../types";
+import { GENERATED_COUNT_LIMIT } from "../types";
 import * as fx from "./fixtures";
 import {
   baseState,
@@ -130,6 +133,8 @@ export interface MockControls {
    * is trusted.
    */
   nativeConfirm: "yes" | "no";
+  /** The folder's list of exclusions is full: an answer to exclude comes back "full". */
+  exclusionsFull: boolean;
   /** What "Update now" finds; "off" is a build without an updater key (`About.updates`). */
   update: "upToDate" | "installed" | "off";
   /** How a new device answers the next pairing offer of this device. */
@@ -169,6 +174,7 @@ const DEFAULT_CONTROLS: MockControls = {
   restore: "done",
   save: "saved",
   nativeConfirm: "yes",
+  exclusionsFull: false,
   pairLookAlike: null,
   update: "installed",
   pairAnswer: "link",
@@ -703,6 +709,7 @@ export class MockBackend implements Backend {
           notSyncedCount: 0,
           bytes: 48_200_000,
           fileCount: 312,
+          excludedCount: 0,
         },
       ],
       activity: [],
@@ -801,6 +808,7 @@ export class MockBackend implements Backend {
         notSyncedCount: 0,
         bytes: null,
         fileCount: null,
+        excludedCount: 0,
       })),
       activity: [],
       conflicts: [],
@@ -997,6 +1005,7 @@ export class MockBackend implements Backend {
         notSyncedCount: 0,
         bytes: null,
         fileCount: null,
+        excludedCount: 0,
       },
     ];
     this.emitSnapshot();
@@ -1022,6 +1031,7 @@ export class MockBackend implements Backend {
         notSyncedCount: 0,
         bytes: null,
         fileCount: null,
+        excludedCount: 0,
       },
     ];
     this.emitSnapshot();
@@ -1077,6 +1087,69 @@ export class MockBackend implements Backend {
   async listNotSynced(folderId: FolderId): Promise<readonly NotSyncedEntry[]> {
     await this.call(`listNotSynced:${folderId}`);
     return fx.notSynced();
+  }
+
+  async listExclusions(folderId: FolderId): Promise<readonly GeneratedEntry[]> {
+    await this.call(`listExclusions:${folderId}`);
+    return [...(this.state.exclusions[folderId] ?? [])];
+  }
+
+  async listGenerated(folderId: FolderId): Promise<readonly GeneratedEntry[]> {
+    await this.call(`listGenerated:${folderId}`);
+    const warning = this.state.warnings.find(
+      (w) => w.kind === "generated" && w.folderId === folderId,
+    );
+    if (warning?.kind !== "generated") return [];
+    // A stable count per entry, the first at the limit ("more than"), and from the fifth on
+    // none: the engine's counting budget of one listing ran out before them.
+    return warning.entries.map((entry, index) => ({
+      ...entry,
+      files: index === 0 ? GENERATED_COUNT_LIMIT : index >= 4 ? null : 40 + index * 1_311,
+    }));
+  }
+
+  async answerGenerated(
+    folderId: FolderId,
+    entryIds: readonly string[],
+    exclude: boolean,
+  ): Promise<GeneratedAnswer> {
+    await this.call(`answerGenerated:${folderId}:${entryIds.join(",")}:${String(exclude)}`);
+    const warning = this.state.warnings.find(
+      (w) => w.kind === "generated" && w.folderId === folderId,
+    );
+    if (warning?.kind !== "generated") return { kind: "done", count: 0 };
+    if (exclude && this.controls.exclusionsFull) return { kind: "full" };
+    const answered = warning.entries.filter((entry) => entryIds.includes(entry.id));
+    const left = warning.entries.filter((entry) => !entryIds.includes(entry.id));
+    this.state.warnings = this.state.warnings.flatMap((w) =>
+      w !== warning ? [w] : left.length > 0 ? [{ ...warning, entries: left }] : [],
+    );
+    if (exclude) {
+      const list = [...(this.state.exclusions[folderId] ?? []), ...answered];
+      this.state.exclusions = { ...this.state.exclusions, [folderId]: list };
+      this.state.folders = this.state.folders.map((folder) =>
+        folder.id === folderId ? { ...folder, excludedCount: list.length } : folder,
+      );
+    }
+    this.emitSnapshot();
+    return { kind: "done", count: answered.length };
+  }
+
+  async includeExcluded(folderId: FolderId, entryId: string): Promise<boolean> {
+    await this.call(`includeExcluded:${folderId}:${entryId}`);
+    const list = this.state.exclusions[folderId] ?? [];
+    if (!list.some((entry) => entry.id === entryId)) {
+      throw new BackendError("unexpected", "includeExcluded");
+    }
+    // The shell's native question about conflict copies, answered "no".
+    if (this.controls.nativeConfirm === "no") return false;
+    const left = list.filter((entry) => entry.id !== entryId);
+    this.state.exclusions = { ...this.state.exclusions, [folderId]: left };
+    this.state.folders = this.state.folders.map((folder) =>
+      folder.id === folderId ? { ...folder, excludedCount: left.length } : folder,
+    );
+    this.emitSnapshot();
+    return true;
   }
 
   async getFolderNumber(

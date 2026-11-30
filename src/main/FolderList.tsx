@@ -517,6 +517,17 @@ function FolderRowView({
           },
         ]
       : []),
+    ...(folder.excludedCount > 0
+      ? [
+          {
+            id: "excluded",
+            label: t("folder.menu.excluded", { count: folder.excludedCount }),
+            onSelect: () => {
+              open({ kind: "excluded", folder });
+            },
+          },
+        ]
+      : []),
     {
       id: "stop",
       label: t("folder.menu.stop"),

@@ -33,6 +33,7 @@ function folder(id: string, name: string, path = `C:\\${name}`): Folder {
     notSyncedCount: 0,
     bytes: null,
     fileCount: null,
+    excludedCount: 0,
   };
 }
 

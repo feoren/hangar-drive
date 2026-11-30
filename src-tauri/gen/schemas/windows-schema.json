@@ -195,6 +195,12 @@
           "markdownDescription": "Enables the add_folder command without any pre-configured scope."
         },
         {
+          "description": "Enables the answer_generated command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-answer-generated",
+          "markdownDescription": "Enables the answer_generated command without any pre-configured scope."
+        },
+        {
           "description": "Enables the answer_pair_request command without any pre-configured scope.",
           "type": "string",
           "const": "allow-answer-pair-request",
@@ -441,6 +447,12 @@
           "markdownDescription": "Enables the ignore_name_issue command without any pre-configured scope."
         },
         {
+          "description": "Enables the include_excluded command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-include-excluded",
+          "markdownDescription": "Enables the include_excluded command without any pre-configured scope."
+        },
+        {
           "description": "Enables the inspect_link command without any pre-configured scope.",
           "type": "string",
           "const": "allow-inspect-link",
@@ -487,6 +499,18 @@
           "type": "string",
           "const": "allow-list-devices",
           "markdownDescription": "Enables the list_devices command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the list_exclusions command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-list-exclusions",
+          "markdownDescription": "Enables the list_exclusions command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the list_generated command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-list-generated",
+          "markdownDescription": "Enables the list_generated command without any pre-configured scope."
         },
         {
           "description": "Enables the list_incoming_delete command without any pre-configured scope.",
@@ -825,6 +849,12 @@
           "markdownDescription": "Denies the add_folder command without any pre-configured scope."
         },
         {
+          "description": "Denies the answer_generated command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-answer-generated",
+          "markdownDescription": "Denies the answer_generated command without any pre-configured scope."
+        },
+        {
           "description": "Denies the answer_pair_request command without any pre-configured scope.",
           "type": "string",
           "const": "deny-answer-pair-request",
@@ -1071,6 +1101,12 @@
           "markdownDescription": "Denies the ignore_name_issue command without any pre-configured scope."
         },
         {
+          "description": "Denies the include_excluded command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-include-excluded",
+          "markdownDescription": "Denies the include_excluded command without any pre-configured scope."
+        },
+        {
           "description": "Denies the inspect_link command without any pre-configured scope.",
           "type": "string",
           "const": "deny-inspect-link",
@@ -1117,6 +1153,18 @@
           "type": "string",
           "const": "deny-list-devices",
           "markdownDescription": "Denies the list_devices command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the list_exclusions command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-list-exclusions",
+          "markdownDescription": "Denies the list_exclusions command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the list_generated command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-list-generated",
+          "markdownDescription": "Denies the list_generated command without any pre-configured scope."
         },
         {
           "description": "Denies the list_incoming_delete command without any pre-configured scope.",

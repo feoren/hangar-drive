@@ -43,6 +43,7 @@ const PRIORITY = [
   "foldersUnreadable",
   "conflicts",
   "names",
+  "generated",
   "recoveryReminder",
 ] as const satisfies readonly ShownWarningKind[];
 
@@ -66,6 +67,7 @@ const ORDER = everyKind(PRIORITY);
 const QUIET: ReadonlySet<ShownWarningKind> = new Set([
   "conflicts",
   "names",
+  "generated",
   "recoveryPending",
   "foldersUnreadable",
   "recoveryReminder",

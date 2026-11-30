@@ -23,6 +23,14 @@
 //! before a save to the local index (a panic caught here, then a restart from the index). The
 //! same invariants hold, and no content ever sits on two paths: every write is unique, so a
 //! second copy of one content is a duplicate the engine made.
+//!
+//! The runs with an excluded directory (`seeded_simulation_with_an_excluded_directory` and its
+//! fault run) give one project a `node_modules` that the last device excludes and every other
+//! device keeps syncing (ADR 0001, amendment "generated directories excluded per device"). The
+//! people of the other devices write, move and delete in it; the excluding device's person
+//! never touches it. The disks then agree outside every `node_modules`, the other devices agree
+//! in full, nothing another device wrote ever reaches the excluded directory, and the
+//! exclusion never costs another device a file.
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -35,6 +43,7 @@ use hangar_drive_crypto::identity::DeviceIdentity;
 use hangar_drive_protocol::ids::{AccountId, DeviceId, FolderId, InviteToken};
 use hangar_drive_sync::account::Account;
 use hangar_drive_sync::chunker::DynEntropy;
+use hangar_drive_sync::exclusions::ExcludedPaths;
 use hangar_drive_sync::folder::{Ctx, FolderSettings, FolderState, FolderSync};
 use hangar_drive_sync::memory::{
     FsCall, ManualClock, MemFs, MemKeychain, MemServer, MemStore, SeededRandom, ServerState,
@@ -72,6 +81,46 @@ struct World {
     /// Rounds catch a simulated crash and restart the device, for tests that arm their own
     /// crash point.
     catch: bool,
+    /// The device that excludes the generated directories (module docs); every other device
+    /// keeps syncing them.
+    excluder: Option<usize>,
+    /// What the excluded directory on the excluder may hold: what was there when it was
+    /// excluded, and what its own person wrote there.
+    own_generated: BTreeSet<Vec<u8>>,
+}
+
+/// Whether a path lies on or below a `node_modules`: the mid-round changes of the excluder's
+/// person stay away from every one of them.
+fn generated(path: &[String]) -> bool {
+    path.iter().any(|n| n.eq_ignore_ascii_case("node_modules"))
+}
+
+/// A disk's snapshot without the excluder's excluded directories. On the excluder a directory
+/// that holds nothing but them is left out as well where `reference` (another device's view)
+/// lacks it: what is left of a project another device deleted, kept here for its excluded
+/// directory.
+fn outside_excluded(
+    snap: std::collections::BTreeMap<Vec<String>, Option<Vec<u8>>>,
+    excluded: &ExcludedPaths,
+    reference: Option<&std::collections::BTreeMap<Vec<String>, Option<Vec<u8>>>>,
+) -> std::collections::BTreeMap<Vec<String>, Option<Vec<u8>>> {
+    // Directories in between count as nothing: what is left of a deleted project can be a few
+    // levels deep around the excluded directory.
+    let shell_only = |dir: &Vec<String>| {
+        let below = |k: &&Vec<String>| k.len() > dir.len() && k.starts_with(dir);
+        snap.keys().filter(below).any(|k| excluded.covers(k))
+            && snap
+                .iter()
+                .filter(|(k, _)| below(k))
+                .all(|(k, v)| v.is_none() || excluded.covers(k))
+    };
+    snap.iter()
+        .filter(|(k, _)| !excluded.covers(k))
+        .filter(|(k, v)| {
+            reference.is_none_or(|r| r.contains_key(*k) || v.is_some() || !shell_only(k))
+        })
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect()
 }
 
 /// The payload of a simulated crash, with where it hit; any other panic is a real failure.
@@ -103,8 +152,17 @@ fn quiet_crashes() {
 
 /// One change of the person on `fs` in the middle of a round: write a new file, edit, move or
 /// delete an existing entry. Contents are unique per seed through `tag`.
-fn mid_round_op(fs: &MemFs, rng: &mut SeededRandom, tag: &str, out: &mut MidRound) {
-    let snap = fs.snapshot();
+fn mid_round_op(
+    fs: &MemFs,
+    rng: &mut SeededRandom,
+    tag: &str,
+    avoid_generated: bool,
+    out: &mut MidRound,
+) {
+    let mut snap = fs.snapshot();
+    if avoid_generated {
+        snap.retain(|k, _| !generated(k));
+    }
     let pick = |rng: &mut SeededRandom| -> Option<Vec<String>> {
         if snap.is_empty() {
             return None;
@@ -223,6 +281,8 @@ impl World {
             log: Vec::new(),
             faults: false,
             catch: false,
+            excluder: None,
+            own_generated: BTreeSet::new(),
         };
         world.setup();
         world
@@ -396,7 +456,13 @@ impl World {
     }
 
     fn random_path(&mut self, device: usize) -> Option<Vec<String>> {
-        let snap = self.devices[device].fs.snapshot();
+        let mut snap = self.devices[device].fs.snapshot();
+        // The excluder's person never touches its excluded directory, wherever the last scan
+        // saw it or the person just moved it.
+        if self.excluder == Some(device) {
+            let excluded = self.excluded_paths();
+            snap.retain(|k, _| !excluded.covers(k) && !generated(k));
+        }
         if snap.is_empty() {
             return None;
         }
@@ -405,6 +471,7 @@ impl World {
     }
 
     fn random_dir(&mut self, device: usize) -> Vec<String> {
+        let excluded = self.excluded_paths();
         let dirs: Vec<Vec<String>> = self.devices[device]
             .fs
             .snapshot()
@@ -412,6 +479,7 @@ impl World {
             .filter(|(_, v)| v.is_none())
             .map(|(k, _)| k)
             .filter(|k| k.len() < 3)
+            .filter(|k| self.excluder != Some(device) || !(excluded.covers(k) || generated(k)))
             .collect();
         if dirs.is_empty() || self.rng.chance(40) {
             return Vec::new();
@@ -530,7 +598,8 @@ impl World {
             }
         }
         let mid = if self.faults {
-            Self::arm_faults(&mut self.rng, &d.fs, &d.store, device, self.seed)
+            let avoid = self.excluder == Some(device);
+            Self::arm_faults(&mut self.rng, &d.fs, &d.store, device, self.seed, avoid)
         } else {
             None
         };
@@ -609,6 +678,7 @@ impl World {
         if self.faults {
             self.check_no_duplicates_on(device);
         }
+        self.answer_generated(device);
         if let Some(f) = self.devices[device].folder.as_ref() {
             if f.state() != FolderState::Active {
                 let msg = format!("dev{device} folder stopped: {:?}", f.state());
@@ -626,6 +696,7 @@ impl World {
         store: &MemStore,
         device: usize,
         seed: u64,
+        avoid_generated: bool,
     ) -> Option<Arc<Mutex<MidRound>>> {
         quiet_crashes();
         if rng.chance(35) {
@@ -649,7 +720,7 @@ impl World {
                     done += 1;
                     let tag = format!("{:016x} dev{device} seed {seed}", hook_rng.next_u64());
                     let mut out = shared.lock().unwrap_or_else(|e| e.into_inner());
-                    mid_round_op(fs, &mut hook_rng, &tag, &mut out);
+                    mid_round_op(fs, &mut hook_rng, &tag, avoid_generated, &mut out);
                 }
             })));
             return Some(log);
@@ -798,7 +869,53 @@ impl World {
         rounds
     }
 
+    /// The person's answer to the generated directories a round found: the excluder excludes
+    /// them, every other device keeps syncing them.
+    fn answer_generated(&mut self, device: usize) {
+        let Some(excluder) = self.excluder else {
+            return;
+        };
+        let now = self.clock.now_ms();
+        let d = &mut self.devices[device];
+        let Some(folder) = d.folder.as_mut() else {
+            return;
+        };
+        let keys: Vec<String> = folder
+            .exclusions()
+            .open
+            .iter()
+            .map(|f| f.place.key())
+            .collect();
+        if keys.is_empty() {
+            return;
+        }
+        let exclude = device == excluder;
+        if let Err(e) = folder.answer_generated(&keys, exclude, now, &mut d.store) {
+            self.fail(&format!("dev{device} answer failed: {e}"));
+        }
+        // What a directory the excluder excludes now holds is its own from here on: another
+        // device's version of it never comes down again.
+        if exclude {
+            let paths = self.excluded_paths();
+            let held: Vec<Vec<u8>> = self.devices[device]
+                .fs
+                .snapshot()
+                .into_iter()
+                .filter(|(k, _)| paths.covers(k))
+                .filter_map(|(_, v)| v)
+                .collect();
+            self.own_generated.extend(held);
+        }
+        self.note(format!(
+            "dev{device} answers {} generated, exclude {exclude}",
+            keys.len()
+        ));
+    }
+
     fn converged(&self) -> bool {
+        if let Some(excluder) = self.excluder {
+            return self.converged_with_excluded(excluder);
+        }
         let first = self.devices[0].fs.snapshot();
         let head_root = self.devices[0]
             .folder
@@ -810,6 +927,111 @@ impl World {
         })
     }
 
+    /// The disks agree outside the generated directories, and the devices that exclude nothing
+    /// agree in full.
+    fn converged_with_excluded(&self, excluder: usize) -> bool {
+        let excluded = self.excluded_paths();
+        let first = self.devices[0].fs.snapshot();
+        let outside = outside_excluded(first.clone(), &excluded, None);
+        let head_root = self.devices[0]
+            .folder
+            .as_ref()
+            .and_then(|f| f.meta().remote_root);
+        self.devices.iter().enumerate().all(|(i, d)| {
+            let f = d.folder.as_ref().expect("folder");
+            let disk = d.fs.snapshot();
+            let same = if i == excluder {
+                outside_excluded(disk, &excluded, Some(&outside)) == outside
+            } else {
+                disk == first
+            };
+            f.in_sync() && same && f.meta().remote_root == head_root
+        })
+    }
+
+    /// The excluder's excluded directories as paths, as its own trees place them; nothing
+    /// without an excluder.
+    fn excluded_paths(&self) -> ExcludedPaths {
+        self.excluder
+            .and_then(|i| self.devices[i].folder.as_ref())
+            .map(|f| f.excluded().paths_in(f.local()))
+            .unwrap_or_default()
+    }
+
+    /// Nothing another device wrote ever reaches the excluded directory on the excluder.
+    fn check_excluded(&self) {
+        let Some(excluder) = self.excluder else {
+            return;
+        };
+        let excluded = self.excluded_paths();
+        for (path, content) in self.devices[excluder].fs.snapshot() {
+            let Some(content) = content else {
+                continue;
+            };
+            if excluded.covers(&path) && !self.own_generated.contains(&content) {
+                let rule = self.devices[excluder]
+                    .folder
+                    .as_ref()
+                    .map(|f| format!("{:?}", f.exclusions()))
+                    .unwrap_or_default();
+                self.fail(&format!(
+                    "dev{excluder} holds {:?} at {path:?} in its excluded directory ({rule})",
+                    String::from_utf8_lossy(&content)
+                ));
+            }
+        }
+    }
+
+    /// One project with a `node_modules` on every device; the last device excludes it.
+    fn with_excluded_directory(&mut self) {
+        let excluder = self.devices.len() - 1;
+        let fs = &self.devices[0].fs;
+        assert!(fs.user_mkdir(&p(&["web"])));
+        let manifest = format!("manifest seed {}", self.seed);
+        self.write(0, &["web", "package.json"], &manifest);
+        assert!(self.devices[0].fs.user_mkdir(&p(&["web", "node_modules"])));
+        assert!(self.devices[0]
+            .fs
+            .user_mkdir(&p(&["web", "node_modules", "pkg"])));
+        let package = format!("package seed {}", self.seed);
+        self.write(0, &["web", "node_modules", "pkg", "index.js"], &package);
+        self.excluder = Some(excluder);
+        // The disks agree outside the packages long before the excluder has them; it has to
+        // get them and answer.
+        let excluded = |w: &World| {
+            w.devices[excluder]
+                .folder
+                .as_ref()
+                .map_or(0, |f| f.exclusions().excluded.len())
+        };
+        for _ in 0..40 {
+            if excluded(self) == 1 && self.converged() {
+                break;
+            }
+            self.clock.advance(20_000);
+            for device in 0..self.devices.len() {
+                self.sync(device);
+            }
+        }
+        if excluded(self) != 1 || !self.converged() {
+            self.fail("the excluder did not exclude the project's packages");
+        }
+        // What the excluded directory holds now, and a file its own person adds.
+        let paths = self.excluded_paths();
+        self.own_generated = self.devices[excluder]
+            .fs
+            .snapshot()
+            .into_iter()
+            .filter(|(k, _)| paths.covers(k))
+            .filter_map(|(_, v)| v)
+            .collect();
+        let own = self.content(excluder);
+        assert!(self.devices[excluder]
+            .fs
+            .user_write(&p(&["web", "node_modules", "own.js"]), &own));
+        self.own_generated.insert(own);
+    }
+
     /// No content sits on two paths: every write is unique, so a second copy is one the engine
     /// made (a conflict copy of identical content, or a file restored next to itself).
     fn check_no_duplicates(&self) {
@@ -819,7 +1041,21 @@ impl World {
     }
 
     fn check_no_duplicates_on(&self, device: usize) {
-        let snap = self.devices[device].fs.snapshot();
+        let mut snap = self.devices[device].fs.snapshot();
+        // The excluder's excluded directory keeps its own copy of what another device moved
+        // out of it, which then comes down at its new place: two copies by design.
+        if self.excluder == Some(device) {
+            let excluded = self.excluded_paths();
+            snap.retain(|k, v| {
+                !excluded.covers(k) && !v.as_ref().is_some_and(|c| self.own_generated.contains(c))
+            });
+        } else if self.excluder.is_some() {
+            // A file the excluder's person changed while another device moved it into the
+            // excluded directory stays at its place there as a copy, and the moved one may
+            // carry the change as well: kept twice rather than lost, as for `.git` (ADR 0001).
+            let excluded = self.excluded_paths();
+            snap.retain(|k, _| !excluded.covers(k));
+        }
         let mut seen = std::collections::BTreeMap::new();
         for (path, c) in snap.iter().filter_map(|(k, v)| v.as_ref().map(|v| (k, v))) {
             if let Some(first) = seen.insert(c, path) {
@@ -865,6 +1101,7 @@ impl World {
         if self.faults {
             self.check_no_duplicates();
         }
+        self.check_excluded();
         // The server holds the same tree.
         let head = self.server.borrow().head(&FOLDER);
         let frontier = self.devices[0]
@@ -905,6 +1142,24 @@ fn run_with_faults(seed: u64) {
     world.check();
 }
 
+fn run_with_excluded(seed: u64, faults: bool) {
+    let mut rng = SeededRandom::new(seed ^ 0xe8c1);
+    let devices = 2 + rng.below(2) as usize;
+    let steps = 40 + rng.below(80) as usize;
+    let mut world = World::new(seed, devices);
+    world.with_excluded_directory();
+    world.faults = faults;
+    for burst in [steps, steps / 2] {
+        world.random_phase(burst);
+        if faults {
+            world.quiesce_with_faults();
+        } else {
+            world.quiesce();
+        }
+        world.check();
+    }
+}
+
 fn seeds() -> Vec<u64> {
     if let Ok(one) = std::env::var("HANGAR_DRIVE_SIM_SEED") {
         if let Ok(seed) = one.parse() {
@@ -929,6 +1184,20 @@ fn seeded_simulation_converges_without_data_loss() {
 fn seeded_simulation_with_crashes_and_edits_during_rounds() {
     for seed in seeds() {
         run_with_faults(seed);
+    }
+}
+
+#[test]
+fn seeded_simulation_with_an_excluded_directory() {
+    for seed in seeds() {
+        run_with_excluded(seed, false);
+    }
+}
+
+#[test]
+fn seeded_simulation_with_an_excluded_directory_and_faults() {
+    for seed in seeds() {
+        run_with_excluded(seed, true);
     }
 }
 

@@ -2,7 +2,22 @@
   {
     "version": "0.2.2",
     "date": null,
-    "items": []
+    "items": [
+      {
+        "de": "Ordner, die Programme selbst anlegen (zum Beispiel heruntergeladene Pakete oder Build-Ergebnisse), erkennt die App und fragt einmal, ob sie auf diesem Gerät ausgenommen werden sollen; auf deinen anderen Geräten bleibt alles, wie es ist. Ein target-Ordner, der schon vor diesem Update synchronisiert wurde, wird erst nach cargo clean erkannt.",
+        "en": "Folders that programs create themselves (such as downloaded packages or build results) are recognised, and the app asks once whether to exclude them on this device; on your other devices everything stays as it is. A target folder that was synced before this update is recognised only after cargo clean.",
+        "el": "Η εφαρμογή αναγνωρίζει φακέλους που δημιουργούν μόνα τους τα προγράμματα (για παράδειγμα πακέτα που κατέβηκαν ή αποτελέσματα μεταγλώττισης) και ρωτά μία φορά αν θα εξαιρεθούν σε αυτή τη συσκευή· στις άλλες συσκευές σου όλα μένουν ως έχουν. Ένα target που συγχρονιζόταν ήδη πριν από αυτή την ενημέρωση αναγνωρίζεται μόνο μετά από cargo clean.",
+        "es": "La app reconoce las carpetas que crean los propios programas (por ejemplo, paquetes descargados o resultados de compilación) y pregunta una vez si excluirlas en este dispositivo; en tus otros dispositivos todo queda como está. Un target que ya se sincronizaba antes de esta actualización solo se reconoce después de cargo clean.",
+        "fr": "L’app reconnaît les dossiers que les programmes créent eux-mêmes (par exemple des paquets téléchargés ou des résultats de compilation) et demande une fois s’il faut les exclure sur cet appareil ; sur tes autres appareils, rien ne change. Un target déjà synchronisé avant cette mise à jour n’est reconnu qu’après cargo clean.",
+        "it": "L’app riconosce le cartelle che i programmi creano da soli (per esempio pacchetti scaricati o risultati di compilazione) e chiede una volta se escluderle su questo dispositivo; sugli altri tuoi dispositivi tutto resta com’è. Un target già sincronizzato prima di questo aggiornamento viene riconosciuto solo dopo cargo clean.",
+        "ja": "プログラムが自分で作るフォルダー（ダウンロードしたパッケージやビルド結果など）を認識し、このデバイスで除外するかを一度だけ確認します。ほかのデバイスでは何も変わりません。この更新の前から同期していた target は、cargo clean の後に認識されます。",
+        "pl": "Aplikacja rozpoznaje foldery, które programy tworzą same (na przykład pobrane pakiety lub wyniki kompilacji), i raz pyta, czy wykluczyć je na tym urządzeniu; na innych urządzeniach wszystko zostaje bez zmian. Folder target synchronizowany już przed tą aktualizacją zostanie rozpoznany dopiero po cargo clean.",
+        "pt": "O app reconhece pastas que os próprios programas criam (por exemplo, pacotes baixados ou resultados de compilação) e pergunta uma vez se devem ficar de fora neste dispositivo; nos seus outros dispositivos tudo fica como está. Uma target que já era sincronizada antes desta atualização só é reconhecida depois de cargo clean.",
+        "ru": "Приложение распознаёт папки, которые программы создают сами (например, скачанные пакеты или результаты сборки), и один раз спрашивает, исключить ли их на этом устройстве; на других твоих устройствах всё останется как есть. Папка target, которая синхронизировалась ещё до этого обновления, будет распознана только после cargo clean.",
+        "tr": "Uygulama, programların kendilerinin oluşturduğu klasörleri (örneğin indirilen paketler veya derleme sonuçları) tanır ve bunların bu cihazda hariç tutulup tutulmayacağını bir kez sorar; diğer cihazlarında her şey olduğu gibi kalır. Bu güncellemeden önce zaten eşitlenen bir target, ancak cargo clean sonrasında tanınır.",
+        "zh": "应用会识别程序自己创建的文件夹（例如下载的软件包或构建结果），并询问一次是否在此设备上排除它们；其他设备上的一切保持不变。在此次更新之前就已同步的 target，要在 cargo clean 之后才会被识别。"
+      }
+    ]
   },
   {
     "version": "0.2.1",

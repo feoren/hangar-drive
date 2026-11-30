@@ -213,6 +213,8 @@ pub struct Folder {
     /// scan. New files a large first scan has not hashed yet count already, so the number does
     /// not jump while the scan goes on.
     pub file_count: Option<u64>,
+    /// Directories this device excludes from it ([`crate::exclusions`]).
+    pub excluded_count: u64,
 }
 
 /// What happened to a file.
@@ -522,6 +524,60 @@ pub enum Warning {
         /// Items.
         count: u64,
     },
+    /// Generated directories the scan found in a folder (`node_modules`, a Cargo `target`, a
+    /// Python environment), waiting for one answer: exclude them on this device or keep
+    /// syncing them ([`crate::exclusions`]). A quiet notice; nothing is lost either way.
+    #[serde(rename_all = "camelCase")]
+    Generated {
+        /// Warning ID.
+        id: String,
+        /// The folder.
+        folder_id: String,
+        /// Its name.
+        folder_name: String,
+        /// The open findings; the answer names exactly these.
+        entries: Vec<GeneratedEntry>,
+    },
+}
+
+/// What the question before syncing an excluded directory again names, and the state it is of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IncludePreview {
+    /// The directory's path in the folder.
+    pub path: String,
+    /// Entries the server and this disk both hold below it.
+    pub copies: u64,
+    /// The server's head (root of its tree) the count is of.
+    pub head: Option<String>,
+}
+
+/// The outcome of an answer to a folder's generated directories (`answerGenerated`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum GeneratedAnswer {
+    /// Answered; `count` directories were named and still open.
+    Done {
+        /// How many.
+        count: u64,
+    },
+    /// Excluding them would pass the folder's limit of exclusions
+    /// ([`crate::exclusions::MAX_EXCLUDED`]): nothing changed, they stay open.
+    Full,
+}
+
+/// A generated directory of a folder: an open finding or an exclusion.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GeneratedEntry {
+    /// What the window passes back to answer it or take it back.
+    pub id: String,
+    /// Its path in the folder, "/" separated.
+    pub path: String,
+    /// Why it counts as generated.
+    pub kind: crate::exclusions::GeneratedKind,
+    /// Files below it on this disk where counted (`listGenerated`, at most
+    /// [`crate::exclusions::COUNT_LIMIT`]); `None` elsewhere.
+    pub files: Option<u64>,
 }
 
 /// A quiet notice from the server's change feed.

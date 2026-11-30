@@ -553,6 +553,7 @@ mod tests {
                 not_synced_count: 2,
                 bytes: Some(1_200),
                 file_count: Some(3),
+                excluded_count: 0,
             }],
             activity: Vec::new(),
             warnings: vec![Warning::Suspect {

@@ -259,7 +259,10 @@ fn dir_id(tree: &Tree, name: &str) -> ItemId {
 }
 
 fn git_nodes(tree: &Tree) -> Vec<(ItemId, Node)> {
-    let ignored = hangar_drive_sync::ignored::ignored_items(tree);
+    let ignored = hangar_drive_sync::ignored::ignored_items(
+        tree,
+        &hangar_drive_sync::exclusions::Excluded::none(),
+    );
     tree.iter()
         .filter(|(id, _)| ignored.contains(id))
         .map(|(id, n)| (*id, n.clone()))

@@ -1550,10 +1550,12 @@ impl EngineCore {
 
     fn pending(f: &LocalFolder) -> (u64, u64) {
         let (local, synced, remote) = (f.sync.local(), f.sync.synced(), f.sync.remote());
-        // Ignored entries of the server's tree (a `.git` an older device synced) never come to
-        // this disk, so they are nothing to wait for.
+        // Ignored entries of the server's tree (a `.git` an older device synced) and the
+        // directories this device excludes never come to this disk, so they are nothing to
+        // wait for.
+        let rule = f.sync.excluded();
         let files = |t: &Tree, other: &Tree| {
-            let ignored = crate::ignored::ignored_items(t);
+            let ignored = crate::ignored::ignored_items(t, &rule);
             t.iter()
                 .filter(|(id, n)| !n.is_dir() && other.get(id) != Some(*n) && !ignored.contains(id))
                 .count() as u64
@@ -1588,8 +1590,9 @@ impl EngineCore {
         }
         let skip = f.sync.cannot_sync();
         // Large files held back for the device's conditions wait and move no bytes now.
+        let rule = f.sync.excluded();
         let new_content = |t: &Tree, other: &Tree| -> u64 {
-            let ignored = crate::ignored::ignored_items(t);
+            let ignored = crate::ignored::ignored_items(t, &rule);
             t.iter()
                 .filter(|(id, _)| {
                     !skip.contains_key(id) && !ignored.contains(id) && !f.sync.holds_download(id)
@@ -1656,7 +1659,21 @@ impl EngineCore {
                 not_synced_count: meta.not_synced.len() as u64,
                 bytes: sums.stats.map(|(_, bytes)| bytes),
                 file_count: sums.stats.map(|(files, _)| files),
+                excluded_count: meta.exclusions.excluded.len() as u64,
             });
+            if !meta.exclusions.open.is_empty() {
+                warnings.push(Warning::Generated {
+                    id: format!("generated-{id}"),
+                    folder_id: hex_id(id),
+                    folder_name: meta.name.clone(),
+                    entries: meta
+                        .exclusions
+                        .open
+                        .iter()
+                        .map(|o| generated_entry(&f.sync, &o.place, o.kind))
+                        .collect(),
+                });
+            }
             match f.sync.state() {
                 FolderState::Stopped(StopReason::MarkerMissing) => {
                     warnings.push(Warning::MissingFolder {
@@ -3541,6 +3558,110 @@ impl EngineCore {
         f.sync.set_paused(paused, &mut *self.ports.store)
     }
 
+    /// The directories this device excludes from a folder (`listExclusions`), in the order
+    /// they were excluded.
+    pub fn list_exclusions(&self, folder: &str) -> Result<Vec<GeneratedEntry>, SyncError> {
+        let f = self.folder(folder)?;
+        Ok(f.sync
+            .exclusions()
+            .excluded
+            .iter()
+            .map(|e| {
+                let mut entry = generated_entry(&f.sync, &e.place, e.kind);
+                // No tree holds the directory above it any more: its last path.
+                if f.sync.place_path(&e.place).is_none() && !e.path.is_empty() {
+                    entry.path = e.path.join("/");
+                }
+                entry
+            })
+            .collect())
+    }
+
+    /// The open findings of a folder with the files below each on this disk
+    /// (`listGenerated`), for the person to decide one by one.
+    pub fn list_generated(&mut self, folder: &str) -> Result<Vec<GeneratedEntry>, SyncError> {
+        let id = parse_folder(folder)?;
+        let f = self
+            .folders
+            .get_mut(&id)
+            .ok_or(SyncError::Invalid("unknown folder"))?;
+        let open = f.sync.exclusions().open.clone();
+        let mut budget = crate::exclusions::COUNT_BUDGET;
+        Ok(open
+            .iter()
+            .map(|o| GeneratedEntry {
+                files: f.sync.files_below(&*f.fs, &o.place, &mut budget),
+                ..generated_entry(&f.sync, &o.place, o.kind)
+            })
+            .collect())
+    }
+
+    /// The person's answer to a folder's generated directories (`answerGenerated`): `ids` are
+    /// the entries the window showed; ids the folder does not hold open change nothing.
+    pub fn answer_generated(
+        &mut self,
+        folder: &str,
+        ids: &[String],
+        exclude: bool,
+    ) -> Result<GeneratedAnswer, SyncError> {
+        let now = self.now();
+        let id = parse_folder(folder)?;
+        let f = self
+            .folders
+            .get_mut(&id)
+            .ok_or(SyncError::Invalid("unknown folder"))?;
+        f.sync
+            .answer_generated(ids, exclude, now, &mut *self.ports.store)
+    }
+
+    /// What the shell's question names before an excluded directory syncs again: its path, the
+    /// entries the server and this disk both hold there ([`FolderSync::include_conflicts`]) and
+    /// the server's head the count is of. The answer is bound to it ([`Self::include_excluded`]).
+    pub fn include_preview(&self, folder: &str, entry: &str) -> Result<IncludePreview, SyncError> {
+        let f = self.folder(folder)?;
+        let exclusion = f
+            .sync
+            .exclusions()
+            .excluded
+            .iter()
+            .find(|e| e.place.is(entry))
+            .ok_or(SyncError::Invalid("exclusion"))?;
+        let path = generated_entry(&f.sync, &exclusion.place, exclusion.kind).path;
+        let copies = f
+            .sync
+            .include_conflicts(&*f.fs, entry)
+            .ok_or(SyncError::Invalid("exclusion"))?;
+        Ok(IncludePreview {
+            path,
+            copies,
+            head: f.sync.meta().remote_root.map(|r| r.to_hex()),
+        })
+    }
+
+    /// Syncs an excluded directory again (`includeExcluded`), bound to the preview the person
+    /// answered: refused when the server's head moved since, or when more entries would now
+    /// meet on both sides than the question named (security re-check N-new-2).
+    pub fn include_excluded(
+        &mut self,
+        folder: &str,
+        entry: &str,
+        answered: &IncludePreview,
+    ) -> Result<(), SyncError> {
+        let now = self.include_preview(folder, entry)?;
+        if !preview_still_holds(&now, answered) {
+            return Err(SyncError::Invalid("the folder changed since the question"));
+        }
+        let id = parse_folder(folder)?;
+        let f = self
+            .folders
+            .get_mut(&id)
+            .ok_or(SyncError::Invalid("unknown folder"))?;
+        if !f.sync.include_excluded(entry, &mut *self.ports.store)? {
+            return Err(SyncError::Invalid("exclusion"));
+        }
+        Ok(())
+    }
+
     /// Entries never synced (`listNotSynced`).
     pub fn list_not_synced(&self, folder: &str) -> Result<Vec<NotSyncedEntry>, SyncError> {
         let f = self.folder(folder)?;
@@ -3977,7 +4098,7 @@ impl EngineCore {
     // -- Conflicts and names ----------------------------------------------------------------
 
     fn conflict_groups(f: &LocalFolder) -> Vec<(ItemId, Vec<ItemId>)> {
-        conflict_groups_in(f.sync.local())
+        conflict_groups_in(f.sync.local(), &f.sync.excluded())
     }
 
     /// Every conflict group (`listConflicts`).
@@ -4085,9 +4206,13 @@ impl EngineCore {
         let orig_path = tree.path(&original).ok_or(SyncError::Invalid("original"))?;
         // This writes and deletes on the disk directly, past the executor's guard, so it checks
         // the same rule itself: nothing on or below an ignored entry (a `.git` hook that a
-        // crafted conflict link names) is ever written or deleted (security review of the
-        // `.git` exclusion, N1).
-        if hangar_drive_protocol::name::is_ignored_path(&orig_path) {
+        // crafted conflict link names) or a directory this device excludes is ever written or
+        // deleted (security review of the `.git` exclusion, N1).
+        let excluded = f.sync.excluded().paths_in(&tree);
+        let refused = |path: &[String]| {
+            hangar_drive_protocol::name::is_ignored_path(path) || excluded.covers(path)
+        };
+        if refused(&orig_path) {
             return Err(SyncError::Invalid("original"));
         }
         let copies: Vec<(Vec<String>, FileVersion)> = tree
@@ -4095,15 +4220,12 @@ impl EngineCore {
             .filter(|(_, n)| n.conflict_of == Some(original))
             .filter_map(|(id, n)| Some((tree.path(id)?, *n.kind.file()?)))
             .collect();
-        if copies
-            .iter()
-            .any(|(path, _)| hangar_drive_protocol::name::is_ignored_path(path))
-        {
+        if copies.iter().any(|(path, _)| refused(path)) {
             return Err(SyncError::Invalid("version"));
         }
         if chosen != original {
             let chosen_path = tree.path(&chosen).ok_or(SyncError::Invalid("version"))?;
-            if hangar_drive_protocol::name::is_ignored_path(&chosen_path) {
+            if refused(&chosen_path) {
                 return Err(SyncError::Invalid("version"));
             }
             let orig_stat =
@@ -4408,7 +4530,7 @@ impl EngineCore {
         self.with_ctx(folder, |sync, cx| {
             let old = sync.tree_at(cx, &commit)?;
             // The history leaves out what this device ignores, and a reset carries it over.
-            let now = crate::ignored::without_ignored(sync.remote());
+            let now = crate::ignored::without_ignored(sync.remote(), &sync.excluded());
             let vanishing = now
                 .iter()
                 .filter(|(id, node)| !node.is_dir() && !old.contains(id))
@@ -4445,7 +4567,8 @@ impl EngineCore {
             }),
             RestoreKind::Folder { entry } => self.with_ctx(&hex, |sync, cx| {
                 sync.restore_folder(cx, entry)?;
-                let files = crate::ignored::without_ignored(sync.remote()).count_files() as u64;
+                let files = crate::ignored::without_ignored(sync.remote(), &sync.excluded())
+                    .count_files() as u64;
                 Ok((files, None, sync.take_last_action()))
             }),
             RestoreKind::Trash { items } => self.with_ctx(&hex, |sync, cx| {
@@ -5289,6 +5412,31 @@ fn url_host(url: &str) -> Option<String> {
     })
 }
 
+/// A generated directory as the window shows it: its path on this device, or its name alone
+/// while no tree holds the directory above it.
+fn generated_entry(
+    sync: &FolderSync,
+    place: &crate::exclusions::Place,
+    kind: crate::exclusions::GeneratedKind,
+) -> GeneratedEntry {
+    GeneratedEntry {
+        id: place.key(),
+        path: sync
+            .place_path(place)
+            .map(|p| p.join("/"))
+            .unwrap_or_else(|| place.name.clone()),
+        kind,
+        files: None,
+    }
+}
+
+/// Whether the answer to the question before syncing an excluded directory again still fits
+/// what is there now: the same head of the server, and no more entries on both sides than the
+/// question named (fewer only means fewer copies).
+fn preview_still_holds(now: &IncludePreview, answered: &IncludePreview) -> bool {
+    now.head == answered.head && now.copies <= answered.copies
+}
+
 fn parse_folder(folder: &str) -> Result<FolderId, SyncError> {
     FolderId::from_hex(folder).map_err(|_| SyncError::Invalid("folder id"))
 }
@@ -5297,8 +5445,11 @@ fn parse_folder(folder: &str) -> Result<FolderId, SyncError> {
 /// or below an ignored entry (a `.git` a crafted conflict link names) is never part of one, so
 /// "keep this version" never offers to write into it (security review of the `.git` exclusion,
 /// N1).
-fn conflict_groups_in(tree: &Tree) -> Vec<(ItemId, Vec<ItemId>)> {
-    let ignored = crate::ignored::ignored_items(tree);
+fn conflict_groups_in(
+    tree: &Tree,
+    rule: &crate::exclusions::Excluded,
+) -> Vec<(ItemId, Vec<ItemId>)> {
+    let ignored = crate::ignored::ignored_items(tree, rule);
     let mut groups: BTreeMap<ItemId, Vec<ItemId>> = BTreeMap::new();
     for (id, node) in tree.iter() {
         if let Some(original) = node.conflict_of {
@@ -5538,6 +5689,33 @@ impl Engine {
 mod tests {
     use super::*;
 
+    // Security re-check N-new-2: the answer to the question before syncing an excluded directory
+    // again holds only while the server's head is the same and no more entries meet.
+    #[test]
+    fn an_answer_to_sync_again_is_bound_to_the_state_it_was_asked_about() {
+        let asked = IncludePreview {
+            path: "web/node_modules".into(),
+            copies: 3,
+            head: Some("aa".into()),
+        };
+        assert!(preview_still_holds(&asked, &asked));
+        let fewer = IncludePreview {
+            copies: 1,
+            ..asked.clone()
+        };
+        assert!(preview_still_holds(&fewer, &asked));
+        let more = IncludePreview {
+            copies: 4,
+            ..asked.clone()
+        };
+        assert!(!preview_still_holds(&more, &asked));
+        let moved = IncludePreview {
+            head: Some("bb".into()),
+            ..asked.clone()
+        };
+        assert!(!preview_still_holds(&moved, &asked));
+    }
+
     // Security review of the `.git` exclusion, N1: a conflict link that names a `.git` hook (or
     // a copy below `.git`) never makes a group, so "keep this version" is never offered for it.
     #[test]
@@ -5567,7 +5745,10 @@ mod tests {
         // A real conflict.
         tree.insert(id(8), Node::file(ROOT, "notes.txt", version(8)));
         tree.insert(id(9), copy(ROOT, "notes (copy).txt", id(8), 9));
-        assert_eq!(conflict_groups_in(&tree), vec![(id(8), vec![id(9)])]);
+        assert_eq!(
+            conflict_groups_in(&tree, &crate::exclusions::Excluded::none()),
+            vec![(id(8), vec![id(9)])]
+        );
     }
 
     // The window explains each Windows name problem; a shell junction name reads as reserved,

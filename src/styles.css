@@ -2365,6 +2365,15 @@ code.command {
   overflow-wrap: anywhere;
 }
 
+/* A name with its muted line, next to the button of a list row. */
+.plain-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
 .plain-sub {
   font-size: var(--text-s);
   color: var(--muted);

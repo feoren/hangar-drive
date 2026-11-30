@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-answer-generated"
+description = "Enables the answer_generated command without any pre-configured scope."
+commands.allow = ["answer_generated"]
+
+[[permission]]
+identifier = "deny-answer-generated"
+description = "Denies the answer_generated command without any pre-configured scope."
+commands.deny = ["answer_generated"]

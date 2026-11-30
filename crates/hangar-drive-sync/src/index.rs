@@ -77,7 +77,13 @@ fn restrict_file(path: &Path) -> Result<(), StoreError> {
 }
 
 /// The schema version this code writes ([`SqliteStore::open`] migrates older ones).
-pub const SCHEMA_VERSION: i64 = 1;
+///
+/// Version 2 adds no table: the folder metadata may hold the directories this device excludes
+/// ([`crate::exclusions`]), which an app of version 0.2 would read without them (serde drops the
+/// unknown field) and then scan, upload or delete as ordinary content. The bump makes such an
+/// app refuse the index with "schema version" instead (ADR 0001, amendment "generated
+/// directories excluded per device").
+pub const SCHEMA_VERSION: i64 = 2;
 
 const TREE_REMOTE: i64 = 0;
 const TREE_SYNCED: i64 = 1;
@@ -127,8 +133,8 @@ CREATE TABLE IF NOT EXISTS plaintexts (
 ) WITHOUT ROWID;
 ";
 
-/// Tables added after version 1 that older versions of the app ignore, so the schema version
-/// stays 1 and an older build still opens the index (a version bump would make it refuse).
+/// Tables added after version 1 that older versions of the app ignore; they alone would not
+/// need a version bump.
 /// `committed`: the contents a commit named ([`Store::mark_committed`]).
 const SCHEMA_ADDITIVE: &str = "
 CREATE TABLE IF NOT EXISTS committed (
@@ -249,6 +255,16 @@ fn blob32(bytes: &[u8]) -> Result<[u8; 32], StoreError> {
         .map_err(|_| StoreError::Corrupt("expected 32 bytes".into()))
 }
 
+/// Refuses an index written by a newer app than one that knows `known`.
+fn check_version(version: i64, known: i64) -> Result<(), StoreError> {
+    if version > known {
+        return Err(StoreError::Corrupt(format!(
+            "the index has schema version {version}, this app knows {known}"
+        )));
+    }
+    Ok(())
+}
+
 impl SqliteStore {
     /// Opens (or creates) the index at `path` and migrates it to [`SCHEMA_VERSION`].
     pub fn open(path: &Path) -> Result<Self, StoreError> {
@@ -287,14 +303,14 @@ impl SqliteStore {
         let version: i64 = conn
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .map_err(db)?;
-        if version > SCHEMA_VERSION {
-            return Err(StoreError::Corrupt(format!(
-                "the index has schema version {version}, this app knows {SCHEMA_VERSION}"
-            )));
-        }
+        check_version(version, SCHEMA_VERSION)?;
         if version < 1 {
             conn.execute_batch(SCHEMA_V1).map_err(db)?;
             conn.pragma_update(None, "user_version", 1).map_err(db)?;
+        }
+        // Version 2: no table changes (see [`SCHEMA_VERSION`]).
+        if version < 2 {
+            conn.pragma_update(None, "user_version", 2).map_err(db)?;
         }
         conn.execute_batch(SCHEMA_ADDITIVE).map_err(db)?;
         Ok(Self {
@@ -781,8 +797,7 @@ mod tests {
     use super::*;
 
     /// The note that a commit named a content survives a reopen of the index, goes with the
-    /// cache entry of its content and with its folder, and leaves the schema version at 1, so
-    /// an older build still opens the index.
+    /// cache entry of its content and with its folder, at the current schema version.
     #[test]
     fn committed_contents_are_noted_kept_and_pruned() {
         let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -808,7 +823,7 @@ mod tests {
             .conn
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 1);
+        assert_eq!(version, SCHEMA_VERSION);
         store
             .retain_cache(
                 &folder,
@@ -1028,6 +1043,24 @@ mod tests {
         crate::codec::remember_uploaded(&encoded, &folder, &mut store).unwrap();
         assert_eq!(store.object_for(&folder, &[3; 32]).unwrap(), Some(oid));
         assert!(store.plaintext(&folder, &oid).unwrap().is_none());
+    }
+
+    /// An index of version 1 opens and becomes version 2; an app that knows only version 1 (0.2
+    /// and before) refuses a version 2 index instead of reading it without its exclusions.
+    #[test]
+    fn version_one_migrates_to_two_and_an_older_app_refuses_two() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA_V1).unwrap();
+        conn.pragma_update(None, "user_version", 1).unwrap();
+        let store = SqliteStore::init(conn).unwrap();
+        let version: i64 = store
+            .conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 2);
+        let refused = check_version(version, 1).unwrap_err();
+        assert!(refused.to_string().contains("schema version 2"));
+        assert!(check_version(1, SCHEMA_VERSION).is_ok());
     }
 
     #[test]

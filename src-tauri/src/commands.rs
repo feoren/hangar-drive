@@ -10,11 +10,11 @@ use std::time::Duration;
 
 use hangar_drive_sync::api::{
     AcceptedHeads, ApiResult, BeginError, ChangePage, ConflictGroup, Device, DeviceList,
-    DeviceNameError, FixServerError, FolderRefusal, FolderRefusalView, InspectedLink, InviteCheck,
-    InviteError, LinkProblem, NameError, NameIssue, NotSyncedEntry, NumberRows, PairError,
-    PauseDuration, QrMatrix, RecoverError, RecoveryCodeView, RecoveryReminder, RenameError,
-    RestoreOutcome, ServerNumberView, SetupState, Snapshot, Timeline, TrashItem, VersionTree,
-    Warning,
+    DeviceNameError, FixServerError, FolderRefusal, FolderRefusalView, GeneratedAnswer,
+    GeneratedEntry, InspectedLink, InviteCheck, InviteError, LinkProblem, NameError, NameIssue,
+    NotSyncedEntry, NumberRows, PairError, PauseDuration, QrMatrix, RecoverError, RecoveryCodeView,
+    RecoveryReminder, RenameError, RestoreOutcome, ServerNumberView, SetupState, Snapshot,
+    Timeline, TrashItem, VersionTree, Warning,
 };
 use hangar_drive_sync::error::SyncError;
 use serde::{Deserialize, Serialize};
@@ -1694,6 +1694,84 @@ pub async fn list_not_synced(
         .await
 }
 
+/// The directories this device excludes from a folder (generated directories, ADR 0001).
+#[tauri::command]
+pub async fn list_exclusions(
+    shell: State<'_, Shell>,
+    folder_id: String,
+) -> Answer<Vec<GeneratedEntry>> {
+    shell
+        .engine(move |core| core.list_exclusions(&folder_id))
+        .await
+}
+
+/// A folder's open generated directories with the files below each, for the dialog that
+/// decides them one by one.
+#[tauri::command]
+pub async fn list_generated(
+    shell: State<'_, Shell>,
+    folder_id: String,
+) -> Answer<Vec<GeneratedEntry>> {
+    shell
+        .engine(move |core| core.list_generated(&folder_id))
+        .await
+}
+
+/// The answer to a folder's `generated` warning: exclude the listed directories on this device
+/// or keep syncing them. Only directories the engine found can be named; more ids than it ever
+/// holds open are refused.
+#[tauri::command]
+pub async fn answer_generated(
+    shell: State<'_, Shell>,
+    folder_id: String,
+    entry_ids: Vec<String>,
+    exclude: bool,
+) -> Answer<GeneratedAnswer> {
+    if entry_ids.len() > hangar_drive_sync::exclusions::MAX_OPEN {
+        return Err(SyncError::Invalid("too many entries").into());
+    }
+    shell
+        .engine(move |core| core.answer_generated(&folder_id, &entry_ids, exclude))
+        .await
+}
+
+/// Syncs an excluded directory again. When files there differ from the server's, so that they
+/// would stay twice as conflict copies, the shell asks natively first and names how many;
+/// `false`: the person said no. Without such files it asks nothing: nothing is lost.
+#[tauri::command]
+pub async fn include_excluded(
+    app: AppHandle,
+    shell: State<'_, Shell>,
+    folder_id: String,
+    entry_id: String,
+) -> Answer<bool> {
+    include_excluded_with(&shell, &Native(&app), folder_id, entry_id).await
+}
+
+async fn include_excluded_with(
+    shell: &Shell,
+    asker: &impl Ask,
+    folder_id: String,
+    entry_id: String,
+) -> Answer<bool> {
+    let (folder, entry) = (folder_id.clone(), entry_id.clone());
+    let preview = shell
+        .engine(move |core| core.include_preview(&folder, &entry))
+        .await?;
+    if preview.copies > 0 {
+        let confirm =
+            crate::confirm::include_excluded(shell.language(), &preview.path, preview.copies);
+        if !asker.ask(shell, confirm).await? {
+            return Ok(false);
+        }
+    }
+    // Bound to what the person was asked about: the engine refuses when it changed since.
+    shell
+        .engine(move |core| core.include_excluded(&folder_id, &entry_id, &preview))
+        .await?;
+    Ok(true)
+}
+
 #[tauri::command]
 pub async fn get_folder_number(shell: State<'_, Shell>, folder_id: String) -> Answer<FolderNumber> {
     let number = shell
@@ -2923,6 +3001,10 @@ macro_rules! command_handler {
             $crate::commands::stop_folder,
             $crate::commands::delete_folder_everywhere,
             $crate::commands::list_not_synced,
+            $crate::commands::list_exclusions,
+            $crate::commands::list_generated,
+            $crate::commands::answer_generated,
+            $crate::commands::include_excluded,
             $crate::commands::get_folder_number,
             $crate::commands::list_mass_delete,
             $crate::commands::resolve_mass_delete,
@@ -3033,6 +3115,10 @@ pub const COMMAND_NAMES: &[&str] = &[
     "stop_folder",
     "delete_folder_everywhere",
     "list_not_synced",
+    "list_exclusions",
+    "list_generated",
+    "answer_generated",
+    "include_excluded",
     "get_folder_number",
     "list_mass_delete",
     "resolve_mass_delete",
@@ -3246,6 +3332,7 @@ mod tests {
             not_synced_count: 0,
             bytes,
             file_count: bytes.map(|_| 12),
+            excluded_count: 2,
         };
         assert_eq!(
             serde_json::to_value(folder(Some(2_400))).unwrap(),
@@ -3257,7 +3344,35 @@ mod tests {
                 "freezeDays": null,
                 "notSyncedCount": 0,
                 "bytes": 2400,
-                "fileCount": 12
+                "fileCount": 12,
+                "excludedCount": 2
+            })
+        );
+        // The generated directories of a folder, as the banner and the list read them.
+        assert_eq!(
+            serde_json::to_value(hangar_drive_sync::api::Warning::Generated {
+                id: "g".into(),
+                folder_id: "f".into(),
+                folder_name: "Docs".into(),
+                entries: vec![hangar_drive_sync::api::GeneratedEntry {
+                    id: "e".into(),
+                    path: "web/node_modules".into(),
+                    kind: hangar_drive_sync::exclusions::GeneratedKind::NodeModules,
+                    files: None,
+                }],
+            })
+            .unwrap(),
+            json!({
+                "kind": "generated",
+                "id": "g",
+                "folderId": "f",
+                "folderName": "Docs",
+                "entries": [{
+                    "id": "e",
+                    "path": "web/node_modules",
+                    "kind": "nodeModules",
+                    "files": null
+                }]
             })
         );
         let unscanned = serde_json::to_value(folder(None)).unwrap();

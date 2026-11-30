@@ -310,6 +310,18 @@ export class TauriBackend implements Backend {
   listNotSynced(folderId: FolderId) {
     return this.call("listNotSynced", { folderId }, d.notSynced);
   }
+  listExclusions(folderId: FolderId) {
+    return this.call("listExclusions", { folderId }, d.exclusions);
+  }
+  listGenerated(folderId: FolderId) {
+    return this.call("listGenerated", { folderId }, d.exclusions);
+  }
+  answerGenerated(folderId: FolderId, entryIds: readonly string[], exclude: boolean) {
+    return this.call("answerGenerated", { folderId, entryIds, exclude }, d.generatedAnswer);
+  }
+  includeExcluded(folderId: FolderId, entryId: string) {
+    return this.call("includeExcluded", { folderId, entryId }, d.bool);
+  }
   getFolderNumber(folderId: FolderId) {
     return this.call("getFolderNumber", { folderId }, d.folderNumber);
   }

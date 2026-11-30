@@ -24,6 +24,7 @@ function folder(status: FolderStatus): Folder {
     notSyncedCount: 0,
     bytes: null,
     fileCount: null,
+    excludedCount: 0,
   };
 }
 

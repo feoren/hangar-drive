@@ -512,6 +512,46 @@ const de = {
   "names.notSynced.other": "{count} Einträge werden nicht synchronisiert",
   "names.notSynced.link": "Verknüpfungen und Links werden nicht synchronisiert.",
   "names.notSynced.system": "Systemdateien werden nicht synchronisiert.",
+
+  // Generated directories excluded per device (UX 6.3, ADR 0001)
+  "generated.title.one": "{count} erzeugter Ordner in „{folder}“",
+  "generated.title.other": "{count} erzeugte Ordner in „{folder}“",
+  "generated.body":
+    "Programme legen sie bei Bedarf neu an ({names}). Du kannst sie auf diesem Gerät ausnehmen. Auf deinen anderen Geräten und auf dem Server bleibt alles, wie es ist.",
+  "generated.exclude": "Ausnehmen",
+  "generated.keep": "Weiter synchronisieren",
+  "generated.excluded.one": "{count} Ordner ist auf diesem Gerät ausgenommen.",
+  "generated.excluded.other": "{count} Ordner sind auf diesem Gerät ausgenommen.",
+  "generated.kept.one": "{count} Ordner wird weiter synchronisiert.",
+  "generated.kept.other": "{count} Ordner werden weiter synchronisiert.",
+  "generated.kind.nodeModules": "Node.js-Pakete",
+  "generated.kind.cacheTag": "Zwischenspeicher eines Programms",
+  "generated.kind.pythonEnv": "Python-Umgebung",
+  "folder.menu.excluded.one": "{count} ausgenommener Ordner",
+  "folder.menu.excluded.other": "{count} ausgenommene Ordner",
+  "excluded.title": "Auf diesem Gerät ausgenommen",
+  "excluded.body":
+    "Diese Ordner werden auf diesem Gerät nicht synchronisiert. Auf deinen anderen Geräten und auf dem Server bleiben sie, wie sie sind.",
+  "excluded.include": "Wieder synchronisieren",
+  "excluded.included": "„{path}“ wird wieder synchronisiert.",
+  "excluded.empty": "Hier ist kein Ordner ausgenommen.",
+  "generated.allAnswered": "Alles beantwortet.",
+  "generated.bodyMany":
+    "Programme legen sie bei Bedarf neu an, darunter {names}. Sieh dir alle an, bevor du entscheidest.",
+  "generated.view": "Ansehen",
+  "generated.dialogBody":
+    "Entscheide für jeden Ordner einzeln. Ausnehmen gilt nur auf diesem Gerät; auf deinen anderen Geräten und auf dem Server bleibt alles, wie es ist.",
+  "generated.files.one": "{count} Datei",
+  "generated.files.other": "{count} Dateien",
+  "generated.filesMore": "mehr als {count} Dateien",
+  "generated.excludeAll": "Alle ausnehmen",
+  "generated.full":
+    "Hier sind schon so viele Ordner ausgenommen, dass kein weiterer dazukommen kann. Synchronisiere erst einen anderen wieder.",
+  "excluded.includeAsk": "„{path}“ wieder synchronisieren?",
+  "excluded.includeCopies.one":
+    "{count} Eintrag liegt hier und auf dem Server. Wo sich beide unterscheiden, bleiben beide Fassungen erhalten, deine als Konfliktkopie.",
+  "excluded.includeCopies.other":
+    "{count} Einträge liegen hier und auf dem Server. Wo sich beide unterscheiden, bleiben beide Fassungen erhalten, deine als Konfliktkopie.",
   "names.ignore": "Ignorieren",
   "names.ignoreHelp": "Die Datei bleibt auf deinen anderen Geräten und auf dem Server.",
 
@@ -1488,6 +1528,46 @@ const en: Dictionary = {
   "names.notSynced.other": "{count} entries are not synced",
   "names.notSynced.link": "Shortcuts and links are not synced.",
   "names.notSynced.system": "System files are not synced.",
+
+  // Generated directories excluded per device (UX 6.3, ADR 0001)
+  "generated.title.one": "{count} generated folder in “{folder}”",
+  "generated.title.other": "{count} generated folders in “{folder}”",
+  "generated.body":
+    "Programs create them again when needed ({names}). You can exclude them on this device. On your other devices and on the server everything stays as it is.",
+  "generated.exclude": "Exclude",
+  "generated.keep": "Keep syncing",
+  "generated.excluded.one": "{count} folder is excluded on this device.",
+  "generated.excluded.other": "{count} folders are excluded on this device.",
+  "generated.kept.one": "{count} folder keeps syncing.",
+  "generated.kept.other": "{count} folders keep syncing.",
+  "generated.kind.nodeModules": "Node.js packages",
+  "generated.kind.cacheTag": "A program’s cache",
+  "generated.kind.pythonEnv": "Python environment",
+  "folder.menu.excluded.one": "{count} excluded folder",
+  "folder.menu.excluded.other": "{count} excluded folders",
+  "excluded.title": "Excluded on this device",
+  "excluded.body":
+    "These folders are not synced on this device. On your other devices and on the server they stay as they are.",
+  "excluded.include": "Sync again",
+  "excluded.included": "“{path}” is synced again.",
+  "excluded.empty": "No folder is excluded here.",
+  "generated.allAnswered": "All answered.",
+  "generated.bodyMany":
+    "Programs create them again when needed, among them {names}. Look at all of them before you decide.",
+  "generated.view": "View",
+  "generated.dialogBody":
+    "Decide for each folder on its own. Excluding holds only on this device; on your other devices and on the server everything stays as it is.",
+  "generated.files.one": "{count} file",
+  "generated.files.other": "{count} files",
+  "generated.filesMore": "more than {count} files",
+  "generated.excludeAll": "Exclude all",
+  "generated.full":
+    "So many folders are excluded here already that no more can be added. Sync another one again first.",
+  "excluded.includeAsk": "Sync “{path}” again?",
+  "excluded.includeCopies.one":
+    "{count} entry is here and on the server. Where the two differ, both versions are kept, yours as a conflict copy.",
+  "excluded.includeCopies.other":
+    "{count} entries are here and on the server. Where the two differ, both versions are kept, yours as a conflict copy.",
   "names.ignore": "Ignore",
   "names.ignoreHelp": "The file stays on your other devices and on the server.",
 
@@ -2420,6 +2500,46 @@ const el: Dictionary = {
   "names.notSynced.other": "{count} στοιχεία δεν συγχρονίζονται",
   "names.notSynced.link": "Οι συντομεύσεις και οι σύνδεσμοι δεν συγχρονίζονται.",
   "names.notSynced.system": "Τα αρχεία συστήματος δεν συγχρονίζονται.",
+
+  // Generated directories excluded per device (UX 6.3, ADR 0001)
+  "generated.title.one": "{count} παραγόμενος φάκελος στο «{folder}»",
+  "generated.title.other": "{count} παραγόμενοι φάκελοι στο «{folder}»",
+  "generated.body":
+    "Τα προγράμματα τους δημιουργούν ξανά όταν χρειάζεται ({names}). Μπορείς να τους εξαιρέσεις σε αυτή τη συσκευή. Στις άλλες συσκευές σου και στον διακομιστή όλα μένουν ως έχουν.",
+  "generated.exclude": "Εξαίρεση",
+  "generated.keep": "Συνέχιση συγχρονισμού",
+  "generated.excluded.one": "{count} φάκελος εξαιρείται σε αυτή τη συσκευή.",
+  "generated.excluded.other": "{count} φάκελοι εξαιρούνται σε αυτή τη συσκευή.",
+  "generated.kept.one": "{count} φάκελος συνεχίζει να συγχρονίζεται.",
+  "generated.kept.other": "{count} φάκελοι συνεχίζουν να συγχρονίζονται.",
+  "generated.kind.nodeModules": "Πακέτα Node.js",
+  "generated.kind.cacheTag": "Προσωρινή μνήμη προγράμματος",
+  "generated.kind.pythonEnv": "Περιβάλλον Python",
+  "folder.menu.excluded.one": "{count} εξαιρεμένος φάκελος",
+  "folder.menu.excluded.other": "{count} εξαιρεμένοι φάκελοι",
+  "excluded.title": "Εξαιρεμένοι σε αυτή τη συσκευή",
+  "excluded.body":
+    "Αυτοί οι φάκελοι δεν συγχρονίζονται σε αυτή τη συσκευή. Στις άλλες συσκευές σου και στον διακομιστή μένουν ως έχουν.",
+  "excluded.include": "Ξανά συγχρονισμός",
+  "excluded.included": "Το «{path}» συγχρονίζεται ξανά.",
+  "excluded.empty": "Κανένας φάκελος δεν εξαιρείται εδώ.",
+  "generated.allAnswered": "Όλα απαντήθηκαν.",
+  "generated.bodyMany":
+    "Τα προγράμματα τους δημιουργούν ξανά όταν χρειάζεται, ανάμεσά τους {names}. Δες τους όλους πριν αποφασίσεις.",
+  "generated.view": "Προβολή",
+  "generated.dialogBody":
+    "Αποφάσισε για κάθε φάκελο χωριστά. Η εξαίρεση ισχύει μόνο σε αυτή τη συσκευή· στις άλλες συσκευές σου και στον διακομιστή όλα μένουν ως έχουν.",
+  "generated.files.one": "{count} αρχείο",
+  "generated.files.other": "{count} αρχεία",
+  "generated.filesMore": "περισσότερα από {count} αρχεία",
+  "generated.excludeAll": "Εξαίρεση όλων",
+  "generated.full":
+    "Εδώ έχουν ήδη εξαιρεθεί τόσοι φάκελοι που δεν χωράει άλλος. Συγχρόνισε πρώτα ξανά κάποιον άλλο.",
+  "excluded.includeAsk": "Να συγχρονιστεί ξανά το «{path}»;",
+  "excluded.includeCopies.one":
+    "{count} στοιχείο υπάρχει εδώ και στον διακομιστή. Όπου διαφέρουν, κρατιούνται και οι δύο εκδόσεις, η δική σου ως αντίγραφο διένεξης.",
+  "excluded.includeCopies.other":
+    "{count} στοιχεία υπάρχουν εδώ και στον διακομιστή. Όπου διαφέρουν, κρατιούνται και οι δύο εκδόσεις, η δική σου ως αντίγραφο διένεξης.",
   "names.ignore": "Παράβλεψη",
   "names.ignoreHelp": "Το αρχείο μένει στις άλλες συσκευές σου και στον διακομιστή.",
   "deletes.title.one": "{count} αρχείο διαγράφηκε",
@@ -3394,6 +3514,53 @@ const es: Dictionary = {
   "names.notSynced.other": "{count} elementos no se sincronizan",
   "names.notSynced.link": "Los accesos directos y los enlaces no se sincronizan.",
   "names.notSynced.system": "Los archivos del sistema no se sincronizan.",
+
+  // Generated directories excluded per device (UX 6.3, ADR 0001)
+  "generated.title.one": "{count} carpeta generada en «{folder}»",
+  "generated.title.many": "{count} de carpetas generadas en «{folder}»",
+  "generated.title.other": "{count} carpetas generadas en «{folder}»",
+  "generated.body":
+    "Los programas las vuelven a crear cuando hace falta ({names}). Puedes excluirlas en este dispositivo. En tus otros dispositivos y en el servidor todo queda como está.",
+  "generated.exclude": "Excluir",
+  "generated.keep": "Seguir sincronizando",
+  "generated.excluded.one": "{count} carpeta queda excluida en este dispositivo.",
+  "generated.excluded.many": "{count} de carpetas quedan excluidas en este dispositivo.",
+  "generated.excluded.other": "{count} carpetas quedan excluidas en este dispositivo.",
+  "generated.kept.one": "{count} carpeta se sigue sincronizando.",
+  "generated.kept.many": "{count} de carpetas se siguen sincronizando.",
+  "generated.kept.other": "{count} carpetas se siguen sincronizando.",
+  "generated.kind.nodeModules": "Paquetes de Node.js",
+  "generated.kind.cacheTag": "Caché de un programa",
+  "generated.kind.pythonEnv": "Entorno de Python",
+  "folder.menu.excluded.one": "{count} carpeta excluida",
+  "folder.menu.excluded.many": "{count} de carpetas excluidas",
+  "folder.menu.excluded.other": "{count} carpetas excluidas",
+  "excluded.title": "Excluidas en este dispositivo",
+  "excluded.body":
+    "Estas carpetas no se sincronizan en este dispositivo. En tus otros dispositivos y en el servidor quedan como están.",
+  "excluded.include": "Volver a sincronizar",
+  "excluded.included": "«{path}» se vuelve a sincronizar.",
+  "excluded.empty": "Aquí no hay ninguna carpeta excluida.",
+  "generated.allAnswered": "Todo respondido.",
+  "generated.bodyMany":
+    "Los programas las vuelven a crear cuando hace falta, entre ellas {names}. Míralas todas antes de decidir.",
+  "generated.view": "Ver",
+  "generated.dialogBody":
+    "Decide para cada carpeta por separado. Excluir vale solo en este dispositivo; en tus otros dispositivos y en el servidor todo queda como está.",
+  "generated.files.one": "{count} archivo",
+  "generated.files.many": "{count} de archivos",
+  "generated.files.other": "{count} archivos",
+  "generated.filesMore": "más de {count} archivos",
+  "generated.excludeAll": "Excluir todas",
+  "generated.full":
+    "Aquí ya hay tantas carpetas excluidas que no cabe ninguna más. Vuelve a sincronizar otra primero.",
+  "excluded.includeAsk": "¿Volver a sincronizar «{path}»?",
+  "excluded.includeCopies.one":
+    "{count} elemento está aquí y en el servidor. Donde sean distintos, se conservan las dos versiones, la tuya como copia en conflicto.",
+  "excluded.includeCopies.many":
+    "{count} de elementos están aquí y en el servidor. Donde sean distintos, se conservan las dos versiones, la tuya como copia en conflicto.",
+  "excluded.includeCopies.other":
+    "{count} elementos están aquí y en el servidor. Donde sean distintos, se conservan las dos versiones, la tuya como copia en conflicto.",
   "names.ignore": "Ignorar",
   "names.ignoreHelp": "El archivo se queda en tus otros dispositivos y en el servidor.",
   "deletes.title.one": "{count} archivo eliminado",
@@ -4392,6 +4559,53 @@ const fr: Dictionary = {
   "names.notSynced.other": "{count} éléments ne sont pas synchronisés",
   "names.notSynced.link": "Les raccourcis et les liens ne sont pas synchronisés.",
   "names.notSynced.system": "Les fichiers système ne sont pas synchronisés.",
+
+  // Generated directories excluded per device (UX 6.3, ADR 0001)
+  "generated.title.one": "{count} dossier généré dans « {folder} »",
+  "generated.title.many": "{count} de dossiers générés dans « {folder} »",
+  "generated.title.other": "{count} dossiers générés dans « {folder} »",
+  "generated.body":
+    "Des programmes les recréent au besoin ({names}). Tu peux les exclure sur cet appareil. Sur tes autres appareils et sur le serveur, rien ne change.",
+  "generated.exclude": "Exclure",
+  "generated.keep": "Continuer la synchronisation",
+  "generated.excluded.one": "{count} dossier est exclu sur cet appareil.",
+  "generated.excluded.many": "{count} de dossiers sont exclus sur cet appareil.",
+  "generated.excluded.other": "{count} dossiers sont exclus sur cet appareil.",
+  "generated.kept.one": "{count} dossier reste synchronisé.",
+  "generated.kept.many": "{count} de dossiers restent synchronisés.",
+  "generated.kept.other": "{count} dossiers restent synchronisés.",
+  "generated.kind.nodeModules": "Paquets Node.js",
+  "generated.kind.cacheTag": "Cache d’un programme",
+  "generated.kind.pythonEnv": "Environnement Python",
+  "folder.menu.excluded.one": "{count} dossier exclu",
+  "folder.menu.excluded.many": "{count} de dossiers exclus",
+  "folder.menu.excluded.other": "{count} dossiers exclus",
+  "excluded.title": "Exclus sur cet appareil",
+  "excluded.body":
+    "Ces dossiers ne sont pas synchronisés sur cet appareil. Sur tes autres appareils et sur le serveur, ils restent tels quels.",
+  "excluded.include": "Synchroniser à nouveau",
+  "excluded.included": "« {path} » est de nouveau synchronisé.",
+  "excluded.empty": "Aucun dossier n’est exclu ici.",
+  "generated.allAnswered": "Tu as répondu pour tous les dossiers.",
+  "generated.bodyMany":
+    "Des programmes les recréent au besoin, dont {names}. Regarde-les tous avant de décider.",
+  "generated.view": "Voir",
+  "generated.dialogBody":
+    "Décide pour chaque dossier séparément. L’exclusion ne vaut que sur cet appareil ; sur tes autres appareils et sur le serveur, rien ne change.",
+  "generated.files.one": "{count} fichier",
+  "generated.files.many": "{count} de fichiers",
+  "generated.files.other": "{count} fichiers",
+  "generated.filesMore": "plus de {count} fichiers",
+  "generated.excludeAll": "Tout exclure",
+  "generated.full":
+    "Il y a déjà tant de dossiers exclus ici qu’aucun autre ne peut s’ajouter. Synchronise d’abord à nouveau un autre dossier.",
+  "excluded.includeAsk": "Synchroniser à nouveau « {path} » ?",
+  "excluded.includeCopies.one":
+    "{count} élément est ici et sur le serveur. Là où ils diffèrent, les deux versions sont gardées, la tienne comme copie en conflit.",
+  "excluded.includeCopies.many":
+    "{count} d’éléments sont ici et sur le serveur. Là où ils diffèrent, les deux versions sont gardées, la tienne comme copie en conflit.",
+  "excluded.includeCopies.other":
+    "{count} éléments sont ici et sur le serveur. Là où ils diffèrent, les deux versions sont gardées, la tienne comme copie en conflit.",
   "names.ignore": "Ignorer",
   "names.ignoreHelp": "Le fichier reste sur tes autres appareils et sur le serveur.",
   "deletes.title.one": "{count} fichier supprimé",
@@ -5403,6 +5617,53 @@ const it: Dictionary = {
   "names.notSynced.other": "{count} elementi non vengono sincronizzati",
   "names.notSynced.link": "Collegamenti e link non vengono sincronizzati.",
   "names.notSynced.system": "I file di sistema non vengono sincronizzati.",
+
+  // Generated directories excluded per device (UX 6.3, ADR 0001)
+  "generated.title.one": "{count} cartella generata in «{folder}»",
+  "generated.title.many": "{count} di cartelle generate in «{folder}»",
+  "generated.title.other": "{count} cartelle generate in «{folder}»",
+  "generated.body":
+    "I programmi le ricreano quando servono ({names}). Puoi escluderle su questo dispositivo. Sugli altri tuoi dispositivi e sul server tutto resta com’è.",
+  "generated.exclude": "Escludi",
+  "generated.keep": "Continua a sincronizzare",
+  "generated.excluded.one": "{count} cartella è esclusa su questo dispositivo.",
+  "generated.excluded.many": "{count} di cartelle sono escluse su questo dispositivo.",
+  "generated.excluded.other": "{count} cartelle sono escluse su questo dispositivo.",
+  "generated.kept.one": "{count} cartella continua a essere sincronizzata.",
+  "generated.kept.many": "{count} di cartelle continuano a essere sincronizzate.",
+  "generated.kept.other": "{count} cartelle continuano a essere sincronizzate.",
+  "generated.kind.nodeModules": "Pacchetti Node.js",
+  "generated.kind.cacheTag": "Cache di un programma",
+  "generated.kind.pythonEnv": "Ambiente Python",
+  "folder.menu.excluded.one": "{count} cartella esclusa",
+  "folder.menu.excluded.many": "{count} di cartelle escluse",
+  "folder.menu.excluded.other": "{count} cartelle escluse",
+  "excluded.title": "Escluse su questo dispositivo",
+  "excluded.body":
+    "Queste cartelle non vengono sincronizzate su questo dispositivo. Sugli altri tuoi dispositivi e sul server restano come sono.",
+  "excluded.include": "Sincronizza di nuovo",
+  "excluded.included": "«{path}» viene di nuovo sincronizzata.",
+  "excluded.empty": "Qui nessuna cartella è esclusa.",
+  "generated.allAnswered": "Tutto risposto.",
+  "generated.bodyMany":
+    "I programmi le ricreano quando servono, tra cui {names}. Guardale tutte prima di decidere.",
+  "generated.view": "Mostra",
+  "generated.dialogBody":
+    "Decidi per ogni cartella separatamente. L’esclusione vale solo su questo dispositivo; sugli altri tuoi dispositivi e sul server tutto resta com’è.",
+  "generated.files.one": "{count} file",
+  "generated.files.many": "{count} di file",
+  "generated.files.other": "{count} file",
+  "generated.filesMore": "più di {count} file",
+  "generated.excludeAll": "Escludi tutte",
+  "generated.full":
+    "Qui ci sono già così tante cartelle escluse che non se ne può aggiungere un’altra. Prima sincronizzane di nuovo una.",
+  "excluded.includeAsk": "Sincronizzare di nuovo «{path}»?",
+  "excluded.includeCopies.one":
+    "{count} elemento è qui e sul server. Dove sono diversi restano entrambe le versioni, la tua come copia in conflitto.",
+  "excluded.includeCopies.many":
+    "{count} di elementi sono qui e sul server. Dove sono diversi restano entrambe le versioni, la tua come copia in conflitto.",
+  "excluded.includeCopies.other":
+    "{count} elementi sono qui e sul server. Dove sono diversi restano entrambe le versioni, la tua come copia in conflitto.",
   "names.ignore": "Ignora",
   "names.ignoreHelp": "Il file resta sugli altri tuoi dispositivi e sul server.",
 
@@ -6361,6 +6622,39 @@ const ja: Dictionary = {
   "names.notSynced.other": "{count} 件の項目は同期されません",
   "names.notSynced.link": "ショートカットとリンクは同期されません。",
   "names.notSynced.system": "システムファイルは同期されません。",
+
+  // Generated directories excluded per device (UX 6.3, ADR 0001)
+  "generated.title.other": "「{folder}」に生成されたフォルダーが {count} 個あります",
+  "generated.body":
+    "これらは必要に応じてプログラムが再作成します（{names}）。このデバイスでは除外できます。ほかのデバイスとサーバーでは何も変わりません。",
+  "generated.exclude": "除外",
+  "generated.keep": "同期を続ける",
+  "generated.excluded.other": "{count} 個のフォルダーをこのデバイスで除外します。",
+  "generated.kept.other": "{count} 個のフォルダーの同期を続けます。",
+  "generated.kind.nodeModules": "Node.js パッケージ",
+  "generated.kind.cacheTag": "プログラムのキャッシュ",
+  "generated.kind.pythonEnv": "Python 環境",
+  "folder.menu.excluded.other": "除外したフォルダー {count} 個",
+  "excluded.title": "このデバイスで除外",
+  "excluded.body":
+    "これらのフォルダーはこのデバイスでは同期されません。ほかのデバイスとサーバーではそのまま残ります。",
+  "excluded.include": "再び同期",
+  "excluded.included": "「{path}」を再び同期します。",
+  "excluded.empty": "ここで除外しているフォルダーはありません。",
+  "generated.allAnswered": "すべて回答しました。",
+  "generated.bodyMany":
+    "これらは必要に応じてプログラムが再作成します（例: {names}）。決める前にすべて確認してください。",
+  "generated.view": "表示",
+  "generated.dialogBody":
+    "フォルダーごとに決めてください。除外はこのデバイスだけに適用され、ほかのデバイスとサーバーでは何も変わりません。",
+  "generated.files.other": "{count} 個のファイル",
+  "generated.filesMore": "{count} 個を超えるファイル",
+  "generated.excludeAll": "すべて除外",
+  "generated.full":
+    "除外しているフォルダーが上限に達したため、これ以上追加できません。先にほかのフォルダーを再び同期してください。",
+  "excluded.includeAsk": "「{path}」を再び同期しますか？",
+  "excluded.includeCopies.other":
+    "{count} 個の項目がこのデバイスとサーバーの両方にあります。異なるものは両方を残し、このデバイスのものは競合コピーになります。",
   "names.ignore": "無視",
   "names.ignoreHelp": "ファイルはほかのデバイスとサーバーに残ります。",
 
@@ -7328,6 +7622,60 @@ const pl: Dictionary = {
   "names.notSynced.other": "{count} wpisu nie jest synchronizowane",
   "names.notSynced.link": "Skróty i linki nie są synchronizowane.",
   "names.notSynced.system": "Pliki systemowe nie są synchronizowane.",
+
+  // Generated directories excluded per device (UX 6.3, ADR 0001)
+  "generated.title.one": "{count} generowany folder w „{folder}”",
+  "generated.title.few": "{count} generowane foldery w „{folder}”",
+  "generated.title.many": "{count} generowanych folderów w „{folder}”",
+  "generated.title.other": "{count} generowanego folderu w „{folder}”",
+  "generated.body":
+    "Programy tworzą je ponownie w razie potrzeby ({names}). Możesz je wykluczyć na tym urządzeniu. Na innych urządzeniach i na serwerze wszystko zostaje bez zmian.",
+  "generated.exclude": "Wyklucz",
+  "generated.keep": "Synchronizuj dalej",
+  "generated.excluded.one": "{count} folder jest wykluczony na tym urządzeniu.",
+  "generated.excluded.few": "{count} foldery są wykluczone na tym urządzeniu.",
+  "generated.excluded.many": "{count} folderów jest wykluczonych na tym urządzeniu.",
+  "generated.excluded.other": "{count} folderu jest wykluczone na tym urządzeniu.",
+  "generated.kept.one": "{count} folder jest nadal synchronizowany.",
+  "generated.kept.few": "{count} foldery są nadal synchronizowane.",
+  "generated.kept.many": "{count} folderów jest nadal synchronizowanych.",
+  "generated.kept.other": "{count} folderu jest nadal synchronizowane.",
+  "generated.kind.nodeModules": "Pakiety Node.js",
+  "generated.kind.cacheTag": "Pamięć podręczna programu",
+  "generated.kind.pythonEnv": "Środowisko Python",
+  "folder.menu.excluded.one": "{count} wykluczony folder",
+  "folder.menu.excluded.few": "{count} wykluczone foldery",
+  "folder.menu.excluded.many": "{count} wykluczonych folderów",
+  "folder.menu.excluded.other": "{count} wykluczonego folderu",
+  "excluded.title": "Wykluczone na tym urządzeniu",
+  "excluded.body":
+    "Te foldery nie są synchronizowane na tym urządzeniu. Na innych urządzeniach i na serwerze zostają bez zmian.",
+  "excluded.include": "Synchronizuj ponownie",
+  "excluded.included": "„{path}” jest znowu synchronizowany.",
+  "excluded.empty": "Nie wykluczono tu żadnego folderu.",
+  "generated.allAnswered": "Odpowiedziano na wszystko.",
+  "generated.bodyMany":
+    "Programy tworzą je ponownie w razie potrzeby, wśród nich {names}. Obejrzyj wszystkie, zanim zdecydujesz.",
+  "generated.view": "Pokaż",
+  "generated.dialogBody":
+    "Zdecyduj osobno dla każdego folderu. Wykluczenie działa tylko na tym urządzeniu; na innych urządzeniach i na serwerze wszystko zostaje bez zmian.",
+  "generated.files.one": "{count} plik",
+  "generated.files.few": "{count} pliki",
+  "generated.files.many": "{count} plików",
+  "generated.files.other": "{count} pliku",
+  "generated.filesMore": "ponad {count} plików",
+  "generated.excludeAll": "Wyklucz wszystkie",
+  "generated.full":
+    "Wykluczono tu już tyle folderów, że nie można dodać kolejnego. Najpierw synchronizuj ponownie inny.",
+  "excluded.includeAsk": "Synchronizować ponownie „{path}”?",
+  "excluded.includeCopies.one":
+    "{count} element jest tutaj i na serwerze. Tam, gdzie się różnią, zostają obie wersje, twoja jako kopia konfliktu.",
+  "excluded.includeCopies.few":
+    "{count} elementy są tutaj i na serwerze. Tam, gdzie się różnią, zostają obie wersje, twoja jako kopia konfliktu.",
+  "excluded.includeCopies.many":
+    "{count} elementów jest tutaj i na serwerze. Tam, gdzie się różnią, zostają obie wersje, twoja jako kopia konfliktu.",
+  "excluded.includeCopies.other":
+    "{count} elementu jest tutaj i na serwerze. Tam, gdzie się różnią, zostają obie wersje, twoja jako kopia konfliktu.",
   "names.ignore": "Pomiń",
   "names.ignoreHelp": "Plik zostaje na twoich innych urządzeniach i na serwerze.",
 
@@ -8375,6 +8723,53 @@ const pt: Dictionary = {
   "names.notSynced.other": "{count} itens não são sincronizados",
   "names.notSynced.link": "Atalhos e links não são sincronizados.",
   "names.notSynced.system": "Arquivos de sistema não são sincronizados.",
+
+  // Generated directories excluded per device (UX 6.3, ADR 0001)
+  "generated.title.one": "{count} pasta gerada em “{folder}”",
+  "generated.title.many": "{count} de pastas geradas em “{folder}”",
+  "generated.title.other": "{count} pastas geradas em “{folder}”",
+  "generated.body":
+    "Programas as criam de novo quando preciso ({names}). Você pode deixá-las de fora neste dispositivo. Nos seus outros dispositivos e no servidor tudo fica como está.",
+  "generated.exclude": "Deixar de fora",
+  "generated.keep": "Continuar sincronizando",
+  "generated.excluded.one": "{count} pasta fica de fora neste dispositivo.",
+  "generated.excluded.many": "{count} de pastas ficam de fora neste dispositivo.",
+  "generated.excluded.other": "{count} pastas ficam de fora neste dispositivo.",
+  "generated.kept.one": "{count} pasta continua sendo sincronizada.",
+  "generated.kept.many": "{count} de pastas continuam sendo sincronizadas.",
+  "generated.kept.other": "{count} pastas continuam sendo sincronizadas.",
+  "generated.kind.nodeModules": "Pacotes do Node.js",
+  "generated.kind.cacheTag": "Cache de um programa",
+  "generated.kind.pythonEnv": "Ambiente Python",
+  "folder.menu.excluded.one": "{count} pasta deixada de fora",
+  "folder.menu.excluded.many": "{count} de pastas deixadas de fora",
+  "folder.menu.excluded.other": "{count} pastas deixadas de fora",
+  "excluded.title": "Deixadas de fora neste dispositivo",
+  "excluded.body":
+    "Estas pastas não são sincronizadas neste dispositivo. Nos seus outros dispositivos e no servidor elas ficam como estão.",
+  "excluded.include": "Sincronizar de novo",
+  "excluded.included": "“{path}” volta a ser sincronizada.",
+  "excluded.empty": "Nenhuma pasta está deixada de fora aqui.",
+  "generated.allAnswered": "Tudo respondido.",
+  "generated.bodyMany":
+    "Programas as criam de novo quando preciso, entre elas {names}. Veja todas antes de decidir.",
+  "generated.view": "Ver",
+  "generated.dialogBody":
+    "Decida para cada pasta separadamente. Deixar de fora vale só neste dispositivo; nos seus outros dispositivos e no servidor tudo fica como está.",
+  "generated.files.one": "{count} arquivo",
+  "generated.files.many": "{count} de arquivos",
+  "generated.files.other": "{count} arquivos",
+  "generated.filesMore": "mais de {count} arquivos",
+  "generated.excludeAll": "Deixar todas de fora",
+  "generated.full":
+    "Já há tantas pastas deixadas de fora aqui que não cabe mais nenhuma. Sincronize outra de novo primeiro.",
+  "excluded.includeAsk": "Sincronizar “{path}” de novo?",
+  "excluded.includeCopies.one":
+    "{count} item está aqui e no servidor. Onde forem diferentes, as duas versões ficam, a sua como cópia em conflito.",
+  "excluded.includeCopies.many":
+    "{count} de itens estão aqui e no servidor. Onde forem diferentes, as duas versões ficam, a sua como cópia em conflito.",
+  "excluded.includeCopies.other":
+    "{count} itens estão aqui e no servidor. Onde forem diferentes, as duas versões ficam, a sua como cópia em conflito.",
   "names.ignore": "Ignorar",
   "names.ignoreHelp": "O arquivo continua nos seus outros dispositivos e no servidor.",
 
@@ -9415,6 +9810,60 @@ const ru: Dictionary = {
   "names.notSynced.other": "{count} элемента не синхронизируются",
   "names.notSynced.link": "Ярлыки и ссылки не синхронизируются.",
   "names.notSynced.system": "Системные файлы не синхронизируются.",
+
+  // Generated directories excluded per device (UX 6.3, ADR 0001)
+  "generated.title.one": "{count} создаваемая папка в «{folder}»",
+  "generated.title.few": "{count} создаваемые папки в «{folder}»",
+  "generated.title.many": "{count} создаваемых папок в «{folder}»",
+  "generated.title.other": "{count} создаваемой папки в «{folder}»",
+  "generated.body":
+    "Программы создают их заново, когда нужно ({names}). Их можно исключить на этом устройстве. На других твоих устройствах и на сервере всё останется как есть.",
+  "generated.exclude": "Исключить",
+  "generated.keep": "Синхронизировать дальше",
+  "generated.excluded.one": "{count} папка исключена на этом устройстве.",
+  "generated.excluded.few": "{count} папки исключены на этом устройстве.",
+  "generated.excluded.many": "{count} папок исключены на этом устройстве.",
+  "generated.excluded.other": "{count} папки исключены на этом устройстве.",
+  "generated.kept.one": "{count} папка синхронизируется дальше.",
+  "generated.kept.few": "{count} папки синхронизируются дальше.",
+  "generated.kept.many": "{count} папок синхронизируются дальше.",
+  "generated.kept.other": "{count} папки синхронизируются дальше.",
+  "generated.kind.nodeModules": "Пакеты Node.js",
+  "generated.kind.cacheTag": "Кэш программы",
+  "generated.kind.pythonEnv": "Окружение Python",
+  "folder.menu.excluded.one": "{count} исключённая папка",
+  "folder.menu.excluded.few": "{count} исключённые папки",
+  "folder.menu.excluded.many": "{count} исключённых папок",
+  "folder.menu.excluded.other": "{count} исключённой папки",
+  "excluded.title": "Исключены на этом устройстве",
+  "excluded.body":
+    "Эти папки не синхронизируются на этом устройстве. На других твоих устройствах и на сервере они остаются как есть.",
+  "excluded.include": "Снова синхронизировать",
+  "excluded.included": "«{path}» снова синхронизируется.",
+  "excluded.empty": "Здесь нет исключённых папок.",
+  "generated.allAnswered": "Ответ дан по всем папкам.",
+  "generated.bodyMany":
+    "Программы создают их заново, когда нужно, среди них {names}. Посмотри все, прежде чем решать.",
+  "generated.view": "Посмотреть",
+  "generated.dialogBody":
+    "Реши для каждой папки отдельно. Исключение действует только на этом устройстве; на других твоих устройствах и на сервере всё останется как есть.",
+  "generated.files.one": "{count} файл",
+  "generated.files.few": "{count} файла",
+  "generated.files.many": "{count} файлов",
+  "generated.files.other": "{count} файла",
+  "generated.filesMore": "больше {count} файлов",
+  "generated.excludeAll": "Исключить все",
+  "generated.full":
+    "Здесь уже исключено столько папок, что больше добавить нельзя. Сначала снова синхронизируй другую.",
+  "excluded.includeAsk": "Снова синхронизировать «{path}»?",
+  "excluded.includeCopies.one":
+    "{count} элемент есть здесь и на сервере. Где они различаются, сохранятся обе версии, твоя как копия конфликта.",
+  "excluded.includeCopies.few":
+    "{count} элемента есть здесь и на сервере. Где они различаются, сохранятся обе версии, твоя как копия конфликта.",
+  "excluded.includeCopies.many":
+    "{count} элементов есть здесь и на сервере. Где они различаются, сохранятся обе версии, твоя как копия конфликта.",
+  "excluded.includeCopies.other":
+    "{count} элемента есть здесь и на сервере. Где они различаются, сохранятся обе версии, твоя как копия конфликта.",
   "names.ignore": "Пропустить",
   "names.ignoreHelp": "Файл останется на других твоих устройствах и на сервере.",
 
@@ -10425,6 +10874,46 @@ const tr: Dictionary = {
   "names.notSynced.other": "{count} öğe eşitlenmiyor",
   "names.notSynced.link": "Kısayollar ve bağlantılar eşitlenmez.",
   "names.notSynced.system": "Sistem dosyaları eşitlenmez.",
+
+  // Generated directories excluded per device (UX 6.3, ADR 0001)
+  "generated.title.one": "“{folder}” içinde {count} üretilen klasör",
+  "generated.title.other": "“{folder}” içinde {count} üretilen klasör",
+  "generated.body":
+    "Programlar bunları gerektiğinde yeniden oluşturur ({names}). Bu cihazda hariç tutabilirsin. Diğer cihazlarında ve sunucuda her şey olduğu gibi kalır.",
+  "generated.exclude": "Hariç tut",
+  "generated.keep": "Eşitlemeye devam et",
+  "generated.excluded.one": "{count} klasör bu cihazda hariç tutuluyor.",
+  "generated.excluded.other": "{count} klasör bu cihazda hariç tutuluyor.",
+  "generated.kept.one": "{count} klasör eşitlenmeye devam ediyor.",
+  "generated.kept.other": "{count} klasör eşitlenmeye devam ediyor.",
+  "generated.kind.nodeModules": "Node.js paketleri",
+  "generated.kind.cacheTag": "Bir programın önbelleği",
+  "generated.kind.pythonEnv": "Python ortamı",
+  "folder.menu.excluded.one": "{count} hariç tutulan klasör",
+  "folder.menu.excluded.other": "{count} hariç tutulan klasör",
+  "excluded.title": "Bu cihazda hariç tutulanlar",
+  "excluded.body":
+    "Bu klasörler bu cihazda eşitlenmez. Diğer cihazlarında ve sunucuda oldukları gibi kalırlar.",
+  "excluded.include": "Yeniden eşitle",
+  "excluded.included": "“{path}” yeniden eşitleniyor.",
+  "excluded.empty": "Burada hariç tutulan klasör yok.",
+  "generated.allAnswered": "Hepsi yanıtlandı.",
+  "generated.bodyMany":
+    "Programlar bunları gerektiğinde yeniden oluşturur, aralarında {names} var. Karar vermeden önce hepsine bak.",
+  "generated.view": "Göster",
+  "generated.dialogBody":
+    "Her klasör için ayrı karar ver. Hariç tutma yalnızca bu cihazda geçerlidir; diğer cihazlarında ve sunucuda her şey olduğu gibi kalır.",
+  "generated.files.one": "{count} dosya",
+  "generated.files.other": "{count} dosya",
+  "generated.filesMore": "{count} dosyadan fazla",
+  "generated.excludeAll": "Tümünü hariç tut",
+  "generated.full":
+    "Burada zaten o kadar çok klasör hariç tutuluyor ki başka eklenemez. Önce başka birini yeniden eşitle.",
+  "excluded.includeAsk": "“{path}” yeniden eşitlensin mi?",
+  "excluded.includeCopies.one":
+    "{count} öğe hem burada hem sunucuda var. Farklı olduklarında iki sürüm de kalır, seninki çakışma kopyası olarak.",
+  "excluded.includeCopies.other":
+    "{count} öğe hem burada hem sunucuda var. Farklı olduklarında iki sürüm de kalır, seninki çakışma kopyası olarak.",
   "names.ignore": "Yok say",
   "names.ignoreHelp": "Dosya diğer cihazlarında ve sunucuda kalır.",
 
@@ -11298,6 +11787,36 @@ const zh: Dictionary = {
   "names.notSynced.other": "{count} 个项目未同步",
   "names.notSynced.link": "快捷方式和链接不会同步。",
   "names.notSynced.system": "系统文件不会同步。",
+
+  // Generated directories excluded per device (UX 6.3, ADR 0001)
+  "generated.title.other": "“{folder}”中有 {count} 个生成的文件夹",
+  "generated.body":
+    "程序会在需要时重新创建它们（{names}）。可以在此设备上排除它们。其他设备和服务器上的一切保持不变。",
+  "generated.exclude": "排除",
+  "generated.keep": "继续同步",
+  "generated.excluded.other": "此设备上将排除 {count} 个文件夹。",
+  "generated.kept.other": "{count} 个文件夹继续同步。",
+  "generated.kind.nodeModules": "Node.js 软件包",
+  "generated.kind.cacheTag": "程序缓存",
+  "generated.kind.pythonEnv": "Python 环境",
+  "folder.menu.excluded.other": "已排除 {count} 个文件夹",
+  "excluded.title": "在此设备上已排除",
+  "excluded.body": "这些文件夹不会在此设备上同步。在其他设备和服务器上它们保持原样。",
+  "excluded.include": "重新同步",
+  "excluded.included": "“{path}”将重新同步。",
+  "excluded.empty": "此处没有排除的文件夹。",
+  "generated.allAnswered": "已全部回答。",
+  "generated.bodyMany": "程序会在需要时重新创建它们，其中包括 {names}。请先查看全部再决定。",
+  "generated.view": "查看",
+  "generated.dialogBody":
+    "请为每个文件夹分别决定。排除只适用于此设备；其他设备和服务器上的一切保持不变。",
+  "generated.files.other": "{count} 个文件",
+  "generated.filesMore": "超过 {count} 个文件",
+  "generated.excludeAll": "全部排除",
+  "generated.full": "此处已排除的文件夹太多，无法再添加。请先重新同步另一个文件夹。",
+  "excluded.includeAsk": "要重新同步“{path}”吗？",
+  "excluded.includeCopies.other":
+    "有 {count} 个项目同时在此设备和服务器上。不同之处两个版本都会保留，此设备上的作为冲突副本。",
   "names.ignore": "忽略",
   "names.ignoreHelp": "该文件会保留在其他设备和服务器上。",
 

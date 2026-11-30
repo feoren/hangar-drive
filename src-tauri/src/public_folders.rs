@@ -263,6 +263,7 @@ mod tests {
             not_synced_count: 0,
             bytes: Some(1),
             file_count: Some(1),
+            excluded_count: 0,
         }
     }
 

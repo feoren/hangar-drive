@@ -97,7 +97,30 @@ export interface Folder {
   readonly bytes: Bytes | null;
   /** The number of its files; null before the first scan (and from an older shell). */
   readonly fileCount: number | null;
+  /** Directories this device leaves out of the folder (generated ones the person excluded). */
+  readonly excludedCount: number;
 }
+
+/** Why a directory counts as generated (ADR 0001, "generated directories excluded per device"). */
+export type GeneratedKind = "cacheTag" | "nodeModules" | "pythonEnv";
+
+/** A generated directory of a folder: one the scan found, or one this device excludes. */
+export interface GeneratedEntry {
+  /** What the answer or "sync again" passes back. */
+  readonly id: string;
+  /** Its path in the folder, "/" separated. */
+  readonly path: string;
+  readonly kind: GeneratedKind;
+  /** Files below it on this disk, at most 100,000 (`listGenerated`); null elsewhere. */
+  readonly files: number | null;
+}
+
+/** How an answer to generated directories ended: answered, or the folder's list is full. */
+export type GeneratedAnswer =
+  { readonly kind: "done"; readonly count: number } | { readonly kind: "full" };
+
+/** Files counted below a generated directory at most; a larger one shows "more than". */
+export const GENERATED_COUNT_LIMIT = 100_000;
 
 export type FileAction =
   "changed" | "added" | "deleted" | "renamed" | "fromDevice" | "restored" | "twoVersions";
@@ -273,7 +296,19 @@ export type Warning =
       readonly lapsed: boolean;
     }
   | { readonly kind: "conflicts"; readonly id: string; readonly count: number }
-  | { readonly kind: "names"; readonly id: string; readonly count: number };
+  | { readonly kind: "names"; readonly id: string; readonly count: number }
+  /**
+   * Generated directories found in a folder (`node_modules`, a Cargo `target`, a Python
+   * environment), waiting for one answer: leave them out on this device or keep syncing them.
+   * Nothing is lost either way; new ones wait for the answer before they go up.
+   */
+  | {
+      readonly kind: "generated";
+      readonly id: string;
+      readonly folderId: FolderId;
+      readonly folderName: string;
+      readonly entries: readonly GeneratedEntry[];
+    };
 
 export type WarningKind = Warning["kind"];
 
@@ -1066,6 +1101,21 @@ export interface Backend {
   deleteFolderEverywhere(folderId: FolderId): Promise<DeleteOutcome>;
   restoreDeletedFolder(folderId: FolderId): Promise<void>;
   listNotSynced(folderId: FolderId): Promise<readonly NotSyncedEntry[]>;
+  /** The directories this device leaves out of a folder. */
+  listExclusions(folderId: FolderId): Promise<readonly GeneratedEntry[]>;
+  /** A folder's open generated directories with the files below each, to decide one by one. */
+  listGenerated(folderId: FolderId): Promise<readonly GeneratedEntry[]>;
+  /** The answer for exactly the entries the window showed. */
+  answerGenerated(
+    folderId: FolderId,
+    entryIds: readonly string[],
+    exclude: boolean,
+  ): Promise<GeneratedAnswer>;
+  /**
+   * Syncs an excluded directory again. When files there differ from the server's (they would
+   * stay as conflict copies) the shell asks natively first; false: the person said no.
+   */
+  includeExcluded(folderId: FolderId, entryId: string): Promise<boolean>;
   /** Checks with the server first; "offline" without a connection (8.6). */
   getFolderNumber(
     folderId: FolderId,

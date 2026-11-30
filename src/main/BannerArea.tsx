@@ -39,6 +39,9 @@ interface BannerContent {
  */
 export type UpdatesState = "unknown" | "on" | "off";
 
+/** Generated directories the banner names in full and answers itself; more open the list. */
+export const GENERATED_IN_BANNER = 3;
+
 function content(
   warning: ShownWarning,
   t: Translate,
@@ -428,6 +431,47 @@ function content(
             body: t("recoveryReminder.periodic.body"),
             buttons: [keep, print],
           };
+    }
+    // Generated directories (ADR 0001): a calm question. The banner answers only what it names
+    // in full (security review M1): from the fourth finding on it names a few and opens the list
+    // where every directory is shown with its kind and its files and decided on its own. Nothing
+    // is lost either way, so the answer needs no confirmation.
+    case "generated": {
+      const count = warning.entries.length;
+      const title = t("generated.title", { count, folder: warning.folderName });
+      const named = warning.entries.slice(0, GENERATED_IN_BANNER).map((entry) => entry.path);
+      if (count > GENERATED_IN_BANNER) {
+        return {
+          title,
+          body: t("generated.bodyMany", { names: list(named) }),
+          buttons: [
+            {
+              label: t("generated.view"),
+              primary: true,
+              onClick: () => {
+                open({ kind: "generated", warning });
+              },
+            },
+          ],
+        };
+      }
+      const ids = warning.entries.map((entry) => entry.id);
+      const answer = async (exclude: boolean) => {
+        const outcome = await backend.answerGenerated(warning.folderId, ids, exclude);
+        if (outcome.kind === "full") return t("generated.full");
+        const answered = outcome.count;
+        return exclude
+          ? t("generated.excluded", { count: answered })
+          : t("generated.kept", { count: answered });
+      };
+      return {
+        title,
+        body: t("generated.body", { names: list(named) }),
+        buttons: [
+          { label: t("generated.exclude"), primary: true, onClick: () => answer(true) },
+          { label: t("generated.keep"), onClick: () => answer(false) },
+        ],
+      };
     }
     case "names":
       return {

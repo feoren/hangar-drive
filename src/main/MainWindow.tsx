@@ -38,6 +38,8 @@ import { Brand } from "./Brand";
 import {
   AddFolderDialog,
   FolderNumberDialog,
+  ExcludedDialog,
+  GeneratedDialog,
   NotSyncedDialog,
   StopFolderDialog,
 } from "./FolderDialogs";
@@ -627,6 +629,10 @@ function DialogHost({
       return <FolderNumberDialog folder={dialog.folder} onClose={onClose} />;
     case "notSynced":
       return <NotSyncedDialog folder={dialog.folder} onClose={onClose} />;
+    case "excluded":
+      return <ExcludedDialog folder={dialog.folder} onClose={onClose} />;
+    case "generated":
+      return <GeneratedDialog warning={dialog.warning} onClose={onClose} />;
     case "addFolder":
       return <AddFolderDialog onClose={onClose} />;
     case "serverScan":

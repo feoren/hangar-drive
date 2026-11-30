@@ -39,6 +39,10 @@ export type OpenDialog =
   | { readonly kind: "stopFolder"; readonly folder: Folder }
   | { readonly kind: "folderNumber"; readonly folder: Folder }
   | { readonly kind: "notSynced"; readonly folder: Folder }
+  /** A folder's generated directories, each shown in full and decided on its own. */
+  | { readonly kind: "generated"; readonly warning: Extract<Warning, { kind: "generated" }> }
+  /** The directories this device excludes from a folder, each with "sync again". */
+  | { readonly kind: "excluded"; readonly folder: Folder }
   /** A new folder group, or the name of one (UX 6.3). */
   | { readonly kind: "groupName"; readonly groupId: string | null }
   /** One folder or the marked ones; `name` is the folder the menu was opened on. */

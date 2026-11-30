@@ -16,6 +16,10 @@
 //! everything below it on every device (ADR 0001, amendment "Git repositories are never
 //! synced").
 //!
+//! A directory this device excludes from the folder ([`crate::exclusions`], a generated
+//! `node_modules` and the like) is an ignored entry in exactly the same way: every function
+//! here takes the folder's rule ([`Excluded`]) next to the built-in list.
+//!
 //! [`GIT_DIR`]: hangar_drive_protocol::name::GIT_DIR
 
 use std::collections::BTreeSet;
@@ -23,17 +27,18 @@ use std::collections::BTreeSet;
 use hangar_drive_protocol::ids::ItemId;
 use hangar_drive_protocol::name::{is_git_dir, is_ignored};
 
+use crate::exclusions::Excluded;
 use crate::tree::{Node, Tree, ROOT};
 
-fn ignored_node(node: &Node) -> bool {
-    is_ignored(&node.name, node.parent == ROOT)
+fn ignored_node(node: &Node, rule: &Excluded) -> bool {
+    is_ignored(&node.name, node.parent == ROOT) || rule.matches(&node.parent, &node.name)
 }
 
-/// Every item of `tree` with an ignored name, and everything below it.
-pub fn ignored_items(tree: &Tree) -> BTreeSet<ItemId> {
+/// Every item of `tree` with an ignored name or at an excluded place, and everything below it.
+pub fn ignored_items(tree: &Tree, rule: &Excluded) -> BTreeSet<ItemId> {
     let mut out = BTreeSet::new();
     for (id, node) in tree.iter() {
-        if ignored_node(node) && !out.contains(id) {
+        if ignored_node(node, rule) && !out.contains(id) {
             out.extend(tree.subtree(id));
         }
     }
@@ -48,13 +53,16 @@ pub fn ignored_items(tree: &Tree) -> BTreeSet<ItemId> {
 /// would never be in sync. `disk` never holds an ignored entry itself (the scan leaves them
 /// out and the planner removes them), so the intersection is the whole rule.
 ///
-/// Only `.git` counts: it is the one name version 0.1.0 synced that this version ignores. A
-/// move into another ignored name (`desktop.ini`, `~$*`) can only come from a client that
-/// breaks the name rules; it keeps its cannot-sync notice and the entry stays on the disk.
-pub fn leaving_for_ignored(target: &Tree, disk: &Tree) -> BTreeSet<ItemId> {
+/// Only `.git` and the excluded places count: `.git` is the one name version 0.1.0 synced that
+/// this version ignores, and another device syncs an excluded directory like any other, so it
+/// may move an entry into it. A move into another ignored name (`desktop.ini`, `~$*`) can only
+/// come from a client that breaks the name rules; it keeps its cannot-sync notice and the entry
+/// stays on the disk.
+pub fn leaving_for_ignored(target: &Tree, disk: &Tree, rule: &Excluded) -> BTreeSet<ItemId> {
     let mut out = BTreeSet::new();
     for (id, node) in target.iter() {
-        if is_git_dir(&node.name) && !out.contains(id) {
+        let leaves = is_git_dir(&node.name) || rule.matches(&node.parent, &node.name);
+        if leaves && !out.contains(id) {
             out.extend(target.subtree(id).into_iter().filter(|s| disk.contains(s)));
         }
     }
@@ -72,8 +80,8 @@ pub fn without_items(tree: &Tree, items: &BTreeSet<ItemId>) -> Tree {
 
 /// `tree` without its ignored entries ([`ignored_items`]): what the version history and the
 /// views show.
-pub fn without_ignored(tree: &Tree) -> Tree {
-    let ignored = ignored_items(tree);
+pub fn without_ignored(tree: &Tree, rule: &Excluded) -> Tree {
+    let ignored = ignored_items(tree, rule);
     if ignored.is_empty() {
         return tree.clone();
     }
@@ -81,15 +89,15 @@ pub fn without_ignored(tree: &Tree) -> Tree {
 }
 
 /// Removes the ignored entries of `tree` in place.
-pub fn remove_ignored(tree: &mut Tree) {
-    for id in ignored_items(tree) {
+pub fn remove_ignored(tree: &mut Tree, rule: &Excluded) {
+    for id in ignored_items(tree, rule) {
         tree.remove(&id);
     }
 }
 
 /// Whether two trees hold the same items once their ignored entries are left out.
-pub fn same_without_ignored(a: &Tree, b: &Tree) -> bool {
-    let (skip_a, skip_b) = (ignored_items(a), ignored_items(b));
+pub fn same_without_ignored(a: &Tree, b: &Tree, rule: &Excluded) -> bool {
+    let (skip_a, skip_b) = (ignored_items(a, rule), ignored_items(b, rule));
     a.iter()
         .filter(|(id, _)| !skip_a.contains(id))
         .eq(b.iter().filter(|(id, _)| !skip_b.contains(id)))
@@ -99,8 +107,8 @@ pub fn same_without_ignored(a: &Tree, b: &Tree) -> bool {
 /// where `local` still holds the directory above it (or it lies at the root). An ignored
 /// subtree whose directory is gone from `local` stays out: deleting the directory deletes
 /// everything below it. An item `local` holds already is never replaced.
-pub fn with_ignored_of(local: &Tree, base: &Tree) -> Tree {
-    let ignored = ignored_items(base);
+pub fn with_ignored_of(local: &Tree, base: &Tree, rule: &Excluded) -> Tree {
+    let ignored = ignored_items(base, rule);
     if ignored.is_empty() {
         return local.clone();
     }
@@ -133,16 +141,20 @@ pub fn with_ignored_of(local: &Tree, base: &Tree) -> Tree {
 /// `target` with its own ignored entries replaced by those of `current` (the server's tree),
 /// for a tree a person's action publishes (a restore, an undo): an old version of `.git` never
 /// comes back through the history, and the one on the server is never dropped by it.
-pub fn carry_ignored(target: &Tree, current: &Tree) -> Tree {
+pub fn carry_ignored(target: &Tree, current: &Tree, rule: &Excluded) -> Tree {
     let mut out = target.clone();
-    remove_ignored(&mut out);
-    with_ignored_of(&out, current)
+    remove_ignored(&mut out, rule);
+    with_ignored_of(&out, current, rule)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::tree::tests::{file, id};
+
+    fn none() -> Excluded {
+        Excluded::none()
+    }
 
     /// `repo/` with `repo/.git/config`, `repo/.git/hooks/pre-commit`, `repo/a.txt`, and a
     /// `.git` file (a worktree pointer) at the root.
@@ -161,16 +173,16 @@ mod tests {
     #[test]
     fn ignored_items_are_the_git_entries_with_everything_below() {
         let t = repo();
-        let got = ignored_items(&t);
+        let got = ignored_items(&t, &none());
         let want: BTreeSet<ItemId> = [id(2), id(3), id(4), id(5), id(7)].into();
         assert_eq!(got, want);
-        let shown = without_ignored(&t);
+        let shown = without_ignored(&t, &none());
         let ids: Vec<ItemId> = shown.ids().copied().collect();
         assert_eq!(ids, vec![id(1), id(6)]);
         let mut stripped = t.clone();
-        remove_ignored(&mut stripped);
-        assert!(same_without_ignored(&stripped, &t));
-        assert!(same_without_ignored(&t, &shown));
+        remove_ignored(&mut stripped, &none());
+        assert!(same_without_ignored(&stripped, &t, &none()));
+        assert!(same_without_ignored(&t, &shown, &none()));
     }
 
     #[test]
@@ -178,17 +190,21 @@ mod tests {
         let target = repo();
         // The disk holds repo/ with a.txt, and still holds hooks/ (id 4) and pre-commit (id 5)
         // under a real name: another device moved them into `.git`.
-        let mut disk = without_ignored(&target);
+        let mut disk = without_ignored(&target, &none());
         disk.insert(id(4), Node::dir(id(1), "hooks"));
         disk.insert(id(5), Node::file(id(4), "pre-commit", file(5)));
         let want: BTreeSet<ItemId> = [id(4), id(5)].into();
-        assert_eq!(leaving_for_ignored(&target, &disk), want);
+        assert_eq!(leaving_for_ignored(&target, &disk, &none()), want);
         // What only the target holds below `.git` is no concern of the disk.
-        assert!(leaving_for_ignored(&target, &without_ignored(&target)).is_empty());
+        assert!(
+            leaving_for_ignored(&target, &without_ignored(&target, &none()), &none()).is_empty()
+        );
         // A file the disk holds that the target renames to another ignored name stays.
         let mut thumbs = target.clone();
         thumbs.insert(id(6), Node::file(id(1), "Thumbs.db", file(6)));
-        assert!(leaving_for_ignored(&thumbs, &without_ignored(&target)).is_empty());
+        assert!(
+            leaving_for_ignored(&thumbs, &without_ignored(&target, &none()), &none()).is_empty()
+        );
     }
 
     #[test]
@@ -196,17 +212,17 @@ mod tests {
         let a = repo();
         let mut b = repo();
         b.insert(id(3), Node::file(id(2), "config", file(30)));
-        assert!(same_without_ignored(&a, &b));
+        assert!(same_without_ignored(&a, &b, &none()));
         b.insert(id(6), Node::file(id(1), "a.txt", file(60)));
-        assert!(!same_without_ignored(&a, &b));
+        assert!(!same_without_ignored(&a, &b, &none()));
     }
 
     #[test]
     fn the_scan_view_gets_the_git_entries_of_the_base_back_where_their_directory_is() {
         let base = repo();
         // The scan: everything but the ignored entries.
-        let local = without_ignored(&base);
-        let back = with_ignored_of(&local, &base);
+        let local = without_ignored(&base, &none());
+        let back = with_ignored_of(&local, &base, &none());
         assert_eq!(
             back.iter().collect::<Vec<_>>(),
             base.iter().collect::<Vec<_>>()
@@ -215,13 +231,13 @@ mod tests {
         let mut gone = local.clone();
         gone.remove(&id(6));
         gone.remove(&id(1));
-        let back = with_ignored_of(&gone, &base);
+        let back = with_ignored_of(&gone, &base, &none());
         let ids: Vec<ItemId> = back.ids().copied().collect();
         assert_eq!(ids, vec![id(7)]);
         // An item the disk holds is never replaced by the base's version.
         let mut moved = local.clone();
         moved.insert(id(7), Node::file(id(1), "renamed", file(70)));
-        let back = with_ignored_of(&moved, &base);
+        let back = with_ignored_of(&moved, &base, &none());
         assert_eq!(back.get(&id(7)).map(|n| n.name.as_str()), Some("renamed"));
     }
 
@@ -232,7 +248,7 @@ mod tests {
         old.insert(id(3), Node::file(id(2), "config", file(33)));
         old.insert(id(8), Node::file(id(2), "ORIG_HEAD", file(8)));
         old.remove(&id(5));
-        let out = carry_ignored(&old, &current);
+        let out = carry_ignored(&old, &current, &none());
         assert_eq!(
             out.iter().collect::<Vec<_>>(),
             current.iter().collect::<Vec<_>>()
@@ -240,8 +256,40 @@ mod tests {
         // A restore to a state without `repo/` brings no `.git` below it.
         let mut before = Tree::new();
         before.insert(id(9), Node::file(ROOT, "b.txt", file(9)));
-        let out = carry_ignored(&before, &current);
+        let out = carry_ignored(&before, &current, &none());
         let ids: BTreeSet<ItemId> = out.ids().copied().collect();
         assert_eq!(ids, [id(7), id(9)].into());
+    }
+
+    #[test]
+    fn an_excluded_place_is_ignored_like_git_and_never_reads_as_deleted() {
+        use crate::exclusions::Place;
+        // `repo/node_modules/pkg/index.js`, excluded on this device.
+        let mut base = repo();
+        base.insert(id(20), Node::dir(id(1), "node_modules"));
+        base.insert(id(21), Node::dir(id(20), "pkg"));
+        base.insert(id(22), Node::file(id(21), "index.js", file(22)));
+        let rule = Excluded::of([&Place {
+            parent: id(1),
+            name: "node_modules".into(),
+        }]);
+        let ignored = ignored_items(&base, &rule);
+        assert!([id(20), id(21), id(22), id(2)]
+            .iter()
+            .all(|i| ignored.contains(i)));
+        assert!(!ignored.contains(&id(6)));
+        // The scan leaves it out; the plan's view puts the base's version back, so nothing is
+        // a local delete.
+        let local = without_ignored(&base, &rule);
+        assert!(!local.contains(&id(20)));
+        let back = with_ignored_of(&local, &base, &rule);
+        assert_eq!(back.get(&id(22)), base.get(&id(22)));
+        // Another device moves `a.txt` into the excluded directory: it leaves this disk.
+        let mut target = base.clone();
+        target.insert(id(6), Node::file(id(21), "a.txt", file(6)));
+        let leaving = leaving_for_ignored(&target, &local, &rule);
+        assert_eq!(leaving, [id(6)].into());
+        // Without the rule the same tree keeps the directory in view.
+        assert!(without_ignored(&base, &none()).contains(&id(20)));
     }
 }

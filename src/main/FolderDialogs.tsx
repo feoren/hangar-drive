@@ -1,13 +1,20 @@
-// Dialogs of the folder rows: stop syncing, folder number, entries that are never synced, and
-// "Add folder". Neither "Delete everywhere" nor joining a folder that is not empty (6.5) has a
-// dialog of its own: the shell asks natively (security review L2, H1), see FolderList and
-// `bring` below.
+// Dialogs of the folder rows: stop syncing, folder number, entries that are never synced, the
+// directories this device excludes, and "Add folder". Neither "Delete everywhere" nor joining a
+// folder that is not empty (6.5) has a dialog of its own: the shell asks natively (security
+// review L2, H1), see FolderList and `bring` below.
 
-import { useEffect, useId, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
 
-import type { Folder, FolderId, FolderPlace } from "../backend/types";
+import {
+  GENERATED_COUNT_LIMIT,
+  type Folder,
+  type FolderId,
+  type FolderPlace,
+  type GeneratedEntry,
+  type Warning,
+} from "../backend/types";
 import { formatSize } from "../format";
-import { displayName, useLanguage, useT } from "../i18n";
+import { displayName, useLanguage, useT, type Translate } from "../i18n";
 import { useBackend, useSnapshot } from "../ui/backendContext";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { Dialog } from "../ui/Dialog";
@@ -110,6 +117,237 @@ export function NotSyncedDialog({
         </ul>
       )}
       <div className="dialog-actions">
+        <button type="button" className="button secondary" onClick={onClose}>
+          {t("common.close")}
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
+/**
+ * A path with a line break opportunity after each "/", so a narrow window wraps it between its
+ * parts ("web/" and "node_modules") instead of inside a name.
+ */
+function breakAtSlashes(path: string) {
+  return path.split("/").map((part, index, parts) => (
+    <Fragment key={index}>
+      {part}
+      {index < parts.length - 1 && (
+        <>
+          /<wbr />
+        </>
+      )}
+    </Fragment>
+  ));
+}
+
+/**
+ * The directories this device leaves out of a folder (generated ones the person excluded), each
+ * with "sync again". The list reloads after each one, so it shows what the engine holds.
+ */
+export function ExcludedDialog({
+  folder,
+  onClose,
+}: {
+  readonly folder: Folder;
+  readonly onClose: () => void;
+}) {
+  const t = useT();
+  const backend = useBackend();
+  const titleId = useId();
+  const bodyId = useId();
+  const [round, setRound] = useState(0);
+  const [done, setDone] = useState<string | null>(null);
+  const action = useAction();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [loaded] = useLoad(() => backend.listExclusions(folder.id), [backend, folder.id, round]);
+  const include = (entry: GeneratedEntry) => {
+    void action.run(async () => {
+      // The shell asks natively first when files would stay as conflict copies; "no" there
+      // changes nothing and says nothing.
+      if (!(await backend.includeExcluded(folder.id, entry.id))) return;
+      setDone(t("excluded.included", { path: displayName(entry.path) }));
+      // The row and its button go with the reload: focus stays in the dialog, at its top.
+      heading.current?.focus();
+      setRound((n) => n + 1);
+    });
+  };
+  return (
+    <Dialog labelledBy={titleId} describedBy={bodyId} size="medium" onClose={onClose}>
+      <h2 id={titleId} ref={heading} className="dialog-title" tabIndex={-1}>
+        {t("excluded.title")}
+      </h2>
+      <p id={bodyId} className="dialog-body">
+        {t("excluded.body")}
+      </p>
+      {loaded.status === "loading" && <Loading />}
+      {loaded.status === "failed" && <Feedback tone="error">{errorText(loaded.error, t)}</Feedback>}
+      {loaded.status === "ready" && loaded.data.length === 0 && (
+        <p className="dialog-body">{t("excluded.empty")}</p>
+      )}
+      {loaded.status === "ready" && loaded.data.length > 0 && (
+        <ul className="plain-list">
+          {loaded.data.map((entry) => (
+            <li key={entry.id} className="plain-item with-action">
+              <span className="plain-text">
+                <span className="plain-name">{breakAtSlashes(displayName(entry.path))}</span>
+                <span className="plain-sub">{t(`generated.kind.${entry.kind}`)}</span>
+              </span>
+              <button
+                type="button"
+                className="button secondary"
+                disabled={action.pending}
+                aria-label={`${t("excluded.include")}: ${displayName(entry.path)}`}
+                onClick={() => {
+                  include(entry);
+                }}
+              >
+                {t("excluded.include")}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {done !== null && <Feedback tone="ok">{done}</Feedback>}
+      {action.error !== null && <Feedback tone="error">{errorText(action.error, t)}</Feedback>}
+      <div className="dialog-actions">
+        <button type="button" className="button secondary" onClick={onClose}>
+          {t("common.close")}
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
+/** "1.234 Dateien", or "mehr als 100.000 Dateien" at the counting limit. */
+function filesText(files: number | null, t: Translate): string | null {
+  if (files === null) return null;
+  return files >= GENERATED_COUNT_LIMIT
+    ? t("generated.filesMore", { count: files })
+    : t("generated.files", { count: files });
+}
+
+/**
+ * A folder's generated directories when there are more than the banner names (security review
+ * M1): each with its path, what it is and how many files it holds, decided on its own. "Exclude
+ * all" sits below the full list only, so nothing is answered that the person has not seen.
+ */
+export function GeneratedDialog({
+  warning,
+  onClose,
+}: {
+  readonly warning: Extract<Warning, { kind: "generated" }>;
+  readonly onClose: () => void;
+}) {
+  const t = useT();
+  const backend = useBackend();
+  const titleId = useId();
+  const bodyId = useId();
+  const [round, setRound] = useState(0);
+  const [done, setDone] = useState<string | null>(null);
+  const action = useAction();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [loaded] = useLoad(
+    () => backend.listGenerated(warning.folderId),
+    [backend, warning.folderId, round],
+  );
+  // What is still open; the warning the dialog opened with counts what the banner saw.
+  const open =
+    loaded.status === "ready" && loaded.data.length > 0
+      ? loaded.data.length
+      : warning.entries.length;
+  const answer = (entries: readonly GeneratedEntry[], exclude: boolean) => {
+    void action.run(async () => {
+      const ids = entries.map((entry) => entry.id);
+      const outcome = await backend.answerGenerated(warning.folderId, ids, exclude);
+      if (outcome.kind === "full") {
+        setDone(t("generated.full"));
+        return;
+      }
+      setDone(
+        exclude
+          ? t("generated.excluded", { count: outcome.count })
+          : t("generated.kept", { count: outcome.count }),
+      );
+      // The answered rows and their buttons go with the reload: focus stays in the dialog.
+      heading.current?.focus();
+      setRound((n) => n + 1);
+    });
+  };
+  return (
+    <Dialog labelledBy={titleId} describedBy={bodyId} size="medium" onClose={onClose}>
+      <h2 id={titleId} ref={heading} className="dialog-title" tabIndex={-1}>
+        {t("generated.title", { count: open, folder: warning.folderName })}
+      </h2>
+      <p id={bodyId} className="dialog-body">
+        {t("generated.dialogBody")}
+      </p>
+      {loaded.status === "loading" && <Loading />}
+      {loaded.status === "failed" && <Feedback tone="error">{errorText(loaded.error, t)}</Feedback>}
+      {/* All answered: the dialog stays and says so, with the last answer's line below. Closing
+          by itself would take the person's place away under the cursor and the screen reader's
+          focus; one sentence and "Schließen" is calmer. */}
+      {loaded.status === "ready" && loaded.data.length === 0 && (
+        <p className="dialog-body">{t("generated.allAnswered")}</p>
+      )}
+      {loaded.status === "ready" && loaded.data.length > 0 && (
+        <ul className="plain-list">
+          {loaded.data.map((entry) => {
+            const name = displayName(entry.path);
+            const files = filesText(entry.files, t);
+            return (
+              <li key={entry.id} className="plain-item with-action">
+                <span className="plain-text">
+                  <span className="plain-name">{breakAtSlashes(name)}</span>
+                  <span className="plain-sub">
+                    {files === null
+                      ? t(`generated.kind.${entry.kind}`)
+                      : `${t(`generated.kind.${entry.kind}`)} · ${files}`}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  className="button secondary"
+                  disabled={action.pending}
+                  aria-label={`${t("generated.keep")}: ${name}`}
+                  onClick={() => {
+                    answer([entry], false);
+                  }}
+                >
+                  {t("generated.keep")}
+                </button>
+                <button
+                  type="button"
+                  className="button secondary"
+                  disabled={action.pending}
+                  aria-label={`${t("generated.exclude")}: ${name}`}
+                  onClick={() => {
+                    answer([entry], true);
+                  }}
+                >
+                  {t("generated.exclude")}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {done !== null && <Feedback tone="ok">{done}</Feedback>}
+      {action.error !== null && <Feedback tone="error">{errorText(action.error, t)}</Feedback>}
+      <div className="dialog-actions">
+        {loaded.status === "ready" && loaded.data.length > 1 && (
+          <button
+            type="button"
+            className="button secondary"
+            disabled={action.pending}
+            onClick={() => {
+              answer(loaded.data, true);
+            }}
+          >
+            {t("generated.excludeAll")}
+          </button>
+        )}
         <button type="button" className="button secondary" onClick={onClose}>
           {t("common.close")}
         </button>

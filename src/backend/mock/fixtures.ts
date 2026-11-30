@@ -9,6 +9,7 @@ import type {
   Folder,
   Millis,
   NameIssue,
+  GeneratedEntry,
   NotSyncedEntry,
   NumberRows,
   QrMatrix,
@@ -62,6 +63,7 @@ export function folders(): Folder[] {
       notSyncedCount: 0,
       bytes: 2_412_000_000,
       fileCount: 1_234,
+      excludedCount: 0,
     },
     {
       id: "f-photos",
@@ -72,6 +74,7 @@ export function folders(): Folder[] {
       notSyncedCount: 0,
       bytes: 86_300_000_000,
       fileCount: 18_406,
+      excludedCount: 0,
     },
   ];
 }
@@ -275,6 +278,32 @@ export function nameIssues(): NameIssue[] {
       reason: { kind: "cannotCreate" },
       device: OTHER_DEVICE,
     },
+  ];
+}
+
+/** Generated directories a scan found (the `generated` scenario). */
+export function generated(): GeneratedEntry[] {
+  return [
+    { id: "g-web-modules", path: "web/node_modules", kind: "nodeModules", files: null },
+    { id: "g-target", path: "target", kind: "cacheTag", files: null },
+    { id: "g-venv", path: "tools/.venv", kind: "pythonEnv", files: null },
+  ];
+}
+
+/** More generated directories than the banner names (the `generatedMany` scenario). */
+export function generatedMany(): GeneratedEntry[] {
+  return [
+    ...generated(),
+    { id: "g-app-modules", path: "app/node_modules", kind: "nodeModules", files: null },
+    { id: "g-docs-cache", path: "docs/.cache", kind: "cacheTag", files: null },
+  ];
+}
+
+/** Directories this device excludes (the `excluded` scenario). */
+export function exclusions(): GeneratedEntry[] {
+  return [
+    { id: "x-web-modules", path: "web/node_modules", kind: "nodeModules", files: null },
+    { id: "x-target", path: "target", kind: "cacheTag", files: null },
   ];
 }
 

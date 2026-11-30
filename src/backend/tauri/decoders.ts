@@ -18,6 +18,8 @@ import type {
   DeviceList,
   FamilyMember,
   FolderPlace,
+  GeneratedAnswer,
+  GeneratedEntry,
   HeadsAnswer,
   InspectedLink,
   InviteCheck,
@@ -106,6 +108,18 @@ const activityEntry = union("kind", {
   cameBack: { id: str, folderId: str, folderName: str, name: str, path: str, device: str, at: num },
 }) satisfies Decoder<ActivityEntry>;
 
+const generatedEntry = object({
+  id: str,
+  path: str,
+  kind: literal("cacheTag", "nodeModules", "pythonEnv"),
+  files: nullable(num),
+}) satisfies Decoder<GeneratedEntry>;
+
+export const generatedAnswer = union("kind", {
+  done: { count: num },
+  full: {},
+}) satisfies Decoder<GeneratedAnswer>;
+
 const warningVariants = {
   massDelete: { id: str, folderId: str, folderName: str, count: num, sample: array(str) },
   incomingDelete: {
@@ -146,6 +160,7 @@ const warningVariants = {
   },
   conflicts: { id: str, count: num },
   names: { id: str, count: num },
+  generated: { id: str, folderId: str, folderName: str, entries: array(generatedEntry) },
 };
 
 /**
@@ -189,6 +204,7 @@ export const snapshot = object({
       notSyncedCount: num,
       bytes: nullable(num),
       fileCount: nullable(num),
+      excludedCount: num,
     }),
   ),
   activity: array(activityEntry),
@@ -298,6 +314,8 @@ export const recoveryReminder = object({
   due: bool,
   reason: nullable(literal("oldSheet", "periodic")),
 }) satisfies Decoder<RecoveryReminder>;
+
+export const exclusions = array(generatedEntry);
 
 export const notSynced = array(
   object({ path: str, reason: literal("link", "system") }) satisfies Decoder<NotSyncedEntry>,

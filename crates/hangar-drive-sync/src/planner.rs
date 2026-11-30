@@ -27,6 +27,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use hangar_drive_protocol::ids::ItemId;
 
+use crate::exclusions::Excluded;
 use crate::ignored::{ignored_items, leaving_for_ignored, remove_ignored, with_ignored_of};
 use crate::merge::{merge3, ConflictCopy, CopyReason, ItemIds, MergeLabels, Rekey};
 use crate::names::{conflict_label, first_free};
@@ -71,6 +72,9 @@ pub struct PlanInput<'a> {
     pub delayed: &'a BTreeSet<ItemId>,
     /// Local deletes the person undid: taken as present and recreated on disk.
     pub restore: &'a BTreeSet<ItemId>,
+    /// The directories this device excludes ([`crate::exclusions`]): ignored entries like
+    /// `.git`.
+    pub excluded: &'a Excluded,
 }
 
 /// One planned round.
@@ -127,10 +131,11 @@ fn keep_local_work(
     disk: &mut Tree,
     remote: &Tree,
     synced: &Tree,
+    rule: &Excluded,
     labels: &MergeLabels<'_>,
     ids: &mut dyn ItemIds,
 ) -> (Vec<Rekey>, Vec<ConflictCopy>) {
-    let leaving = leaving_for_ignored(merged, disk);
+    let leaving = leaving_for_ignored(merged, disk, rule);
     let mut kept: BTreeSet<ItemId> = leaving
         .iter()
         .filter(|id| synced.get(id) != disk.get(id))
@@ -168,15 +173,49 @@ fn keep_local_work(
     }
     let label = conflict_label(labels.words, labels.device, labels.date);
     let mut copies = Vec::new();
+    // An old ID back at the server's place can meet a name this disk gave another entry once
+    // the old one had left it (moved into a directory that now leaves, then the name reused):
+    // the server's version keeps the name, as in the merge, and the other entry becomes the
+    // copy (fault simulation with an excluded directory, seed 447: `é.txt` in NFC next to the
+    // one in NFD, a tree that did not encode).
+    for old in new_ids.keys() {
+        let Some(theirs) = merged.get(old).cloned() else {
+            continue;
+        };
+        for other in merged.colliding_children(&theirs.parent, &theirs.name, old) {
+            if new_ids.contains_key(&other) {
+                continue;
+            }
+            let Some(mut node) = merged.get(&other).cloned() else {
+                continue;
+            };
+            let taken = |candidate: &str| {
+                !merged
+                    .colliding_children(&node.parent, candidate, &other)
+                    .is_empty()
+            };
+            node.name = first_free(&node.name, &label, &taken);
+            merged.insert(other, node);
+            copies.push(ConflictCopy {
+                original: *old,
+                copy: other,
+                reason: CopyReason::Collision,
+            });
+        }
+    }
     for (old, new) in &new_ids {
         let Some(node) = disk.remove(old) else {
             continue;
         };
         let node = remap(node);
         let mut placed = node.clone();
-        // Copies below a copied directory keep their names: they were siblings on this disk.
-        if !new_ids.values().any(|n| *n == node.parent) {
-            let others = merged.colliding_children(&node.parent, &node.name, new);
+        // Copies below a copied directory keep their names, they were siblings on this disk,
+        // unless two of them share a comparison key: a disk that tells normalization apart
+        // (Linux) holds `é.txt` in NFC and NFD side by side, a tree never does (fault
+        // simulation with an excluded directory, seed 447: the publish failed as unsorted).
+        let below_copy = new_ids.values().any(|n| *n == node.parent);
+        let others = merged.colliding_children(&node.parent, &node.name, new);
+        if !below_copy || !others.is_empty() {
             if let Some(original) = others.first() {
                 let taken = |candidate: &str| {
                     !merged
@@ -218,20 +257,28 @@ pub fn plan(input: PlanInput<'_>, labels: &MergeLabels<'_>, ids: &mut dyn ItemId
     // Ignored entries the base holds (a `.git` a device of version 0.1.0 synced) are taken as
     // present and unchanged: the scan never sees them, and that must not read as a delete
     // (`crate::ignored`).
-    let local = with_ignored_of(&local, input.synced);
+    let local = with_ignored_of(&local, input.synced, input.excluded);
     let out = merge3(input.synced, input.remote, &local, labels, ids);
     let mut merged = out.tree;
     let mut rekeys = out.rekeys;
+    // A join gives the local items the server's IDs: a place this device excludes under a
+    // local directory is found under its new ID in the target as well, so the server's items
+    // there are carried, not written into the excluded directory (they ended in "cannot sync"
+    // before, acceptance review N3).
+    let rule = input
+        .excluded
+        .rekeyed(rekeys.iter().map(|r| (r.from, r.to)));
     let mut disk = out.local;
     for id in restored.iter().chain(delayed.iter()) {
         disk.remove(id);
     }
-    remove_ignored(&mut disk);
+    remove_ignored(&mut disk, &rule);
     let (kept, kept_copies) = keep_local_work(
         &mut merged,
         &mut disk,
         input.remote,
         input.synced,
+        &rule,
         labels,
         ids,
     );
@@ -251,10 +298,10 @@ pub fn plan(input: PlanInput<'_>, labels: &MergeLabels<'_>, ids: &mut dyn ItemId
     // ignored entry of the target: the executor never creates, replaces or deletes one. An item
     // the disk holds under a real name that the target moves into an ignored entry is the
     // exception: it leaves the disk ([`leaving_for_ignored`]).
-    let leaving = leaving_for_ignored(&merged, &disk);
+    let leaving = leaving_for_ignored(&merged, &disk, &rule);
     let mut skip = delayed;
     skip.extend(
-        ignored_items(&merged)
+        ignored_items(&merged, &rule)
             .into_iter()
             .filter(|id| !leaving.contains(id)),
     );
@@ -334,6 +381,7 @@ mod tests {
                 local: &t,
                 delayed: &empty,
                 restore: &empty,
+                excluded: &Excluded::none(),
             },
             &labels(&words),
             &mut Ids(0),
@@ -359,6 +407,7 @@ mod tests {
                 local: &local,
                 delayed: &delayed,
                 restore: &empty,
+                excluded: &Excluded::none(),
             },
             &labels(&words),
             &mut Ids(0),
@@ -375,6 +424,7 @@ mod tests {
                 local: &local,
                 delayed: &empty,
                 restore: &empty,
+                excluded: &Excluded::none(),
             },
             &labels(&words),
             &mut Ids(0),
@@ -398,6 +448,7 @@ mod tests {
                 local: &local,
                 delayed: &empty,
                 restore: &restore,
+                excluded: &Excluded::none(),
             },
             &labels(&words),
             &mut Ids(0),
@@ -427,6 +478,7 @@ mod tests {
                 local,
                 delayed: &empty,
                 restore: &empty,
+                excluded: &Excluded::none(),
             },
             &labels(&words),
             &mut Ids(0),
@@ -482,5 +534,57 @@ mod tests {
             assert!(!p.merged.contains(&id(n)), "{n} goes with d/");
         }
         assert!(p.merged.contains(&id(3)));
+    }
+
+    /// Fault simulation with an excluded directory, seed 447: a file this device moved into a
+    /// directory another device moves into an excluded one goes back to the server's place,
+    /// where this disk has given its name to a new file meanwhile. The server's version keeps
+    /// the name and the new file becomes the copy; before, the target held the name twice and
+    /// did not encode.
+    #[test]
+    fn an_old_id_back_at_its_place_takes_its_name_from_a_newer_entry() {
+        use crate::exclusions::Place;
+        let mut synced = Tree::new();
+        synced.insert(id(1), Node::dir(ROOT, "p"));
+        synced.insert(id(2), Node::file(ROOT, "a.txt", file(2)));
+        synced.insert(id(3), Node::dir(ROOT, "node_modules"));
+        // Another device moves `p` into the excluded `node_modules`.
+        let mut remote = synced.clone();
+        remote.insert(id(1), Node::dir(id(3), "p"));
+        // Here `a.txt` went into `p`, and a new `a.txt` took its name at the root.
+        let mut local = synced.clone();
+        local.remove(&id(3));
+        local.insert(id(2), Node::file(id(1), "a.txt", file(2)));
+        local.insert(id(5), Node::file(ROOT, "a.txt", file(5)));
+        let rule = Excluded::of([&Place {
+            parent: ROOT,
+            name: "node_modules".into(),
+        }]);
+        let empty = BTreeSet::new();
+        let words = LabelWords::default();
+        let p = plan(
+            PlanInput {
+                remote: &remote,
+                synced: &synced,
+                local: &local,
+                delayed: &empty,
+                restore: &empty,
+                excluded: &rule,
+            },
+            &labels(&words),
+            &mut Ids(0),
+        );
+        assert_eq!(p.merged.check(), Ok(()));
+        assert_eq!(p.merged.get(&id(2)).map(|n| n.name.as_str()), Some("a.txt"));
+        let renamed = p
+            .merged
+            .get(&id(5))
+            .map(|n| n.name.clone())
+            .unwrap_or_default();
+        assert_ne!(renamed, "a.txt");
+        assert!(p
+            .copies
+            .iter()
+            .any(|c| c.original == id(2) && c.copy == id(5)));
     }
 }
