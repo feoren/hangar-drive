@@ -1592,6 +1592,65 @@ Right move between the tabs and wrap around, Home and End jump to the first and 
 - **Keyboard.** The rows are a plain list; Tab reaches each button, whose name carries the
   file's name ("„Notizen.txt“ wiederherstellen", "Frühere Fassung von „Bericht.docx“"). [Design]
 
+### 9.6 Files on this device that suddenly look encrypted
+
+```text
+| In „Hangar Drive“ wirken 214 Dateien plötzlich verschlüsselt              |
+| Hangar Drive hat sie zurückgehalten, keine davon wurde hochgeladen. Auf   |
+| dem Server und deinen anderen Geräten sind sie noch wie vorher. Das kann  |
+| ein Schadprogramm sein.                                                   |
+|            [ Stand vom Server zurückholen ]   [ Was jetzt? ]              |
+```
+
+- **Trigger.** [ADR 0001, amendment "suspicious local changes"] The engine itself, before any
+  upload: a file of one folder on this disk looks encrypted, judged old against new (a
+  document, picture or text file whose new bytes are random from the first byte and carry no
+  known file signature, or a new copy `Bericht.docx.locked` next to or instead of
+  `Bericht.docx`). Each such file is held back on its own for a day while the rest of the
+  folder syncs on; even a slow attack puts none of them on the server. From 20 such files within
+  a day the folder stops; nothing is pulled, uploaded or applied.
+- **Below the threshold** there is no banner and no question, but the folder is not shown as
+  up to date either: its row says "{count} ausgelassen" in place of "Aktuell" (full status
+  "Aktuell, 2 Dateien zurückgehalten"), and a click on it opens the list of entries that are not
+  synced (7.2), where each held file reads "Wirkt verschlüsselt, wird bis {time}
+  zurückgehalten." The list offers no decision: the files go out by themselves at that time,
+  and the decision belongs to the stop. 9.4 is the
+  server's view of an attack after the fact; this one keeps the attack from leaving the device.
+- **Presentation.** Notification ("In „{folder}“ wirken {count} Dateien plötzlich
+  verschlüsselt"), tray "Braucht dich", the folder row "Verdächtige Änderungen", and a red banner,
+  the second red one besides 9.4 and the first in the order, since data on this device is at
+  risk right now. It cannot be hidden, only decided.
+- **"Stand vom Server zurückholen"** (primary, in the banner and in the dialog, one click, no
+  further question): exactly the files that looked encrypted get their version from before
+  back; their encrypted versions and the new encrypted copies go to the recycle bin first, so
+  even a false alarm loses nothing, and originals the attack deleted come back as well. Every
+  other change since the last sync stays on the disk and syncs as usual. Feedback: "{count}
+  Dateien kommen vom Server zurück.", with the real number. The folder syncs again. After that
+  the dialog offers "Einen früheren Stand wählen", the versions tab (9.1), for damage that
+  reached the server another way.
+- **"Was jetzt?"** opens a dialog (role alertdialog, the focus on "Stand vom Server
+  zurückholen") with two numbered steps: 1. "Trenne dieses Gerät vom Netz und prüfe es mit
+  deinem Virenschutz." 2. "Hol die Dateien vom Server zurück. Die verschlüsselt wirkenden
+  Fassungen kommen in den Papierkorb, gerade gelöschte Originale kommen wieder." with the
+  button. Below them "Das war ich" and "Schließen".
+- **"Das war ich"** (for example after encrypting files on purpose) asks once more natively:
+  "{count} Dateien aus „{folder}“ an deine anderen Geräte senden?" / "Die Dateien wirken
+  verschlüsselt. Sende sie nur, wenn du sie selbst so verändert hast. Der Stand davor bleibt auf
+  dem Server erhalten." [Ja, senden] [Abbrechen]. "Ja, senden" lets exactly the stopped changes
+  go; feedback "Der Abgleich läuft weiter." Files that look encrypted afterwards count anew.
+- **Nobody answers.** The folder stays stopped, across restarts, with the banner; the other
+  folders keep syncing. Nothing of these files is lost by waiting: the server and the other
+  devices keep their versions from before. [ADR 0001, amendment "suspicious local changes"]
+- **A newer version's stop.** A folder that a newer version of the app stopped for a reason
+  this one does not know shows "Aktualisierung nötig" in its row and "Angehalten: Grund
+  unbekannt, aktualisiere Hangar Drive" as its full status; it does nothing until the app is
+  updated. A folder whose stored state on this device does not read shows "Zustand beschädigt"
+  ("Angehalten: gespeicherter Zustand nicht lesbar"). Neither row menu offers "Auf diesem
+  Gerät nicht mehr synchronisieren" or "Auf allen Geräten löschen": both would throw away a
+  state this version cannot read.
+- **Download again** (8.2) is refused while files of the folder are held for looking
+  encrypted; the person decides on them first.
+
 ## 10. Devices
 
 ### 10.1 The list

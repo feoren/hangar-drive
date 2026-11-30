@@ -5148,3 +5148,284 @@ meet than the question named (`preview_still_holds`).
 - **A new index trusts the server's tree for one round:** a hostile device that uploaded a signal
   with the size and the time of this disk's file before the reset could still have that finding
   taken as kept. The window is the first round of a new index only.
+
+## Amendment 2026-11-30: suspicious local changes
+
+**Context.** The board asked for ransomware protection: detect many changes that suddenly look
+encrypted, stop and ask, and reset a whole folder to an earlier time. An inventory of the code
+before this amendment:
+
+| Need | State before |
+| --- | --- |
+| Mass deletes on this device | held before they go out, asked (`deletes.*`, security review LOW 1, M3) |
+| Mass deletes of another device | held on this disk, asked (amendment "incoming mass deletes") |
+| Many replaced or dropped objects, any device | the server's burst signal pins the state before for 90 days and tells every device (section 5, "Anomaly pinning"; UX 9.4, `suspect.*`) |
+| Reset a whole folder to an earlier time | `reset_folder`, "Undo a device" (`find_before_device`), reachable from the suspect dialog's step 3 |
+| Many files rewritten in place on this device | **not held**: uploaded, then the server pins after the fact; every other device downloaded and applied the encrypted versions in the meantime |
+| "Looks encrypted" | **none**: no check of the content at all |
+
+So the server side and the restore path existed; the gap was this device: ransomware that
+encrypts in place (or writes encrypted copies and deletes the originals below the delete
+guard's threshold) reached the server and every other disk before anyone was asked. The
+recovery from the pin then cost a restore on every device and the budget of the uploads.
+
+**Options.**
+1. A count of local modifications alone (like the delete guard). Rejected: a build, a `git
+   checkout`, a photo tool rewriting metadata or a formatter rewrite hundreds of files honestly;
+   the server's burst signal already covers "many changes" after the fact.
+2. Entropy of the new content alone. Rejected: photos, videos, archives and Office files are
+   random after their header; a library of them would ask on every edit.
+3. **Old against new** (chosen): judge a changed file by what its previous name says it was. A
+   name with a known signature or a text extension sets an expectation; the new bytes look
+   encrypted only when they are random from the first byte (Shannon entropy of the first 4 KiB at
+   least 7.5 bits per byte, at least 1 KiB sampled) and carry no known signature of any format.
+4. Downloading the old version's first chunk to compare. Rejected: network work in the scan for
+   every changed file; the old name already carries the expectation.
+
+5. **Hold the whole round** for a minute after the newest file that looked encrypted (the first
+   version of this amendment). Rejected: an attack slower than one file a minute published each
+   file once its minute was over, so a slow attack put encrypted content on the server below the
+   threshold; and every honest change of the folder waited with it.
+6. **Hold each file on its own** (chosen, "variant A"): a file that looked encrypted is kept out
+   of every publish for the whole window, while the rest of the folder syncs on. The server
+   never receives such a version within the window, so "get the server's state back" needs
+   nothing from the history.
+7. Let the files go out and restore from the history (count published suspicious files, fetch
+   the version before the first record from the timeline; "variant B"). Not needed: with 6 no
+   suspicious version reaches the server within the window, and A was possible at every place
+   (see the held deletes of originals below), so B was not built.
+
+**Decision.**
+- **The check** (`crate::shape`, pure): `looks_encrypted(old_name, sample)`. Expectations: ZIP
+  (docx, xlsx, pptx, odt, zip, epub ...), compound file (doc, xls, ppt, msg), PDF, PNG, JPEG, GIF,
+  RIFF, ISO media (`ftyp`: mp4, mov, heic; older QuickTime movies with `moov`, `mdat`, `wide`,
+  `free` or `skip` first), 7z, RAR, gzip, PSD, TIFF and raw formats, BMP, FLAC, Ogg, Matroska,
+  MP3, RTF, and some 50 text extensions. No database extension: an SQLCipher store is random
+  from its first byte by design, and `.db` names many formats. A new version with any known
+  signature is a format change, never "encrypted" (a document saved as PDF; an Office document
+  protected by password, which becomes a compound file). An unknown extension is never judged.
+- **No extra I/O** (conclusion): hashing reads the first chunk of every changed file anyway
+  (`chunker::hash_file_from`); the sample (16 head bytes, length, entropy) comes from that
+  buffer, one pass over at most 4 KiB with a 256 entry histogram. A paused hash keeps its sample
+  (`PartialHash::sample`). The UI's responsiveness is untouched, since hashing already runs in
+  the round's budget.
+- **What is judged** (`folder::suspicious_verdicts`, after the hash step of the scan): a file of
+  the synced tree whose content changed, against its synced name; and a new file whose name
+  extends, by up to three extensions, the name of a synced file at the same place
+  (`a.docx.locked` next to `a.docx`), whether that original is still on the disk or not. So
+  ransomware that writes every encrypted copy first and deletes the originals later is judged
+  at the first copy, before any copy could go out; no sample has to be kept for a later look.
+  A new file is also judged against the synced or the server's file at its exact place when
+  their content differs (security re-check H): after "download again" (`forget_disk`) the base
+  is empty and every file on the disk is new, so a document encrypted in place meets the
+  server's version at its place as a join and would otherwise go out as a conflict copy. A file
+  hashed again that no longer looks encrypted leaves the record.
+- **The record:** `FolderMeta::suspicious` (item ID to the time first seen) and
+  `suspicious_revision`, both `#[serde(default)]`. Item IDs and times only; no names, no content,
+  nothing in a log.
+- **Holding** (`FolderSync::plan_round`, `planner::PlanInput::suspended`): every item of the
+  record is held on its own. The planner takes it as its synced version (or leaves a new file
+  out), so the merged tree and every publish keep the version from before; the executor's
+  starting point holds the file as it really is on the disk and the item is in the skip set, so
+  the disk keeps it unchanged. The synced originals of new files in the record that are gone
+  from the disk (`FolderSync::suspicious_originals`) are held like delayed deletes, so the
+  delete of an original never goes out without its copy. Everything else of the folder is
+  planned, published and applied as usual, with three exceptions that keep the hold whole:
+  - a held change is no local work that `keep_local_work` copies under a new ID when another
+    device moves its directory into `.git` (version 0.1.0), since that copy would publish what
+    the hold keeps back;
+  - a directory the plan drops that holds a held change on the disk is skipped as well
+    (`planner::held_ancestors`), so its delete is not tried and failed in every round;
+  - a remote item at the place of a held new file, new there or moved there, is left alone for
+    the round, as one at the place of a file that waits for its hash (`apply_plan`), instead
+    of meeting the file on disk and landing in `cannot_sync` for good; once the file is let
+    go, the merge sees both. After "download again" this is also what keeps the server's
+    version from being written over an encrypted file of the join.
+- **The guard** (`FolderSync::guard_suspicious`), after the scan and before anything is pulled,
+  published or applied in a round:
+  - records older than a day (`SUSPICIOUS_WINDOW_MS`, the long delete window) or of items gone
+    from both trees are forgotten; a record time ahead of the clock (a clock set back) is cut to
+    now, so it holds the file for one window and not until the clock catches up;
+  - from **20** (`SUSPICIOUS_THRESHOLD`) the folder stops: `StopReason::Suspicious`, the
+    revision grows by one;
+  - below that, the folder stays active and the records are only held. A slow attack (one file
+    a minute or slower) adds up to 20 within the day without any of its files reaching the
+    server. A record goes out only once its window is over or after "Das war ich".
+  - The round wide wait of the first version is gone: it held only changes that did not look
+    encrypted (the suspicious ones are held on their own now), so it protected nothing more and
+    delayed honest work.
+- **Quiet while holding:** a folder whose only difference is the held items counts as quiet
+  for the engine's pass (`FolderSync::round_with`), so it is not planned again every five
+  seconds for a day. A change, a pull or the hourly full scan wakes it; the hourly scan lets the
+  records go once their window is over, so a file goes out at most an hour after its day. The
+  folder's numbers (`EngineCore::pending`, `EngineCore::bytes_left`) leave held files out, so
+  the row does not show an upload that never moves. The directories above held items that the
+  server dropped, and server items at the place of a held new file, count as held for this.
+- **Visible while held** (security re-check G): a held file is not hidden behind "up to date".
+  `Folder::held_count` counts the held files of an active folder, and `not_synced_count`
+  includes them; the row's status then says "{count} ausgelassen" instead of "Aktuell" (full
+  status "Aktuell, {count} Dateien zurückgehalten", `folder.status.held`) and opens the list of
+  `listNotSynced`, where each held file has the reason `suspicious` and the time it goes out by
+  itself (`NotSyncedEntry::until`, "Wirkt verschlüsselt, wird bis {time} zurückgehalten.",
+  `names.notSynced.suspicious`). No decision is offered from that list (conclusion): below the
+  threshold the record changes with every scan, so a decision there would need its own
+  revision of the held set, a new command with its native question and a second dialog; the
+  files go out by themselves after their day, an honest file costs only that wait, and from 20
+  files the stop's decision path takes over.
+- **The numbers** (conclusion): 20 is the floor of the server's burst signal, so this device
+  asks before the server would pin. A day matches the delete guards' long window. A false alarm
+  needs 20 files of a known type rewritten into signature-less random bytes within a day, which
+  honest work hardly does (an archive, a photo, a video, a protected document and a converted
+  file all keep or change to a known signature); the price of one is a question and one click.
+  The price of a single honest file that looks encrypted (an encrypted copy `report.pdf.gpg`
+  next to its original, say) is a day's delay before it reaches the other devices.
+- **Decisions** (`EngineCore::resolve_suspicious`, bound to `suspicious_revision`, read by the
+  app before its native question, so a stale dialog cannot decide a later stop):
+  - **"Stand vom Server zurückholen"** (`FolderSync::revert_suspicious`) takes back the files of
+    the record only: a synced file of the record that differs on this disk goes to the recycle
+    bin (`FileSystem::trash_file` with the indexed size, time and file ID, so a file changed
+    again since the scan stays) and comes back in its synced version, one missing here comes
+    back, a new file of the record goes to the recycle bin, and the synced originals of those
+    new files that are gone come back (`meta.restore`). Ignored entries (a `.git` an older
+    device synced) and items in `meta.cannot_sync` are never put into `meta.restore`, so the
+    list does not grow for good and the number is right. Every other file stays as it is on the
+    disk and syncs as usual. The folder is active again with a full scan; the restore path of
+    the delete guard writes the synced versions back. Items to restore are not delayed
+    (`plan_round` leaves `meta.restore` out of the delayed set). None of the record's versions
+    was published, so the synced version of each file is the one before its change: this
+    holds within the window, which is the only time a record exists. The returned number is
+    the files that come back, with the server files at the places of trashed new files (the
+    join after "download again"); the dialog shows it.
+  - **"Download again"** (`redownload_folder`, `forget_disk`) is refused while the record holds
+    files, and the record is not cleared by it: with the base forgotten the person's decision
+    would be lost to a join.
+  - **"Das war ich"** (`FolderSync::approve_suspicious`) asks natively first (the files go to
+    every device), then clears the record and makes the folder active; files that look
+    encrypted later count from zero.
+- **Nobody answers** (conclusion): the folder stays stopped, across restarts (the state is in
+  the metadata), with a notification once and the red banner; other folders keep syncing.
+  Waiting loses nothing of these files: the server and the other devices hold their versions
+  from before, and the disk keeps the encrypted versions for the decision. Changes of the
+  folder that do not look encrypted wait with the stop as well; below the threshold they had
+  gone out already.
+- **Budget, quota, conflicts:** a stopped folder uploads nothing, so neither the device's
+  budget nor the account's nor the quota is touched, and no server pin is set off. Held files
+  upload nothing either. The revert downloads only; "Das war ich" uploads like any change.
+  While stopped nothing is pulled, so no conflict copies arise; after the decision the ordinary
+  merge applies (a remote edit of a reverted file wins, since the disk holds the synced version
+  again; against "Das war ich" the ordinary conflict rules decide). A remote edit of a file
+  held below the threshold is not applied to it (the executor leaves it); once it is let go,
+  the merge sees both changes and keeps both. The delete guard stays independent: after "Das
+  war ich" the deletes of the same attack still ask as mass deletes.
+- **Whole folder to an earlier time:** the suspect dialog (UX 9.4) already leads to it; after
+  "Stand vom Server zurückholen" the dialog offers the versions tab for damage that reached the
+  server another way. A reset while the folder is stopped is not offered: the next round would
+  merge the encrypted local versions over it.
+- **A stop reason of a newer version:** `StopReason` has a fallback `#[serde(other)] Unknown`.
+  A version from this one on reads a stop reason it does not know as stopped: no scan, no
+  upload, nothing applied (`StopReasonApi::Unknown`, folder row "Aktualisierung nötig",
+  `folder.reason.unknown`). A version before this one does not know `Suspicious` and cannot
+  read the folder's metadata; it does not start the engine, but loses nothing, since it writes
+  nothing. From this version on a folder that does not open keeps no other folder from syncing
+  (`EngineCore::open_stored_folder`):
+  - a place that does not open (the folder or its drive is gone, or it is no directory) stops
+    the folder as missing in memory (`FolderSync::stop_missing`) on a root that refuses every
+    call (`ports::NoLocalRoot`), so the window shows "Ordner fehlt" and finding it again
+    (`relocate_folder`) or downloading it again works. The stop is never stored: while it
+    lasts, every save writes the state from before it (`FolderSync::stop_unsaved`), so a place
+    that opens at the next start syncs again without the person. The first save after the
+    folder left that stop forgets the state from before, so a later stop as missing (the marker
+    gone while the app runs) is stored like any other;
+  - metadata that does not read, or a stop reason of a newer version, leaves the folder in
+    `EngineCore::unopened`: the window shows it as stopped, "Zustand beschädigt"
+    (`StopReasonApi::Unreadable`) for metadata that does not read and "Aktualisierung nötig"
+    (`StopReasonApi::Unknown`) for a newer version's stop; every command for it fails with
+    "unknown folder", its row menu offers neither "stop syncing" nor "delete everywhere", and
+    nothing of its stored state is written. `FolderSync::save` writes nothing while the state
+    is `Unknown`, so not even a command on a loaded folder rewrites the newer version's
+    metadata.
+  - Removing a device (`remove_with_barriers`) leaves such folders out instead of failing for
+    all, and the removal job keeps them (`RemovalJob::later`, `#[serde(default)]`, kept across
+    later removals): when one opens (`EngineCore::insert_folder`), its barrier is written with
+    the permit of this device's removal (`removal::write_later_barrier`); without a connection
+    it stays on the list for the next opening. Heads of a removed device that no barrier covers
+    stop the folder in its round meanwhile (security review H1). `RemovalOutcome::later` counts
+    them; the window shows no number for it, since that would need a component of its own, and
+    the stopped folder row is the visible note.
+  - Nothing is logged: a path or a name would be personal, and the crate logs nothing else.
+
+**Interface.** `Warning::SuspiciousChanges { id: "suspicious-<folder>-<revision>", folder_id,
+folder_name, count }` (not dismissible), `StopReasonApi::Suspicious`, `StopReasonApi::Unknown`,
+`StopReasonApi::Unreadable`,
+`EngineCore::suspicious_revision`, `EngineCore::resolve_suspicious`; Tauri command
+`resolve_suspicious` with `revert` or `continue` (native question before `continue`, checked by
+`destructive_commands_ask_natively_first`); notification `suspicious.title`; UX 9.6, keys
+`suspicious.*`, `folder.reason.suspicious`, `folder.short.stopped.suspicious`,
+`folder.reason.unknown`, `folder.short.stopped.unknown`, `folder.reason.unreadable`,
+`folder.short.stopped.unreadable`, `folder.status.held`,
+`names.notSynced.suspicious` in all twelve languages; `Folder::held_count`,
+`NotSyncedEntry { reason: "suspicious", until }`.
+
+**Consequences.** Ransomware that encrypts in place on a device that syncs, or writes encrypted
+copies next to the originals, puts none of these versions on the server within the window, at
+any speed; from 20 files the person is asked and gets the versions from before back in one
+click. Limits:
+- **Malware with the person's rights** can do what the person can: confirm the native question
+  by automated input, change or delete the index (and with it the record), read the keys from
+  the keychain and talk to the server itself. The guard is no defence against such an attacker,
+  only against ransomware that just encrypts files.
+- **File heads kept or put in front:** ransomware that keeps the first bytes of a file, or puts
+  a known signature in front of the encrypted bytes, is not seen.
+- **Unknown extensions:** a file whose name sets no expectation is never judged.
+- **Partial encryption past 4 KiB:** only the first 4 KiB are sampled; a file encrypted further
+  in is not seen.
+- **New encrypted files under names that extend no synced file** are not seen; neither is an
+  attack slower than 20 files a day.
+- **A long revert:** "Stand vom Server zurückholen" for thousands of files moves them to the
+  recycle bin one by one on the engine thread; every other folder and command waits until it is
+  done.
+These still meet the server's burst signal and the delete guards.
+
+**Tests.** `shape::tests` (entropy, signatures, honest photos, archives, protected and
+converted documents, unknown names, small files, earlier names); `planner::tests::
+suspended_changes_are_held_on_their_own`; `tests/suspicious_changes.rs` (stop before upload, a
+few held on their own while an attack reaches the threshold, a slow attack of one file every 61
+seconds with nothing encrypted on the server and all 20 originals back, ordinary edits next to a
+held file, a few going out after their window, a record time ahead of the clock, rewritten
+photos and unknown formats never asking, "Das war ich" only for the shown revision, the revert
+leaving an honest edit, delete and new file alone, ignored `.git` entries of the synced tree
+never restored, encrypted copies of deleted originals, copies written first and originals
+deleted later, a stop reason of a newer version); `tests/commands.rs`
+`files_that_look_encrypted_never_reach_the_other_device` and
+`a_few_files_that_look_encrypted_are_held_without_an_upload_that_never_moves`;
+`planner::tests::a_held_change_moved_into_git_by_another_device_is_no_local_work_to_keep`,
+`planner::tests::a_directory_another_device_deleted_stays_while_it_holds_a_held_change`;
+`tests/suspicious_changes.rs` `a_held_file_in_a_directory_deleted_elsewhere_leaves_the_folder_quiet`,
+`a_server_file_at_the_place_of_a_held_copy_waits_instead_of_failing`,
+`a_server_move_onto_the_place_of_a_held_copy_waits_too`,
+`download_again_judges_files_encrypted_in_place_against_the_servers_versions` (20 files
+encrypted in place, marker gone, "download again": the join stops, nothing reaches the server,
+the encrypted files stay unwritten, the revert brings all 20 back and counts them),
+`download_again_waits_while_files_that_look_encrypted_are_recorded`;
+`tests/folder_open.rs` (a folder whose place is gone shows as missing while the other syncs and
+is found again; the stop for it is not stored, so the next start syncs it again, while a stop
+after the place was found again is stored as the folder's own; a folder a
+newer version stopped takes no command and keeps its metadata byte for byte; damaged metadata
+shows as unreadable and is kept; removing a device goes on past such a folder and writes its
+barrier once it opens);
+`folder::tests::a_stop_reason_this_version_does_not_know_reads_as_unknown`,
+`folder::tests::metadata_without_the_incoming_guard_fields_loads`; the native question, the
+notification and the command checks in `src-tauri`; banner, dialog and texts in the window's
+tests, the held files in the status and their list (`FolderList.test.ts`, `MainWindow.test.tsx`
+with the mock scenario `suspiciousHeld`). The fault simulation (500 seeds) stays green: its
+contents are short texts.
+
+**Next to excluded directories** (amendment "generated directories excluded per device").
+Both rules keep a change of this disk off the server, so they never contradict each other. A
+file below a directory this device excludes is never scanned, so it is never judged; a record
+made before the directory was excluded is dropped by the guard, since the plan carries the
+server's version there and never touches the disk, and such a record must not count towards
+the threshold that stops the folder. Syncing the directory again makes every file on this disk
+there new against the server's version at its place, so the scan judges each anew: one that
+looks encrypted is held like any other, and never goes out as a conflict copy
+(`tests/suspicious_excluded.rs`).
