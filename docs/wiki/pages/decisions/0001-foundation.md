@@ -6,7 +6,7 @@ sources: ["[[sync-prior-art-research]]", "[[threat-model-and-crypto-design]]", "
 status: accepted
 superseded_by:
 created: 2026-11-26
-updated: 2026-11-29
+updated: 2026-11-30
 ---
 
 # ADR 0001: Foundation
@@ -4926,3 +4926,225 @@ memory of the running session only, for all folders together.
   disagree with the history, and unlike the history it would be neither signed nor verified.
 - **Command:** `get_changes(folder_id, cursor)`, granted in the main window's capability like
   every other command.
+
+## Amendment 2026-11-30: generated directories excluded per device
+
+Builds the first item of the amendment "three non-goals narrowed by the owner". It **reduces,
+not closes,** the HIGH finding of the deep security review that a synced working copy shares
+`node_modules/` and `target/` with every device of the account (one compromised device swaps a
+package or a compiled library there, and the next build on another device runs it). The owner
+decided that exclusions hold per device, not for the account. Code in
+`crates/hangar-drive-sync/src/exclusions.rs`, `ignored.rs`, `planner.rs`, `folder.rs`,
+`engine.rs` and `index.rs`; shell commands `list_exclusions`, `list_generated`,
+`answer_generated`, `include_excluded` (with a native question, `confirm::include_excluded`);
+window `src/main/BannerArea.tsx` (`generated`) and `src/main/FolderDialogs.tsx`
+(`GeneratedDialog`, `ExcludedDialog`).
+
+**What stays open of the finding.** An excluded directory no longer takes another device's
+files, but a working copy still runs what it syncs: `package.json` scripts, `build.rs`,
+`.cargo/config.toml`, a `Makefile`, `.vscode/tasks.json` and the sources themselves come from
+every device of the account. A `node_modules` the folder synced already keeps taking another
+device's packages until the person answers, and a directory without a signal is never found. A
+finished `.venv` another device puts into a project is synced like any directory, and tools
+that pick an environment up by itself (editors, `uv`, `poetry`) then run its interpreter and its
+`.pth` files here.
+**Recommendation, beyond the release:** build and release from clones outside every sync root
+(ADR 0002, "Release clone outside of every sync root", generalised); treat a synced working copy
+as content, not as a place to build from.
+
+### Detection: only clear signals
+
+- A directory that holds a regular file `CACHEDIR.TAG` starting with the standard signature
+  `Signature: 8a477f597d28d172789f06886806bc55` (<https://bford.info/cachedir/>; Cargo writes it
+  into every `target`, checked on this repository's own `target/CACHEDIR.TAG`). A file of that
+  name without the signature is no signal.
+- A `node_modules` whose parent holds a regular file `package.json` (npm, pnpm, Yarn).
+- A virtual environment (`exclusions::python_env`): a regular file `pyvenv.cfg` (PEP 405), a `bin`
+  or `Scripts` directory, a `lib` or `Lib` directory, and nothing but the entries such an
+  environment holds (`PYTHON_ENV_ENTRIES`). `pyvenv.cfg` alone is no signal: `python -m venv .`
+  in a project puts it next to the project's own sources, which must keep syncing.
+- Not `build`, `dist`, `out` or `__pycache__`: people keep real work under the first three, and
+  the last exists once per package. The rules are one pure function (`exclusions::detect`) with
+  its own tests.
+- **A signal from another device is no signal** (security review M1). In a directory the folder
+  synced already, a `CACHEDIR.TAG` or a `pyvenv.cfg` counts only when it is this disk's own work
+  (new or changed here since the last sync); one that came down unchanged could make a real
+  working directory look generated, and a hostile device must not get it left out here by one
+  click. A directory that came down from another device is looked at after the apply
+  (`note_generated_arrivals`) only as a `node_modules` next to a `package.json`: nobody keeps real
+  work under that name, and leaving it out costs nothing. Considered: showing such findings with
+  a warning; rejected, since a warning next to a convenient button is clicked through.
+- **Known to the server counts as synced only while the index is new** (security re-checks
+  N-new-3 and M-new-2). `FolderMeta::fresh_index` is set when a folder's index is made here (a
+  folder added or joined, a reset device, a restored index; `serde(default)`, so no further
+  schema change is needed) and cleared once a round brought the disk to a plan that knew the
+  server's head. While it is set, a directory the server's tree holds counts as synced, and its
+  signal as come from there when this disk has not changed it, or, unknown to the local tree, has
+  the size and the time of the server's file. The scan of a new index runs before its first pull,
+  so after that round the open findings are checked against the pulled tree
+  (`recheck_findings_against_remote`): one by a server-held signal is taken as kept, and one that
+  was held is read by the next scan as an ordinary directory. **Afterwards the synced tree alone
+  decides, and a held finding is never freed:** otherwise a compromised device that uploads a
+  `pyvenv.cfg` and a `.pth` file at the path of an environment the person just made here would
+  have the question dropped, the local environment uploaded and its `.pth` file (which Python
+  runs) written into it; and two devices' own environments in one project were merged silently.
+  A signal compares by content and size with the synced version, not by its time: a join keeps
+  the server's metadata, so the local and the synced row of one file can differ in their time
+  alone.
+- **A `target` synced before this version.** Considered: taking a synced tag as own work when the
+  last change to it came from this device. Rejected: the commits name a device per commit, not
+  per item, so finding the last writer of one file means decoding the trees of the history in
+  every scan, and a hostile device that rewrites the tag in the same commit as this device's own
+  change would still pass. Instead such a `target` is not asked about until its tag is written
+  here again (after `cargo clean`, or a deleted `target`); the release notes of 0.2.2 say so in
+  twelve languages (`src/changelog.json`).
+- Nothing below a finding, an exclusion or a directory the person keeps is looked at.
+
+### The question: once per finding, calm, and never more than is shown
+
+- One quiet banner per folder (`Warning::Generated`, after "names", never raises the tray).
+  **The banner answers only what it names in full** (M1): up to three findings it names and
+  answers with "Ausnehmen" or "Weiter synchronisieren". From the fourth on it names three and has
+  only "Ansehen", which opens the list (`listGenerated`): every directory with its path, its kind
+  and the files below it on this disk (counted to 100,000, `COUNT_LIMIT`), each with its own two
+  buttons, and "Alle ausnehmen" below the whole list, where everything it answers is in view.
+  Once everything is answered the dialog stays and says "Alles beantwortet." under the last
+  answer's line: closing by itself would take the place away under the cursor and the screen
+  reader's focus.
+- **The count is bounded** (security re-check N-new-1): a finding the local tree holds is counted
+  from the tree; one that waits is listed at most `COUNT_DEPTH` = 64 levels deep, and every entry
+  read (directory or file) takes one from a budget of `COUNT_BUDGET` = 200,000 shared by all
+  findings of one call. A finding not counted to the end shows its kind alone. A count is kept
+  until the next scan, so a window that asks again reads nothing, and it goes as soon as the
+  watcher reports a change below its directory, also one inside a held directory that the scan
+  ignores (security re-check N-new-4).
+- The window passes the ids it showed; an id the engine does not hold open answers nothing, so
+  the window can never exclude a directory the scan did not find. At most 64 open findings per
+  folder (`MAX_OPEN`).
+- **A new finding waits for the answer** (`Finding::held`), so a fresh `node_modules` of tens of
+  thousands of files does not upload while the question is open. **A finding the folder synced
+  already keeps syncing** until the answer: silently stopping what synced before would be a change
+  the person did not choose.
+- "Weiter synchronisieren" is remembered (`kept`, at most `MAX_KEPT` = 1024; past it the first in
+  their order is forgotten, which only means it may be asked about again).
+- **Full list** (N2): at most `MAX_EXCLUDED` = 1024 exclusions per folder. An answer that would
+  pass it changes nothing, the findings stay open and are never taken as kept, and the window says
+  so (`GeneratedAnswer::Full`, `generated.full` in twelve languages).
+
+### Where the rule lives: this device's index only, behind a schema version
+
+- `FolderMeta::exclusions` in the local index (`excluded`, `open`, `kept`), never in a commit, a
+  folder record, the protocol or the shell's settings. No other device learns of it and none
+  changes what it syncs. A rule for the whole account would change the folder records and stays
+  open.
+- **Version gate (M2):** the index moves to schema version 2 (`index::SCHEMA_VERSION`, no table
+  change). An app of version 0.2 would otherwise read the folder metadata without the unknown
+  field, scan an excluded directory as new content and upload it, or delete what it holds. It
+  refuses a version 2 index with "the index has schema version 2", so a downgrade asks the person
+  to reset the device instead of acting on half a rule. Tested in
+  `index::tests::version_one_migrates_to_two_and_an_older_app_refuses_two`.
+- **A place, not a path:** an exclusion names its directory by the item ID of the directory that
+  holds it and its own name (`Place`), so a project renamed here or on another device keeps its
+  `node_modules` excluded; names are compared with the case keys of the name policy. A join gives
+  the local items the server's IDs: the folder takes the plan's rekeys over, and the plan itself
+  resolves the rule under the new IDs as well (`Excluded::rekeyed`, N3), and an item the folder
+  now carries for an excluded directory leaves the cannot-sync list. A rename seen within one scan
+  is caught after the items are identified, before anything is hashed.
+- **Its last path** (`Exclusion::path`) stands in while no tree holds the directory above it:
+  another device deleted the project, the excluded directory stays on this disk, and what is left
+  around it must not come back as new content. A directory made again at that place takes the
+  exclusion only while a generated directory of its kind is still there (N1,
+  `generated_on_disk`); otherwise the rule is not bound. **The 30 days (`DANGLING_MS`) run only
+  once nothing lies at the last path** (security re-check M-new-1): what another device's delete
+  of the project left here (`web/node_modules` without its `package.json`) has no signal any
+  more, and dropping its rule after the time would have the next full scan upload all of it as
+  new content. It stays covered as long as the directory is there.
+
+### What happens to content already on the server: nothing
+
+An excluded directory is an ignored entry exactly like `.git` (amendment "Git repositories are
+never synced"), with the same code (`crate::ignored` takes the folder's rule next to the built-in
+list):
+
+- The scan never adds it, the watcher's reports below it start no round, the executor refuses
+  every operation on or below it (`FsDisk::refuse`), "keep this version" of a conflict refuses
+  it, and the views (in sync, files and bytes left, history, trash, restore counts) leave it out.
+- The server's items under it are carried over unchanged: excluding a synced directory, or
+  deleting it on this disk afterwards (`rm -rf node_modules`), never goes out as a delete, and
+  another device's changes in it never reach this disk. Deleting it on the other devices was
+  rejected: the owner's other machines need their packages, and a delete that one device's local
+  choice spreads to all is what section 5 guards against.
+- **Restore and undo** (H3) publish the server's current subtree of an excluded directory in
+  place of their own, as for `.git` (`ignored::carry_ignored`): an older version of it never
+  comes back through the history, and the current one is never dropped by it.
+- It leaves the server only with the directory above it, when the person deletes that (the whole
+  project) on any device, as for `.git`.
+- A file another device moves into the excluded directory leaves this disk like an incoming
+  delete (recycle bin or quarantine); local work in it stays as a copy (the `.git` rule M1).
+- **The base learns nothing this disk never had.** Carried items keep the base version this
+  device last had: if the base took the server's newer version, a delete of the project here
+  would take along what another device wrote there meanwhile (fault simulation, seed 11). Two
+  consequences in `apply_plan`: a directory of carried items that the target drops stays in the
+  base while a carried entry below it stays (seed 1), and a base item the target moves into an
+  ignored entry while this disk does not hold it leaves the base (seed 24).
+
+### Taking it back
+
+"Wieder synchronisieren" in the folder's list ("{count} ausgenommene Ordner" in the row menu)
+removes the exclusion, remembers the place as kept, and makes the base forget the server's items
+below it. The next merge meets them and the disk's entries as new on both sides, the way a join
+does: equal files once, directories merged by name, a file that differs kept as a conflict copy.
+Nothing on this disk or on the server is deleted for it. **When entries meet on both sides**
+(H1, security re-check N-new-2: the server holds an entry below it at a path where this disk holds
+one too, a file on either side; equal size and time say nothing about the content, and a file
+against a directory is a change of type; `FolderSync::include_conflicts`, an upper bound of the
+copies), the shell asks natively first and names how many (`excluded.includeAsk`,
+`excluded.includeCopies`); "no" changes nothing. Without such entries it asks nothing. **The
+answer is bound to the question:** the preview carries the server's head and the count
+(`IncludePreview`), and the engine refuses the call when the head moved since or more entries now
+meet than the question named (`preview_still_holds`).
+
+### Tests
+
+- `exclusions.rs`: detection only on clear signals; the layout of a virtual environment and a
+  project made in place; the rule by place across renames, case and the rekeys of a join;
+  answers only for known findings; a full list leaves the finding open and never kept; kept
+  places bounded; the last path, binding only with a signal, and the 30 days; `covers` with case
+  keys computed once per component; metadata written before the change.
+- `index.rs`: version 1 migrates to 2, an app that knows version 1 refuses 2.
+- `ignored.rs`: an excluded place is ignored like `.git` and never reads as a delete.
+- `planner.rs`: an old ID back at the server's place takes its name from a newer entry.
+- `tests/exclusions.rs` (two devices), besides the earlier ones: a cache tag or a `pyvenv.cfg`
+  another device puts into a synced working directory is never proposed, the same tag made here
+  is; `python -m venv .` in a project is no finding; a join with a held `node_modules` carries
+  the server's packages and leaves nothing in cannot-sync (the counter check without
+  `Excluded::rekeyed` and the cleanup passed as well: the folder's own rekeys before the apply
+  already resolved the rule there, so the planner change only keeps the plan's own output
+  consistent); what another device's delete left here stays excluded and is never uploaded, also
+  two months on (a counter check without the M-new-1 change fails it); after a new index a tag
+  the server holds is not proposed (fails without the recheck); syncing again counts every entry
+  on both sides, also of equal size, and a change of type; the count of a finding is bounded,
+  kept until the next scan and dropped with a change below it; an environment held here stays
+  held when another device uploads one with a `.pth` file at its path, nothing of either side
+  crosses (fails without the M-new-2 change: the question was dropped); two devices' own
+  environments in one project are never merged (passes with and without it, since neither
+  uploads anything while held: it guards the behaviour, not the fault).
+- `engine.rs`: an answer to sync again is bound to the head and the count it was asked about.
+- Fault simulation (`tests/simulation.rs`): `seeded_simulation_with_an_excluded_directory` and
+  its fault run, 500 seeds green.
+
+### Open points
+
+- **Kept twice rather than lost:** a file the excluding device changes while another device
+  moves it into the excluded directory stays here as a copy, and the moved one may carry the
+  change too (as for `.git`). The fault simulation allows exactly that duplicate.
+- **Found by signal, not by tool:** a dependency directory under another name, or a cache
+  without a tag, is not found; neither is a `target` synced before this version until its tag is
+  written here again (in the release notes of 0.2.2).
+- **Files on demand, stage 1** can use the same rule with a place the person picks; the window
+  can only answer findings today, by design.
+- `[UNVERIFIED]` whether every Poetry, pipenv and uv environment has exactly the venv layout;
+  conda environments have no `pyvenv.cfg` and are not found.
+- **A new index trusts the server's tree for one round:** a hostile device that uploaded a signal
+  with the size and the time of this disk's file before the reset could still have that finding
+  taken as kept. The window is the first round of a new index only.

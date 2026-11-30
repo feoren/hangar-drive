@@ -4,7 +4,7 @@ type: synthesis
 tags: [ux, ui, onboarding, tray, conflicts, restore, devices, settings, accessibility, i18n, plurals, re-anchor]
 sources: ["[[threat-model-and-crypto-design]]", "[[sync-prior-art-research]]", "[[recycle-bin-measurement]]"]
 created: 2026-11-26
-updated: 2026-11-29
+updated: 2026-11-30
 ---
 
 # UX concept of the desktop app
@@ -886,6 +886,7 @@ The tray shows one state for the whole app, the most urgent across all folders. 
   - Pausieren / Fortsetzen (this folder only)
   - Ordnernummer anzeigen (for comparing with another device, 8.6 and 8.7)
   - "{count} Einträge werden nicht synchronisiert" (only with such entries; the hint's list)
+  - "{count} ausgenommene Ordner" (only with exclusions; section "Generated directories")
   - Auf diesem Gerät nicht mehr synchronisieren
 - **"Ordner hinzufügen"** offers the folder picker with the rules of setup step 3, or, if the
   account has folders that are not on this device, first a list of those ("Auf deinen anderen
@@ -2915,3 +2916,67 @@ code is checked as soon as the group is typed.
 
 - **`locked` without a name.** `BackendError("locked")` names no file, so the window can only say
   "Eine Datei". The file's name (as `error.locked` has it) would let the person find it.
+
+## Generated directories (2026-11-30)
+
+[Design, owner 2026-11-29: exclusions hold per device] Rules and reasons in [[0001-foundation]],
+amendment "generated directories excluded per device". The window only asks and lists; the
+engine finds, holds and decides.
+
+- **The question.** One calm banner per folder (`generated`, info tone, after "names" in the
+  banner order, the tray stays calm): the title "{count} erzeugte Ordner in „{folder}“", one
+  sentence that names up to three of them and says what stays the same ("Programme legen sie bei
+  Bedarf neu an (web/node_modules, target und tools/.venv). Du kannst sie auf diesem Gerät
+  ausnehmen. Auf deinen anderen Geräten und auf dem Server bleibt alles, wie es ist."), and two
+  buttons: "Ausnehmen" (primary) and "Weiter synchronisieren". The answer covers exactly the
+  directories the banner names; the result line says what happened ("3 Ordner sind auf diesem
+  Gerät ausgenommen."). No confirmation: nothing is deleted either way, and both are undone in one
+  click (the list below, or the next finding is never asked again). While the question is open a
+  new directory waits and does not upload; one that synced before keeps syncing.
+- **More than three.** [Design, security review M1] The banner answers only what it names in
+  full. From the fourth finding on it names three ("Programme legen sie bei Bedarf neu an,
+  darunter web/node_modules, target und tools/.venv. Sieh dir alle an, bevor du entscheidest.")
+  and has one button, "Ansehen". The dialog (same title) lists every directory: path in bold, what
+  it is and how many files it holds muted ("Node.js-Pakete · 1.351 Dateien", "mehr als 100.000
+  Dateien" at the counting limit), and its own "Weiter synchronisieren" and "Ausnehmen", whose
+  accessible names name the directory. "Alle ausnehmen" sits below the full list only. A polite
+  line says what each answer did; the list reloads. Once everything is answered the dialog stays
+  and says "Alles beantwortet." (`generated.allAnswered`) under the last answer's line, with
+  "Schließen": closing by itself would take the place away under the cursor and the screen
+  reader's focus.
+- **A `target` synced before 0.2.2** is not asked about until its tag is written again (after
+  `cargo clean`); the release notes say so.
+- **Full list.** When a folder cannot exclude more (1024), the answer changes nothing and the
+  line says "Hier sind schon so viele Ordner ausgenommen, dass kein weiterer dazukommen kann.
+  Synchronisiere erst einen anderen wieder." (`generated.full`).
+- **The list.** The row menu has "{count} ausgenommene Ordner" once a folder has exclusions. The
+  dialog "Auf diesem Gerät ausgenommen" says in one sentence that the other devices and the server
+  keep them as they are, and lists each directory (path in bold, what it is muted: "Node.js-Pakete",
+  "Zwischenspeicher eines Programms", "Python-Umgebung") with "Wieder synchronisieren". Its
+  accessible name names the directory ("Wieder synchronisieren: target"); after a click a polite
+  line says "„target“ wird wieder synchronisiert." and the list reloads. An empty list says "Hier
+  ist kein Ordner ausgenommen.". When entries lie there both here and on the server, the
+  operating system's own question comes first ("„target“ wieder synchronisieren?" with "{count}
+  Einträge liegen hier und auf dem Server. Wo sich beide unterscheiden, bleiben beide Fassungen
+  erhalten, deine als Konfliktkopie.", "Wieder synchronisieren" or "Abbrechen"); "Abbrechen"
+  changes nothing and says nothing. Without such entries it asks nothing.
+- **Texts** (`src/i18n.ts`, 12 languages, plural forms per language): `generated.title`,
+  `generated.body`, `generated.exclude`, `generated.keep`, `generated.excluded`, `generated.kept`,
+  `generated.kind.*`, `generated.bodyMany`, `generated.view`, `generated.dialogBody`,
+  `generated.files`, `generated.filesMore`, `generated.excludeAll`, `generated.full`,
+  `folder.menu.excluded`, `excluded.title`, `excluded.body`, `excluded.include`,
+  `excluded.included`, `excluded.empty`, `excluded.includeAsk`, `excluded.includeCopies`. One verb
+  per language for "exclude" in the button, the sentences and the list title (de "ausnehmen", en
+  "exclude"); Brazilian Portuguese says "deixar de fora", since "excluir" means "delete" there.
+
+| Key | Deutsch | English |
+| --- | --- | --- |
+| `generated.title` | {count} erzeugte Ordner in „{folder}“ | {count} generated folders in "{folder}" |
+| `generated.exclude` | Ausnehmen | Exclude |
+| `generated.keep` | Weiter synchronisieren | Keep syncing |
+| `folder.menu.excluded` | {count} ausgenommene Ordner | {count} excluded folders |
+| `excluded.title` | Auf diesem Gerät ausgenommen | Excluded on this device |
+| `excluded.include` | Wieder synchronisieren | Sync again |
+
+- **Mock scenarios:** "Generated directories found" (`generated`), "Many generated directories
+  found" (`generatedMany`) and "Directories excluded on this device" (`excluded`).

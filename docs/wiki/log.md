@@ -299,3 +299,6 @@ pages/decisions/0004-hangar-folder-handover.md: new amendment. Hangar's side rea
 
 ## [2026-11-29] update | Recent changes per folder
 ADR 0001 amendment "recent changes per folder": file by file changes between consecutive heads, device names from the verified list, a file moved and renamed at once keeps its old name (`from_name`), pages of 100 rows and 20 pairs with a head-anchored cursor, restore only through restoreTrash and restoreFile. UX concept: section 9 now has three tabs, new 9.5, catalog 13.8 extended. Pages: [[0001-foundation]], [[ux-concept]].
+
+## [2026-11-30] update | Generated directories excluded per device
+ADR 0001 amendment "generated directories excluded per device": detection only from clear signals (`CACHEDIR.TAG` with the standard signature, `node_modules` next to `package.json`, the shape of a Python virtual environment), a signal that came down from another device is no signal, the exclusion lives only in this device's local index (schema version 2), resyncing an excluded directory asks natively and is bound to the server state and the count. Reduces, not closes, the HIGH finding that a synced working copy shares build output with every device. UX concept: banner, question and list of excluded directories. Pages: [[0001-foundation]], [[ux-concept]].
