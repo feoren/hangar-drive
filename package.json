@@ -1,7 +1,7 @@
 {
   "name": "hangar-drive",
   "private": true,
-  "version": "0.2.2+133",
+  "version": "0.2.3",
   "buildNumberBase": 0,
   "type": "module",
   "packageManager": "pnpm@12.18.0",

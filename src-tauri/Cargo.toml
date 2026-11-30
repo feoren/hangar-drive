@@ -1,6 +1,6 @@
 [package]
 name = "hangar-drive"
-version = "0.2.2+133"
+version = "0.2.3"
 description = "End-to-end encrypted file sync for your own server"
 edition.workspace = true
 rust-version.workspace = true

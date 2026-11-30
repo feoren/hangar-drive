@@ -1,6 +1,6 @@
 [package]
 name = "hangar-drive-protocol"
-version = "0.2.2+133"
+version = "0.2.3"
 description = "Wire types, plaintext formats, name policy and the protocol version shared by the Hangar Drive app and server (no I/O)"
 edition.workspace = true
 rust-version.workspace = true
