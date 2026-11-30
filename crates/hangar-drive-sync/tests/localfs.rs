@@ -302,6 +302,79 @@ fn a_link_in_place_of_a_file_is_not_read() {
         !matches!(read, Ok(n) if n > 0),
         "read through the link: {read:?}"
     );
+    // Nor through a file opened once for hashing.
+    let opened = fs.open_read(&p(&["doc.txt"]));
+    let read = opened.and_then(|f| f.read_at(0, &mut buf));
+    assert!(
+        !matches!(read, Ok(n) if n > 0),
+        "read through the link: {read:?}"
+    );
+}
+
+/// A file opened once for hashing (`FileSystem::open_read`) reports what the path-based calls
+/// report: the same stat, change stamp and bytes. A write while it is open shows in its stat,
+/// which is what lets the hash of a file written meanwhile be refused.
+#[test]
+fn a_file_opened_once_reads_as_the_path_calls_do() {
+    let dir = tmp("open-read");
+    let fs = LocalFs::new(&dir).unwrap();
+    std::fs::create_dir_all(dir.join("a").join("b")).unwrap();
+    let path = p(&["a", "b", "data.bin"]);
+    let content: Vec<u8> = (0..100_000u32).map(|i| (i % 251) as u8).collect();
+    std::fs::write(dir.join("a").join("b").join("data.bin"), &content).unwrap();
+    let opened = fs.open_read(&path).unwrap();
+    assert_eq!(opened.stat().unwrap(), fs.stat(&path).unwrap().unwrap());
+    assert_eq!(opened.change_stamp(), fs.change_stamp(&path));
+    let mut buf = vec![0u8; 70_000];
+    assert_eq!(opened.read_at(0, &mut buf).unwrap(), 70_000);
+    assert_eq!(buf[..], content[..70_000]);
+    assert_eq!(opened.read_at(70_000, &mut buf).unwrap(), 30_000);
+    assert_eq!(buf[..30_000], content[70_000..]);
+    assert_eq!(opened.read_at(100_000, &mut buf).unwrap(), 0, "the end");
+    // Appended to while open: the open file's stat shows the new size.
+    let before = opened.stat().unwrap();
+    {
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(dir.join("a").join("b").join("data.bin"))
+            .unwrap();
+        file.write_all(b"more").unwrap();
+    }
+    let after = opened.stat().unwrap();
+    assert_eq!(after.size, before.size + 4);
+    assert_eq!(after.file_id, before.file_id);
+    drop(opened);
+    // A missing file is not found, a directory is not opened as a file.
+    assert!(matches!(
+        fs.open_read(&p(&["a", "missing.bin"])).err(),
+        Some(FsError::NotFound)
+    ));
+    assert!(fs.open_read(&p(&["a", "b"])).is_err());
+}
+
+/// A file opened once stays the file it opened when another file is renamed over its name
+/// (how many programs save): its stat and bytes are still the old file's, and the path names
+/// the new one with another file ID (security review of the throughput change, N3). The hash
+/// therefore never mixes the two, and the upload, which reads by path, sees the new file.
+#[test]
+fn a_file_opened_once_keeps_reading_it_after_a_rename_over_it() {
+    let dir = tmp("open-read-replace");
+    let fs = LocalFs::new(&dir).unwrap();
+    let path = p(&["doc.txt"]);
+    std::fs::write(dir.join("doc.txt"), b"the old content").unwrap();
+    let opened = fs.open_read(&path).unwrap();
+    let before = opened.stat().unwrap();
+    std::fs::write(dir.join("doc.new"), b"the new content, longer than the old").unwrap();
+    std::fs::rename(dir.join("doc.new"), dir.join("doc.txt")).unwrap();
+    let still = opened.stat().unwrap();
+    assert_eq!(still, before, "the open file is the old one");
+    let mut buf = vec![0u8; 64];
+    let n = opened.read_at(0, &mut buf).unwrap();
+    assert_eq!(&buf[..n], b"the old content");
+    let now = fs.stat(&path).unwrap().unwrap();
+    assert_ne!(now.file_id, before.file_id, "the path names the new file");
+    assert_eq!(now.size, 36);
 }
 
 #[test]

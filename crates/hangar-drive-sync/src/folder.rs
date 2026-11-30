@@ -138,7 +138,7 @@ pub struct FolderSettings {
     pub delete_delay_ms: i64,
     /// Deletes of one round from which the person is asked first.
     pub mass_delete_threshold: usize,
-    /// Workers for hashing.
+    /// Workers for hashing ([`crate::chunker::default_hash_threads`] by default).
     pub hash_threads: usize,
     /// Merge and publish attempts per round after a failed compare-and-swap.
     pub max_publish_attempts: u32,
@@ -209,7 +209,7 @@ impl Default for FolderSettings {
             tz_offset_minutes: 0,
             delete_delay_ms: 10_000,
             mass_delete_threshold: MASS_DELETE_THRESHOLD,
-            hash_threads: 4,
+            hash_threads: crate::chunker::default_hash_threads(),
             max_publish_attempts: 5,
             max_delta_ids: hangar_drive_protocol::api::MAX_REFERENCE_DELTA_IDS,
             max_tree_items: codec::MAX_TREE_ITEMS,
@@ -838,10 +838,11 @@ pub struct FolderSync {
     /// Bytes the current upload still has to send, while one is under way or stopped at the
     /// budget; the window shows them as what is left. Not stored.
     upload_left: Option<u64>,
-    /// New files a scan left unhashed when the budget was spent, with their sizes; the next
-    /// scan lists their directories again, also in a partial scan, and the snapshot counts
-    /// them as files still to upload. Not stored: a restart scans in full.
-    deferred: BTreeMap<Vec<String>, u64>,
+    /// New files a scan left unhashed when the budget was spent, with the stat that scan read;
+    /// the next scan takes them in again, also a partial one (from here for a directory it
+    /// takes from the index, else by listing their directory), and the snapshot counts them
+    /// as files still to upload. Not stored: a restart scans in full.
+    deferred: BTreeMap<Vec<String>, Stat>,
     /// Known files a scan left unhashed when the budget was spent: they keep their known
     /// version, and the next scan lists their directories again. Not stored.
     recheck: BTreeSet<Vec<String>>,
@@ -1046,7 +1047,30 @@ impl Budget {
     fn phase_until(self, now: i64) -> i64 {
         self.until.max(now.saturating_add(self.slice / 4))
     }
+
+    /// When hashing that starts at `now`, after a walk that took `walk_ms`, has to stop:
+    /// [`Self::phase_until`], but at least [`HASH_PER_WALK`] times the walk (at most
+    /// [`MAX_HASH_SLICE_MS`]). The walk and the identification of the items cost 1 to 1.5 s per
+    /// pass in a folder of 184,000 files, before anything is hashed; with a quarter of the
+    /// budget left for hashing, a pass hashed about 750 files and the preparation ran at about
+    /// 180 files a second instead of 885 (`docs/wiki/raw/2026-11-30-sync-throughput-
+    /// measurement.md`). A waiting command still ends the hashing at the next file or chunk
+    /// ([`FolderSettings::interrupt`]).
+    fn hash_until(self, now: i64, walk_ms: i64) -> i64 {
+        let floor = walk_ms
+            .max(0)
+            .saturating_mul(HASH_PER_WALK)
+            .min(MAX_HASH_SLICE_MS);
+        self.phase_until(now).max(now.saturating_add(floor))
+    }
 }
+
+/// Hashing time a scan grants per millisecond its walk took ([`Budget::hash_until`]): the walk
+/// stays at most a quarter of such a pass.
+const HASH_PER_WALK: i64 = 3;
+/// The most hashing time a long walk grants beyond the budget ([`Budget::hash_until`]), so a
+/// pass of a very large folder still ends within seconds for the other folders.
+const MAX_HASH_SLICE_MS: i64 = 5_000;
 
 /// What the next scan reads from the disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2857,7 +2881,7 @@ impl FolderSync {
         let bytes = self
             .deferred
             .values()
-            .fold(0u64, |s, b| s.saturating_add(*b));
+            .fold(0u64, |s, stat| s.saturating_add(stat.size));
         (self.deferred.len() as u64, bytes)
     }
 
@@ -3675,6 +3699,7 @@ impl FolderSync {
             self.note_local_deletes(cx.clock.now_ms());
             return Ok(());
         }
+        let walk_started = cx.clock.now_ms();
         self.expect_directories(cx.fs);
         self.recover_parked(cx.fs)?;
         let reader = cx.account.folder_reader(&self.folder)?;
@@ -3684,7 +3709,7 @@ impl FolderSync {
         // 1. Walk: list every directory in a full scan; in a partial one only the directories
         // the watcher named (with their ancestors) and new ones, and take the rest from the
         // index.
-        // Files the last scan left unhashed at its budget are listed again here, and hashed
+        // Files the last scan left unhashed at its budget are taken in again here, and hashed
         // first below.
         let waited: BTreeSet<Vec<String>> = self
             .deferred
@@ -3695,12 +3720,46 @@ impl FolderSync {
         self.hashed_in_scan = false;
         let deferred = std::mem::take(&mut self.deferred);
         let recheck = std::mem::take(&mut self.recheck);
+        let local_index = NameIndex::new(&self.local);
+        // A directory the walk takes from the index: the root, or one whose path leads to a
+        // directory of the local tree at that very path.
+        let known_dir = |dir: &[String]| -> Option<ItemId> {
+            if dir.is_empty() {
+                return Some(ROOT);
+            }
+            local_index
+                .lookup_exact(dir)
+                .filter(|id| self.local.path(id).as_deref() == Some(dir))
+                .filter(|id| self.local.get(id).is_some_and(Node::is_dir))
+        };
+        // New files the last scan left unhashed, by the directory that holds them, with the
+        // stat that scan read. A directory the index knows is not listed again for them: the
+        // walk takes it from the index and these files with it. Listing every directory that
+        // held one made each round of a large first upload walk most of the folder again: at
+        // 20,000 files the walk of a pass took about 0.5 s instead of 0.1 s, and the
+        // preparation 30 to 63 s instead of 17 (`docs/wiki/raw/2026-11-30-sync-throughput-
+        // measurement.md`). A file changed since is read with its current stat by the hash, which
+        // refuses a file that changes while it is read; one deleted since is not found there
+        // and drops out; a directory the watcher names is listed as always.
+        let mut carried: BTreeMap<Vec<String>, Vec<(String, Stat)>> = BTreeMap::new();
         let relist =
             match std::mem::replace(&mut self.scan_scope, ScanScope::Paths(BTreeSet::new())) {
                 ScanScope::Full => None,
                 ScanScope::Paths(paths) => {
                     let mut set = BTreeSet::new();
-                    for path in paths.into_iter().chain(deferred.into_keys()).chain(recheck) {
+                    let mut listed: Vec<Vec<String>> = paths.into_iter().chain(recheck).collect();
+                    for (mut path, stat) in deferred {
+                        let Some(name) = path.pop() else {
+                            continue;
+                        };
+                        if known_dir(&path).is_some() {
+                            carried.entry(path).or_default().push((name, stat));
+                        } else {
+                            path.push(name);
+                            listed.push(path);
+                        }
+                    }
+                    for path in listed {
                         for len in 0..=path.len() {
                             set.insert(path[..len].to_vec());
                         }
@@ -3739,8 +3798,8 @@ impl FolderSync {
         };
         let mut dirs: Vec<Vec<String>> = vec![Vec::new()];
         // Every lookup of the scan goes through indexes of the names, built once per scan
-        // (security review of the scan, HIGH 1); the remote one only when a new file needs it.
-        let local_index = NameIndex::new(&self.local);
+        // (security review of the scan, HIGH 1; the local one above); the remote one only when
+        // a new file needs it.
         let remote_index = std::cell::OnceCell::new();
         let local_dir_ids: std::cell::OnceCell<BTreeSet<u128>> = std::cell::OnceCell::new();
         // Generated directories (`crate::exclusions`). The excluded ones and the findings held
@@ -3869,6 +3928,19 @@ impl FolderSync {
                                 },
                             )),
                         }
+                    }
+                    // The new files of this directory that wait for their hash (`carried`),
+                    // unless the index holds an entry at that path by now.
+                    for (name, stat) in carried.remove(&dir).unwrap_or_default() {
+                        let mut path = dir.clone();
+                        path.push(name);
+                        let indexed = local_index
+                            .lookup_exact(&path)
+                            .is_some_and(|id| self.local.path(&id).as_deref() == Some(&path[..]));
+                        if indexed || excluded_paths.covers(&path) {
+                            continue;
+                        }
+                        found.push((path, stat));
                     }
                     continue;
                 }
@@ -4265,7 +4337,7 @@ impl FolderSync {
                         versions.insert(*item, v);
                         self.recheck.insert(path.clone());
                     } else {
-                        self.deferred.insert(path.clone(), stat.size);
+                        self.deferred.insert(path.clone(), *stat);
                     }
                     self.held_up.insert(path.clone(), reason);
                     continue;
@@ -4343,7 +4415,10 @@ impl FolderSync {
 
         // 4. Hash, in parallel with backpressure, in batches so the round's work budget is
         // checked between them. `None`: left for the next scan.
-        let until = self.budget.map(|b| b.phase_until(cx.clock.now_ms()));
+        let now = cx.clock.now_ms();
+        let until = self
+            .budget
+            .map(|b| b.hash_until(now, now.saturating_sub(walk_started)));
         let threads = cx.settings.hash_threads;
         // A large file stops between two chunks at the budget or for a waiting command, checked
         // by the hashing threads themselves in wall time ([`ChunkError::Paused`]).
@@ -4382,7 +4457,7 @@ impl FolderSync {
                         if prev.is_some() {
                             self.recheck.insert(path.clone());
                         } else {
-                            self.deferred.insert(path.clone(), stat.size);
+                            self.deferred.insert(path.clone(), *stat);
                         }
                         self.partial_hashes.insert(path.clone(), *partial);
                         results.push(None);
@@ -4412,7 +4487,7 @@ impl FolderSync {
                         if prev.is_some() {
                             self.recheck.insert(job.path.clone());
                         } else {
-                            self.deferred.insert(job.path.clone(), stat.size);
+                            self.deferred.insert(job.path.clone(), *stat);
                         }
                         results.push(None);
                     } else {
@@ -4438,6 +4513,8 @@ impl FolderSync {
         }
         // The files hashed now, for the check whether they look encrypted.
         let mut shapes: Vec<(ItemId, Vec<String>, Option<Sample>, ContentKey)> = Vec::new();
+        // The file IDs the hashes read, which win over the walk's for those items (step 5).
+        let mut hashed_ids: BTreeMap<ItemId, u128> = BTreeMap::new();
         for (index, ((item, prev, stat), result)) in job_items.iter().zip(results).enumerate() {
             let Some(result) = result else {
                 // Left for the next scan: the known version stays meanwhile, and an unchanged
@@ -4451,8 +4528,30 @@ impl FolderSync {
                 continue;
             };
             match result {
+                // The hash read another file than the walk saw at this path (replaced in
+                // between, or a waiting file's walk stat is out of date): its bytes are not the
+                // walked entry's. Nothing of it is taken; the known version stays, and the next
+                // scan lists the directory again and hashes what is there then (security
+                // review of the throughput change, N1).
+                Ok(hashed)
+                    if stat.file_id.is_some()
+                        && hashed.stat.file_id.is_some()
+                        && stat.file_id != hashed.stat.file_id =>
+                {
+                    if let Some(v) = prev {
+                        versions.insert(*item, *v);
+                    }
+                    self.recheck.insert(jobs[index].path.clone());
+                    // Not in sync yet: the next pass follows at once.
+                    self.cut = true;
+                }
                 Ok(hashed) => {
                     let generation = jobs[index].generation;
+                    // The file ID the hash read, which the version's bytes belong to; the
+                    // walk's stat may be older (a waiting file's, carried from an earlier walk).
+                    if let Some(f) = hashed.stat.file_id {
+                        hashed_ids.insert(*item, f);
+                    }
                     // The content of the previous version (or the remote file) when the bytes
                     // are still its bytes: its chunks are known to this device and kept, and
                     // the new IDs are not needed.
@@ -4471,7 +4570,7 @@ impl FolderSync {
                         )?;
                     }
                     let executable = if exec_supported {
-                        stat.executable
+                        hashed.stat.executable
                     } else {
                         prev.map(|v| v.executable)
                             .or_else(|| {
@@ -4561,7 +4660,7 @@ impl FolderSync {
                     conflict_of,
                 },
             );
-            if let Some(f) = stat.file_id {
+            if let Some(f) = hashed_ids.get(item).copied().or(stat.file_id) {
                 file_ids.insert(*item, f);
             }
         }
@@ -5125,8 +5224,8 @@ impl FolderSync {
         self.held_up
             .keys()
             .filter_map(|path| self.deferred.get(path))
-            .fold((0u64, 0u64), |(n, b), size| {
-                (n.saturating_add(1), b.saturating_add(*size))
+            .fold((0u64, 0u64), |(n, b), stat| {
+                (n.saturating_add(1), b.saturating_add(stat.size))
             })
     }
 
@@ -8070,6 +8169,29 @@ pub fn graft(
 
 #[cfg(test)]
 mod tests {
+    /// Hashing gets its quarter of the budget, the rest of the budget, or three times the
+    /// walk, whichever ends last, but never more than [`MAX_HASH_SLICE_MS`] for the walk.
+    #[test]
+    fn a_long_walk_grants_hashing_a_multiple_of_its_time() {
+        let budget = super::Budget {
+            until: 1_000,
+            slice: 1_000,
+        };
+        // A short walk: the budget decides, as before.
+        assert_eq!(budget.hash_until(100, 100), 1_000);
+        // The budget is spent: a quarter of it, as before.
+        assert_eq!(budget.hash_until(1_000, 50), 1_250);
+        // A walk of 1.2 s (a folder of 184,000 files): 3.6 s of hashing.
+        assert_eq!(budget.hash_until(1_200, 1_200), 4_800);
+        // A walk of 10 s: capped.
+        assert_eq!(
+            budget.hash_until(10_000, 10_000),
+            10_000 + MAX_HASH_SLICE_MS
+        );
+        // A clock that went back is no walk.
+        assert_eq!(budget.hash_until(1_000, -5), 1_250);
+    }
+
     fn entry(name: Option<&str>, kind: EntryType) -> crate::ports::ListEntry {
         crate::ports::ListEntry {
             name: name.map(str::to_owned),

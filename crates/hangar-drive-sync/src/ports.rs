@@ -335,6 +335,49 @@ pub trait FileSystem: Sync {
     fn lister(&self) -> Option<std::sync::Arc<dyn DirLister>> {
         None
     }
+    /// Opens the file at `path` for a pass that reads it whole (hashing): its metadata, change
+    /// stamp and content then come from the one open file. Every path-based call locates the
+    /// entry anew, which on [`crate::localfs::LocalFs`] means opening and checking every
+    /// directory from the root down (security review L1); a small file hashed through the paths
+    /// paid that three times (stat, read, stat). The default goes through the path-based calls.
+    fn open_read(&self, path: &[String]) -> Result<Box<dyn OpenFile + '_>, FsError> {
+        Ok(Box::new(ByPath {
+            fs: self,
+            path: path.to_vec(),
+        }))
+    }
+}
+
+/// A file opened once for reading it whole ([`FileSystem::open_read`]). A write while it is
+/// open shows in its [`OpenFile::stat`] (size, modification time); a file renamed over its
+/// name meanwhile does not: the open file stays the one that was opened, and the next scan
+/// finds the new one by its file ID.
+pub trait OpenFile {
+    /// The file's metadata, read from the open file.
+    fn stat(&self) -> Result<Stat, FsError>;
+    /// [`FileSystem::change_stamp`] of the open file.
+    fn change_stamp(&self) -> Option<u64>;
+    /// Reads up to `buf.len()` bytes at `offset`; 0 at the end.
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<usize, FsError>;
+}
+
+/// [`OpenFile`] through the path-based calls of a [`FileSystem`] (the default of
+/// [`FileSystem::open_read`]).
+struct ByPath<'a, F: ?Sized> {
+    fs: &'a F,
+    path: Vec<String>,
+}
+
+impl<F: FileSystem + ?Sized> OpenFile for ByPath<'_, F> {
+    fn stat(&self) -> Result<Stat, FsError> {
+        self.fs.stat(&self.path)?.ok_or(FsError::NotFound)
+    }
+    fn change_stamp(&self) -> Option<u64> {
+        self.fs.change_stamp(&self.path)
+    }
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<usize, FsError> {
+        self.fs.read_at(&self.path, offset, buf)
+    }
 }
 
 impl<T: FileSystem + Send + ?Sized> DirLister for std::sync::Arc<T> {
@@ -443,6 +486,9 @@ impl<T: FileSystem + Send + ?Sized + 'static> FileSystem for std::sync::Arc<T> {
         (**self)
             .lister()
             .or_else(|| Some(std::sync::Arc::new(std::sync::Arc::clone(self))))
+    }
+    fn open_read(&self, path: &[String]) -> Result<Box<dyn OpenFile + '_>, FsError> {
+        (**self).open_read(path)
     }
 }
 

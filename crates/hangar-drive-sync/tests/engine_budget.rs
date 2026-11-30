@@ -15,7 +15,7 @@ use hangar_drive_protocol::ids::*;
 use hangar_drive_sync::api::{ApiResult, BackendEvent, FolderPhase, FolderStatus, Snapshot};
 use hangar_drive_sync::engine::{Engine, EngineCore, EnginePorts, EngineSettings};
 use hangar_drive_sync::memory::{
-    MemFs, MemServer, MemStore, SeededRandom, ServerState, SharedClock, SharedKeychain,
+    FsCall, MemFs, MemServer, MemStore, SeededRandom, ServerState, SharedClock, SharedKeychain,
 };
 use hangar_drive_sync::ports::{Clock, FileSystem, ServerApi};
 
@@ -397,6 +397,275 @@ fn a_large_first_scan_reports_its_preparation_until_every_file_is_hashed() {
     assert_eq!(core.snapshot().folders[0].phase, FolderPhase::Idle);
     let json = serde_json::to_value(core.snapshot()).unwrap();
     assert_eq!(json["folders"][0]["phase"]["kind"], "idle");
+}
+
+/// The passes that carry on a large first scan take the files waiting for their hash from the
+/// last walk, with the stat it read, instead of listing their directories again: at 20,000
+/// files that walk took about 0.5 s of every pass instead of 0.1 s
+/// (`docs/wiki/raw/2026-11-30-sync-throughput-measurement.md`). A waiting file the
+/// person deletes meanwhile drops out, one changed meanwhile still goes up, and no object is
+/// sent twice.
+#[test]
+fn passes_after_a_cut_first_scan_list_no_directory_again() {
+    const FILES: usize = 100;
+    let world = World::new(SharedClock::at(START_MS));
+    let mut core = world.device(1, &SharedKeychain::default(), &MemStore::new());
+    let folder = account_with_files(&world, &mut core, FILES);
+    let fs = world.disk("mem:/a/Docs");
+    fs.set_read_cost(Some(world.clock.cost(20, Duration::ZERO)));
+    core.tick();
+    assert!(core.has_more_work(), "the first scan stopped at its budget");
+    let lists = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = Arc::clone(&lists);
+    fs.set_call_hook(Some(Box::new(move |_, call| {
+        if call == FsCall::List {
+            counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    })));
+    core.tick();
+    assert!(core.has_more_work(), "still hashing");
+    // The one listing left is the reserved directory's (files a crash left parked there);
+    // before, the root and `sub` were listed again as well.
+    assert_eq!(
+        lists.load(std::sync::atomic::Ordering::Relaxed),
+        1,
+        "a pass that only carries on the scan lists no directory of the folder"
+    );
+    fs.set_call_hook(None);
+    // The person deletes one file and rewrites another while the scan goes on; the watcher
+    // reports both, so their directory is listed again.
+    let sub = |name: &str| vec!["sub".to_owned(), name.to_owned()];
+    assert!(fs.user_delete(&sub("file-0098.txt")));
+    assert!(fs.user_write(&sub("file-0096.txt"), b"rewritten while it waited"));
+    let mut passes = 2;
+    while core.has_more_work() {
+        core.tick();
+        passes += 1;
+        assert!(passes < 100, "the scan did not finish");
+    }
+    world.clock.advance(20_000);
+    core.tick();
+    let snapshot = core.snapshot();
+    assert_eq!(folder_status(&snapshot), FolderStatus::UpToDate);
+    assert_eq!(snapshot.folders[0].file_count, Some(FILES as u64 - 1));
+    let id = folder.to_string();
+    let head = core.get_timeline(&id, 1).unwrap().entries[0].id.clone();
+    let paths: std::collections::BTreeSet<String> = core
+        .get_tree_at(&id, &head)
+        .unwrap()
+        .nodes
+        .into_iter()
+        .map(|n| n.path)
+        .collect();
+    assert!(!paths.contains("sub/file-0098.txt"), "the deleted file");
+    assert!(paths.contains("sub/file-0096.txt"), "the rewritten file");
+    assert_eq!(
+        paths.iter().filter(|p| p.ends_with(".txt")).count(),
+        FILES - 1
+    );
+    let (most, _, _) = world.objects(&folder);
+    assert_eq!(most, 1, "an object was uploaded twice");
+}
+
+fn p(names: &[&str]) -> Vec<String> {
+    names.iter().map(|s| (*s).to_owned()).collect()
+}
+
+/// `b` joins the account of `a` through a pairing offer.
+fn pair(world: &World, a: &mut EngineCore, b: &mut EngineCore) {
+    let offer = a.create_pairing_offer().unwrap();
+    assert!(matches!(
+        b.start_pairing(&offer.link, "Desktop").unwrap(),
+        ApiResult::Ok(_)
+    ));
+    let request = a
+        .tick()
+        .into_iter()
+        .find_map(|e| match e {
+            BackendEvent::PairRequest { request } => Some(request),
+            _ => None,
+        })
+        .expect("pair request");
+    a.answer_pair_request(&request.offer_id, true).unwrap();
+    world.clock.advance(1_000);
+    assert!(
+        b.tick().into_iter().any(|e| matches!(
+            e,
+            BackendEvent::PairResult {
+                result: hangar_drive_sync::api::PairResult::Joined { .. }
+            }
+        )),
+        "joined"
+    );
+}
+
+/// Runs `core` until its first scan and upload are done and the folder is up to date.
+fn finish(world: &World, core: &mut EngineCore) {
+    let mut passes = 0;
+    while core.has_more_work() {
+        core.tick();
+        passes += 1;
+        assert!(passes < 200, "the scan did not finish");
+    }
+    world.clock.advance(20_000);
+    core.tick();
+    assert_eq!(folder_status(&core.snapshot()), FolderStatus::UpToDate);
+}
+
+/// The bytes of `path` as a second device, paired now, downloads them.
+fn as_second_device_sees(
+    world: &World,
+    a: &mut EngineCore,
+    folder: &FolderId,
+    path: &[&str],
+) -> Option<Vec<u8>> {
+    let mut b = world.device(2, &SharedKeychain::default(), &MemStore::new());
+    pair(world, a, &mut b);
+    b.add_account_folder(&folder.to_string(), "mem:/b/Docs")
+        .unwrap();
+    for _ in 0..20 {
+        world.clock.advance(20_000);
+        a.tick();
+        b.tick();
+    }
+    let path: Vec<String> = path.iter().map(|s| (*s).to_owned()).collect();
+    world.disk("mem:/b/Docs").read_all(&path)
+}
+
+/// A file waiting for its hash that changes without the watcher reporting it (a missed event)
+/// goes up as it is now: the hash reads its current size and content through the open file,
+/// not the stat the walk carried over (acceptance of the throughput change). A second device
+/// gets exactly the new bytes.
+#[test]
+fn a_waiting_file_changed_without_a_report_goes_up_as_it_is_now() {
+    const FILES: usize = 100;
+    let world = World::new(SharedClock::at(START_MS));
+    let mut core = world.device(1, &SharedKeychain::default(), &MemStore::new());
+    let folder = account_with_files(&world, &mut core, FILES);
+    let fs = world.disk("mem:/a/Docs");
+    fs.set_read_cost(Some(world.clock.cost(20, Duration::ZERO)));
+    core.tick();
+    assert!(core.has_more_work(), "the first scan stopped at its budget");
+    // The last file in the hash order (the longest paths come last, `sub/` after the root):
+    // still waiting, and nothing of the folder is on the server yet.
+    let waiting = ["sub", "file-0098.txt"];
+    assert!(
+        matches!(core.snapshot().folders[0].phase, FolderPhase::Preparing { files_done, files_total, .. } if files_done < files_total),
+        "files still wait for their hash"
+    );
+    assert_eq!(world.shared.borrow().head(&folder), None, "no commit yet");
+    let new = b"rewritten while it waited, and the watcher missed it".to_vec();
+    assert_ne!(new.len(), "content of file 98".len());
+    assert!(fs.user_write(&p(&waiting), &new));
+    let _ = fs.take_events();
+    finish(&world, &mut core);
+    let (most, _, _) = world.objects(&folder);
+    assert_eq!(most, 1, "an object was uploaded twice");
+    assert_eq!(
+        as_second_device_sees(&world, &mut core, &folder, &waiting),
+        Some(new),
+        "the second device has the bytes on disk now"
+    );
+}
+
+/// A waiting file replaced by another file without a report (deleted and written anew: a new
+/// file ID): the hash reads the new file, whose ID is not the one the walk carried over, so
+/// nothing of it is taken from that walk; the directory is listed again and the new file goes
+/// up from there (security review of the throughput change, N1).
+#[test]
+fn a_waiting_file_replaced_without_a_report_is_listed_again() {
+    const FILES: usize = 100;
+    let world = World::new(SharedClock::at(START_MS));
+    let mut core = world.device(1, &SharedKeychain::default(), &MemStore::new());
+    let folder = account_with_files(&world, &mut core, FILES);
+    let fs = world.disk("mem:/a/Docs");
+    fs.set_read_cost(Some(world.clock.cost(20, Duration::ZERO)));
+    core.tick();
+    assert!(core.has_more_work(), "the first scan stopped at its budget");
+    let waiting = ["sub", "file-0098.txt"];
+    let old_id = fs.stat(&p(&waiting)).unwrap().unwrap().file_id;
+    assert!(fs.user_delete(&p(&waiting)));
+    let new = b"a new file under the old name".to_vec();
+    assert!(fs.user_write(&p(&waiting), &new));
+    assert_ne!(fs.stat(&p(&waiting)).unwrap().unwrap().file_id, old_id);
+    let _ = fs.take_events();
+    let lists = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = Arc::clone(&lists);
+    fs.set_call_hook(Some(Box::new(move |_, call| {
+        if call == FsCall::List {
+            counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    })));
+    finish(&world, &mut core);
+    fs.set_call_hook(None);
+    // Besides the reserved directory once per scan, `sub` and the root above it were listed.
+    assert!(
+        lists.load(std::sync::atomic::Ordering::Relaxed) >= 3,
+        "the directory of the replaced file was listed again"
+    );
+    let (most, _, _) = world.objects(&folder);
+    assert_eq!(most, 1, "an object was uploaded twice");
+    assert_eq!(
+        as_second_device_sees(&world, &mut core, &folder, &waiting),
+        Some(new)
+    );
+}
+
+/// A file renamed over while it is hashed (security review of the throughput change, N3): the
+/// open file keeps reading the file it opened, so the hash is of the old file as a whole; the
+/// upload reads by path, finds other bytes than the hashed ones and refuses them, and the next
+/// scan takes the new file, which is what the server ends up with. The watcher misses the save,
+/// so only that refusal brings the new file up.
+#[test]
+fn a_file_replaced_while_it_is_hashed_goes_up_as_the_new_one() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let world = World::new(SharedClock::at(START_MS));
+    let mut core = world.device(1, &SharedKeychain::default(), &MemStore::new());
+    let link = format!("http://localhost:8080/join#{}", base64url(&[9; 16]));
+    let ApiResult::Ok(code) = core.begin_account(&link, "Laptop").unwrap() else {
+        panic!("begin");
+    };
+    let group = code.groups[code.check_group as usize - 1].clone();
+    assert!(core.confirm_recovery_group(&group).unwrap());
+    let folder = FolderId::from_hex(&core.add_folder("mem:/a/Docs", "Docs").unwrap()).unwrap();
+    let fs = world.disk("mem:/a/Docs");
+    let path = ["doc.txt"];
+    assert!(fs.user_write(&p(&path), b"the old content of the document"));
+    let _ = fs.take_events();
+    let new = b"the new content, saved by renaming a temporary file over it".to_vec();
+    let replaced = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&replaced);
+    let walked = AtomicBool::new(false);
+    let content = new.clone();
+    // At the first read after the walk, which is the hash's (a read before it is the root
+    // marker's), another program saves the document anew: a new file renamed over the name,
+    // which the watcher misses.
+    fs.set_call_hook(Some(Box::new(move |fs, call| {
+        if call == FsCall::List {
+            walked.store(true, Ordering::SeqCst);
+        }
+        if call == FsCall::Read
+            && walked.load(Ordering::SeqCst)
+            && !flag.swap(true, Ordering::SeqCst)
+        {
+            assert!(fs.user_delete(&["doc.txt".to_owned()]));
+            assert!(fs.user_write(&["doc.txt".to_owned()], &content));
+            let _ = fs.take_events();
+        }
+    })));
+    for _ in 0..10 {
+        world.clock.advance(20_000);
+        core.tick();
+    }
+    fs.set_call_hook(None);
+    assert!(replaced.load(Ordering::SeqCst), "the file was replaced");
+    finish(&world, &mut core);
+    let (most, _, _) = world.objects(&folder);
+    assert_eq!(most, 1, "an object was uploaded twice");
+    assert_eq!(
+        as_second_device_sees(&world, &mut core, &folder, &path),
+        Some(new)
+    );
 }
 
 #[test]

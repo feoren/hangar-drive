@@ -756,6 +756,25 @@ pub(super) fn file_id_of(file: &File) -> Option<u128> {
     nt::info(file.as_handle()).ok().map(|info| info.id)
 }
 
+/// The stat of an open file, as [`Spot::stat`] reports it for the entry (the same
+/// `GetFileInformationByHandle` read, on the handle already open).
+pub(super) fn stat_of_open(file: &File) -> Result<Stat, FsError> {
+    nt::info(file.as_handle())
+        .map(|info| info.stat())
+        .map_err(|e| io_error(&e))
+}
+
+/// The NTFS `ChangeTime` of an open file, as [`Spot::change_stamp`] reports it.
+pub(super) fn change_stamp_of_open(file: &File) -> Option<u64> {
+    nt::change_time(file.as_handle()).ok()
+}
+
+/// Reads up to `buf.len()` bytes of an open file at `offset`. `seek_read` moves the handle's
+/// position, which nothing else of this handle relies on.
+pub(super) fn read_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<usize> {
+    std::os::windows::fs::FileExt::seek_read(file, buf, offset)
+}
+
 /// Whether an open file has no other name: a hard link made to it from elsewhere could change
 /// it behind the check of its content.
 pub(super) fn single_link(file: &File) -> bool {

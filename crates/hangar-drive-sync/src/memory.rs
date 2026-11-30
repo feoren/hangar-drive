@@ -754,6 +754,74 @@ impl MemFs {
     fn matches(e: &MemEntry, expect: Expect) -> bool {
         !e.dir && e.data.len() as u64 == expect.size && e.mtime_ms == expect.mtime_ms
     }
+
+    /// What a status change time tracks: any change of the content or the metadata.
+    fn stamp_of(e: &MemEntry) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        (&e.data, e.mtime_ms, e.executable, e.file_id).hash(&mut hasher);
+        hasher.finish()
+    }
+}
+
+/// A file of a [`MemFs`] opened once ([`FileSystem::open_read`]), bound to its file ID.
+struct MemOpen<'a> {
+    fs: &'a MemFs,
+    file_id: u128,
+    /// The file as last seen; what the open file still reads once no path names it.
+    last: Mutex<MemEntry>,
+}
+
+impl MemOpen<'_> {
+    /// The file now: the entry with its ID wherever it is, else the last one seen.
+    fn current(&self, s: &MemFsState) -> MemEntry {
+        let mut last = self
+            .last
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(e) = s
+            .entries
+            .values()
+            .find(|e| !e.dir && e.file_id == self.file_id)
+        {
+            *last = e.clone();
+        }
+        last.clone()
+    }
+}
+
+impl crate::ports::OpenFile for MemOpen<'_> {
+    fn stat(&self) -> Result<Stat, FsError> {
+        self.fs.call(FsCall::Stat);
+        let s = self.fs.lock();
+        Ok(MemFs::stat_of(&self.current(&s)))
+    }
+
+    fn change_stamp(&self) -> Option<u64> {
+        let s = self.fs.lock();
+        Some(MemFs::stamp_of(&self.current(&s)))
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<usize, FsError> {
+        self.fs.call(FsCall::Read);
+        let cost = match self.fs.read_cost.lock() {
+            Ok(guard) => guard.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        };
+        if let Some(cost) = cost {
+            cost.pay();
+        }
+        let mut s = self.fs.lock();
+        let e = self.current(&s);
+        let start = usize::try_from(offset).map_err(|_| FsError::Io("offset".into()))?;
+        if start >= e.data.len() {
+            return Ok(0);
+        }
+        let n = buf.len().min(e.data.len() - start);
+        buf[..n].copy_from_slice(&e.data[start..start + n]);
+        s.bytes_read = s.bytes_read.saturating_add(n as u64);
+        Ok(n)
+    }
 }
 
 impl FileSystem for MemFs {
@@ -961,13 +1029,32 @@ impl FileSystem for MemFs {
     }
 
     fn change_stamp(&self, path: &[String]) -> Option<u64> {
-        use std::hash::{Hash, Hasher};
         let s = self.lock();
-        let e = s.entries.get(&self.key(path))?;
-        // What a status change time tracks: any change of the content or the metadata.
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        (&e.data, e.mtime_ms, e.executable, e.file_id).hash(&mut hasher);
-        Some(hasher.finish())
+        s.entries.get(&self.key(path)).map(Self::stamp_of)
+    }
+
+    /// Bound to the file, not to the path, as an open handle is: a write in place or a move
+    /// shows; a file renamed over the path, or a delete, leaves the open file reading what it
+    /// held when it was last seen.
+    fn open_read(&self, path: &[String]) -> Result<Box<dyn crate::ports::OpenFile + '_>, FsError> {
+        self.call(FsCall::Stat);
+        let s = self.lock();
+        let key = self.key(path);
+        if s.locked.contains(&key) {
+            return Err(FsError::Locked);
+        }
+        let e = s
+            .entries
+            .get(&key)
+            .filter(|e| !e.dir)
+            .ok_or(FsError::NotFound)?;
+        let open = MemOpen {
+            fs: self,
+            file_id: e.file_id,
+            last: Mutex::new(e.clone()),
+        };
+        drop(s);
+        Ok(Box::new(open))
     }
 
     fn partial_remove(&self, name: &str) -> Result<(), FsError> {

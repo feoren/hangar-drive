@@ -388,6 +388,27 @@ pub(super) fn file_id_of(file: &File) -> Option<u128> {
     raw_fd(file.as_fd()).ok().map(|raw| unix_id(&raw))
 }
 
+/// The stat of an open file, as [`Spot::stat`] reports it for the entry.
+pub(super) fn stat_of_open(file: &File) -> Result<Stat, FsError> {
+    raw_fd(file.as_fd())
+        .map(|raw| stat_of(&raw))
+        .map_err(fs_error)
+}
+
+/// The status change time of an open file, as [`Spot::change_stamp`] reports it.
+pub(super) fn change_stamp_of_open(file: &File) -> Option<u64> {
+    raw_fd(file.as_fd()).ok().map(|raw| {
+        (raw.ctime.0 as u64)
+            .wrapping_mul(1_000_000_000)
+            .wrapping_add(u64::from(raw.ctime.1))
+    })
+}
+
+/// Reads up to `buf.len()` bytes of an open file at `offset` without moving its position.
+pub(super) fn read_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<usize> {
+    std::os::unix::fs::FileExt::read_at(file, buf, offset)
+}
+
 /// Whether an open file has no other name: a hard link made to it from elsewhere could change
 /// it behind the check of its content.
 pub(super) fn single_link(file: &File) -> bool {

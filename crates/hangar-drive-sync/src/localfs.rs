@@ -69,7 +69,8 @@ use hangar_drive_protocol::name::check_name;
 
 use crate::names::{conflict_copy_name, date_label, LabelWords};
 use crate::ports::{
-    DirLister, EntryType, Expect, FileSystem, FsError, ListEntry, PartialCheck, PartialFile, Stat,
+    DirLister, EntryType, Expect, FileSystem, FsError, ListEntry, OpenFile, PartialCheck,
+    PartialFile, Stat,
 };
 use crate::trash::{Trashed, QUARANTINE_DIR};
 
@@ -1081,6 +1082,14 @@ impl FileSystem for LocalFs {
         self.locate(path).ok()??.change_stamp().ok()?
     }
 
+    /// One walk from the root and one open for the whole file (the trait's docs); the handle is
+    /// opened as every read opens it (never through a link or reparse point, N6).
+    fn open_read(&self, path: &[String]) -> Result<Box<dyn OpenFile + '_>, FsError> {
+        let spot = self.spot(path)?;
+        let file = with_lock_retry(|| spot.open_read())?;
+        Ok(Box::new(OpenLocal(file)))
+    }
+
     fn lister(&self) -> Option<Arc<dyn DirLister>> {
         // A clone shares the directory IDs the index knows (L1), so a listing on another thread
         // checks the same directories as the engine's own.
@@ -1094,6 +1103,35 @@ struct Lister(LocalFs);
 impl DirLister for Lister {
     fn list(&self, path: &[String]) -> Result<Vec<ListEntry>, FsError> {
         self.0.list(path)
+    }
+}
+
+/// A file of the sync root opened once ([`FileSystem::open_read`]).
+struct OpenLocal(File);
+
+impl OpenFile for OpenLocal {
+    fn stat(&self) -> Result<Stat, FsError> {
+        plat::stat_of_open(&self.0)
+    }
+
+    fn change_stamp(&self) -> Option<u64> {
+        plat::change_stamp_of_open(&self.0)
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<usize, FsError> {
+        // A byte range another program locked for a moment is waited for, as by
+        // [`FileSystem::read_at`].
+        with_lock_retry(|| {
+            let mut filled = 0;
+            while filled < buf.len() {
+                let n = plat::read_at(&self.0, &mut buf[filled..], offset + filled as u64)?;
+                if n == 0 {
+                    break;
+                }
+                filled += n;
+            }
+            Ok(filled)
+        })
     }
 }
 

@@ -2,9 +2,11 @@
 //! parallel hashing of many files with backpressure.
 //!
 //! Hashing reads each file in [`CHUNK_SIZE`] pieces and computes the keyed chunk IDs of the
-//! folder's generation; it never keeps more than one chunk per worker in memory. A file whose
-//! size or modification time changes while it is read is reported as changed and hashed again
-//! at the next scan, so a half-written file never becomes a version.
+//! folder's generation; it never keeps more than one chunk per worker in memory. The file is
+//! read through one open file ([`FileSystem::open_read`]), opened again by its path every
+//! [`REOPEN_CHUNKS`] chunks. A file whose size, modification time, file ID or change stamp
+//! changes while it is read, or whose path names another file at a reopen, is reported as
+//! changed and hashed again at the next scan, so a half-written file never becomes a version.
 //!
 //! A large file need not be hashed in one go: a job that may wait ([`HashJob::pausable`]) stops
 //! between two chunks once the caller's stop condition holds (the round's budget, a waiting
@@ -37,6 +39,9 @@ use crate::shape::Sample;
 
 /// Chunk length as a buffer size.
 const CHUNK_LEN: usize = CHUNK_SIZE as usize;
+/// Chunks a hash reads through one open file before it opens the file again by its path and
+/// checks that the path still names it (64 MiB; `hash_file_from`).
+const REOPEN_CHUNKS: u64 = 16;
 
 /// Why a file was not hashed or a chunk not sealed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -135,12 +140,32 @@ fn read_chunk(
     index: u64,
     buf: &mut Vec<u8>,
 ) -> Result<usize, ChunkError> {
+    read_chunk_with(
+        |offset, dest| fs.read_at(path, offset, dest),
+        index,
+        CHUNK_LEN,
+        buf,
+    )
+}
+
+/// [`read_chunk`] through `read` (offset, buffer), reading at most `want` bytes (at most a
+/// chunk). A hash knows the file's size and asks for what is left of it, so a small file does
+/// not clear a whole chunk's buffer first: that clearing was most of the time a small file
+/// took (1,207 against 6,894 files/s on one worker, follow-up measurement of 2026-11-30). A
+/// file that grew meanwhile shows in its stat.
+fn read_chunk_with(
+    read: impl Fn(u64, &mut [u8]) -> Result<usize, FsError>,
+    index: u64,
+    want: usize,
+    buf: &mut Vec<u8>,
+) -> Result<usize, ChunkError> {
+    let want = want.min(CHUNK_LEN);
     buf.clear();
-    buf.resize(CHUNK_LEN, 0);
+    buf.resize(want, 0);
     let start = index * CHUNK_SIZE;
     let mut filled = 0usize;
-    while filled < CHUNK_LEN {
-        let n = fs.read_at(path, start + filled as u64, &mut buf[filled..])?;
+    while filled < want {
+        let n = read(start + filled as u64, &mut buf[filled..])?;
         if n == 0 {
             break;
         }
@@ -173,19 +198,19 @@ fn hash_file_from(
     stop: &dyn Fn() -> bool,
 ) -> Result<Hashed, ChunkError> {
     let compare_generation = compare.map(|(g, _)| g);
-    let before = fs.stat(path)?.ok_or(FsError::NotFound)?;
+    // One open for the stats and the content ([`FileSystem::open_read`]): a write while the
+    // file is read moves its size or modification time, which the stat after the read sees.
+    let mut file = fs.open_read(path)?;
+    let before = file.stat()?;
     if before.kind != EntryType::File {
         return Err(ChunkError::Changed);
     }
     let count = before.size.div_ceil(CHUNK_SIZE);
-    // The stamp before any content is read, so a change after it moves the stamp the next
-    // resume compares. Only a file of several chunks can pause, so a scan of many small files
-    // pays no extra open per file for it.
-    let changed = if count > 1 {
-        fs.change_stamp(path)
-    } else {
-        None
-    };
+    // The stamp before any content is read: a change after it moves the stamp, which the end
+    // of this read compares (a write that keeps size and modification time), and so does the
+    // next resume.
+    let stamp = file.change_stamp();
+    let changed = if count > 1 { stamp } else { None };
     let (first, mut chunks, mut compare_chunks, started, changed, mut sample) = match resume {
         Some(p) if p.fits(&before, changed, generation, compare_generation, count) => (
             p.chunks.len() as u64,
@@ -220,7 +245,24 @@ fn hash_file_from(
                 sample,
             })));
         }
-        let n = read_chunk(fs, path, index, &mut buf)?;
+        // A long read gives the file back now and then and opens it again by its path, which
+        // must still name the same file: a file renamed over this one, or this one moved away,
+        // ends the hash here instead of after the whole old file (security review of the
+        // throughput change, N2). It also keeps a handle from holding a file for minutes.
+        if index > first && (index - first).is_multiple_of(REOPEN_CHUNKS) {
+            drop(file);
+            file = fs.open_read(path)?;
+            if !same_file(&before, &file.stat()?) || file.change_stamp() != stamp {
+                return Err(ChunkError::Changed);
+            }
+        }
+        let want = usize::try_from(before.size - index * CHUNK_SIZE).unwrap_or(CHUNK_LEN);
+        let n = read_chunk_with(
+            |offset, dest| file.read_at(offset, dest),
+            index,
+            want,
+            &mut buf,
+        )?;
         if n == 0 {
             return Err(ChunkError::Changed);
         }
@@ -233,8 +275,8 @@ fn hash_file_from(
             compare_chunks.push(old.object_id(ObjectType::Chunk, &buf)?);
         }
     }
-    let after = fs.stat(path)?.ok_or(FsError::NotFound)?;
-    if !same_file(&before, &after) || total != before.size {
+    let after = file.stat()?;
+    if !same_file(&before, &after) || total != before.size || file.change_stamp() != stamp {
         return Err(ChunkError::Changed);
     }
     Ok(Hashed {
@@ -301,6 +343,25 @@ impl HashJob {
             resume: None,
         }
     }
+}
+
+/// The most hashing workers a folder uses by default ([`default_hash_threads`]). Measured on
+/// 24 logical CPUs (`docs/wiki/raw/2026-11-30-sync-throughput-follow-up-measurement.md`):
+/// small files go from 13,499 files/s at 4 workers to 16,128 at 8 and 17,732 at 16, so beyond 8
+/// the gain is about a tenth for another 4 MiB buffer per worker and cores the window and the
+/// other programs then lack; large files reach the memory and disk bandwidth at 4.
+pub const MAX_HASH_THREADS: usize = 8;
+
+/// Hashing workers for this device: one per logical CPU but one, which stays free for the
+/// window and the engine thread, and at most [`MAX_HASH_THREADS`]. A device with one or two
+/// CPUs hashes on one.
+pub fn default_hash_threads() -> usize {
+    hash_threads_for(std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get))
+}
+
+/// [`default_hash_threads`] for a device with `cpus` logical CPUs.
+fn hash_threads_for(cpus: usize) -> usize {
+    cpus.saturating_sub(1).clamp(1, MAX_HASH_THREADS)
 }
 
 /// Hashes many files on `threads` workers. Jobs and results pass through channels of bounded
@@ -454,6 +515,92 @@ mod tests {
             hash_file_from(&fs, &path(), &keys, 1, None, Some(&partial), &|| false).unwrap();
         assert_eq!(resumed.chunks, fresh.chunks);
         assert_eq!(resumed.chunks[0], partial.chunks[0]);
+    }
+
+    /// A long hash opens the file again by its path every [`REOPEN_CHUNKS`] chunks: a file
+    /// renamed over it meanwhile ends the hash as changed instead of a hash of the old file to
+    /// its end (security review of the throughput change, N2). Unchanged, the same file hashes
+    /// as one read would.
+    #[test]
+    fn a_long_hash_notices_a_file_renamed_over_it_at_the_next_reopen() {
+        let fs = MemFs::new(true);
+        let keys = keys();
+        let len = (REOPEN_CHUNKS as usize + 1) * CHUNK_LEN + 1;
+        let mut data = vec![7u8; len];
+        data[0] = 1;
+        assert!(fs.user_write(&path(), &data));
+        let whole = hash_file(&fs, &path(), &keys).unwrap();
+        assert_eq!(whole.chunks.len(), REOPEN_CHUNKS as usize + 2);
+        let reads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = std::sync::Arc::clone(&reads);
+        fs.set_call_hook(Some(Box::new(move |fs, call| {
+            if call == crate::memory::FsCall::Read
+                && count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 1
+            {
+                // Another file of the same size under the same name.
+                assert!(fs.user_delete(&path()));
+                assert!(fs.user_write(&path(), &vec![9u8; len]));
+            }
+        })));
+        assert_eq!(
+            hash_file(&fs, &path(), &keys).err(),
+            Some(ChunkError::Changed)
+        );
+        fs.set_call_hook(None);
+    }
+
+    /// A write between two chunks of one read that keeps size, modification time and file ID
+    /// (the time set back) moves the change stamp, which the end of the read compares: the
+    /// hash is refused instead of naming a mix of old and new bytes.
+    #[test]
+    fn a_write_during_the_read_that_keeps_size_and_time_is_refused() {
+        let fs = MemFs::new(true);
+        let keys = keys();
+        let data = content(1);
+        assert!(fs.user_write(&path(), &data));
+        let reads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = std::sync::Arc::clone(&reads);
+        fs.set_call_hook(Some(Box::new(move |fs, call| {
+            if call == crate::memory::FsCall::Read
+                && count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 1
+            {
+                // After the first chunk: other bytes of the same length, the time set back.
+                let old = fs.stat(&path()).unwrap().unwrap();
+                assert!(fs.user_write(&path(), &content(2)));
+                let new = fs.stat(&path()).unwrap().unwrap();
+                fs.set_meta(
+                    &path(),
+                    old.mtime_ms,
+                    old.executable,
+                    crate::ports::Expect {
+                        size: new.size,
+                        mtime_ms: new.mtime_ms,
+                        file_id: new.file_id,
+                    },
+                )
+                .unwrap();
+                assert_eq!(
+                    fs.stat(&path()).unwrap().unwrap(),
+                    old,
+                    "size and time kept"
+                );
+            }
+        })));
+        assert_eq!(
+            hash_file(&fs, &path(), &keys).err(),
+            Some(ChunkError::Changed)
+        );
+        fs.set_call_hook(None);
+        assert!(reads.load(std::sync::atomic::Ordering::SeqCst) >= 2);
+    }
+
+    /// One worker per logical CPU but one, at least one and at most [`MAX_HASH_THREADS`].
+    #[test]
+    fn hashing_uses_the_cpus_but_one_within_the_cap() {
+        for (cpus, threads) in [(0, 1), (1, 1), (2, 1), (3, 2), (8, 7), (9, 8), (24, 8)] {
+            assert_eq!(hash_threads_for(cpus), threads, "{cpus} logical CPUs");
+        }
+        assert!((1..=MAX_HASH_THREADS).contains(&default_hash_threads()));
     }
 
     /// No resume without a change stamp or a file ID, nor after [`RESUME_WITHIN`].
