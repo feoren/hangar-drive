@@ -479,7 +479,9 @@ function FolderRowView({
     open(kind === "freeze" ? { kind: "folderNumber", folder } : { kind: "notSynced", folder });
   };
 
-  const items: MenuItem[] = [
+  // Opening its place and moving it into a group need no engine (the shell reads the place from
+  // the snapshot, groups live in the settings), so every folder offers them.
+  const always: MenuItem[] = [
     { id: "open", label: t("folder.menu.open"), onSelect: openInExplorer },
     ...(hasGroups
       ? [
@@ -499,95 +501,98 @@ function FolderRowView({
           },
         ]
       : []),
-    {
-      id: "changes",
-      label: t("folder.menu.changes"),
-      onSelect: () => {
-        open({ kind: "restore", folderId: folder.id, tab: "changes" });
-      },
-    },
-    {
-      id: "versions",
-      label: t("folder.menu.versions"),
-      onSelect: () => {
-        open({ kind: "restore", folderId: folder.id, tab: "versions" });
-      },
-    },
-    {
-      id: "trash",
-      label: t("folder.menu.trash"),
-      onSelect: () => {
-        open({ kind: "restore", folderId: folder.id, tab: "trash" });
-      },
-    },
-    {
-      id: "pause",
-      label: paused ? t("folder.menu.resume") : t("folder.menu.pause"),
-      onSelect: () => {
-        void action.run(() =>
-          paused ? backend.resumeFolder(folder.id) : backend.pauseFolder(folder.id),
-        );
-      },
-    },
-    {
-      id: "number",
-      label: t("folder.menu.number"),
-      onSelect: () => {
-        open({ kind: "folderNumber", folder });
-      },
-    },
-    // The hint in the row is for the mouse; the keyboard reaches the same list here.
-    ...(folder.notSyncedCount > 0
-      ? [
-          {
-            id: "notSynced",
-            label: t("names.notSynced", { count: folder.notSyncedCount }),
-            onSelect: () => {
-              openHint("notSynced");
-            },
-          },
-        ]
-      : []),
-    ...(folder.excludedCount > 0
-      ? [
-          {
-            id: "excluded",
-            label: t("folder.menu.excluded", { count: folder.excludedCount }),
-            onSelect: () => {
-              open({ kind: "excluded", folder });
-            },
-          },
-        ]
-      : []),
-    // A folder the engine could not open takes no command; removing it here would throw away
-    // the stored state a newer version left (ADR 0001, amendment "suspicious local changes").
-    ...(unopened(folder)
-      ? []
-      : [
-          {
-            id: "stop",
-            label: t("folder.menu.stop"),
-            onSelect: () => {
-              open({ kind: "stopFolder", folder });
-            },
-          },
-          {
-            id: "delete",
-            label: t("folder.menu.delete"),
-            danger: true,
-            separated: true,
-            // No question of the window's own: the shell asks natively and names the folder
-            // (security review L2), so a second question here would only make the person answer
-            // twice.
-            onSelect: () => {
-              void action.run(async () => {
-                const outcome = await backend.deleteFolderEverywhere(folder.id);
-                if (outcome === "deleted") onDeleted(folder.name);
-              });
-            },
-          },
-        ]),
   ];
+
+  // A folder the engine could not open is not in the engine at all: every other command on it
+  // ends in "unknown folder", and removing it would throw away the stored state a newer version
+  // left (ADR 0001, amendment "suspicious local changes").
+  const items: MenuItem[] = unopened(folder)
+    ? always
+    : [
+        ...always,
+        {
+          id: "changes",
+          label: t("folder.menu.changes"),
+          onSelect: () => {
+            open({ kind: "restore", folderId: folder.id, tab: "changes" });
+          },
+        },
+        {
+          id: "versions",
+          label: t("folder.menu.versions"),
+          onSelect: () => {
+            open({ kind: "restore", folderId: folder.id, tab: "versions" });
+          },
+        },
+        {
+          id: "trash",
+          label: t("folder.menu.trash"),
+          onSelect: () => {
+            open({ kind: "restore", folderId: folder.id, tab: "trash" });
+          },
+        },
+        {
+          id: "pause",
+          label: paused ? t("folder.menu.resume") : t("folder.menu.pause"),
+          onSelect: () => {
+            void action.run(() =>
+              paused ? backend.resumeFolder(folder.id) : backend.pauseFolder(folder.id),
+            );
+          },
+        },
+        {
+          id: "number",
+          label: t("folder.menu.number"),
+          onSelect: () => {
+            open({ kind: "folderNumber", folder });
+          },
+        },
+        // The hint in the row is for the mouse; the keyboard reaches the same list here.
+        ...(folder.notSyncedCount > 0
+          ? [
+              {
+                id: "notSynced",
+                label: t("names.notSynced", { count: folder.notSyncedCount }),
+                onSelect: () => {
+                  openHint("notSynced");
+                },
+              },
+            ]
+          : []),
+        ...(folder.excludedCount > 0
+          ? [
+              {
+                id: "excluded",
+                label: t("folder.menu.excluded", { count: folder.excludedCount }),
+                onSelect: () => {
+                  open({ kind: "excluded", folder });
+                },
+              },
+            ]
+          : []),
+        {
+          id: "stop",
+          label: t("folder.menu.stop"),
+          onSelect: () => {
+            open({ kind: "stopFolder", folder });
+          },
+        },
+        {
+          id: "delete",
+          label: t("folder.menu.delete"),
+          danger: true,
+          separated: true,
+          // No question of the window's own: the shell asks natively and names the folder
+          // (security review L2), so a second question here would only make the person answer
+          // twice.
+          onSelect: () => {
+            void action.run(async () => {
+              const outcome = await backend.deleteFolderEverywhere(folder.id);
+              if (outcome === "deleted") onDeleted(folder.name);
+            });
+          },
+        },
+      ];
 
   return (
     <div

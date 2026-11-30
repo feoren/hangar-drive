@@ -83,6 +83,7 @@ export const SCENARIOS = [
   { id: "incomingDelete", label: "Another device deleted 342 files" },
   { id: "incomingDeleteUnknown", label: "Unknown device deleted 342 files" },
   { id: "missingFolder", label: "Folder missing" },
+  { id: "folderUnopened", label: "Folder stopped by a newer version" },
   { id: "serverIdentity", label: "Server identity changed" },
   { id: "serverIdentityAlone", label: "Server identity, no other device" },
   { id: "quota", label: "Server quota full" },
@@ -428,6 +429,9 @@ export function scenarioState(id: ScenarioId, now: Millis): MockState {
     case "missingFolder":
       state.warnings = [warn.missing()];
       setFolderStatus(state, "f-photos", { kind: "stopped", reason: "missing" });
+      break;
+    case "folderUnopened":
+      setFolderStatus(state, "f-photos", { kind: "stopped", reason: "unknown" });
       break;
     case "serverIdentity":
       state.warnings = [{ kind: "serverIdentity", id: "w-identity", hasOtherDevice: true }];
