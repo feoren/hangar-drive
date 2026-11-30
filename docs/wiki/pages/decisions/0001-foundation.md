@@ -5429,3 +5429,101 @@ the threshold that stops the folder. Syncing the directory again makes every fil
 there new against the server's version at its place, so the scan judges each anew: one that
 looks encrypted is held like any other, and never goes out as a conflict copy
 (`tests/suspicious_excluded.rs`).
+
+## Amendment 2026-11-30: preparation progress and folder status icon
+
+**Context.** The first sync of a large folder reads and hashes every file before anything goes
+up. Seen live on 2026-11-30 with 441,168 files (180 GB): for a long time the row said
+"Uploading · 441,168" at 0 B/s and the header "456,846 files are syncing", which reads as a hang.
+The files left unhashed at a round's budget (`FolderSync::deferred`) count as uploads on purpose
+(amendment "the engine stays responsive during long work"), so the count was right and the verb
+was wrong. Separately, the row showed its state twice (a dot or arrow before the words and a plain
+folder icon), and a folder that waits for a decision looked like any running one.
+
+**Decision 1: an explicit phase per folder.** `api::Folder` carries `phase: FolderPhase`, an enum
+next to `FolderStatus`, which keeps the transfers:
+
+| Phase | When | Payload |
+| --- | --- | --- |
+| `idle` | no local work, or the folder is not active (paused, stopped) | none |
+| `scanning` | the first walk of a folder whose tree is not known yet (`!local_known`, full scan) | none |
+| `preparing` | files are read and hashed over several rounds | `filesDone`, `filesTotal`, `bytesDone`, `bytesTotal` |
+| `waiting` | nothing else to do, but large files wait for a metered network or the energy saver | `reason` (`HoldReason`) |
+
+- **Counting.** Only what the scan reads anyway: the sizes come from the stats the walk took,
+  `bytesDone` grows when a file's hash completes (or fails), plus the chunks already hashed of a
+  large file paused part way (`PartialHash::bytes_read`). There is no extra pass over the disk.
+  The total is recomputed in every scan as done plus what that scan still has to hash
+  (`progress::Preparation::plan`), so files that appear or go during a long preparation move the
+  total, never the done part. A preparation begins with the first scan that has files to hash and
+  ends with the first scan that leaves none for the next one; within one round it is invisible,
+  since the snapshot is taken after the round. Held files (metered network) are no hash jobs and
+  never keep a preparation open; a folder stopped as too large drops it.
+- **Throttling.** The snapshot after each pass (about once per second while the engine works)
+  carries the counters. The first walk can take minutes inside one round, so its start goes out as
+  a live snapshot through `progress::Progress::phase`, and so does its end, so the live snapshots
+  of the uploads later in the same pass no longer show the walk; phase reports have their own
+  throttle of at
+  most one event per 500 ms (`PHASE_EVERY`), skip a phase the window shows already and a folder the
+  window does not show yet, and are forgotten when the next pass starts from its own snapshot.
+- **Waiting** is decided by the engine where it knows both: an idle folder whose status is up to
+  date and whose own large transfers are held (`FolderSync::held_transfers`). The summary keeps
+  its account-wide `waitingMetered`.
+
+**Decision 2: the window's rules for the time left.** A pure module (`src/domain/preparation.ts`)
+observes the counters of each snapshot at its arrival time: a moving average of the byte rate
+with a time constant of one minute; no estimate in the first minute of a preparation or without
+a rate above zero ("Restzeit wird geschätzt …"); a new value at most every 30 seconds; rounded the
+way a person says it (under a minute "gleich fertig", up to ten minutes whole minutes rounded up,
+up to 90 minutes steps of five, beyond that whole hours); never a countdown in seconds. The
+header sums all preparing folders as their bytes left at the sum of their rates, since one engine
+prepares them one after the other, and recomputes at once when the number of folders changes. It
+names the preparation ("3 Ordner werden vorbereitet · noch etwa 25 Min.") only while every
+folder with work is preparing; as soon as a transfer runs it names the files as before. That
+sentence is the header's tooltip and accessible name; its visible words are the short form
+("Wird vorbereitet · noch etwa 25 Min.", without an estimate "Wird vorbereitet …"), since the full
+one was cut off in windows up to 800 px wide. While a folder is still in its first walk, the sum
+stays "estimating": that folder has no total yet. The
+percent is rounded down and never shows 100 while the preparation runs.
+
+**Decision 3: the folder icon carries the state.** One function (`folderLook` in
+`src/main/FolderList.tsx`) gives the icon's tone and sign, and the row's words come from the same
+state, so they never disagree: a running folder with a banner about it says that it needs the
+person instead of "up to date" or its transfer, a stopped folder keeps its reason. The separate
+dot or arrow before the words is gone.
+
+| State | Tone (token) | Sign |
+| --- | --- | --- |
+| up to date, server reachable | green (`--ok`) | check |
+| uploading, preparing, first walk | blue (`--busy` = `--traffic-down`) | arrow up |
+| downloading | blue | arrow down |
+| a transfer while offline | gray (`--muted`) | the arrow of its direction |
+| paused, waiting for the device's conditions | gray | two bars |
+| up to date while offline, files held back | gray | none |
+| a question about a running folder: held deletes in either direction, generated directories, changes of a removed device, files held back for looking encrypted | yellow (`--warn`) | exclamation mark |
+| an error or a stop: every stop reason (missing, older state on the server, too large, unknown or unreadable state, changes of a removed device, too many files that look encrypted), suspected ransomware | red (`--error`) | exclamation mark |
+
+- The brief asked for the accent for work; the accent is the green of "done" in this app, so work
+  takes the existing download blue and differs from done by hue as well as by sign.
+- Every tone keeps 3 : 1 against every surface a row sits on (with the hover tint) in both
+  themes, and the sign, drawn in the page color on the tone's badge, 3 : 1 against the tone
+  (`styles.test.ts`). In forced colors the badge is drawn in `CanvasText` with the sign in
+  `Canvas`, so the shape stays without the hue.
+- The icon is decorative: the row's accessible name carries the status words, so the icon gets
+  no name of its own and nothing is announced twice.
+- Conflicts and names that Windows refuses have no folder in their banners; they stay with the
+  header's attention state and do not color a folder.
+
+**Decision 4: the progress bar.** A thin bar at the foot of the row or card, outside the row's
+button (no overlay; the row stays one control), `role="progressbar"` with `aria-valuenow` and an
+`aria-valuetext` of percent and time left. It has no animation under
+`prefers-reduced-motion`. A first walk has no total and shows words only.
+
+**Tests.** `progress::tests` (counters, throttle, a new pass forgets the phases);
+`tests/engine_budget.rs` `a_large_first_scan_reports_its_preparation_until_every_file_is_hashed`,
+`a_paused_folder_shows_no_preparation`, `the_first_walk_of_a_folder_shows_at_once_as_scanning`,
+`live_snapshots_after_the_first_walk_no_longer_show_it`;
+`tests/transfer_hold.rs` (the waiting phase in both directions); the wire format in
+`src-tauri/src/commands.rs`; `src/domain/preparation.test.ts` (ratio, moving average, first
+minute, 30 seconds, rounding, the header's sum); `src/main/FolderList.test.ts` (look per state,
+alerts, texts); `src/main/preparation.test.tsx` (the mock scenario `preparing` in the window).

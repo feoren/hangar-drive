@@ -3039,3 +3039,56 @@ engine finds, holds and decides.
 
 - **Mock scenarios:** "Generated directories found" (`generated`), "Many generated directories
   found" (`generatedMany`) and "Directories excluded on this device" (`excluded`).
+
+## Preparation progress and the folder status icon (2026-11-30)
+
+[Design, owner 2026-11-30] Rules and reasons in [[0001-foundation]], amendment "preparation
+progress and folder status icon". Changes 6.3 (the folder rows and cards, the header) and 12 (no
+color alone).
+
+- **Preparing a folder.** While the engine reads and hashes a large folder before it uploads, the
+  row and the card say "Wird vorbereitet · 38 %" instead of "Lädt hoch · 441.168", with a thin bar
+  at their foot (no overlay; the row stays usable). The first walk of a new folder, whose size is
+  not known yet, says "Wird vorbereitet …" without a bar. The row's sentence (name and tooltip) is
+  "Ordner wird vorbereitet, 38 % erledigt" with the time left after it; the bar is a progress bar
+  of its own ("Vorbereitung von {name}", value text "38 %, noch etwa 20 Min.").
+- **Time left.** "noch etwa 20 Min.", "noch etwa 3 Std.", "gleich fertig"; in the first minute and
+  without a steady rate "Restzeit wird geschätzt …". At most every 30 seconds a new value, never a
+  countdown in seconds.
+- **Header.** While every folder with work only prepares: "3 Ordner werden vorbereitet · noch etwa
+  25 Min." as its tooltip and accessible name, and the short "Wird vorbereitet · noch etwa 25 Min."
+  ("Wird vorbereitet …" without an estimate) as its visible words, which fit a narrow window; as
+  soon as a transfer runs, the file count as before ("456.846 Dateien werden synchronisiert").
+- **Waiting.** A folder whose only work is large files held for a metered network or the energy
+  saver says "Wartet", with the reason as its sentence (the tray's waiting line).
+- **The folder icon.** The icon carries the state; the separate mark before the words is gone.
+  Green with a check: up to date. Blue with an arrow: uploading, downloading or preparing. Gray
+  with two bars: paused or waiting; gray without a sign: offline or files held back. Yellow with
+  an exclamation mark: a question waits on a running folder (deletes, generated directories,
+  changes of a removed device, files held back for looking encrypted). Red with an exclamation
+  mark: an error or a stop, whatever its reason (missing, older state on the server, too large,
+  unreadable or unknown state, changes of a removed device, too many files that look encrypted),
+  and suspected ransomware. The words
+  of the row always say the same: a running folder with a banner says "Braucht dich" (sentence
+  "Braucht deine Hilfe, sieh dir den Hinweis oben an"), a stopped one keeps its reason. The icon
+  has no accessible name of its own.
+
+| Key | Deutsch | English |
+| --- | --- | --- |
+| `folder.short.preparing` | Wird vorbereitet · {percent} | Preparing · {percent} |
+| `folder.short.scanning` | Wird vorbereitet … | Preparing … |
+| `folder.status.preparing` | Ordner wird vorbereitet, {percent} erledigt | Preparing folder, {percent} done |
+| `folder.status.scanning` | Ordner wird vorbereitet | Preparing folder |
+| `folder.short.waiting` | Wartet | Waiting |
+| `folder.short.needsYou` | Braucht dich | Needs you |
+| `folder.status.needsYou` | Braucht deine Hilfe, sieh dir den Hinweis oben an | Needs your help, see the notice above |
+| `folder.prepareLabel` | Vorbereitung von {name} | Preparing {name} |
+| `prep.left` | noch etwa {time} | about {time} left |
+| `prep.almostDone` | gleich fertig | almost done |
+| `prep.estimating` | Restzeit wird geschätzt … | Estimating time left … |
+| `main.status.preparing` | {count} Ordner wird vorbereitet / werden vorbereitet | Preparing {count} folder / folders |
+| `main.status.preparingShort` | Wird vorbereitet · {time} | Preparing · {time} |
+| `main.status.preparingShort.estimating` | Wird vorbereitet … | Preparing … |
+
+- **Mock scenarios:** "Large folders being prepared (38 %)" (`preparing`, moves on every second
+  with animation) and "One folder per icon state" (`folderStates`).
