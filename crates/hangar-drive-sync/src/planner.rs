@@ -6,18 +6,23 @@
 //! a merge is in a commit (the side commit or the merged tree) before the disk changes, and
 //! only then the disk.
 //!
-//! Two guards of ADR 0001, section 5, change the local input:
+//! Three guards change the local input, two of ADR 0001, section 5, and one of its amendment
+//! "suspicious local changes":
 //!
 //! - **Delayed deletes:** a local delete younger than the delay is not propagated yet; the
 //!   planner takes the item as present (its synced version) and never touches it on disk.
 //! - **Mass delete:** above the threshold the engine holds every local delete of the round the
 //!   same way, until the person decides; "restore" then recreates the items on disk.
+//! - **Suspicious changes:** a local change that looks encrypted (ADR 0001, amendment
+//!   "suspicious local changes") is held on its own: the planner takes the item as its synced
+//!   version, or as absent when the base lacks it, so nothing of it is published, and the
+//!   executor leaves the file on disk as it is. The rest of the folder syncs on.
 //!
 //! Entries on the ignore list (`.git` above all) that the synced tree holds are taken as present
 //! and unchanged as well, and the executor never touches an ignored entry of `P`
 //! ([`crate::ignored`]): the scan leaves them out, and that must never read as a delete.
 //!
-//! A third guard works on the remote input, for deletes another device made (ADR 0001,
+//! A fourth guard works on the remote input, for deletes another device made (ADR 0001,
 //! amendment "incoming mass deletes"): [`hold_deletes`] decides when the folder keeps them on
 //! this disk until the person decides, and the folder leaves those items to the executor's skip
 //! set. The same rule over the long window also guards this device's own deletes, so a slow
@@ -75,6 +80,9 @@ pub struct PlanInput<'a> {
     /// The directories this device excludes ([`crate::exclusions`]): ignored entries like
     /// `.git`.
     pub excluded: &'a Excluded,
+    /// Local changes held back (ADR 0001, amendment "suspicious local changes"): taken as their
+    /// synced version, or as absent when the base lacks them; the disk keeps what it holds.
+    pub suspended: &'a BTreeSet<ItemId>,
 }
 
 /// One planned round.
@@ -116,6 +124,49 @@ fn with_present(local: &Tree, synced: &Tree, ids: &BTreeSet<ItemId>) -> (Tree, B
     (out, inserted)
 }
 
+/// The local tree with these items as the base has them: replaced by their synced version
+/// (with missing parents put back), or removed when the base lacks them. Returns the parents
+/// put back only for them.
+fn as_synced(local: &Tree, synced: &Tree, ids: &BTreeSet<ItemId>) -> (Tree, BTreeSet<ItemId>) {
+    let mut out = local.clone();
+    let mut parents = BTreeSet::new();
+    for id in ids {
+        let Some(node) = synced.get(id) else {
+            if out.get(id).is_some_and(|n| !n.is_dir()) {
+                out.remove(id);
+            }
+            continue;
+        };
+        out.insert(*id, node.clone());
+        let mut at = node.parent;
+        while at != ROOT && !out.contains(&at) {
+            let Some(parent) = synced.get(&at) else {
+                break;
+            };
+            out.insert(at, parent.clone());
+            parents.insert(at);
+            at = parent.parent;
+        }
+    }
+    (out, parents)
+}
+
+/// The directories above the held items on the disk that `merged` no longer has, up to the
+/// first one it keeps.
+pub fn held_ancestors(disk: &Tree, merged: &Tree, held: &BTreeSet<ItemId>) -> BTreeSet<ItemId> {
+    let mut out = BTreeSet::new();
+    for id in held {
+        let mut at = disk.get(id).map(|n| n.parent);
+        while let Some(parent) = at {
+            if parent == ROOT || merged.contains(&parent) || !out.insert(parent) {
+                break;
+            }
+            at = disk.get(&parent).map(|n| n.parent);
+        }
+    }
+    out
+}
+
 /// Keeps the local work among the items that leave the disk for a Git directory
 /// ([`leaving_for_ignored`]): a file this disk holds that is new or changed since the base,
 /// and every directory above it that leaves as well, stays at its place on the disk under a
@@ -124,21 +175,24 @@ fn with_present(local: &Tree, synced: &Tree, ids: &BTreeSet<ItemId>) -> (Tree, B
 /// a directory into `.git` takes no more from a disk than a remote delete would: the merge
 /// rules keep a changed or new file over a delete (security review of the `.git` move, M1).
 /// A copy whose name another entry took meanwhile gets a free conflict name, as the merge
-/// gives a colliding loser; the disk follows by a rename. Returns the rekeys from the old to
-/// the new IDs and the conflict copies.
+/// gives a colliding loser; the disk follows by a rename. A change held back for looking
+/// encrypted (`held`) is no local work to keep: a copy of it would publish exactly what the
+/// hold keeps back. Returns the rekeys from the old to the new IDs and the conflict copies.
+#[allow(clippy::too_many_arguments)]
 fn keep_local_work(
     merged: &mut Tree,
     disk: &mut Tree,
     remote: &Tree,
     synced: &Tree,
     rule: &Excluded,
+    held: &BTreeSet<ItemId>,
     labels: &MergeLabels<'_>,
     ids: &mut dyn ItemIds,
 ) -> (Vec<Rekey>, Vec<ConflictCopy>) {
     let leaving = leaving_for_ignored(merged, disk, rule);
     let mut kept: BTreeSet<ItemId> = leaving
         .iter()
-        .filter(|id| synced.get(id) != disk.get(id))
+        .filter(|id| !held.contains(id) && synced.get(id) != disk.get(id))
         .copied()
         .collect();
     // The directories above a kept item that leave too are kept, so the copy has its place.
@@ -254,6 +308,7 @@ pub fn plan(input: PlanInput<'_>, labels: &MergeLabels<'_>, ids: &mut dyn ItemId
     // Restored items first, so a parent both need is recreated rather than skipped.
     let (local, restored) = with_present(input.local, input.synced, input.restore);
     let (local, delayed) = with_present(&local, input.synced, input.delayed);
+    let (local, suspended_parents) = as_synced(&local, input.synced, input.suspended);
     // Ignored entries the base holds (a `.git` a device of version 0.1.0 synced) are taken as
     // present and unchanged: the scan never sees them, and that must not read as a delete
     // (`crate::ignored`).
@@ -272,6 +327,27 @@ pub fn plan(input: PlanInput<'_>, labels: &MergeLabels<'_>, ids: &mut dyn ItemId
     for id in restored.iter().chain(delayed.iter()) {
         disk.remove(id);
     }
+    // A held change stays on the disk as it is: the executor starts from what the disk really
+    // holds there and leaves it alone ([`Plan::skip`]); a parent the planner put back only for
+    // it is not on the disk.
+    let rekeyed: BTreeMap<ItemId, ItemId> = rekeys.iter().map(|r| (r.from, r.to)).collect();
+    for id in &suspended_parents {
+        disk.remove(id);
+    }
+    for id in input.suspended {
+        match input.local.get(id) {
+            Some(node) => {
+                let mut node = node.clone();
+                if let Some(to) = rekeyed.get(&node.parent) {
+                    node.parent = *to;
+                }
+                disk.insert(*id, node);
+            }
+            None => {
+                disk.remove(id);
+            }
+        }
+    }
     remove_ignored(&mut disk, &rule);
     let (kept, kept_copies) = keep_local_work(
         &mut merged,
@@ -279,6 +355,7 @@ pub fn plan(input: PlanInput<'_>, labels: &MergeLabels<'_>, ids: &mut dyn ItemId
         input.remote,
         input.synced,
         &rule,
+        input.suspended,
         labels,
         ids,
     );
@@ -300,6 +377,11 @@ pub fn plan(input: PlanInput<'_>, labels: &MergeLabels<'_>, ids: &mut dyn ItemId
     // exception: it leaves the disk ([`leaving_for_ignored`]).
     let leaving = leaving_for_ignored(&merged, &disk, &rule);
     let mut skip = delayed;
+    skip.extend(input.suspended.iter().copied());
+    skip.extend(suspended_parents);
+    // A directory the target drops that holds a held change on the disk stays as well: its
+    // delete could never finish, and it would be tried again in every round.
+    skip.extend(held_ancestors(&disk, &merged, input.suspended));
     skip.extend(
         ignored_items(&merged, &rule)
             .into_iter()
@@ -382,6 +464,7 @@ mod tests {
                 delayed: &empty,
                 restore: &empty,
                 excluded: &Excluded::none(),
+                suspended: &empty,
             },
             &labels(&words),
             &mut Ids(0),
@@ -408,6 +491,7 @@ mod tests {
                 delayed: &delayed,
                 restore: &empty,
                 excluded: &Excluded::none(),
+                suspended: &empty,
             },
             &labels(&words),
             &mut Ids(0),
@@ -425,6 +509,7 @@ mod tests {
                 delayed: &empty,
                 restore: &empty,
                 excluded: &Excluded::none(),
+                suspended: &empty,
             },
             &labels(&words),
             &mut Ids(0),
@@ -449,6 +534,7 @@ mod tests {
                 delayed: &empty,
                 restore: &restore,
                 excluded: &Excluded::none(),
+                suspended: &empty,
             },
             &labels(&words),
             &mut Ids(0),
@@ -456,6 +542,114 @@ mod tests {
         assert!(!p.publish);
         assert!(p.skip.is_empty());
         assert!(p.merged.contains(&id(3)) && !p.disk.contains(&id(3)));
+    }
+
+    #[test]
+    fn suspended_changes_are_held_on_their_own() {
+        let t = base();
+        let mut local = t.clone();
+        // A changed file to hold, a new file to hold, and an ordinary change next to them.
+        local.insert(id(2), Node::file(id(1), "a", file(42)));
+        local.insert(id(5), Node::file(ROOT, "b.locked", file(5)));
+        local.insert(id(6), Node::file(ROOT, "c", file(6)));
+        let suspended: BTreeSet<ItemId> = [id(2), id(5)].into();
+        let empty = BTreeSet::new();
+        let words = LabelWords::default();
+        let p = plan(
+            PlanInput {
+                remote: &t,
+                synced: &t,
+                local: &local,
+                delayed: &empty,
+                restore: &empty,
+                excluded: &Excluded::none(),
+                suspended: &suspended,
+            },
+            &labels(&words),
+            &mut Ids(0),
+        );
+        assert!(p.publish, "the ordinary change goes out");
+        assert_eq!(p.merged.get(&id(2)), t.get(&id(2)), "the synced version");
+        assert!(!p.merged.contains(&id(5)), "the new file is left out");
+        assert!(p.merged.contains(&id(6)));
+        // The executor starts from the disk as it is and leaves both alone.
+        assert_eq!(p.disk.get(&id(2)), local.get(&id(2)));
+        assert_eq!(p.disk.get(&id(5)), local.get(&id(5)));
+        assert!(p.skip.contains(&id(2)) && p.skip.contains(&id(5)));
+        assert!(!p.skip.contains(&id(6)));
+        assert!(p.local_deletes.is_empty());
+        // A held file deleted afterwards is no delete either.
+        local.remove(&id(2));
+        let p = plan(
+            PlanInput {
+                remote: &t,
+                synced: &t,
+                local: &local,
+                delayed: &empty,
+                restore: &empty,
+                excluded: &Excluded::none(),
+                suspended: &suspended,
+            },
+            &labels(&words),
+            &mut Ids(0),
+        );
+        assert!(p.local_deletes.is_empty());
+        assert!(p.merged.contains(&id(2)) && !p.disk.contains(&id(2)));
+    }
+
+    fn plan_held(remote: &Tree, local: &Tree, held: &BTreeSet<ItemId>) -> Plan {
+        let empty = BTreeSet::new();
+        let words = LabelWords::default();
+        plan(
+            PlanInput {
+                remote,
+                synced: &base(),
+                local,
+                delayed: &empty,
+                restore: &empty,
+                excluded: &Excluded::none(),
+                suspended: held,
+            },
+            &labels(&words),
+            &mut Ids(0),
+        )
+    }
+
+    #[test]
+    fn a_held_change_moved_into_git_by_another_device_is_no_local_work_to_keep() {
+        // Another device renamed `d/` to `.git` (version 0.1.0); `d/a` is held here.
+        let mut remote = base();
+        remote.insert(id(1), Node::dir(ROOT, ".git"));
+        let mut local = base();
+        local.insert(id(2), Node::file(id(1), "a", file(42)));
+        let held: BTreeSet<ItemId> = [id(2)].into();
+        let p = plan_held(&remote, &local, &held);
+        assert!(p.copies.is_empty() && p.rekeys.is_empty(), "no copy of it");
+        assert!(
+            p.merged
+                .iter()
+                .all(|(_, n)| n.kind.file() != Some(&file(42))),
+            "the held version is in no tree to publish"
+        );
+        assert!(p.skip.contains(&id(2)));
+    }
+
+    #[test]
+    fn a_directory_another_device_deleted_stays_while_it_holds_a_held_change() {
+        let mut remote = base();
+        remote.remove(&id(2));
+        remote.remove(&id(1));
+        let mut local = base();
+        local.insert(id(2), Node::file(id(1), "a", file(42)));
+        let held: BTreeSet<ItemId> = [id(2)].into();
+        let p = plan_held(&remote, &local, &held);
+        assert!(!p.merged.contains(&id(1)) && !p.merged.contains(&id(2)));
+        assert!(
+            p.skip.contains(&id(1)),
+            "the directory is not deleted under it"
+        );
+        assert!(p.skip.contains(&id(2)));
+        assert_eq!(held_ancestors(&p.disk, &p.merged, &held), [id(1)].into());
     }
 
     /// `d/.git/config` and `d/.git/HEAD` in the base and on the server, as a device of version
@@ -479,6 +673,7 @@ mod tests {
                 delayed: &empty,
                 restore: &empty,
                 excluded: &Excluded::none(),
+                suspended: &empty,
             },
             &labels(&words),
             &mut Ids(0),
@@ -570,6 +765,7 @@ mod tests {
                 delayed: &empty,
                 restore: &empty,
                 excluded: &rule,
+                suspended: &empty,
             },
             &labels(&words),
             &mut Ids(0),

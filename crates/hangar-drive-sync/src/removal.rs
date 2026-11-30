@@ -32,6 +32,8 @@
 
 use std::collections::BTreeSet;
 
+use hangar_drive_protocol::ids::FolderId;
+
 use hangar_drive_crypto::commit::{ChainError, RemovedHead};
 use hangar_drive_crypto::epoch::BarrierPermit;
 use hangar_drive_crypto::Entropy;
@@ -67,6 +69,11 @@ pub struct RemovalJob {
     pub targets: Vec<DeviceId>,
     /// The step reached.
     pub phase: RemovalPhase,
+    /// Folders that did not open when the barriers were written (their stored state does not
+    /// read, or a newer version stopped them): each gets its barrier once it opens
+    /// ([`write_later_barrier`]). Kept across later removals, whose barrier covers them too.
+    #[serde(default)]
+    pub later: BTreeSet<FolderId>,
 }
 
 /// What a removal (or its takeover) did.
@@ -78,6 +85,8 @@ pub struct RemovalOutcome {
     pub barriers: usize,
     /// Heads of removed devices let in before a barrier, for "Undo a device".
     pub removed_heads: Vec<RemovedHead>,
+    /// Folders whose barrier follows once they open ([`RemovalJob::later`]).
+    pub later: usize,
 }
 
 /// The ports the job needs besides the folders.
@@ -121,20 +130,57 @@ pub fn remove_devices(
     folders: &mut [(&mut FolderSync, &dyn FileSystem)],
     targets: &[DeviceId],
 ) -> Result<RemovalOutcome, SyncError> {
+    remove_devices_later(jx, folders, targets, &BTreeSet::new())
+}
+
+/// [`remove_devices`], with `later` the folders that did not open: their barriers are written
+/// once they do ([`write_later_barrier`]).
+pub fn remove_devices_later(
+    jx: &mut JobCtx<'_>,
+    folders: &mut [(&mut FolderSync, &dyn FileSystem)],
+    targets: &[DeviceId],
+    later: &BTreeSet<FolderId>,
+) -> Result<RemovalOutcome, SyncError> {
     if targets.is_empty() || targets.contains(jx.account.device()) {
         return Err(SyncError::Invalid(
             "a device cannot remove itself or nothing",
         ));
     }
-    let mut job = match load_job(jx.store)? {
+    let stored = load_job(jx.store)?;
+    let mut job = match stored {
         Some(job) if job.phase != RemovalPhase::Done => job,
-        _ => RemovalJob {
+        other => RemovalJob {
             targets: targets.to_vec(),
             phase: RemovalPhase::Appending,
+            later: other.map(|job| job.later).unwrap_or_default(),
         },
     };
+    job.later.extend(later.iter().copied());
     save_job(jx.store, &job)?;
     resume(jx, folders, &mut job)
+}
+
+/// The barrier of a folder that did not open when this device removed a device
+/// ([`RemovalJob::later`]), now that it opened; nothing for any other folder. A failure leaves
+/// the folder on the list for the next time it opens. Returns whether a barrier was written.
+pub fn write_later_barrier(
+    jx: &mut JobCtx<'_>,
+    folder: &mut FolderSync,
+    fs: &dyn FileSystem,
+) -> Result<bool, SyncError> {
+    let Some(mut job) = load_job(jx.store)? else {
+        return Ok(false);
+    };
+    if !job.later.contains(folder.id()) {
+        return Ok(false);
+    }
+    let permit = BarrierPermit::of_own_removal(jx.account.state(), jx.account.device())
+        .ok_or(SyncError::Invalid("no removal to write barriers for"))?;
+    let mut outcome = RemovalOutcome::default();
+    let written = write_barrier_if_due(jx, folder, fs, Mode::Removing(&permit), &mut outcome)?;
+    job.later.remove(folder.id());
+    save_job(jx.store, &job)?;
+    Ok(written)
 }
 
 /// Resumes an open job of this device, or completes the re-seal of another device whose
@@ -234,6 +280,7 @@ fn resume(
         job.phase = RemovalPhase::Done;
         save_job(jx.store, job)?;
     }
+    outcome.later = job.later.len();
     Ok(outcome)
 }
 

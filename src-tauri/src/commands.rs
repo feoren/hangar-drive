@@ -422,6 +422,16 @@ pub enum MassDeleteDecision {
     Delete,
 }
 
+/// The person's answer after a folder stopped for changes that look encrypted.
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum SuspiciousDecision {
+    /// Put the changed files in the recycle bin and bring the server's versions back.
+    Revert,
+    /// "That was me": the changes go out.
+    Continue,
+}
+
 // ---------------------------------------------------------------------------------------------
 // Helpers
 
@@ -1915,6 +1925,61 @@ async fn resolve_incoming(
     Ok(MassDeleteOutcome::Resolved { count })
 }
 
+/// The decision after a folder stopped for changes that look encrypted (ADR 0001, amendment
+/// "suspicious local changes"). "Get the server's state back" runs at once: the changed files
+/// go to the recycle bin. "That was me" sends files that may be encrypted to every device, so
+/// it asks once more in a native dialog with the folder and the number of files, and lets go
+/// exactly the stop that number was read from.
+#[tauri::command]
+pub async fn resolve_suspicious(
+    app: AppHandle,
+    shell: State<'_, Shell>,
+    warning_id: String,
+    decision: SuspiciousDecision,
+) -> Answer<MassDeleteOutcome> {
+    decide_suspicious(&shell, &Native(&app), warning_id, decision).await
+}
+
+async fn decide_suspicious(
+    shell: &Shell,
+    asker: &impl Ask,
+    warning_id: String,
+    decision: SuspiciousDecision,
+) -> Answer<MassDeleteOutcome> {
+    let probe = warning_id.clone();
+    let (folder, folder_name, count, revision) = shell
+        .engine(move |core| {
+            let snapshot = core.snapshot();
+            let (folder, name, count) = snapshot
+                .warnings
+                .iter()
+                .find_map(|w| match w {
+                    Warning::SuspiciousChanges {
+                        id,
+                        folder_id,
+                        folder_name,
+                        count,
+                    } if *id == probe => Some((folder_id.clone(), folder_name.clone(), *count)),
+                    _ => None,
+                })
+                .ok_or(SyncError::Invalid("unknown warning"))?;
+            let revision = core.suspicious_revision(&folder)?;
+            Ok((folder, name, count, revision))
+        })
+        .await?;
+    let revert = decision == SuspiciousDecision::Revert;
+    if !revert {
+        let confirm = crate::confirm::suspicious_continue(shell.language(), &folder_name, count);
+        if !asker.ask(shell, confirm).await? {
+            return Ok(MassDeleteOutcome::Declined);
+        }
+    }
+    let count = shell
+        .engine(move |core| core.resolve_suspicious(&folder, revert, revision))
+        .await?;
+    Ok(MassDeleteOutcome::Resolved { count })
+}
+
 #[tauri::command]
 pub async fn find_missing_folder(
     app: AppHandle,
@@ -3010,6 +3075,7 @@ macro_rules! command_handler {
             $crate::commands::resolve_mass_delete,
             $crate::commands::list_incoming_delete,
             $crate::commands::resolve_incoming_delete,
+            $crate::commands::resolve_suspicious,
             $crate::commands::find_missing_folder,
             $crate::commands::check_older_state,
             $crate::commands::reanchor,
@@ -3124,6 +3190,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "resolve_mass_delete",
     "list_incoming_delete",
     "resolve_incoming_delete",
+    "resolve_suspicious",
     "find_missing_folder",
     "check_older_state",
     "reanchor",
@@ -3330,6 +3397,7 @@ mod tests {
             status: hangar_drive_sync::api::FolderStatus::UpToDate,
             freeze_days: None,
             not_synced_count: 0,
+            held_count: 0,
             bytes,
             file_count: bytes.map(|_| 12),
             excluded_count: 2,
@@ -3343,6 +3411,7 @@ mod tests {
                 "status": { "kind": "upToDate" },
                 "freezeDays": null,
                 "notSyncedCount": 0,
+                "heldCount": 0,
                 "bytes": 2400,
                 "fileCount": 12,
                 "excludedCount": 2
@@ -3378,6 +3447,16 @@ mod tests {
         let unscanned = serde_json::to_value(folder(None)).unwrap();
         assert_eq!(unscanned["bytes"], json!(null));
         assert_eq!(unscanned["fileCount"], json!(null));
+        // A file held back for looking encrypted, with the time it goes out by itself.
+        assert_eq!(
+            serde_json::to_value(NotSyncedEntry {
+                path: "a/b.docx".into(),
+                reason: "suspicious".into(),
+                until: Some(5),
+            })
+            .unwrap(),
+            json!({ "path": "a/b.docx", "reason": "suspicious", "until": 5 })
+        );
         // The suspect warning and the server notices, as src/backend/tauri/decoders.ts reads
         // them (ADR 0001, section 5).
         let suspect = hangar_drive_sync::api::Warning::Suspect {
@@ -3635,6 +3714,19 @@ mod tests {
             .unwrap_err();
             assert_eq!(error.kind, hangar_drive_sync::error::ErrorKind::Invalid);
             assert!(lock(&asked).is_empty(), "{id}");
+        }
+        // So does the question after suspicious changes, with either answer.
+        for decision in [SuspiciousDecision::Continue, SuspiciousDecision::Revert] {
+            let asked = std::sync::Mutex::new(Vec::new());
+            let error = tauri::async_runtime::block_on(decide_suspicious(
+                &shell,
+                &Fixed(true, &asked),
+                "massDelete-x".to_owned(),
+                decision,
+            ))
+            .unwrap_err();
+            assert_eq!(error.kind, hangar_drive_sync::error::ErrorKind::Invalid);
+            assert!(lock(&asked).is_empty(), "{decision:?}");
         }
         let snapshot = tauri::async_runtime::block_on(fresh_snapshot(&shell)).unwrap();
         assert_eq!(
@@ -4527,6 +4619,11 @@ mod tests {
                 "resolve_incoming_delete",
                 "resolve_incoming",
                 "core.resolve_incoming_delete(",
+            ),
+            (
+                "resolve_suspicious",
+                "decide_suspicious",
+                "core.resolve_suspicious(",
             ),
             (
                 "add_account_folder",

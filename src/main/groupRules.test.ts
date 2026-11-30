@@ -31,6 +31,7 @@ function folder(id: string, name: string, path = `C:\\${name}`): Folder {
     status: { kind: "upToDate" },
     freezeDays: null,
     notSyncedCount: 0,
+    heldCount: 0,
     bytes: null,
     fileCount: null,
     excludedCount: 0,

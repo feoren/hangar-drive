@@ -57,6 +57,10 @@ export type OpenDialog =
   | { readonly kind: "serverCompare" }
   | { readonly kind: "reanchor"; readonly folderId: string; readonly folderName: string }
   | { readonly kind: "suspect"; readonly warning: Extract<Warning, { kind: "suspect" }> }
+  | {
+      readonly kind: "suspicious";
+      readonly warning: Extract<Warning, { kind: "suspiciousChanges" }>;
+    }
   | { readonly kind: "notMe" }
   /**
    * A new recovery code, from the banner of an account without a valid one or from the reminder

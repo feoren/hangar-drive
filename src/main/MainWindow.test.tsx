@@ -286,6 +286,11 @@ describe("status", () => {
 describe("banners", () => {
   it.each<[ScenarioId, string, string[]]>([
     ["suspect", "Auf „Büro-PC“ wurden sehr viele Dateien verändert", ["Was jetzt?", "Das war ich"]],
+    [
+      "suspicious",
+      "In „Hangar Drive“ wirken 214 Dateien plötzlich verschlüsselt",
+      ["Stand vom Server zurückholen", "Was jetzt?"],
+    ],
     ["massDelete", "342 Dateien gelöscht", ["Entscheiden"]],
     ["incomingDelete", "Büro-PC hat 342 Dateien in „Fotos“ gelöscht", ["Entscheiden"]],
     [
@@ -479,6 +484,53 @@ describe("banners", () => {
     expect(text()).toContain(
       "Ausgeblendet auf diesem Gerät. Auf deinen anderen Geräten siehst du den Hinweis noch.",
     );
+  });
+
+  // ADR 0001, amendment "suspicious local changes": the versions from before come back in one
+  // click from the red banner, and nothing is asked, since the encrypted versions go to the
+  // recycle bin.
+  it("takes the server's state back from the banner in one click", async () => {
+    const { mock } = await renderApp("suspicious");
+    expect(banner()?.className).toContain("banner-danger");
+    expect(banner()?.textContent).toContain(
+      "Auf dem Server und deinen anderen Geräten sind sie noch wie vorher.",
+    );
+    await click("Stand vom Server zurückholen");
+    expect(mock.calls).toContain("resolveSuspicious:revert");
+    expect(text()).toContain("214 Dateien kommen vom Server zurück.");
+  });
+
+  it("lets the changes go only after the native question", async () => {
+    const { mock } = await renderApp("suspicious");
+    await click("Was jetzt?");
+    expect(dialog()?.getAttribute("role")).toBe("alertdialog");
+    expect(dialogTitle()).toBe("In „Hangar Drive“ wirken 214 Dateien plötzlich verschlüsselt");
+    const revert = button("Stand vom Server zurückholen");
+    expect(document.activeElement).toBe(revert);
+    expect(revert.className).toContain("primary");
+    expect(text()).toContain("Trenne dieses Gerät vom Netz");
+    expect(text()).toContain("gerade gelöschte Originale kommen wieder");
+    // "No" in the native question leaves the folder stopped and the dialog open.
+    mock.controls.nativeConfirm = "no";
+    await click("Das war ich");
+    expect(mock.calls).toContain("resolveSuspicious:continue");
+    expect(text()).not.toContain("Der Abgleich läuft weiter.");
+    mock.controls.nativeConfirm = "yes";
+    await click("Das war ich");
+    expect(text()).toContain("Der Abgleich läuft weiter.");
+    expect(maybeButton("Einen früheren Stand wählen")).toBeUndefined();
+    await click("Schließen");
+    expect(banner()).toBeNull();
+  });
+
+  it("offers an earlier state of the folder once the server's state is back", async () => {
+    const { mock } = await renderApp("suspicious");
+    await click("Was jetzt?");
+    await click("Stand vom Server zurückholen");
+    expect(mock.calls).toContain("resolveSuspicious:revert");
+    expect(text()).toContain("214 Dateien kommen vom Server zurück.");
+    await click("Einen früheren Stand wählen");
+    expect(mock.calls.some((call) => call.startsWith("getTimeline"))).toBe(true);
   });
 
   it("checks an older state again", async () => {
@@ -943,6 +995,21 @@ describe("folders", () => {
     const path = title?.querySelector(".row-sub")?.getAttribute("title") ?? "";
     expect(path).not.toBe("");
     expect(row?.closest(".row-main")?.getAttribute("aria-label")).toContain(path);
+  });
+
+  // ADR 0001, amendment "suspicious local changes": files held back below the threshold are not
+  // "up to date"; the status names them as skipped and opens their list with the reason.
+  it("names files held back for looking encrypted in the status and their list", async () => {
+    const { mock } = await renderApp("suspiciousHeld");
+    const status = document.querySelector<HTMLElement>('.row-status[data-hint="notSynced"]');
+    expect(status?.textContent).toBe("2 ausgelassen");
+    expect(status?.getAttribute("title")).toBe("Aktuell, 2 Dateien zurückgehalten");
+    expect(document.querySelector('.row-hint[data-hint="notSynced"]')).toBeNull();
+    if (status === null) throw new Error("no status");
+    await click(status);
+    expect(mock.calls).toContain("listNotSynced:f-main");
+    expect(dialogTitle()).toBe("2 Einträge werden nicht synchronisiert");
+    expect(text()).toContain("Wirkt verschlüsselt, wird bis");
   });
 
   it("reaches the entries left out from the row menu too, for the keyboard", async () => {

@@ -57,7 +57,7 @@ use crate::interrupt::Interrupt;
 use crate::names::LabelWords;
 use crate::ports::{Clock, FileSystem, FsError, Keychain, NetError, ServerApi, Store};
 use crate::progress::Live;
-use crate::removal::{accept_removed_heads, complete_pending, remove_devices, JobCtx};
+use crate::removal::{accept_removed_heads, complete_pending, remove_devices_later, JobCtx};
 use crate::traffic::TrafficCounter;
 use crate::tree::{FileVersion, NodeKind, Tree, ROOT};
 use crate::watch::{ChangeSource, FolderWatcher, Waker};
@@ -364,6 +364,15 @@ struct LocalFolder {
     sums: std::cell::RefCell<Option<(crate::folder::SummaryKey, FolderSums)>>,
 }
 
+/// A folder of the stored list that did not open ([`EngineCore::open`]).
+struct UnopenedFolder {
+    name: String,
+    path: String,
+    /// [`StopReasonApi::Unknown`] for a stop reason of a newer version,
+    /// [`StopReasonApi::Unreadable`] for metadata that does not read.
+    reason: StopReasonApi,
+}
+
 /// The window's numbers of one folder, all from one walk of its trees.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct FolderSums {
@@ -516,6 +525,11 @@ pub struct EngineCore {
     account: Option<Account>,
     server: Option<Box<dyn ServerApi>>,
     folders: BTreeMap<FolderId, LocalFolder>,
+    /// Folders of the stored list that did not open at start: their metadata does not read, or
+    /// a newer version stopped them for a reason this one does not know. They show as stopped
+    /// with an unknown reason; nothing works on them and nothing of their stored state is
+    /// written, so the newer version finds it as it left it.
+    unopened: BTreeMap<FolderId, UnopenedFolder>,
     activity: VecDeque<ActivityEntry>,
     notices: Vec<ServerNotice>,
     /// Use and quota from the server's last quota notice; the storage line shows it.
@@ -679,6 +693,7 @@ impl EngineCore {
             account,
             server: None,
             folders: BTreeMap::new(),
+            unopened: BTreeMap::new(),
             activity: VecDeque::new(),
             notices: Vec::new(),
             storage: None,
@@ -725,8 +740,10 @@ impl EngineCore {
             }
         }
         core.connect()?;
+        // A folder that does not open keeps no other folder from syncing
+        // ([`Self::open_stored_folder`]).
         for (id, path) in core.persisted.folders.clone() {
-            core.open_folder_at(id, &path)?;
+            core.open_stored_folder(id, &path);
         }
         Ok(core)
     }
@@ -761,22 +778,83 @@ impl EngineCore {
     }
 
     fn open_folder_at(&mut self, id: FolderId, path: &str) -> Result<(), SyncError> {
+        let sync = self.load_folder_sync(id)?;
+        let (fs, watcher) = (self.ports.fs)(Path::new(path))?;
+        self.insert_folder(id, path, sync, fs, watcher);
+        Ok(())
+    }
+
+    /// A folder's stored state, or a new one; refused for a folder a newer version stopped for
+    /// a reason this one does not know ([`StopReason::Unknown`]).
+    fn load_folder_sync(&self, id: FolderId) -> Result<FolderSync, SyncError> {
         let Some(account) = &self.account else {
             return Err(SyncError::NotSetUp("no account"));
         };
         let sync = match FolderSync::load(account, id, &*self.ports.store)? {
             Some(s) => s,
-            None => {
-                let name = account
-                    .folders()
-                    .into_iter()
-                    .find(|f| f.folder == id)
-                    .map(|f| f.name)
-                    .unwrap_or_default();
-                FolderSync::new(account, id, &name)
+            None => FolderSync::new(account, id, &self.account_folder_name(&id)),
+        };
+        if sync.state() == FolderState::Stopped(StopReason::Unknown) {
+            return Err(SyncError::Invalid(
+                "a newer version of the app stopped the folder",
+            ));
+        }
+        Ok(sync)
+    }
+
+    /// The folder's name in the account, empty when the account does not list it.
+    fn account_folder_name(&self, id: &FolderId) -> String {
+        self.account
+            .as_ref()
+            .and_then(|a| a.folders().into_iter().find(|f| f.folder == *id))
+            .map(|f| f.name)
+            .unwrap_or_default()
+    }
+
+    /// A folder of the stored list at start. A place that does not open (the folder or its
+    /// drive is gone, or it is no directory) stops the folder as missing, so the window offers
+    /// to find it or download it again, on a root that refuses every call
+    /// ([`crate::ports::NoLocalRoot`]). Metadata that does not read, or a stop reason of a newer
+    /// version, leaves the folder in [`Self::unopened`]. Either way the other folders sync, and
+    /// the stored state stays as it is. Nothing is logged: a path or a name would be personal.
+    fn open_stored_folder(&mut self, id: FolderId, path: &str) {
+        let mut sync = match self.load_folder_sync(id) {
+            Ok(sync) => sync,
+            Err(e) => {
+                let reason = if matches!(e, SyncError::Invalid(_)) {
+                    StopReasonApi::Unknown
+                } else {
+                    StopReasonApi::Unreadable
+                };
+                let name = self.account_folder_name(&id);
+                self.unopened.insert(
+                    id,
+                    UnopenedFolder {
+                        name,
+                        path: path.to_owned(),
+                        reason,
+                    },
+                );
+                return;
             }
         };
-        let (fs, watcher) = (self.ports.fs)(Path::new(path))?;
+        match (self.ports.fs)(Path::new(path)) {
+            Ok((fs, watcher)) => self.insert_folder(id, path, sync, fs, watcher),
+            Err(_) => {
+                sync.stop_missing();
+                self.insert_folder(id, path, sync, Box::new(crate::ports::NoLocalRoot), None);
+            }
+        }
+    }
+
+    fn insert_folder(
+        &mut self,
+        id: FolderId,
+        path: &str,
+        sync: FolderSync,
+        fs: Box<dyn FileSystem>,
+        watcher: Option<Box<dyn ChangeSource>>,
+    ) {
         if let (Some(watcher), Some(waker)) = (&watcher, &self.waker) {
             watcher.set_waker(waker.clone());
         }
@@ -794,7 +872,31 @@ impl EngineCore {
                 sums: std::cell::RefCell::new(None),
             },
         );
-        Ok(())
+        self.unopened.remove(&id);
+        self.write_later_barrier(id);
+    }
+
+    /// The barrier a device removal left for this folder because it did not open then
+    /// ([`crate::removal::write_later_barrier`]). Without a connection, or when it fails, the
+    /// folder stays on the job's list and the next opening tries again; a delta with heads of
+    /// the removed device stops the folder in its round meanwhile (security review H1).
+    fn write_later_barrier(&mut self, id: FolderId) {
+        let (Some(account), Some(server)) = (self.account.as_mut(), self.server.as_mut()) else {
+            return;
+        };
+        let Some(f) = self.folders.get_mut(&id) else {
+            return;
+        };
+        let mut jx = JobCtx {
+            account,
+            server: server.as_mut(),
+            keychain: &mut *self.ports.keychain,
+            store: &mut *self.ports.store,
+            clock: &*self.ports.clock,
+            entropy: &mut *self.ports.entropy,
+            settings: &self.folder_settings,
+        };
+        let _ = crate::removal::write_later_barrier(&mut jx, &mut f.sync, &*f.fs);
     }
 
     fn now(&self) -> i64 {
@@ -1504,6 +1606,12 @@ impl EngineCore {
             FolderState::Stopped(StopReason::LocalTooLarge) => FolderStatus::Stopped {
                 reason: StopReasonApi::TooLarge,
             },
+            FolderState::Stopped(StopReason::Suspicious) => FolderStatus::Stopped {
+                reason: StopReasonApi::Suspicious,
+            },
+            FolderState::Stopped(StopReason::Unknown) => FolderStatus::Stopped {
+                reason: StopReasonApi::Unknown,
+            },
             FolderState::Stopped(_) => FolderStatus::Stopped {
                 reason: StopReasonApi::Missing,
             },
@@ -1554,10 +1662,19 @@ impl EngineCore {
         // directories this device excludes never come to this disk, so they are nothing to
         // wait for.
         let rule = f.sync.excluded();
+        // Files held back for looking encrypted (ADR 0001, amendment "suspicious local
+        // changes") wait a day without a transfer either way; counted, the folder would show
+        // an upload that never moves.
+        let held = &f.sync.meta().suspicious;
         let files = |t: &Tree, other: &Tree| {
             let ignored = crate::ignored::ignored_items(t, &rule);
             t.iter()
-                .filter(|(id, n)| !n.is_dir() && other.get(id) != Some(*n) && !ignored.contains(id))
+                .filter(|(id, n)| {
+                    !n.is_dir()
+                        && other.get(id) != Some(*n)
+                        && !ignored.contains(id)
+                        && !held.contains_key(id)
+                })
                 .count() as u64
         };
         let skip = f.sync.cannot_sync().len() as u64;
@@ -1589,13 +1706,18 @@ impl EngineCore {
             return 0;
         }
         let skip = f.sync.cannot_sync();
-        // Large files held back for the device's conditions wait and move no bytes now.
+        let held = &f.sync.meta().suspicious;
+        // Large files held back for the device's conditions wait and move no bytes now, and so
+        // do files held back for looking encrypted.
         let rule = f.sync.excluded();
         let new_content = |t: &Tree, other: &Tree| -> u64 {
             let ignored = crate::ignored::ignored_items(t, &rule);
             t.iter()
                 .filter(|(id, _)| {
-                    !skip.contains_key(id) && !ignored.contains(id) && !f.sync.holds_download(id)
+                    !skip.contains_key(id)
+                        && !ignored.contains(id)
+                        && !held.contains_key(id)
+                        && !f.sync.holds_download(id)
                 })
                 .filter_map(|(id, n)| {
                     let v = n.kind.file()?;
@@ -1637,6 +1759,16 @@ impl EngineCore {
         }
     }
 
+    /// Files of an active folder held back for looking encrypted (ADR 0001, amendment
+    /// "suspicious local changes"). A stopped folder asks for them in its warning instead.
+    fn held_count(f: &LocalFolder) -> u64 {
+        if f.sync.state() == FolderState::Active {
+            f.sync.suspicious_files() as u64
+        } else {
+            0
+        }
+    }
+
     /// Everything the window shows.
     pub fn snapshot(&self) -> Snapshot {
         let mut warnings = Vec::new();
@@ -1650,13 +1782,15 @@ impl EngineCore {
             let sums = Self::sums(f);
             pending_files += sums.up + sums.down;
             bytes_left = bytes_left.saturating_add(sums.bytes_left);
+            let held = Self::held_count(f);
             folders.push(Folder {
                 id: hex_id(id),
                 name: meta.name.clone(),
                 path: f.path.clone(),
                 status: Self::folder_status(f),
                 freeze_days: None,
-                not_synced_count: meta.not_synced.len() as u64,
+                not_synced_count: (meta.not_synced.len() as u64).saturating_add(held),
+                held_count: held,
                 bytes: sums.stats.map(|(_, bytes)| bytes),
                 file_count: sums.stats.map(|(files, _)| files),
                 excluded_count: meta.exclusions.excluded.len() as u64,
@@ -1694,6 +1828,14 @@ impl EngineCore {
                     folder_id: hex_id(id),
                     folder_name: meta.name.clone(),
                 }),
+                FolderState::Stopped(StopReason::Suspicious) => {
+                    warnings.push(Warning::SuspiciousChanges {
+                        id: format!("suspicious-{id}-{}", meta.suspicious_revision),
+                        folder_id: hex_id(id),
+                        folder_name: meta.name.clone(),
+                        count: f.sync.suspicious_files() as u64,
+                    })
+                }
                 FolderState::Stopped(StopReason::RemovedHeads) => {
                     let mut devices: Vec<String> = meta
                         .removed_heads
@@ -1778,6 +1920,20 @@ impl EngineCore {
                 .keys()
                 .filter(|i| !self.persisted.ignored_names.contains(&format!("{id}:{i}")))
                 .count() as u64;
+        }
+        for (id, u) in &self.unopened {
+            folders.push(Folder {
+                id: hex_id(id),
+                name: u.name.clone(),
+                path: u.path.clone(),
+                status: FolderStatus::Stopped { reason: u.reason },
+                freeze_days: None,
+                not_synced_count: 0,
+                held_count: 0,
+                bytes: None,
+                file_count: None,
+                excluded_count: 0,
+            });
         }
         let needed: u64 = self
             .folders
@@ -3662,18 +3818,33 @@ impl EngineCore {
         Ok(())
     }
 
-    /// Entries never synced (`listNotSynced`).
+    /// Entries never synced (`listNotSynced`), and first the files an active folder holds back
+    /// for looking encrypted, with the time they go out by themselves (ADR 0001, amendment
+    /// "suspicious local changes").
     pub fn list_not_synced(&self, folder: &str) -> Result<Vec<NotSyncedEntry>, SyncError> {
         let f = self.folder(folder)?;
-        Ok(f.sync
-            .meta()
-            .not_synced
-            .iter()
-            .map(|(path, reason)| NotSyncedEntry {
-                path: path.clone(),
-                reason: if reason == "link" { "link" } else { "system" }.into(),
-            })
-            .collect())
+        let meta = f.sync.meta();
+        let mut entries: Vec<NotSyncedEntry> = Vec::new();
+        if Self::held_count(f) > 0 {
+            let local = f.sync.local();
+            for (id, at) in &meta.suspicious {
+                let Some(path) = local.path(id).or_else(|| f.sync.synced().path(id)) else {
+                    continue;
+                };
+                entries.push(NotSyncedEntry {
+                    path: path.join("/"),
+                    reason: "suspicious".into(),
+                    until: Some(at.saturating_add(crate::folder::SUSPICIOUS_WINDOW_MS)),
+                });
+            }
+            entries.sort_by(|a, b| a.path.cmp(&b.path));
+        }
+        entries.extend(meta.not_synced.iter().map(|(path, reason)| NotSyncedEntry {
+            path: path.clone(),
+            reason: if reason == "link" { "link" } else { "system" }.into(),
+            until: None,
+        }));
+        Ok(entries)
     }
 
     /// The folder safety number of the current head (`getFolderNumber`), after one pull so it
@@ -3744,6 +3915,12 @@ impl EngineCore {
             .ok_or(SyncError::Invalid("unknown folder"))?;
         if f.sync.state() != FolderState::Stopped(StopReason::MarkerMissing) {
             return Err(SyncError::Invalid("the folder is not missing"));
+        }
+        // Before the app creates the place again ([`FolderSync::forget_disk`] refuses as well).
+        if !f.sync.meta().suspicious.is_empty() {
+            return Err(SyncError::Invalid(
+                "files that look encrypted wait for a decision",
+            ));
         }
         let path = f.path.clone();
         self.check_root(&path, Some(id))?;
@@ -3896,6 +4073,36 @@ impl EngineCore {
             .get_mut(&id)
             .ok_or(SyncError::Invalid("unknown folder"))?;
         Ok(f.sync.approve_incoming(revision, &mut *self.ports.store)? as u64)
+    }
+
+    /// The stop for suspicious changes the folder waits on, for binding a decision to what the
+    /// person saw ([`FolderSync::approve_suspicious`]).
+    pub fn suspicious_revision(&self, folder: &str) -> Result<u64, SyncError> {
+        Ok(self.folder(folder)?.sync.meta().suspicious_revision)
+    }
+
+    /// The person's decision after the folder stopped for changes that look encrypted
+    /// (`resolveSuspicious`; ADR 0001, amendment "suspicious local changes"): `revert` puts the
+    /// changed files in the recycle bin and brings the server's versions back; otherwise exactly
+    /// the changes of `revision` go out. Returns the files restored or let go.
+    pub fn resolve_suspicious(
+        &mut self,
+        folder: &str,
+        revert: bool,
+        revision: u64,
+    ) -> Result<u64, SyncError> {
+        if revert {
+            return self.with_ctx(folder, |sync, cx| {
+                sync.revert_suspicious(revision, cx).map(|n| n as u64)
+            });
+        }
+        let id = parse_folder(folder)?;
+        let f = self
+            .folders
+            .get_mut(&id)
+            .ok_or(SyncError::Invalid("unknown folder"))?;
+        Ok(f.sync
+            .approve_suspicious(revision, &mut *self.ports.store)? as u64)
     }
 
     /// Whether the server still shows an older state (`checkOlderState`).
@@ -5149,11 +5356,20 @@ impl EngineCore {
             &mut *self.ports.keychain,
             &mut *self.ports.store,
         )?;
+        // A folder that did not open at start ([`Self::unopened`]) is left out: its stored
+        // state is a newer version's, or does not read. It shows as stopped in the window, and
+        // a removed device's heads that no barrier covers stop it there once it opens again
+        // (security review H1).
+        let mut later: BTreeSet<FolderId> = self.unopened.keys().copied().collect();
         let elsewhere: Vec<FolderId> = account
             .folders()
             .into_iter()
             .map(|f| f.folder)
-            .filter(|f| !self.folders.contains_key(f) && account.ring(f).is_some())
+            .filter(|f| {
+                !self.folders.contains_key(f)
+                    && !self.unopened.contains_key(f)
+                    && account.ring(f).is_some()
+            })
             .collect();
         let mut detached: Vec<FolderSync> = Vec::new();
         for id in elsewhere {
@@ -5163,10 +5379,18 @@ impl EngineCore {
                 .find(|f| f.folder == id)
                 .map(|f| f.name)
                 .unwrap_or_default();
-            detached.push(match FolderSync::load(account, id, &*self.ports.store)? {
-                Some(f) => f,
-                None => FolderSync::new(account, id, &name),
-            });
+            // A stored state that does not read, or that a newer version stopped, keeps the
+            // removal from no other folder; that folder gets its barrier later, as above.
+            match FolderSync::load(account, id, &*self.ports.store) {
+                Ok(Some(f)) if f.state() == FolderState::Stopped(StopReason::Unknown) => {
+                    later.insert(id);
+                }
+                Ok(Some(f)) => detached.push(f),
+                Ok(None) => detached.push(FolderSync::new(account, id, &name)),
+                Err(_) => {
+                    later.insert(id);
+                }
+            }
         }
         // The barrier path reads and writes only the chain, never the disk.
         let nowhere = crate::ports::NoLocalRoot;
@@ -5187,7 +5411,7 @@ impl EngineCore {
             entropy: &mut *self.ports.entropy,
             settings: &self.folder_settings,
         };
-        let outcome = remove_devices(&mut jx, &mut list, targets)?;
+        let outcome = remove_devices_later(&mut jx, &mut list, targets, &later)?;
         Ok(outcome.removed_heads.len())
     }
 

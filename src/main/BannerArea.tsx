@@ -12,6 +12,7 @@ import type { Backend, UpdateOutcome } from "../backend/types";
 import { deleteBody, deleteTitle } from "../problems/MassDeleteDialog";
 import { headsBody } from "../problems/RemovedHeadsDialog";
 import { suspectTitle } from "../problems/SuspectDialog";
+import { suspiciousTitle } from "../problems/SuspiciousDialog";
 import { useBackend, useNow, useSnapshot } from "../ui/backendContext";
 import { Feedback } from "../ui/parts";
 import { errorText, useAction, useLoad } from "../ui/useAsync";
@@ -67,6 +68,32 @@ function content(
     },
   };
   switch (warning.kind) {
+    // Files on this disk look encrypted (UX 9.6): taking the server's state back is one click,
+    // since it loses nothing (the changed files go to the recycle bin); "That was me" is in the
+    // dialog, behind the steps.
+    case "suspiciousChanges":
+      return {
+        title: suspiciousTitle(warning, t),
+        body: t("suspicious.body"),
+        buttons: [
+          {
+            label: t("suspicious.revert"),
+            primary: true,
+            onClick: async () => {
+              const outcome = await backend.resolveSuspicious(warning.id, "revert");
+              return outcome.kind === "resolved"
+                ? t("suspicious.reverted", { count: outcome.count })
+                : null;
+            },
+          },
+          {
+            label: t("suspect.what"),
+            onClick: () => {
+              open({ kind: "suspicious", warning });
+            },
+          },
+        ],
+      };
     case "suspect":
       return {
         title: suspectTitle(warning, t),

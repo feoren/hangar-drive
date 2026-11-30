@@ -61,6 +61,7 @@ export function folders(): Folder[] {
       status: { kind: "upToDate" },
       freezeDays: null,
       notSyncedCount: 0,
+      heldCount: 0,
       bytes: 2_412_000_000,
       fileCount: 1_234,
       excludedCount: 0,
@@ -72,6 +73,7 @@ export function folders(): Folder[] {
       status: { kind: "upToDate" },
       freezeDays: null,
       notSyncedCount: 0,
+      heldCount: 0,
       bytes: 86_300_000_000,
       fileCount: 18_406,
       excludedCount: 0,
@@ -309,10 +311,19 @@ export function exclusions(): GeneratedEntry[] {
 
 export function notSynced(): NotSyncedEntry[] {
   return [
-    { path: "Projekte\\Verknüpfung zu Server.lnk", reason: "link" },
-    { path: "Projekte\\Archiv", reason: "link" },
-    { path: "desktop.ini", reason: "system" },
+    { path: "Projekte\\Verknüpfung zu Server.lnk", reason: "link", until: null },
+    { path: "Projekte\\Archiv", reason: "link", until: null },
+    { path: "desktop.ini", reason: "system", until: null },
   ];
+}
+
+/** Files held back for looking encrypted, the first going out in five hours. */
+export function heldFiles(now: Millis, count: number): NotSyncedEntry[] {
+  return Array.from({ length: count }, (_, i) => ({
+    path: `Projekte\\Angebot ${String(i + 1)}.docx`,
+    reason: "suspicious" as const,
+    until: now + (5 + i) * 60 * 60 * 1000,
+  }));
 }
 
 export function timeline(now: Millis, folderId: string): TimelineEntry[] {

@@ -10,7 +10,7 @@
 //! | Pure core | [`tree`] (the three trees), [`merge`] (ADR 3 merge and the join), [`names`] (conflict and restore labels, N6), [`planner`] (one round), [`apply`] (the disk in a working order), [`changes`] (a folder's recent changes, file by file, in pages) |
 //! | Folder loop | [`folder`] (scan, pull and verify, merge, publish with compare-and-swap and side commit, apply, re-anchor, restore, barrier) |
 //! | Account | [`account`] (log, epochs, rings, records, counter), [`removal`] (removal as a resumable job, N1, N2 and H1), [`recovery`] (the recovery device's one append) |
-//! | Rules | [`exclusions`] (generated directories one device leaves out), [`paging`] (every paged list, M1), [`roots`] (which folders may be sync roots, M4), [`links`] (invite, pairing and recovery links), [`reminder`] (when to remind of the recovery sheet) |
+//! | Rules | [`exclusions`] (generated directories one device leaves out), [`paging`] (every paged list, M1), [`roots`] (which folders may be sync roots, M4), [`links`] (invite, pairing and recovery links), [`reminder`] (when to remind of the recovery sheet), [`shape`] (whether a changed file looks encrypted) |
 //! | Objects | [`codec`] (trees to objects and back), [`chunker`] (4 MiB chunks, parallel hashing with backpressure), [`upload`] (parallel object uploads) |
 //! | Ports | [`ports`] (file system, server API, store, clock, randomness, keychain) |
 //! | Real ports | [`localfs`] (`\\?\` paths, name checks, directories on the way, atomic writes without replacing, locked files, 8.3), [`trash`] (recycle bin and quarantine for incoming deletes), [`watch`] (`notify` 9), [`index`] (SQLite), [`http`] (reqwest, rustls, SPKI pin, SSE), [`traffic`] (byte counts of the connection) |
@@ -45,6 +45,7 @@
 //! | `listExclusions`, `listGenerated`, `answerGenerated`, `includeExcluded` | same names, after the `generated` warning ([`exclusions`]) |
 //! | `listMassDelete`, `resolveMassDelete` | same names (folder ID from the warning) |
 //! | `listIncomingDelete`, `resolveIncomingDelete` | same names, with `incoming_delete_revision` read before the app's native confirmation |
+//! | `resolveSuspicious` | `resolve_suspicious`, with `suspicious_revision` read before the app's native confirmation (folder ID from the warning) |
 //! | `findMissingFolder` | the app's folder picker, then `check_folder` and `relocate_folder` |
 //! | `checkOlderState`, `reanchor` | same names |
 //! | `dismissSuspect` | `dismiss_warning` |
@@ -93,6 +94,7 @@ pub mod recovery;
 pub mod reminder;
 pub mod removal;
 pub mod roots;
+pub mod shape;
 pub mod space;
 pub mod traffic;
 pub mod trash;

@@ -512,6 +512,9 @@ const de = {
   "names.notSynced.other": "{count} Einträge werden nicht synchronisiert",
   "names.notSynced.link": "Verknüpfungen und Links werden nicht synchronisiert.",
   "names.notSynced.system": "Systemdateien werden nicht synchronisiert.",
+  "folder.status.held.one": "Aktuell, {count} Datei zurückgehalten",
+  "folder.status.held.other": "Aktuell, {count} Dateien zurückgehalten",
+  "names.notSynced.suspicious": "Wirkt verschlüsselt, wird bis {time} zurückgehalten.",
 
   // Generated directories excluded per device (UX 6.3, ADR 0001)
   "generated.title.one": "{count} erzeugter Ordner in „{folder}“",
@@ -901,6 +904,30 @@ const de = {
   "suspect.devices": "Geräte ansehen",
   "suspect.step3Elsewhere":
     "Hol den Stand von davor auf einem Gerät zurück, auf dem „{folder}“ synchronisiert wird.",
+  "suspicious.title.one": "In „{folder}“ wirkt {count} Datei plötzlich verschlüsselt",
+  "suspicious.title.other": "In „{folder}“ wirken {count} Dateien plötzlich verschlüsselt",
+  "suspicious.body":
+    "Hangar Drive hat sie zurückgehalten, keine davon wurde hochgeladen. Auf dem Server und deinen anderen Geräten sind sie noch wie vorher. Das kann ein Schadprogramm sein.",
+  "suspicious.step1": "Trenne dieses Gerät vom Netz und prüfe es mit deinem Virenschutz.",
+  "suspicious.step2":
+    "Hol die Dateien vom Server zurück. Die verschlüsselt wirkenden Fassungen kommen in den Papierkorb, gerade gelöschte Originale kommen wieder.",
+  "suspicious.revert": "Stand vom Server zurückholen",
+  "suspicious.reverted.one": "{count} Datei kommt vom Server zurück.",
+  "suspicious.reverted.other": "{count} Dateien kommen vom Server zurück.",
+  "suspicious.older": "Einen früheren Stand wählen",
+  "suspicious.me": "Das war ich",
+  "suspicious.meDone": "Der Abgleich läuft weiter.",
+  "suspicious.ask.one": "{count} Datei aus „{folder}“ an deine anderen Geräte senden?",
+  "suspicious.ask.other": "{count} Dateien aus „{folder}“ an deine anderen Geräte senden?",
+  "suspicious.askBody":
+    "Die Dateien wirken verschlüsselt. Sende sie nur, wenn du sie selbst so verändert hast. Der Stand davor bleibt auf dem Server erhalten.",
+  "suspicious.confirm": "Ja, senden",
+  "folder.reason.suspicious": "Dateien wirken verschlüsselt",
+  "folder.short.stopped.suspicious": "Verdächtige Änderungen",
+  "folder.reason.unknown": "Grund unbekannt, aktualisiere Hangar Drive",
+  "folder.short.stopped.unknown": "Aktualisierung nötig",
+  "folder.reason.unreadable": "gespeicherter Zustand nicht lesbar",
+  "folder.short.stopped.unreadable": "Zustand beschädigt",
 
   // Devices (UX 13.9)
   "devices.title": "Deine Geräte",
@@ -1528,6 +1555,9 @@ const en: Dictionary = {
   "names.notSynced.other": "{count} entries are not synced",
   "names.notSynced.link": "Shortcuts and links are not synced.",
   "names.notSynced.system": "System files are not synced.",
+  "folder.status.held.one": "Up to date, {count} file held back",
+  "folder.status.held.other": "Up to date, {count} files held back",
+  "names.notSynced.suspicious": "Looks encrypted, held back until {time}.",
 
   // Generated directories excluded per device (UX 6.3, ADR 0001)
   "generated.title.one": "{count} generated folder in “{folder}”",
@@ -1906,6 +1936,30 @@ const en: Dictionary = {
     "Check under Devices which device it was, then disconnect it from the network or remove it.",
   "suspect.devices": "View devices",
   "suspect.step3Elsewhere": "Bring back the state from before on a device that syncs “{folder}”.",
+  "suspicious.title.one": "{count} file in “{folder}” suddenly looks encrypted",
+  "suspicious.title.other": "{count} files in “{folder}” suddenly look encrypted",
+  "suspicious.body":
+    "Hangar Drive held them back; none of them was uploaded. On the server and on your other devices they are still as before. This can be malware.",
+  "suspicious.step1": "Disconnect this device from the network and check it with your antivirus.",
+  "suspicious.step2":
+    "Bring the files back from the server. The versions that look encrypted go to the trash, and originals deleted just now come back.",
+  "suspicious.revert": "Get the state from the server",
+  "suspicious.reverted.one": "{count} file comes back from the server.",
+  "suspicious.reverted.other": "{count} files come back from the server.",
+  "suspicious.older": "Choose an earlier state",
+  "suspicious.me": "That was me",
+  "suspicious.meDone": "Syncing goes on.",
+  "suspicious.ask.one": "Send {count} file from “{folder}” to your other devices?",
+  "suspicious.ask.other": "Send {count} files from “{folder}” to your other devices?",
+  "suspicious.askBody":
+    "The files look encrypted. Send them only if you changed them like this yourself. The state from before stays on the server.",
+  "suspicious.confirm": "Yes, send",
+  "folder.reason.suspicious": "files look encrypted",
+  "folder.short.stopped.suspicious": "Suspicious changes",
+  "folder.reason.unknown": "unknown reason, update Hangar Drive",
+  "folder.short.stopped.unknown": "Update needed",
+  "folder.reason.unreadable": "stored state does not read",
+  "folder.short.stopped.unreadable": "State damaged",
 
   "devices.title": "Your devices",
   "devices.add": "Add device",
@@ -2500,6 +2554,9 @@ const el: Dictionary = {
   "names.notSynced.other": "{count} στοιχεία δεν συγχρονίζονται",
   "names.notSynced.link": "Οι συντομεύσεις και οι σύνδεσμοι δεν συγχρονίζονται.",
   "names.notSynced.system": "Τα αρχεία συστήματος δεν συγχρονίζονται.",
+  "folder.status.held.one": "Ενημερωμένο, {count} αρχείο σε αναμονή",
+  "folder.status.held.other": "Ενημερωμένο, {count} αρχεία σε αναμονή",
+  "names.notSynced.suspicious": "Φαίνεται κρυπτογραφημένο, κρατιέται έως {time}.",
 
   // Generated directories excluded per device (UX 6.3, ADR 0001)
   "generated.title.one": "{count} παραγόμενος φάκελος στο «{folder}»",
@@ -2885,6 +2942,34 @@ const el: Dictionary = {
   "suspect.devices": "Προβολή συσκευών",
   "suspect.step3Elsewhere":
     "Επανάφερε την προηγούμενη κατάσταση σε μια συσκευή που συγχρονίζει τον φάκελο «{folder}».",
+  "suspicious.title.one": "Στον φάκελο «{folder}» {count} αρχείο φαίνεται ξαφνικά κρυπτογραφημένο",
+  "suspicious.title.other":
+    "Στον φάκελο «{folder}» {count} αρχεία φαίνονται ξαφνικά κρυπτογραφημένα",
+  "suspicious.body":
+    "Το Hangar Drive τα κράτησε πίσω και δεν ανέβασε κανένα. Στον διακομιστή και στις άλλες συσκευές σου είναι ακόμη όπως πριν. Μπορεί να πρόκειται για κακόβουλο λογισμικό.",
+  "suspicious.step1":
+    "Αποσύνδεσε αυτή τη συσκευή από το δίκτυο και έλεγξέ τη με το πρόγραμμα προστασίας από ιούς.",
+  "suspicious.step2":
+    "Φέρε πίσω τα αρχεία από τον διακομιστή. Οι εκδοχές που φαίνονται κρυπτογραφημένες πηγαίνουν στον κάδο και τα πρωτότυπα που μόλις διαγράφηκαν επιστρέφουν.",
+  "suspicious.revert": "Επαναφορά από τον διακομιστή",
+  "suspicious.reverted.one": "{count} αρχείο επιστρέφει από τον διακομιστή.",
+  "suspicious.reverted.other": "{count} αρχεία επιστρέφουν από τον διακομιστή.",
+  "suspicious.older": "Επιλογή προηγούμενης κατάστασης",
+  "suspicious.me": "Εγώ ήμουν",
+  "suspicious.meDone": "Ο συγχρονισμός συνεχίζεται.",
+  "suspicious.ask.one":
+    "Αποστολή {count} αρχείου από τον φάκελο «{folder}» στις άλλες συσκευές σου;",
+  "suspicious.ask.other":
+    "Αποστολή {count} αρχείων από τον φάκελο «{folder}» στις άλλες συσκευές σου;",
+  "suspicious.askBody":
+    "Τα αρχεία φαίνονται κρυπτογραφημένα. Στείλε τα μόνο αν τα άλλαξες εσύ έτσι. Η προηγούμενη κατάσταση μένει στον διακομιστή.",
+  "suspicious.confirm": "Ναι, αποστολή",
+  "folder.reason.suspicious": "τα αρχεία φαίνονται κρυπτογραφημένα",
+  "folder.short.stopped.suspicious": "Ύποπτες αλλαγές",
+  "folder.reason.unknown": "άγνωστη αιτία, ενημέρωσε το Hangar Drive",
+  "folder.short.stopped.unknown": "Χρειάζεται ενημέρωση",
+  "folder.reason.unreadable": "η αποθηκευμένη κατάσταση δεν διαβάζεται",
+  "folder.short.stopped.unreadable": "Χαλασμένη κατάσταση",
   "devices.title": "Οι συσκευές σου",
   "devices.add": "Προσθήκη συσκευής",
   "devices.this": "Αυτή η συσκευή",
@@ -3514,6 +3599,10 @@ const es: Dictionary = {
   "names.notSynced.other": "{count} elementos no se sincronizan",
   "names.notSynced.link": "Los accesos directos y los enlaces no se sincronizan.",
   "names.notSynced.system": "Los archivos del sistema no se sincronizan.",
+  "folder.status.held.one": "Al día, {count} archivo retenido",
+  "folder.status.held.many": "Al día, {count} de archivos retenidos",
+  "folder.status.held.other": "Al día, {count} archivos retenidos",
+  "names.notSynced.suspicious": "Parece cifrado, retenido hasta {time}.",
 
   // Generated directories excluded per device (UX 6.3, ADR 0001)
   "generated.title.one": "{count} carpeta generada en «{folder}»",
@@ -3938,6 +4027,33 @@ const es: Dictionary = {
   "suspect.devices": "Ver dispositivos",
   "suspect.step3Elsewhere":
     "Recupera el estado anterior en un dispositivo que sincronice «{folder}».",
+  "suspicious.title.one": "En «{folder}», {count} archivo parece cifrado de repente",
+  "suspicious.title.many": "En «{folder}», {count} de archivos parecen cifrados de repente",
+  "suspicious.title.other": "En «{folder}», {count} archivos parecen cifrados de repente",
+  "suspicious.body":
+    "Hangar Drive los ha retenido y no ha subido ninguno. En el servidor y en tus otros dispositivos siguen como antes. Puede tratarse de un programa malicioso.",
+  "suspicious.step1": "Desconecta este dispositivo de la red y analízalo con tu antivirus.",
+  "suspicious.step2":
+    "Recupera los archivos del servidor. Las versiones que parecen cifradas van a la papelera y los originales recién borrados vuelven.",
+  "suspicious.revert": "Recuperar el estado del servidor",
+  "suspicious.reverted.one": "{count} archivo vuelve del servidor.",
+  "suspicious.reverted.many": "{count} de archivos vuelven del servidor.",
+  "suspicious.reverted.other": "{count} archivos vuelven del servidor.",
+  "suspicious.older": "Elegir un estado anterior",
+  "suspicious.me": "He sido yo",
+  "suspicious.meDone": "La sincronización continúa.",
+  "suspicious.ask.one": "¿Enviar {count} archivo de «{folder}» a tus otros dispositivos?",
+  "suspicious.ask.many": "¿Enviar {count} de archivos de «{folder}» a tus otros dispositivos?",
+  "suspicious.ask.other": "¿Enviar {count} archivos de «{folder}» a tus otros dispositivos?",
+  "suspicious.askBody":
+    "Los archivos parecen cifrados. Envíalos solo si los has cambiado así tú mismo. El estado anterior se queda en el servidor.",
+  "suspicious.confirm": "Sí, enviar",
+  "folder.reason.suspicious": "los archivos parecen cifrados",
+  "folder.short.stopped.suspicious": "Cambios sospechosos",
+  "folder.reason.unknown": "motivo desconocido, actualiza Hangar Drive",
+  "folder.short.stopped.unknown": "Hay que actualizar",
+  "folder.reason.unreadable": "el estado guardado no se puede leer",
+  "folder.short.stopped.unreadable": "Estado dañado",
   "devices.title": "Tus dispositivos",
   "devices.add": "Añadir dispositivo",
   "devices.this": "Este dispositivo",
@@ -4559,6 +4675,10 @@ const fr: Dictionary = {
   "names.notSynced.other": "{count} éléments ne sont pas synchronisés",
   "names.notSynced.link": "Les raccourcis et les liens ne sont pas synchronisés.",
   "names.notSynced.system": "Les fichiers système ne sont pas synchronisés.",
+  "folder.status.held.one": "À jour, {count} fichier retenu",
+  "folder.status.held.many": "À jour, {count} de fichiers retenus",
+  "folder.status.held.other": "À jour, {count} fichiers retenus",
+  "names.notSynced.suspicious": "Semble chiffré, retenu jusqu’à {time}.",
 
   // Generated directories excluded per device (UX 6.3, ADR 0001)
   "generated.title.one": "{count} dossier généré dans « {folder} »",
@@ -4988,6 +5108,33 @@ const fr: Dictionary = {
     "Regarde sous Appareils de quel appareil il s’agit, puis déconnecte-le du réseau ou retire-le.",
   "suspect.devices": "Voir les appareils",
   "suspect.step3Elsewhere": "Récupère l’état d’avant sur un appareil qui synchronise « {folder} ».",
+  "suspicious.title.one": "Dans « {folder} », {count} fichier semble soudain chiffré",
+  "suspicious.title.many": "Dans « {folder} », {count} de fichiers semblent soudain chiffrés",
+  "suspicious.title.other": "Dans « {folder} », {count} fichiers semblent soudain chiffrés",
+  "suspicious.body":
+    "Hangar Drive les a retenus et n’en a envoyé aucun. Sur le serveur et sur tes autres appareils, ils sont encore comme avant. Il peut s’agir d’un logiciel malveillant.",
+  "suspicious.step1": "Déconnecte cet appareil du réseau et analyse-le avec ton antivirus.",
+  "suspicious.step2":
+    "Récupère les fichiers du serveur. Les versions qui semblent chiffrées vont dans la corbeille, et les originaux supprimés à l’instant reviennent.",
+  "suspicious.revert": "Récupérer l’état du serveur",
+  "suspicious.reverted.one": "{count} fichier revient du serveur.",
+  "suspicious.reverted.many": "{count} de fichiers reviennent du serveur.",
+  "suspicious.reverted.other": "{count} fichiers reviennent du serveur.",
+  "suspicious.older": "Choisir un état antérieur",
+  "suspicious.me": "C’était moi",
+  "suspicious.meDone": "La synchronisation continue.",
+  "suspicious.ask.one": "Envoyer {count} fichier de « {folder} » à tes autres appareils ?",
+  "suspicious.ask.many": "Envoyer {count} de fichiers de « {folder} » à tes autres appareils ?",
+  "suspicious.ask.other": "Envoyer {count} fichiers de « {folder} » à tes autres appareils ?",
+  "suspicious.askBody":
+    "Les fichiers semblent chiffrés. Envoie-les seulement si tu les as modifiés ainsi toi-même. L’état d’avant reste sur le serveur.",
+  "suspicious.confirm": "Oui, envoyer",
+  "folder.reason.suspicious": "les fichiers semblent chiffrés",
+  "folder.short.stopped.suspicious": "Changements suspects",
+  "folder.reason.unknown": "raison inconnue, mets à jour Hangar Drive",
+  "folder.short.stopped.unknown": "Mise à jour requise",
+  "folder.reason.unreadable": "l’état enregistré est illisible",
+  "folder.short.stopped.unreadable": "État endommagé",
   "devices.title": "Tes appareils",
   "devices.add": "Ajouter un appareil",
   "devices.this": "Cet appareil",
@@ -5617,6 +5764,10 @@ const it: Dictionary = {
   "names.notSynced.other": "{count} elementi non vengono sincronizzati",
   "names.notSynced.link": "Collegamenti e link non vengono sincronizzati.",
   "names.notSynced.system": "I file di sistema non vengono sincronizzati.",
+  "folder.status.held.one": "Aggiornata, {count} file trattenuto",
+  "folder.status.held.many": "Aggiornata, {count} di file trattenuti",
+  "folder.status.held.other": "Aggiornata, {count} file trattenuti",
+  "names.notSynced.suspicious": "Sembra cifrato, trattenuto fino a {time}.",
 
   // Generated directories excluded per device (UX 6.3, ADR 0001)
   "generated.title.one": "{count} cartella generata in «{folder}»",
@@ -6048,6 +6199,33 @@ const it: Dictionary = {
   "suspect.devices": "Mostra dispositivi",
   "suspect.step3Elsewhere":
     "Recupera lo stato di prima su un dispositivo che sincronizza «{folder}».",
+  "suspicious.title.one": "In «{folder}» {count} file sembra improvvisamente cifrato",
+  "suspicious.title.many": "In «{folder}» {count} di file sembrano improvvisamente cifrati",
+  "suspicious.title.other": "In «{folder}» {count} file sembrano improvvisamente cifrati",
+  "suspicious.body":
+    "Hangar Drive li ha trattenuti e non ne ha caricato nessuno. Sul server e sugli altri tuoi dispositivi sono ancora come prima. Potrebbe trattarsi di un programma dannoso.",
+  "suspicious.step1": "Scollega questo dispositivo dalla rete e controllalo con il tuo antivirus.",
+  "suspicious.step2":
+    "Recupera i file dal server. Le versioni che sembrano cifrate finiscono nel cestino e gli originali appena eliminati tornano.",
+  "suspicious.revert": "Recupera lo stato dal server",
+  "suspicious.reverted.one": "{count} file torna dal server.",
+  "suspicious.reverted.many": "{count} di file tornano dal server.",
+  "suspicious.reverted.other": "{count} file tornano dal server.",
+  "suspicious.older": "Scegli uno stato precedente",
+  "suspicious.me": "Sono stato io",
+  "suspicious.meDone": "La sincronizzazione continua.",
+  "suspicious.ask.one": "Inviare {count} file da «{folder}» agli altri tuoi dispositivi?",
+  "suspicious.ask.many": "Inviare {count} di file da «{folder}» agli altri tuoi dispositivi?",
+  "suspicious.ask.other": "Inviare {count} file da «{folder}» agli altri tuoi dispositivi?",
+  "suspicious.askBody":
+    "I file sembrano cifrati. Inviali solo se li hai modificati tu così. Lo stato precedente resta sul server.",
+  "suspicious.confirm": "Sì, invia",
+  "folder.reason.suspicious": "i file sembrano cifrati",
+  "folder.short.stopped.suspicious": "Modifiche sospette",
+  "folder.reason.unknown": "motivo sconosciuto, aggiorna Hangar Drive",
+  "folder.short.stopped.unknown": "Da aggiornare",
+  "folder.reason.unreadable": "lo stato salvato non è leggibile",
+  "folder.short.stopped.unreadable": "Stato danneggiato",
 
   "devices.title": "I tuoi dispositivi",
   "devices.add": "Aggiungi dispositivo",
@@ -6622,6 +6800,8 @@ const ja: Dictionary = {
   "names.notSynced.other": "{count} 件の項目は同期されません",
   "names.notSynced.link": "ショートカットとリンクは同期されません。",
   "names.notSynced.system": "システムファイルは同期されません。",
+  "folder.status.held.other": "最新、{count} 個のファイルを保留中",
+  "names.notSynced.suspicious": "暗号化されたように見えるため、{time} まで保留します。",
 
   // Generated directories excluded per device (UX 6.3, ADR 0001)
   "generated.title.other": "「{folder}」に生成されたフォルダーが {count} 個あります",
@@ -6961,6 +7141,28 @@ const ja: Dictionary = {
     "「デバイス」でどのデバイスだったかを確認し、ネットワークから切断するか削除してください。",
   "suspect.devices": "デバイスを表示",
   "suspect.step3Elsewhere": "「{folder}」を同期しているデバイスで、変更前の状態に戻してください。",
+  "suspicious.title.other": "「{folder}」で {count} 個のファイルが急に暗号化されたように見えます",
+  "suspicious.body":
+    "Hangar Drive はこれらのファイルを保留し、どれもアップロードしていません。サーバーとほかのデバイスでは以前のままです。マルウェアの可能性があります。",
+  "suspicious.step1":
+    "このデバイスをネットワークから切り離し、ウイルス対策ソフトで確認してください。",
+  "suspicious.step2":
+    "サーバーからファイルを戻してください。暗号化されたように見えるファイルはごみ箱に移り、削除されたばかりの元のファイルも戻ります。",
+  "suspicious.revert": "サーバーの状態に戻す",
+  "suspicious.reverted.other": "{count} 個のファイルをサーバーから戻します。",
+  "suspicious.older": "以前の状態を選ぶ",
+  "suspicious.me": "自分の操作です",
+  "suspicious.meDone": "同期を続けます。",
+  "suspicious.ask.other": "「{folder}」の {count} 個のファイルをほかのデバイスに送信しますか？",
+  "suspicious.askBody":
+    "これらのファイルは暗号化されたように見えます。自分でこのように変更した場合にだけ送信してください。変更前の状態はサーバーに残ります。",
+  "suspicious.confirm": "はい、送信します",
+  "folder.reason.suspicious": "ファイルが暗号化されたように見えます",
+  "folder.short.stopped.suspicious": "不審な変更",
+  "folder.reason.unknown": "理由が不明です。Hangar Drive を更新してください",
+  "folder.short.stopped.unknown": "更新が必要",
+  "folder.reason.unreadable": "保存された状態を読み取れません",
+  "folder.short.stopped.unreadable": "状態が破損",
 
   "devices.title": "デバイス",
   "devices.add": "デバイスを追加",
@@ -7622,6 +7824,11 @@ const pl: Dictionary = {
   "names.notSynced.other": "{count} wpisu nie jest synchronizowane",
   "names.notSynced.link": "Skróty i linki nie są synchronizowane.",
   "names.notSynced.system": "Pliki systemowe nie są synchronizowane.",
+  "folder.status.held.one": "Aktualny, {count} plik wstrzymany",
+  "folder.status.held.few": "Aktualny, {count} pliki wstrzymane",
+  "folder.status.held.many": "Aktualny, {count} plików wstrzymanych",
+  "folder.status.held.other": "Aktualny, {count} pliku wstrzymanego",
+  "names.notSynced.suspicious": "Wygląda na zaszyfrowany, wstrzymany do {time}.",
 
   // Generated directories excluded per device (UX 6.3, ADR 0001)
   "generated.title.one": "{count} generowany folder w „{folder}”",
@@ -8091,6 +8298,36 @@ const pl: Dictionary = {
   "suspect.devices": "Pokaż urządzenia",
   "suspect.step3Elsewhere":
     "Przywróć wcześniejszy stan na urządzeniu, które synchronizuje folder „{folder}”.",
+  "suspicious.title.one": "W folderze „{folder}” {count} plik nagle wygląda na zaszyfrowany",
+  "suspicious.title.few": "W folderze „{folder}” {count} pliki nagle wyglądają na zaszyfrowane",
+  "suspicious.title.many": "W folderze „{folder}” {count} plików nagle wygląda na zaszyfrowane",
+  "suspicious.title.other": "W folderze „{folder}” {count} pliku nagle wygląda na zaszyfrowane",
+  "suspicious.body":
+    "Hangar Drive je wstrzymał i nie wysłał żadnego z nich. Na serwerze i na twoich innych urządzeniach są wciąż takie jak wcześniej. To może być złośliwe oprogramowanie.",
+  "suspicious.step1": "Odłącz to urządzenie od sieci i sprawdź je programem antywirusowym.",
+  "suspicious.step2":
+    "Przywróć pliki z serwera. Wersje wyglądające na zaszyfrowane trafią do kosza, a właśnie usunięte oryginały wrócą.",
+  "suspicious.revert": "Przywróć stan z serwera",
+  "suspicious.reverted.one": "{count} plik wraca z serwera.",
+  "suspicious.reverted.few": "{count} pliki wracają z serwera.",
+  "suspicious.reverted.many": "{count} plików wraca z serwera.",
+  "suspicious.reverted.other": "{count} pliku wraca z serwera.",
+  "suspicious.older": "Wybierz wcześniejszy stan",
+  "suspicious.me": "To ja",
+  "suspicious.meDone": "Synchronizacja trwa dalej.",
+  "suspicious.ask.one": "Wysłać {count} plik z „{folder}” na twoje inne urządzenia?",
+  "suspicious.ask.few": "Wysłać {count} pliki z „{folder}” na twoje inne urządzenia?",
+  "suspicious.ask.many": "Wysłać {count} plików z „{folder}” na twoje inne urządzenia?",
+  "suspicious.ask.other": "Wysłać {count} pliku z „{folder}” na twoje inne urządzenia?",
+  "suspicious.askBody":
+    "Pliki wyglądają na zaszyfrowane. Wyślij je tylko wtedy, gdy sam je tak zmieniłeś. Wcześniejszy stan zostaje na serwerze.",
+  "suspicious.confirm": "Tak, wyślij",
+  "folder.reason.suspicious": "pliki wyglądają na zaszyfrowane",
+  "folder.short.stopped.suspicious": "Podejrzane zmiany",
+  "folder.reason.unknown": "nieznany powód, zaktualizuj Hangar Drive",
+  "folder.short.stopped.unknown": "Wymagana aktualizacja",
+  "folder.reason.unreadable": "zapisanego stanu nie da się odczytać",
+  "folder.short.stopped.unreadable": "Uszkodzony stan",
 
   "devices.title": "Twoje urządzenia",
   "devices.add": "Dodaj urządzenie",
@@ -8723,6 +8960,10 @@ const pt: Dictionary = {
   "names.notSynced.other": "{count} itens não são sincronizados",
   "names.notSynced.link": "Atalhos e links não são sincronizados.",
   "names.notSynced.system": "Arquivos de sistema não são sincronizados.",
+  "folder.status.held.one": "Em dia, {count} arquivo retido",
+  "folder.status.held.many": "Em dia, {count} de arquivos retidos",
+  "folder.status.held.other": "Em dia, {count} arquivos retidos",
+  "names.notSynced.suspicious": "Parece criptografado, retido até {time}.",
 
   // Generated directories excluded per device (UX 6.3, ADR 0001)
   "generated.title.one": "{count} pasta gerada em “{folder}”",
@@ -9153,6 +9394,33 @@ const pt: Dictionary = {
   "suspect.devices": "Ver dispositivos",
   "suspect.step3Elsewhere":
     "Traga de volta o estado de antes em um dispositivo que sincroniza “{folder}”.",
+  "suspicious.title.one": "Em “{folder}”, {count} arquivo de repente parece criptografado",
+  "suspicious.title.many": "Em “{folder}”, {count} de arquivos de repente parecem criptografados",
+  "suspicious.title.other": "Em “{folder}”, {count} arquivos de repente parecem criptografados",
+  "suspicious.body":
+    "O Hangar Drive os reteve e não enviou nenhum deles. No servidor e nos seus outros dispositivos, eles continuam como antes. Pode ser um programa malicioso.",
+  "suspicious.step1": "Desconecte este dispositivo da rede e verifique-o com seu antivírus.",
+  "suspicious.step2":
+    "Traga os arquivos de volta do servidor. As versões que parecem criptografadas vão para a lixeira, e os originais recém-excluídos voltam.",
+  "suspicious.revert": "Trazer o estado do servidor",
+  "suspicious.reverted.one": "{count} arquivo volta do servidor.",
+  "suspicious.reverted.many": "{count} de arquivos voltam do servidor.",
+  "suspicious.reverted.other": "{count} arquivos voltam do servidor.",
+  "suspicious.older": "Escolher um estado anterior",
+  "suspicious.me": "Fui eu",
+  "suspicious.meDone": "A sincronização continua.",
+  "suspicious.ask.one": "Enviar {count} arquivo de “{folder}” para seus outros dispositivos?",
+  "suspicious.ask.many": "Enviar {count} de arquivos de “{folder}” para seus outros dispositivos?",
+  "suspicious.ask.other": "Enviar {count} arquivos de “{folder}” para seus outros dispositivos?",
+  "suspicious.askBody":
+    "Os arquivos parecem criptografados. Envie-os só se você mesmo os alterou assim. O estado anterior fica no servidor.",
+  "suspicious.confirm": "Sim, enviar",
+  "folder.reason.suspicious": "os arquivos parecem criptografados",
+  "folder.short.stopped.suspicious": "Alterações suspeitas",
+  "folder.reason.unknown": "motivo desconhecido, atualize o Hangar Drive",
+  "folder.short.stopped.unknown": "Atualização necessária",
+  "folder.reason.unreadable": "o estado salvo não pode ser lido",
+  "folder.short.stopped.unreadable": "Estado danificado",
 
   "devices.title": "Seus dispositivos",
   "devices.add": "Adicionar dispositivo",
@@ -9810,6 +10078,11 @@ const ru: Dictionary = {
   "names.notSynced.other": "{count} элемента не синхронизируются",
   "names.notSynced.link": "Ярлыки и ссылки не синхронизируются.",
   "names.notSynced.system": "Системные файлы не синхронизируются.",
+  "folder.status.held.one": "Актуально, {count} файл задержан",
+  "folder.status.held.few": "Актуально, {count} файла задержаны",
+  "folder.status.held.many": "Актуально, {count} файлов задержано",
+  "folder.status.held.other": "Актуально, {count} файла задержано",
+  "names.notSynced.suspicious": "Выглядит зашифрованным, задержан до {time}.",
 
   // Generated directories excluded per device (UX 6.3, ADR 0001)
   "generated.title.one": "{count} создаваемая папка в «{folder}»",
@@ -10277,6 +10550,36 @@ const ru: Dictionary = {
   "suspect.devices": "Показать устройства",
   "suspect.step3Elsewhere":
     "Верни прежнее состояние на устройстве, которое синхронизирует папку «{folder}».",
+  "suspicious.title.one": "В папке «{folder}» {count} файл вдруг выглядит зашифрованным",
+  "suspicious.title.few": "В папке «{folder}» {count} файла вдруг выглядят зашифрованными",
+  "suspicious.title.many": "В папке «{folder}» {count} файлов вдруг выглядят зашифрованными",
+  "suspicious.title.other": "В папке «{folder}» {count} файла вдруг выглядят зашифрованными",
+  "suspicious.body":
+    "Hangar Drive задержал их и не загрузил ни один. На сервере и на других твоих устройствах они остались прежними. Это может быть вредоносная программа.",
+  "suspicious.step1": "Отключи это устройство от сети и проверь его антивирусом.",
+  "suspicious.step2":
+    "Верни файлы с сервера. Версии, которые выглядят зашифрованными, попадут в корзину, а только что удалённые оригиналы вернутся.",
+  "suspicious.revert": "Вернуть состояние с сервера",
+  "suspicious.reverted.one": "{count} файл возвращается с сервера.",
+  "suspicious.reverted.few": "{count} файла возвращаются с сервера.",
+  "suspicious.reverted.many": "{count} файлов возвращаются с сервера.",
+  "suspicious.reverted.other": "{count} файла возвращаются с сервера.",
+  "suspicious.older": "Выбрать более раннее состояние",
+  "suspicious.me": "Это я",
+  "suspicious.meDone": "Синхронизация продолжается.",
+  "suspicious.ask.one": "Отправить {count} файл из «{folder}» на другие твои устройства?",
+  "suspicious.ask.few": "Отправить {count} файла из «{folder}» на другие твои устройства?",
+  "suspicious.ask.many": "Отправить {count} файлов из «{folder}» на другие твои устройства?",
+  "suspicious.ask.other": "Отправить {count} файла из «{folder}» на другие твои устройства?",
+  "suspicious.askBody":
+    "Файлы выглядят зашифрованными. Отправляй их, только если ты сам изменил их так. Прежнее состояние остаётся на сервере.",
+  "suspicious.confirm": "Да, отправить",
+  "folder.reason.suspicious": "файлы выглядят зашифрованными",
+  "folder.short.stopped.suspicious": "Подозрение на вирус",
+  "folder.reason.unknown": "неизвестная причина, обнови Hangar Drive",
+  "folder.short.stopped.unknown": "Нужно обновление",
+  "folder.reason.unreadable": "сохранённое состояние не читается",
+  "folder.short.stopped.unreadable": "Состояние повреждено",
 
   "devices.title": "Твои устройства",
   "devices.add": "Добавить устройство",
@@ -10874,6 +11177,9 @@ const tr: Dictionary = {
   "names.notSynced.other": "{count} öğe eşitlenmiyor",
   "names.notSynced.link": "Kısayollar ve bağlantılar eşitlenmez.",
   "names.notSynced.system": "Sistem dosyaları eşitlenmez.",
+  "folder.status.held.one": "Güncel, {count} dosya bekletiliyor",
+  "folder.status.held.other": "Güncel, {count} dosya bekletiliyor",
+  "names.notSynced.suspicious": "Şifrelenmiş görünüyor, {time} saatine kadar bekletiliyor.",
 
   // Generated directories excluded per device (UX 6.3, ADR 0001)
   "generated.title.one": "“{folder}” içinde {count} üretilen klasör",
@@ -11252,6 +11558,30 @@ const tr: Dictionary = {
     "Cihazlar bölümünde hangi cihaz olduğuna bak, sonra onun ağ bağlantısını kes veya onu kaldır.",
   "suspect.devices": "Cihazları görüntüle",
   "suspect.step3Elsewhere": "Önceki durumu “{folder}” klasörünü eşitleyen bir cihazda geri getir.",
+  "suspicious.title.one": "“{folder}” klasöründe {count} dosya birden şifrelenmiş görünüyor",
+  "suspicious.title.other": "“{folder}” klasöründe {count} dosya birden şifrelenmiş görünüyor",
+  "suspicious.body":
+    "Hangar Drive bunları bekletti ve hiçbirini yüklemedi. Sunucuda ve diğer cihazlarında hâlâ eskisi gibiler. Bu bir kötü amaçlı yazılım olabilir.",
+  "suspicious.step1": "Bu cihazın ağ bağlantısını kes ve virüs programınla tara.",
+  "suspicious.step2":
+    "Dosyaları sunucudan geri getir. Şifrelenmiş görünen sürümler çöp kutusuna gider, az önce silinen asıllar geri gelir.",
+  "suspicious.revert": "Sunucudaki durumu geri getir",
+  "suspicious.reverted.one": "{count} dosya sunucudan geri geliyor.",
+  "suspicious.reverted.other": "{count} dosya sunucudan geri geliyor.",
+  "suspicious.older": "Daha önceki bir durumu seç",
+  "suspicious.me": "Bunu ben yaptım",
+  "suspicious.meDone": "Eşitleme devam ediyor.",
+  "suspicious.ask.one": "“{folder}” klasöründeki {count} dosya diğer cihazlarına gönderilsin mi?",
+  "suspicious.ask.other": "“{folder}” klasöründeki {count} dosya diğer cihazlarına gönderilsin mi?",
+  "suspicious.askBody":
+    "Dosyalar şifrelenmiş görünüyor. Onları yalnızca kendin böyle değiştirdiysen gönder. Önceki durum sunucuda kalır.",
+  "suspicious.confirm": "Evet, gönder",
+  "folder.reason.suspicious": "dosyalar şifrelenmiş görünüyor",
+  "folder.short.stopped.suspicious": "Şüpheli değişiklikler",
+  "folder.reason.unknown": "bilinmeyen neden, uygulamayı güncelle",
+  "folder.short.stopped.unknown": "Güncelleme gerekli",
+  "folder.reason.unreadable": "kayıtlı durum okunamıyor",
+  "folder.short.stopped.unreadable": "Durum bozuk",
 
   "devices.title": "Cihazların",
   "devices.add": "Cihaz ekle",
@@ -11787,6 +12117,8 @@ const zh: Dictionary = {
   "names.notSynced.other": "{count} 个项目未同步",
   "names.notSynced.link": "快捷方式和链接不会同步。",
   "names.notSynced.system": "系统文件不会同步。",
+  "folder.status.held.other": "已是最新，{count} 个文件暂扣中",
+  "names.notSynced.suspicious": "看起来被加密，暂扣至 {time}。",
 
   // Generated directories excluded per device (UX 6.3, ADR 0001)
   "generated.title.other": "“{folder}”中有 {count} 个生成的文件夹",
@@ -12090,6 +12422,27 @@ const zh: Dictionary = {
   "suspect.step1Unknown": "请在“设备”中查看是哪台设备，然后断开它的网络或将其移除。",
   "suspect.devices": "查看设备",
   "suspect.step3Elsewhere": "请在同步“{folder}”的设备上恢复到更改之前的状态。",
+  "suspicious.title.other": "“{folder}”中有 {count} 个文件突然看起来被加密了",
+  "suspicious.body":
+    "Hangar Drive 已暂扣这些文件，一个都没有上传。服务器和你的其他设备上它们仍是原样。这可能是恶意软件。",
+  "suspicious.step1": "断开这台设备的网络，并用杀毒软件检查它。",
+  "suspicious.step2":
+    "从服务器恢复这些文件。看起来被加密的版本会移到回收站，刚被删除的原文件也会回来。",
+  "suspicious.revert": "恢复服务器上的状态",
+  "suspicious.reverted.other": "{count} 个文件正从服务器恢复。",
+  "suspicious.older": "选择更早的状态",
+  "suspicious.me": "是我操作的",
+  "suspicious.meDone": "同步继续进行。",
+  "suspicious.ask.other": "要把“{folder}”中的 {count} 个文件发送到你的其他设备吗？",
+  "suspicious.askBody":
+    "这些文件看起来被加密了。只有在你自己这样更改了它们时才发送。之前的状态会保留在服务器上。",
+  "suspicious.confirm": "是，发送",
+  "folder.reason.suspicious": "文件看起来被加密了",
+  "folder.short.stopped.suspicious": "可疑更改",
+  "folder.reason.unknown": "原因未知，请更新 Hangar Drive",
+  "folder.short.stopped.unknown": "需要更新",
+  "folder.reason.unreadable": "无法读取保存的状态",
+  "folder.short.stopped.unreadable": "状态已损坏",
 
   "devices.title": "设备",
   "devices.add": "添加设备",

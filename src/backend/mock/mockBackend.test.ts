@@ -40,6 +40,7 @@ describe("mock scenarios", () => {
         "serverDisk",
         "serverIdentity",
         "suspect",
+        "suspiciousChanges",
         "treeLimit",
         "updateRequired",
       ].sort(),

@@ -105,6 +105,8 @@ export const SCENARIOS = [
   { id: "folderListUnreadable", label: "Folder list started anew after a recovery" },
   { id: "suspect", label: "Suspected ransomware" },
   { id: "suspectElsewhere", label: "Suspected ransomware, folder not here" },
+  { id: "suspicious", label: "Files on this disk look encrypted" },
+  { id: "suspiciousHeld", label: "Two files held back for looking encrypted" },
   { id: "removedHeads", label: "Changes from a removed device" },
   { id: "removedHeadsMany", label: "Changes from two removed devices" },
   { id: "deepLinkInvite", label: "Setup opened by an invite link" },
@@ -168,6 +170,7 @@ function manyFolders(): Folder[] {
       status,
       freezeDays: i === 1 ? 14 : null,
       notSyncedCount: i === 1 || i === 7 ? 3 : 0,
+      heldCount: 0,
       bytes: 120_000_000 + i * 1_870_000_000,
       fileCount: 40 + i * 1311,
       excludedCount: i === 3 ? 2 : 0,
@@ -530,6 +533,25 @@ export function scenarioState(id: ScenarioId, now: Millis): MockState {
           lapsed: true,
         },
       ];
+      break;
+    case "suspicious":
+      // Ransomware on this device: the folder stopped before anything went out.
+      setFolderStatus(state, "f-main", { kind: "stopped", reason: "suspicious" });
+      state.warnings = [
+        {
+          kind: "suspiciousChanges",
+          id: "w-suspicious",
+          folderId: "f-main",
+          folderName: "Hangar Drive",
+          count: 214,
+        },
+      ];
+      break;
+    case "suspiciousHeld":
+      // Below the threshold: two files wait on their own, the folder syncs on.
+      state.folders = state.folders.map((folder) =>
+        folder.id === "f-main" ? { ...folder, notSyncedCount: 2, heldCount: 2 } : folder,
+      );
       break;
     case "removedHeads":
       removedHeadsState(state, [fx.REMOVED_DEVICE]);

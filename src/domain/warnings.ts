@@ -21,6 +21,7 @@ export type ShownWarningKind = ShownWarning["kind"];
 
 /** Most urgent first. Data at risk, then blocked sync, then storage, then the quiet ones. */
 const PRIORITY = [
+  "suspiciousChanges",
   "suspect",
   "massDelete",
   "incomingDelete",
@@ -81,9 +82,12 @@ export function needsAttention(warning: ShownWarning): boolean {
   return !QUIET.has(warning.kind);
 }
 
-/** Banner tone: red only for a suspected attack, the one red banner of the app (UX 9.4). */
+/**
+ * Banner tone: red only for a suspected attack, by another device (UX 9.4) or on this one (UX 9.6);
+ * no other banner is red.
+ */
 export function tone(warning: ShownWarning): "danger" | "attention" | "info" {
-  if (warning.kind === "suspect") return "danger";
+  if (warning.kind === "suspect" || warning.kind === "suspiciousChanges") return "danger";
   return needsAttention(warning) ? "attention" : "info";
 }
 

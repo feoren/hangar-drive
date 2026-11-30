@@ -53,6 +53,7 @@
     "allow-resolve-mass-delete",
     "allow-list-incoming-delete",
     "allow-resolve-incoming-delete",
+    "allow-resolve-suspicious",
     "allow-find-missing-folder",
     "allow-check-older-state",
     "allow-reanchor",

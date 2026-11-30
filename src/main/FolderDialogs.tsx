@@ -11,10 +11,11 @@ import {
   type FolderId,
   type FolderPlace,
   type GeneratedEntry,
+  type NotSyncedEntry,
   type Warning,
 } from "../backend/types";
-import { formatSize } from "../format";
-import { displayName, useLanguage, useT, type Translate } from "../i18n";
+import { formatLongDateTime, formatSize } from "../format";
+import { displayName, useLanguage, useT, type Language, type Translate } from "../i18n";
 import { useBackend, useSnapshot } from "../ui/backendContext";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { Dialog } from "../ui/Dialog";
@@ -86,6 +87,21 @@ export function FolderNumberDialog({
   );
 }
 
+/** Why an entry is not synced; a held file names the time it goes out by itself. */
+export function notSyncedReason(entry: NotSyncedEntry, language: Language, t: Translate): string {
+  switch (entry.reason) {
+    case "link":
+      return t("names.notSynced.link");
+    case "system":
+      return t("names.notSynced.system");
+    case "suspicious":
+      // The engine always names the time; without one the file goes out with the next round.
+      return t("names.notSynced.suspicious", {
+        time: formatLongDateTime(language, entry.until ?? Date.now()),
+      });
+  }
+}
+
 export function NotSyncedDialog({
   folder,
   onClose,
@@ -96,6 +112,7 @@ export function NotSyncedDialog({
   const t = useT();
   const backend = useBackend();
   const titleId = useId();
+  const language = useLanguage();
   const [loaded] = useLoad(() => backend.listNotSynced(folder.id), [backend, folder.id]);
   return (
     <Dialog labelledBy={titleId} size="medium" onClose={onClose}>
@@ -109,9 +126,7 @@ export function NotSyncedDialog({
           {loaded.data.map((entry) => (
             <li key={entry.path} className="plain-item">
               <span className="plain-name">{displayName(entry.path)}</span>
-              <span className="plain-sub">
-                {entry.reason === "link" ? t("names.notSynced.link") : t("names.notSynced.system")}
-              </span>
+              <span className="plain-sub">{notSyncedReason(entry, language, t)}</span>
             </li>
           ))}
         </ul>

@@ -38,6 +38,9 @@ const STOP_REASON_TEXT: Readonly<Record<StopReason, MessageKey>> = {
   removedHeads: "folder.reason.removedHeads",
   treeLimit: "folder.reason.treeLimit",
   tooLarge: "folder.reason.tooLarge",
+  suspicious: "folder.reason.suspicious",
+  unknown: "folder.reason.unknown",
+  unreadable: "folder.reason.unreadable",
 };
 
 /**
@@ -51,13 +54,18 @@ const STOP_SHORT_TEXT: Readonly<Record<StopReason, MessageKey>> = {
   removedHeads: "folder.short.stopped.removedHeads",
   treeLimit: "folder.short.stopped.treeLimit",
   tooLarge: "folder.short.stopped.tooLarge",
+  suspicious: "folder.short.stopped.suspicious",
+  unknown: "folder.short.stopped.unknown",
+  unreadable: "folder.short.stopped.unreadable",
 };
 
 export function folderStatusText(folder: Folder, t: Translate): string {
   const status = folder.status;
   switch (status.kind) {
     case "upToDate":
-      return t("folder.status.upToDate");
+      return folder.heldCount > 0
+        ? t("folder.status.held", { count: folder.heldCount })
+        : t("folder.status.upToDate");
     case "uploading":
       return t("folder.status.uploading", { count: status.count });
     case "downloading":
@@ -86,6 +94,12 @@ export function folderShortStatusText(folder: Folder, t: Translate): string {
       return t("folder.short.downloading", { count: status.count });
     case "stopped":
       return t(STOP_SHORT_TEXT[status.reason]);
+    case "upToDate":
+      // Files held back for looking encrypted: not "up to date", but skipped for now, like the
+      // entries that are never synced (the status itself opens their list then).
+      return folder.heldCount > 0
+        ? t("names.notSynced.short", { count: folder.notSyncedCount })
+        : folderStatusText(folder, t);
     default:
       return folderStatusText(folder, t);
   }
@@ -180,6 +194,22 @@ export interface FolderHint {
   readonly warn: boolean;
 }
 
+/**
+ * Whether the engine could not open the folder at all (a newer version stopped it, or its stored
+ * state does not read): it takes no command, so its menu offers none that would change it.
+ */
+export function unopened(folder: Folder): boolean {
+  return (
+    folder.status.kind === "stopped" &&
+    (folder.status.reason === "unknown" || folder.status.reason === "unreadable")
+  );
+}
+
+/** Whether the row's status names the skipped entries, because files are held back. */
+export function heldInStatus(folder: Folder): boolean {
+  return folder.status.kind === "upToDate" && folder.heldCount > 0;
+}
+
 /** The hints of a folder, most important first; none for most folders. */
 export function folderHints(folder: Folder, t: Translate): FolderHint[] {
   const hints: FolderHint[] = [];
@@ -191,7 +221,8 @@ export function folderHints(folder: Folder, t: Translate): FolderHint[] {
       warn: true,
     });
   }
-  if (folder.notSyncedCount > 0) {
+  // With files held back the status line says it already and opens the list (`heldInStatus`).
+  if (folder.notSyncedCount > 0 && !heldInStatus(folder)) {
     hints.push({
       kind: "notSynced",
       short: t("names.notSynced.short", { count: folder.notSyncedCount }),
@@ -528,27 +559,34 @@ function FolderRowView({
           },
         ]
       : []),
-    {
-      id: "stop",
-      label: t("folder.menu.stop"),
-      onSelect: () => {
-        open({ kind: "stopFolder", folder });
-      },
-    },
-    {
-      id: "delete",
-      label: t("folder.menu.delete"),
-      danger: true,
-      separated: true,
-      // No question of the window's own: the shell asks natively and names the folder (security
-      // review L2), so a second question here would only make the person answer twice.
-      onSelect: () => {
-        void action.run(async () => {
-          const outcome = await backend.deleteFolderEverywhere(folder.id);
-          if (outcome === "deleted") onDeleted(folder.name);
-        });
-      },
-    },
+    // A folder the engine could not open takes no command; removing it here would throw away
+    // the stored state a newer version left (ADR 0001, amendment "suspicious local changes").
+    ...(unopened(folder)
+      ? []
+      : [
+          {
+            id: "stop",
+            label: t("folder.menu.stop"),
+            onSelect: () => {
+              open({ kind: "stopFolder", folder });
+            },
+          },
+          {
+            id: "delete",
+            label: t("folder.menu.delete"),
+            danger: true,
+            separated: true,
+            // No question of the window's own: the shell asks natively and names the folder
+            // (security review L2), so a second question here would only make the person answer
+            // twice.
+            onSelect: () => {
+              void action.run(async () => {
+                const outcome = await backend.deleteFolderEverywhere(folder.id);
+                if (outcome === "deleted") onDeleted(folder.name);
+              });
+            },
+          },
+        ]),
   ];
 
   return (
@@ -671,7 +709,11 @@ function FolderRowView({
               <span className="row-mark" data-mark={mark} aria-hidden="true">
                 {mark === "up" ? "↑" : mark === "down" ? "↓" : null}
               </span>
-              <span className="row-status" title={status}>
+              <span
+                className="row-status"
+                title={status}
+                data-hint={heldInStatus(folder) ? "notSynced" : undefined}
+              >
                 {shortStatus}
               </span>
             </span>

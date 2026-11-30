@@ -346,6 +346,24 @@ pub fn incoming_delete(language: &str, folder_name: &str, count: u64) -> Confirm
     )
 }
 
+/// "Send these files to your other devices?" after a folder stopped for changes that look
+/// encrypted, with the folder and the number (ux-concept 9.6).
+pub fn suspicious_continue(language: &str, folder_name: &str, count: u64) -> Confirm {
+    let params = Params::from([
+        ("folder", folder_name.to_owned()),
+        ("count", count.to_string()),
+    ]);
+    question(
+        language,
+        &[
+            counted(language, "suspicious.ask", count, &params),
+            filled(language, "suspicious.askBody", &params),
+        ],
+        "suspicious.confirm",
+        "common.cancel",
+    )
+}
+
 /// "Stop starting at sign-in?" (ux-concept 11).
 pub fn autostart_off(language: &str) -> Confirm {
     let none = Params::new();
@@ -1153,6 +1171,16 @@ mod tests {
         let c = incoming_delete("ru", "F", 102);
         assert!(c.message.contains("102 файла"), "{}", c.message);
 
+        let c = suspicious_continue("de", "Fotos", 25);
+        assert!(
+            c.message
+                .starts_with("25 Dateien aus „Fotos“ an deine anderen Geräte senden?"),
+            "{}",
+            c.message
+        );
+        assert_eq!(c.yes, "Ja, senden");
+        assert_eq!(c.no, "Abbrechen");
+
         let c = autostart_off("de");
         assert!(c.message.contains("Hangar Drive"), "{}", c.message);
 
@@ -1182,6 +1210,8 @@ mod tests {
                 mass_delete(lang, "F", 3),
                 incoming_delete(lang, "F", 1),
                 incoming_delete(lang, "F", 120),
+                suspicious_continue(lang, "F", 1),
+                suspicious_continue(lang, "F", 25),
                 autostart_off(lang),
                 install_update(lang, "1.0.0"),
                 removal_reported(lang),

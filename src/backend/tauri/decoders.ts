@@ -79,7 +79,18 @@ const folderStatus = union("kind", {
   uploading: { count: num },
   downloading: { count: num },
   paused: {},
-  stopped: { reason: literal("missing", "olderState", "removedHeads", "treeLimit", "tooLarge") },
+  stopped: {
+    reason: literal(
+      "missing",
+      "olderState",
+      "removedHeads",
+      "treeLimit",
+      "tooLarge",
+      "suspicious",
+      "unknown",
+      "unreadable",
+    ),
+  },
 });
 
 const fileAction = literal(
@@ -131,6 +142,7 @@ const warningVariants = {
     count: num,
     sample: array(str),
   },
+  suspiciousChanges: { id: str, folderId: str, folderName: str, count: num },
   missingFolder: { id: str, folderId: str, folderName: str },
   serverIdentity: { id: str, hasOtherDevice: bool },
   quota: { id: str },
@@ -202,6 +214,7 @@ export const snapshot = object({
       status: folderStatus,
       freezeDays: nullable(num),
       notSyncedCount: num,
+      heldCount: num,
       bytes: nullable(num),
       fileCount: nullable(num),
       excludedCount: num,
@@ -318,7 +331,11 @@ export const recoveryReminder = object({
 export const exclusions = array(generatedEntry);
 
 export const notSynced = array(
-  object({ path: str, reason: literal("link", "system") }) satisfies Decoder<NotSyncedEntry>,
+  object({
+    path: str,
+    reason: literal("link", "system", "suspicious"),
+    until: nullable(num),
+  }) satisfies Decoder<NotSyncedEntry>,
 );
 
 export const folderNumber = union("kind", {

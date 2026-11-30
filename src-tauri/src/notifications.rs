@@ -93,6 +93,16 @@ fn notice_of(warning: &Warning) -> Option<Notice> {
             count: Some(*count),
             ..notice("deletes.title", id, &[("folder", folder_name)])
         },
+        // The device may be unattended while ransomware runs; the folder waits for the person.
+        Warning::SuspiciousChanges {
+            id,
+            count,
+            folder_name,
+            ..
+        } => Notice {
+            count: Some(*count),
+            ..notice("suspicious.title", id, &[("folder", folder_name)])
+        },
         // The device only when the engine could name exactly one, as in the window's question.
         Warning::IncomingDelete {
             id,
@@ -354,6 +364,25 @@ mod tests {
         assert_eq!(told[1].key, "suspect.title");
         let (_, body) = render("en", &told[1]).unwrap();
         assert!(body.contains("Old Laptop"), "{body}");
+    }
+
+    // ADR 0001, amendment "suspicious local changes": a stopped folder is told once, with the
+    // folder and the number of files, in the person's language.
+    #[test]
+    fn suspicious_changes_are_told_once() {
+        let warning = Warning::SuspiciousChanges {
+            id: "suspicious-1-1".into(),
+            folder_id: "1".into(),
+            folder_name: "Fotos".into(),
+            count: 25,
+        };
+        let mut policy = Policy::default();
+        let told = policy.on_snapshot(&snapshot(vec![warning.clone()]), 0);
+        assert_eq!(told.len(), 1);
+        assert_eq!(told[0].key, "suspicious.title");
+        let (_, body) = render("de", &told[0]).unwrap();
+        assert!(body.contains("25") && body.contains("„Fotos“"), "{body}");
+        assert!(policy.on_snapshot(&snapshot(vec![warning]), 1).is_empty());
     }
 
     // ADR 0001, amendment "incoming mass deletes": the person is told once, with the device

@@ -80,7 +80,9 @@ describe("names from other devices in the views", () => {
 
   it("entries that are never synced", async () => {
     const { mock } = await renderApp("freeze");
-    vi.spyOn(mock, "listNotSynced").mockResolvedValue([{ path: SPOOF, reason: "link" }]);
+    vi.spyOn(mock, "listNotSynced").mockResolvedValue([
+      { path: SPOOF, reason: "link", until: null },
+    ]);
     const hint = document.querySelector<HTMLElement>('.row-hint[data-hint="notSynced"]');
     if (!hint) throw new Error("no hint");
     await click(hint);

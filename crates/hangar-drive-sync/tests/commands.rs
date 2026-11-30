@@ -899,3 +899,147 @@ fn held_deletes_of_another_device_come_back_on_every_device() {
     assert!(incoming_warning(&b).is_none());
     assert!(incoming_warning(&a).is_none());
 }
+
+/// Bytes that look random, different per `seed`: harmless "encrypted" content.
+fn noise(seed: usize, len: usize) -> Vec<u8> {
+    let mut x = 0x9E37_79B9_7F4A_7C15u64 ^ (seed as u64).wrapping_mul(0x2545_F491_4F6C_DD1D);
+    (0..len)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 24) as u8
+        })
+        .collect()
+}
+
+fn suspicious_warning(core: &EngineCore) -> Option<(String, u64)> {
+    core.snapshot().warnings.into_iter().find_map(|w| match w {
+        Warning::SuspiciousChanges { id, count, .. } => Some((id, count)),
+        _ => None,
+    })
+}
+
+// ADR 0001, amendment "suspicious local changes": documents on A that suddenly look encrypted
+// stop A's folder with a warning before anything reaches B; "get the server's state back"
+// brings the documents back on A, and B never saw the encrypted versions.
+#[test]
+fn files_that_look_encrypted_never_reach_the_other_device() {
+    let world = World::new();
+    let (mut a, mut b, folder) = two_devices(&world);
+    let (disk_a, disk_b) = (world.disk("mem:/a/Docs"), world.disk("mem:/b/Docs"));
+    let doc = |i: usize| {
+        let mut bytes = b"PK\x03\x04".to_vec();
+        bytes.extend(format!("document {i} ").repeat(300).bytes());
+        bytes
+    };
+    let name = |i: usize| p(&[&format!("d{i:02}.docx")]);
+    for i in 0..30 {
+        assert!(disk_a.user_write(&name(i), &doc(i)));
+    }
+    world.settle(&mut [&mut a, &mut b]);
+    assert_eq!(
+        disk_b.read_all(&name(0)).as_deref(),
+        Some(doc(0).as_slice())
+    );
+    for i in 0..25 {
+        assert!(disk_a.user_write(&name(i), &noise(i, 8192)));
+    }
+    world.settle(&mut [&mut a, &mut b]);
+    let (id, count) = suspicious_warning(&a).expect("the question on A");
+    assert_eq!(count, 25);
+    assert!(id.starts_with(&format!("suspicious-{folder}-")), "{id}");
+    assert!(suspicious_warning(&b).is_none(), "B is not asked");
+    let status = a
+        .snapshot()
+        .folders
+        .into_iter()
+        .find(|f| f.id == folder)
+        .map(|f| f.status);
+    assert_eq!(
+        status,
+        Some(FolderStatus::Stopped {
+            reason: StopReasonApi::Suspicious
+        })
+    );
+    for i in 0..30 {
+        assert_eq!(
+            disk_b.read_all(&name(i)).as_deref(),
+            Some(doc(i).as_slice()),
+            "B keeps d{i:02}"
+        );
+    }
+    let revision = a.suspicious_revision(&folder).unwrap();
+    assert!(a.resolve_suspicious(&folder, true, revision + 1).is_err());
+    assert_eq!(a.resolve_suspicious(&folder, true, revision).unwrap(), 25);
+    world.settle(&mut [&mut a, &mut b]);
+    assert!(suspicious_warning(&a).is_none());
+    for disk in [&disk_a, &disk_b] {
+        for i in 0..30 {
+            assert_eq!(disk.read_all(&name(i)).as_deref(), Some(doc(i).as_slice()));
+        }
+    }
+}
+
+// Below the threshold a file that looks encrypted is held on its own and silently: B never gets
+// it, A's other changes reach B, and A's row shows no upload that would never move.
+#[test]
+fn a_few_files_that_look_encrypted_are_held_without_an_upload_that_never_moves() {
+    let world = World::new();
+    let (mut a, mut b, folder) = two_devices(&world);
+    let (disk_a, disk_b) = (world.disk("mem:/a/Docs"), world.disk("mem:/b/Docs"));
+    let doc = |i: usize| {
+        let mut bytes = b"PK".to_vec();
+        bytes.extend(format!("document {i} ").repeat(300).bytes());
+        bytes
+    };
+    let name = |i: usize| p(&[&format!("d{i:02}.docx")]);
+    for i in 0..5 {
+        assert!(disk_a.user_write(&name(i), &doc(i)));
+    }
+    world.settle(&mut [&mut a, &mut b]);
+    for i in 0..3 {
+        assert!(disk_a.user_write(&name(i), &noise(i, 8192)));
+    }
+    assert!(disk_a.user_write(&p(&["notes.txt"]), b"an honest change"));
+    world.settle(&mut [&mut a, &mut b]);
+    assert!(
+        suspicious_warning(&a).is_none(),
+        "no question below the threshold"
+    );
+    assert_eq!(
+        disk_b.read_all(&p(&["notes.txt"])).as_deref(),
+        Some(&b"an honest change"[..])
+    );
+    for i in 0..5 {
+        assert_eq!(
+            disk_b.read_all(&name(i)).as_deref(),
+            Some(doc(i).as_slice()),
+            "B keeps d{i:02}"
+        );
+    }
+    let status = a
+        .snapshot()
+        .folders
+        .into_iter()
+        .find(|f| f.id == folder)
+        .map(|f| f.status);
+    assert_eq!(status, Some(FolderStatus::UpToDate));
+    // The row names them as skipped, and the list says why and until when.
+    let row = a
+        .snapshot()
+        .folders
+        .into_iter()
+        .find(|f| f.id == folder)
+        .unwrap();
+    assert_eq!((row.held_count, row.not_synced_count), (3, 3));
+    let listed = a.list_not_synced(&folder).unwrap();
+    assert_eq!(listed.len(), 3);
+    for (i, entry) in listed.iter().enumerate() {
+        assert_eq!(entry.path, format!("d{i:02}.docx"));
+        assert_eq!(entry.reason, "suspicious");
+        let until = entry.until.expect("a time");
+        let now = hangar_drive_sync::ports::Clock::now_ms(&world.clock);
+        assert!(until > now + 23 * 60 * 60 * 1000, "{until}");
+    }
+}

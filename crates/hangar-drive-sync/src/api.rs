@@ -164,6 +164,15 @@ pub enum StopReasonApi {
     /// The folder on this disk is too large for a folder (follow-up check N-4): more items or
     /// deeper than a device takes in. Nothing is published until it is within the limits.
     TooLarge,
+    /// Many files on this disk suddenly look encrypted (ADR 0001, amendment "suspicious local
+    /// changes"): nothing goes out until the person decides.
+    Suspicious,
+    /// A stop reason this version does not know, written by a newer version of the app: the
+    /// folder stays stopped until the app is updated.
+    Unknown,
+    /// The folder's stored state on this device does not read (a damaged index): the folder
+    /// stays stopped, and nothing of its stored state is written.
+    Unreadable,
 }
 
 /// A folder's status.
@@ -205,8 +214,11 @@ pub struct Folder {
     pub status: FolderStatus,
     /// Days without news from the other devices, above the threshold.
     pub freeze_days: Option<u32>,
-    /// Entries never synced.
+    /// Entries never synced, with the files of [`Self::held_count`].
     pub not_synced_count: u64,
+    /// Files held back for looking encrypted while the folder is active (ADR 0001, amendment
+    /// "suspicious local changes"); listed with the entries never synced (`listNotSynced`).
+    pub held_count: u64,
     /// The bytes of its files on this disk; None before the first scan.
     pub bytes: Option<u64>,
     /// The number of its files on this disk (directories do not count); None before the first
@@ -350,6 +362,20 @@ pub enum Warning {
         count: u64,
         /// The first few names.
         sample: Vec<String>,
+    },
+    /// Many files on this disk suddenly look encrypted, and the folder stopped before any of them
+    /// went out (ADR 0001, amendment "suspicious local changes"). The server and the other
+    /// devices still hold the state from before. Cannot be dismissed, only decided.
+    #[serde(rename_all = "camelCase")]
+    SuspiciousChanges {
+        /// Warning ID.
+        id: String,
+        /// The folder.
+        folder_id: String,
+        /// Its name.
+        folder_name: String,
+        /// Files that look encrypted.
+        count: u64,
     },
     /// The folder is missing.
     #[serde(rename_all = "camelCase")]
@@ -852,13 +878,16 @@ pub enum RenameError {
     Exists,
 }
 
-/// An entry that is never synced.
+/// An entry that is never synced, or a file held back for now.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct NotSyncedEntry {
     /// Path in the folder.
     pub path: String,
-    /// `link` or `system`.
+    /// `link`, `system`, or `suspicious` for a file held back for looking encrypted (ADR 0001,
+    /// amendment "suspicious local changes").
     pub reason: String,
+    /// Until when a `suspicious` file is held back (Unix ms); `None` for the others.
+    pub until: Option<Millis>,
 }
 
 /// One entry of the timeline.
@@ -1488,6 +1517,23 @@ mod tests {
         assert_eq!(
             serde_json::to_value(w).unwrap(),
             json!({"kind": "incomingDelete", "id": "w", "folderId": "f", "folderName": "Docs", "device": null, "deviceAdded": null, "count": 120, "sample": ["a"]})
+        );
+        let w = Warning::SuspiciousChanges {
+            id: "w".into(),
+            folder_id: "f".into(),
+            folder_name: "Docs".into(),
+            count: 25,
+        };
+        assert_eq!(
+            serde_json::to_value(w).unwrap(),
+            json!({"kind": "suspiciousChanges", "id": "w", "folderId": "f", "folderName": "Docs", "count": 25})
+        );
+        assert_eq!(
+            serde_json::to_value(FolderStatus::Stopped {
+                reason: StopReasonApi::Suspicious
+            })
+            .unwrap(),
+            json!({"kind": "stopped", "reason": "suspicious"})
         );
         let e = BackendEvent::PairRequestGone {
             offer_id: "o".into(),

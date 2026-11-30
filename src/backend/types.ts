@@ -81,8 +81,23 @@ export type FolderStatus =
  * the server's newest version of the folder is too deep or too large to be one (security review
  * M3), which a restore replaces.
  */
-/** `tooLarge`: the folder on this disk is beyond the limits of a folder; nothing is published. */
-export type StopReason = "missing" | "olderState" | "removedHeads" | "treeLimit" | "tooLarge";
+/**
+ * `tooLarge`: the folder on this disk is beyond the limits of a folder; nothing is published.
+ * `suspicious`: many files on this disk suddenly look encrypted; nothing goes out until the person
+ * decides (the `suspiciousChanges` warning).
+ * `unknown`: a newer version of the app stopped the folder for a reason this one does not know;
+ * it stays stopped until the app is updated. `unreadable`: the folder's stored state on this
+ * device does not read. Neither takes a command.
+ */
+export type StopReason =
+  | "missing"
+  | "olderState"
+  | "removedHeads"
+  | "treeLimit"
+  | "tooLarge"
+  | "suspicious"
+  | "unknown"
+  | "unreadable";
 
 export interface Folder {
   readonly id: FolderId;
@@ -91,8 +106,16 @@ export interface Folder {
   readonly status: FolderStatus;
   /** Days without news from the other devices (section 8.7), null below the threshold. */
   readonly freezeDays: number | null;
-  /** Entries that are never synced (links, system files), shown as a quiet line. */
+  /**
+   * Entries that are never synced (links, system files), shown as a quiet line, with the files of
+   * `heldCount`.
+   */
   readonly notSyncedCount: number;
+  /**
+   * Files of an active folder held back for looking encrypted (ADR 0001, amendment "suspicious
+   * local changes"); the row says so instead of "up to date", and `listNotSynced` names them.
+   */
+  readonly heldCount: number;
   /** The bytes of its files on this disk; null before the first scan, then nothing is shown. */
   readonly bytes: Bytes | null;
   /** The number of its files; null before the first scan (and from an older shell). */
@@ -294,6 +317,18 @@ export type Warning =
        * the retention window.
        */
       readonly lapsed: boolean;
+    }
+  /**
+   * Many files of a folder on this disk suddenly look encrypted, and the folder stopped before any
+   * of them went out (ADR 0001, amendment "suspicious local changes"). Cannot be dismissed, only
+   * decided (`resolveSuspicious`).
+   */
+  | {
+      readonly kind: "suspiciousChanges";
+      readonly id: string;
+      readonly folderId: FolderId;
+      readonly folderName: string;
+      readonly count: number;
     }
   | { readonly kind: "conflicts"; readonly id: string; readonly count: number }
   | { readonly kind: "names"; readonly id: string; readonly count: number }
@@ -605,7 +640,10 @@ export type RenameError = "invalid" | "exists";
 
 export interface NotSyncedEntry {
   readonly path: string;
-  readonly reason: "link" | "system";
+  /** `suspicious`: a file held back for looking encrypted, until `until`. */
+  readonly reason: "link" | "system" | "suspicious";
+  /** Until when a `suspicious` file is held back; null for the others. */
+  readonly until: Millis | null;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1137,6 +1175,12 @@ export interface Backend {
     warningId: string,
     decision: "restore" | "delete",
   ): Promise<MassDeleteOutcome>;
+  /**
+   * After the `suspiciousChanges` warning: "revert" puts the changed files in the recycle bin and
+   * brings the server's versions back at once; "continue" asks once more natively with the folder
+   * and the number of files, then lets exactly those changes go out.
+   */
+  resolveSuspicious(warningId: string, decision: "revert" | "continue"): Promise<MassDeleteOutcome>;
   findMissingFolder(folderId: FolderId): Promise<PickResult>;
   redownloadFolder(folderId: FolderId): Promise<void>;
   getServerNumber(): Promise<{ readonly number: NumberRows; readonly command: string }>;

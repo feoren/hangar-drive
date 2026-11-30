@@ -2286,7 +2286,8 @@ code.command {
 }
 
 .dialog-body + .number-rows,
-.dialog-body + .code-groups {
+.dialog-body + .code-groups,
+.dialog-body + .steps {
   margin-top: var(--space-2);
 }
 

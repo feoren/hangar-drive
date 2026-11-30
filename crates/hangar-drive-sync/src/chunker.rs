@@ -33,6 +33,7 @@ use hangar_drive_protocol::ids::{Generation, ObjectId};
 use hangar_drive_protocol::object::{ObjectType, CHUNK_SIZE};
 
 use crate::ports::{EntryType, FileSystem, FsError, Stat};
+use crate::shape::Sample;
 
 /// Chunk length as a buffer size.
 const CHUNK_LEN: usize = CHUNK_SIZE as usize;
@@ -74,6 +75,8 @@ pub struct PartialHash {
     pub compare: Option<u32>,
     /// The IDs of the first chunks under [`PartialHash::compare`], in order.
     pub compare_chunks: Vec<ObjectId>,
+    /// The start of the file, taken from its first chunk ([`Hashed::sample`]).
+    pub sample: Option<Sample>,
 }
 
 impl PartialHash {
@@ -109,6 +112,9 @@ pub struct Hashed {
     /// The chunk IDs under the job's [`HashJob::compare`] generation, in order; only for the
     /// caller's local check, never sent anywhere.
     pub compare_chunks: Option<Vec<ObjectId>>,
+    /// The start of the file from the buffer of its first chunk, for the check whether it looks
+    /// encrypted ([`crate::shape`]); no extra read. `None` for an empty file.
+    pub sample: Option<Sample>,
 }
 
 fn same_file(a: &Stat, b: &Stat) -> bool {
@@ -173,13 +179,14 @@ fn hash_file_from(
     } else {
         None
     };
-    let (first, mut chunks, mut compare_chunks, started, changed) = match resume {
+    let (first, mut chunks, mut compare_chunks, started, changed, mut sample) = match resume {
         Some(p) if p.fits(&before, changed, generation, compare_generation, count) => (
             p.chunks.len() as u64,
             p.chunks.clone(),
             p.compare_chunks.clone(),
             p.at,
             p.changed,
+            p.sample,
         ),
         _ => (
             0,
@@ -187,6 +194,7 @@ fn hash_file_from(
             Vec::new(),
             std::time::Instant::now(),
             changed,
+            None,
         ),
     };
     let mut buf = Vec::with_capacity(CHUNK_LEN);
@@ -202,6 +210,7 @@ fn hash_file_from(
                 chunks,
                 compare: compare_generation,
                 compare_chunks,
+                sample,
             })));
         }
         let n = read_chunk(fs, path, index, &mut buf)?;
@@ -209,6 +218,9 @@ fn hash_file_from(
             return Err(ChunkError::Changed);
         }
         total += n as u64;
+        if index == 0 {
+            sample = Some(Sample::of(&buf));
+        }
         chunks.push(keys.object_id(ObjectType::Chunk, &buf)?);
         if let Some((_, old)) = compare {
             compare_chunks.push(old.object_id(ObjectType::Chunk, &buf)?);
@@ -222,6 +234,7 @@ fn hash_file_from(
         stat: before,
         chunks,
         compare_chunks: compare.map(|_| compare_chunks),
+        sample,
     })
 }
 

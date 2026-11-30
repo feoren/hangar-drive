@@ -215,6 +215,7 @@ mod tests {
             }
             assert!(plural(lang, "conflict.noticeMany", 3).is_some(), "{lang}");
             assert!(plural(lang, "deletes.title", 1).is_some(), "{lang}");
+            assert!(plural(lang, "suspicious.title", 25).is_some(), "{lang}");
         }
     }
 

@@ -707,6 +707,7 @@ export class MockBackend implements Backend {
           status: { kind: "upToDate" },
           freezeDays: null,
           notSyncedCount: 0,
+          heldCount: 0,
           bytes: 48_200_000,
           fileCount: 312,
           excludedCount: 0,
@@ -806,6 +807,7 @@ export class MockBackend implements Backend {
         status: { kind: "downloading", count: 240 },
         freezeDays: null,
         notSyncedCount: 0,
+        heldCount: 0,
         bytes: null,
         fileCount: null,
         excludedCount: 0,
@@ -1003,6 +1005,7 @@ export class MockBackend implements Backend {
         status: { kind: "uploading", count: 12 },
         freezeDays: null,
         notSyncedCount: 0,
+        heldCount: 0,
         bytes: null,
         fileCount: null,
         excludedCount: 0,
@@ -1029,6 +1032,7 @@ export class MockBackend implements Backend {
         status: { kind: "downloading", count: 86 },
         freezeDays: null,
         notSyncedCount: 0,
+        heldCount: 0,
         bytes: null,
         fileCount: null,
         excludedCount: 0,
@@ -1086,7 +1090,8 @@ export class MockBackend implements Backend {
 
   async listNotSynced(folderId: FolderId): Promise<readonly NotSyncedEntry[]> {
     await this.call(`listNotSynced:${folderId}`);
-    return fx.notSynced();
+    const held = this.state.folders.find((folder) => folder.id === folderId)?.heldCount ?? 0;
+    return held > 0 ? fx.heldFiles(this.now(), held) : fx.notSynced();
   }
 
   async listExclusions(folderId: FolderId): Promise<readonly GeneratedEntry[]> {
@@ -1203,6 +1208,26 @@ export class MockBackend implements Backend {
     this.removeWarning(warningId);
     this.emitSnapshot();
     return { kind: "resolved", count: warning?.kind === "incomingDelete" ? warning.count : 0 };
+  }
+
+  async resolveSuspicious(
+    warningId: string,
+    decision: "revert" | "continue",
+  ): Promise<MassDeleteOutcome> {
+    await this.call(`resolveSuspicious:${decision}`);
+    if (decision === "continue" && this.controls.nativeConfirm === "no") {
+      return { kind: "declined" };
+    }
+    const warning = this.state.warnings.find((item) => item.id === warningId);
+    if (warning?.kind !== "suspiciousChanges") {
+      throw new BackendError("unexpected", "resolveSuspicious", "unknown warning");
+    }
+    this.removeWarning(warningId);
+    this.state.folders = this.state.folders.map((folder) =>
+      folder.id === warning.folderId ? { ...folder, status: { kind: "upToDate" } } : folder,
+    );
+    this.emitSnapshot();
+    return { kind: "resolved", count: warning.count };
   }
 
   async findMissingFolder(folderId: FolderId): Promise<PickResult> {

@@ -19,6 +19,7 @@ import { RemovedHeadsDialog } from "../problems/RemovedHeadsDialog";
 import { ReanchorDialog } from "../problems/ReanchorDialog";
 import { ServerCompareDialog, ServerScanDialog } from "../problems/ServerDialogs";
 import { NotMeDialog, SuspectDialog } from "../problems/SuspectDialog";
+import { SuspiciousDialog } from "../problems/SuspiciousDialog";
 import { RestoreDialog } from "../restore/RestoreDialog";
 import { DevicesDialog, RenewDialog } from "../devices/DevicesDialog";
 import { HelpDialog, noticeText, SettingsDialog } from "../settings/SettingsDialog";
@@ -649,6 +650,8 @@ function DialogHost({
       );
     case "suspect":
       return <SuspectDialog warning={dialog.warning} open={open} onClose={onClose} />;
+    case "suspicious":
+      return <SuspiciousDialog warning={dialog.warning} open={open} onClose={onClose} />;
     case "notMe":
       return <NotMeDialog onClose={onClose} />;
     case "renewRecovery":

@@ -59,6 +59,7 @@ use crate::ports::{
     random_item_id, ChunkList, Clock, EntryType, Expect, FileSystem, FsError, Keychain, NetError,
     PartialFile, SaveBatch, ServerApi, Stat, Store,
 };
+use crate::shape::{self, Sample};
 use crate::tree::{ContentKey, FileVersion, NameIndex, Node, NodeKind, Tree, TreeDelta, ROOT};
 use crate::upload::{
     draw_nonce, Done, Lane, Next, Outcome, Payload, Sealers, Work, UPLOAD_WORKERS,
@@ -80,6 +81,14 @@ pub const DELETE_WINDOW_MS: i64 = 10 * 60 * 1000;
 pub const LONG_DELETE_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
 /// The steps in which the folder's file count is kept for the long window: the fewest per hour.
 const FILE_COUNT_STEP_MS: i64 = 60 * 60 * 1000;
+/// Files that looked encrypted within [`SUSPICIOUS_WINDOW_MS`] from which the folder stops and
+/// asks (ADR 0001, amendment "suspicious local changes"): the floor of the server's burst
+/// signal, so this device asks before the server would pin.
+pub const SUSPICIOUS_THRESHOLD: usize = 20;
+/// How long a file that looked encrypted is held back on its own, and the window over which
+/// such files add up: a day, as the long delete window, so a slow attack below the threshold
+/// per hour still adds up and none of its files goes out meanwhile.
+pub const SUSPICIOUS_WINDOW_MS: i64 = LONG_DELETE_WINDOW_MS;
 /// The most files remembered as having just arrived (deleting them again is ordinary work, not
 /// a mass delete); past it the oldest are forgotten and then count like any other file, which
 /// only makes the guard ask sooner.
@@ -247,6 +256,17 @@ pub enum StopReason {
     /// is published, since no other device would take such a tree in. The folder tries again
     /// with a full scan once the person changed something in it, or with the hourly scan.
     LocalTooLarge,
+    /// At least [`SUSPICIOUS_THRESHOLD`] files on this disk looked encrypted within
+    /// [`SUSPICIOUS_WINDOW_MS`] (ADR 0001, amendment "suspicious local changes"; the items are
+    /// in [`FolderMeta::suspicious`]). Nothing is pulled, published or applied until the person
+    /// lets the changes go ([`FolderSync::approve_suspicious`]) or takes the server's state back
+    /// ([`FolderSync::revert_suspicious`]).
+    Suspicious,
+    /// A stop reason this version does not know, written by a newer one. The folder stays
+    /// stopped: no scan, no upload, nothing applied, and the stored state is kept for the newer
+    /// version; the window asks to update the app.
+    #[serde(other)]
+    Unknown,
 }
 
 /// A head of a removed device the person is asked about (security review H1, N2).
@@ -531,6 +551,18 @@ pub struct FolderMeta {
     /// approved ones and files that only just arrived are not counted.
     #[serde(default)]
     pub recent_incoming: Vec<(i64, u64)>,
+    /// Files whose version on this disk looked encrypted against what they were
+    /// ([`crate::shape`]), with the time the scan saw it, for the window of
+    /// [`SUSPICIOUS_WINDOW_MS`] (ADR 0001, amendment "suspicious local changes"). Each is held
+    /// back on its own while it is here: the plan takes its synced version (or leaves a new
+    /// file out), so none of these versions is published. Item IDs and times only, never names
+    /// or content.
+    #[serde(default)]
+    pub suspicious: BTreeMap<ItemId, i64>,
+    /// Grows by one whenever the folder stops for [`StopReason::Suspicious`], so a decision
+    /// names the stop the person saw.
+    #[serde(default)]
+    pub suspicious_revision: u64,
     /// Items retried later (locked files), with the attempt count and the time to retry.
     pub backoff: BTreeMap<ItemId, (u32, i64)>,
     /// Entries never synced (links, system files, names that are not UTF-8).
@@ -868,6 +900,8 @@ pub struct FolderSync {
     /// A held publish waits until then; the folder's rounds wait as well, unless a pull is due.
     /// Not stored.
     hold_until: Option<i64>,
+    /// The state stored before a stop that lives only in memory ([`Self::stop_missing`]).
+    stop_unsaved: Option<FolderState>,
     /// When [`Self::hold_until`] was set: a clock now before it went back, and the hold is
     /// over. Not stored.
     hold_set_ms: i64,
@@ -2136,6 +2170,7 @@ impl FolderSync {
             publish_tokens: PUBLISH_BURST,
             publish_filled_ms: None,
             hold_until: None,
+            stop_unsaved: None,
             hold_set_ms: 0,
             gated: false,
             commits_left: None,
@@ -2220,6 +2255,7 @@ impl FolderSync {
             publish_tokens: PUBLISH_BURST,
             publish_filled_ms: None,
             hold_until: None,
+            stop_unsaved: None,
             hold_set_ms: 0,
             gated: false,
             commits_left: None,
@@ -2231,10 +2267,28 @@ impl FolderSync {
     }
 
     fn save(&mut self, store: &mut dyn Store) -> Result<(), SyncError> {
+        // A stop reason of a newer version: its stored state is the newer version's, and this
+        // one writes none of it, so nothing of it is lost or rewritten as `Unknown`.
+        if self.meta.state == FolderState::Stopped(StopReason::Unknown) {
+            return Ok(());
+        }
         self.meta.chain = self.view.chain().iter().map(ChainRec::from).collect();
         self.meta.marks = self.view.marks().iter().map(|(k, v)| (*k, *v)).collect();
         self.meta.discarded = self.view.discarded().iter().copied().collect();
-        let meta = serde_json::to_vec(&self.meta).map_err(|e| SyncError::Corrupt(e.to_string()))?;
+        // The stop of the start is over once the folder left it (found or downloaded again); a
+        // later stop as missing is the folder's own and is stored.
+        if self.meta.state != FolderState::Stopped(StopReason::MarkerMissing) {
+            self.stop_unsaved = None;
+        }
+        let meta = match self.stop_unsaved {
+            Some(stored) if self.meta.state == FolderState::Stopped(StopReason::MarkerMissing) => {
+                let mut kept = self.meta.clone();
+                kept.state = stored;
+                serde_json::to_vec(&kept)
+            }
+            _ => serde_json::to_vec(&self.meta),
+        }
+        .map_err(|e| SyncError::Corrupt(e.to_string()))?;
         let mut batch = SaveBatch {
             remote: self.remote.take_delta(),
             synced: self.synced.take_delta(),
@@ -2547,6 +2601,17 @@ impl FolderSync {
         self.save(store)
     }
 
+    /// Stops an active folder as missing without storing it: its place did not open when the
+    /// engine started. Finding it again (`relocate_folder`) or downloading it again clears the
+    /// stop; a place that opens at the next start needs neither, since every save writes the
+    /// state from before the stop while it lasts ([`Self::save`]).
+    pub fn stop_missing(&mut self) {
+        if self.meta.state == FolderState::Active {
+            self.meta.state = FolderState::Stopped(StopReason::MarkerMissing);
+            self.stop_unsaved = Some(FolderState::Active);
+        }
+    }
+
     /// Clears a stop after the person fixed its cause (the marker is back).
     pub fn clear_stop(&mut self, store: &mut dyn Store) -> Result<(), SyncError> {
         if matches!(
@@ -2684,7 +2749,12 @@ impl FolderSync {
 
     /// Whether disk, server and synced tree agree (cannot-sync items aside).
     pub fn in_sync(&self) -> bool {
-        let skip = |id: &ItemId| self.meta.cannot_sync.contains_key(id);
+        self.in_sync_without(&BTreeSet::new())
+    }
+
+    /// [`Self::in_sync`] with the items `held` left out.
+    fn in_sync_without(&self, held: &BTreeSet<ItemId>) -> bool {
+        let skip = |id: &ItemId| self.meta.cannot_sync.contains_key(id) || held.contains(id);
         // Ignored entries (a `.git` an older device synced) are on the server's tree and never
         // on this disk; they keep no folder from being in sync (`crate::ignored`). Nor do the
         // directories this device excludes.
@@ -2751,7 +2821,15 @@ impl FolderSync {
                 if !report.more {
                     self.upload_left = None;
                 }
-                self.quiet = report.in_sync;
+                // Files held back for looking encrypted keep the folder out of sync for up to a
+                // day; with nothing else left it is quiet, so the engine does not plan it again
+                // every pass. A change, a pull or the hourly scan wakes it, and the hourly scan
+                // lets the files go once their window is over.
+                self.quiet = report.in_sync
+                    || (!report.more
+                        && self.deferred.is_empty()
+                        && !self.meta.suspicious.is_empty()
+                        && self.in_sync_without(&self.held_suspicious()));
                 report.commits = self.round_commits;
                 report.held_until = self.hold_until;
                 Ok(report)
@@ -2827,6 +2905,11 @@ impl FolderSync {
         self.scan(cx)?;
         self.save(cx.store)?;
         if self.meta.state != FolderState::Active {
+            return Ok(report);
+        }
+        // Before anything is pulled or goes out (ADR 0001, amendment "suspicious local changes").
+        if self.guard_suspicious(cx.clock.now_ms()) {
+            self.save(cx.store)?;
             return Ok(report);
         }
         // With pulls on demand, a round pulls only when the change feed named a new head (or
@@ -3194,6 +3277,219 @@ impl FolderSync {
         }
     }
 
+    /// The guard for changes on this disk that look encrypted (ADR 0001, amendment "suspicious
+    /// local changes"), run after the scan and before anything is pulled or published. Forgets
+    /// records past the window and of items gone from both trees, and stops the folder once
+    /// [`SUSPICIOUS_THRESHOLD`] are left. Below that, every record is held back on its own by
+    /// the plan ([`Self::plan_round`]), and the rest of the folder syncs on. Returns whether the
+    /// folder stopped.
+    fn guard_suspicious(&mut self, now: i64) -> bool {
+        // A file below a directory this device excludes is no change of this device any more:
+        // the plan carries the server's version there and never touches the disk, so a record
+        // of it (made before the directory was excluded) would hold nothing and could still
+        // stop the folder.
+        let excluded = if self.meta.suspicious.is_empty() {
+            BTreeSet::new()
+        } else {
+            let rule = self.excluded();
+            let mut items = ignored_items(&self.synced, &rule);
+            items.extend(ignored_items(&self.local, &rule));
+            items
+        };
+        let (synced, local) = (&self.synced, &self.local);
+        self.meta.suspicious.retain(|id, at| {
+            // A time ahead of the clock (the clock was set back) counts from now, so it holds
+            // the file for one window and not until the clock catches up.
+            *at = (*at).min(now);
+            now - *at < SUSPICIOUS_WINDOW_MS
+                && (synced.contains(id) || local.contains(id))
+                && !excluded.contains(id)
+        });
+        if self.meta.suspicious.len() < SUSPICIOUS_THRESHOLD {
+            return false;
+        }
+        self.meta.state = FolderState::Stopped(StopReason::Suspicious);
+        self.meta.suspicious_revision = self.meta.suspicious_revision.saturating_add(1);
+        true
+    }
+
+    /// The synced files the new files of the record may have been made from
+    /// ([`shape::earlier_names`]: `a.docx` for `a.docx.locked` at the same place) that are gone
+    /// from this disk, as when ransomware writes an encrypted copy and deletes the original.
+    /// Their deletes are held with the copies, and "get the server's state back" restores them.
+    fn suspicious_originals(&self) -> BTreeSet<ItemId> {
+        let index = std::cell::OnceCell::new();
+        let mut out = BTreeSet::new();
+        for id in self.meta.suspicious.keys() {
+            if self.synced.contains(id) {
+                continue;
+            }
+            let Some(path) = self.local.path(id) else {
+                continue;
+            };
+            let Some((name, parent)) = path.split_last() else {
+                continue;
+            };
+            for earlier in shape::earlier_names(name) {
+                let mut at = parent.to_vec();
+                at.push(earlier.to_owned());
+                let Some(original) = index
+                    .get_or_init(|| NameIndex::new(&self.synced))
+                    .lookup_exact(&at)
+                else {
+                    continue;
+                };
+                if self.synced.get(&original).is_some_and(|n| !n.is_dir())
+                    && !self.local.contains(&original)
+                {
+                    out.insert(original);
+                }
+            }
+        }
+        out
+    }
+
+    /// The items the plan holds back for looking encrypted: the record, the originals of its
+    /// new copies, and the directories above them on the disk that the server's tree dropped
+    /// (the plan leaves those on the disk too, [`crate::planner::held_ancestors`]).
+    fn held_suspicious(&self) -> BTreeSet<ItemId> {
+        let mut held: BTreeSet<ItemId> = self.meta.suspicious.keys().copied().collect();
+        held.extend(self.suspicious_originals());
+        let above = crate::planner::held_ancestors(&self.local, &self.remote, &held);
+        held.extend(above);
+        // And what the server holds at the place of a held new file, which the round leaves
+        // alone ([`Self::apply_plan`]).
+        let held_new = held_new_paths(&self.meta.suspicious, &self.synced, &self.local);
+        held.extend(items_at_paths(&self.remote, &self.local, &held_new));
+        held
+    }
+
+    /// The files that looked encrypted when the folder stopped ([`StopReason::Suspicious`]).
+    pub fn suspicious_files(&self) -> usize {
+        self.meta.suspicious.len()
+    }
+
+    /// Checks that the folder waits for the decision on stop `revision`.
+    fn suspicious_stop(&self, revision: u64) -> Result<(), SyncError> {
+        if self.meta.state != FolderState::Stopped(StopReason::Suspicious) {
+            return Err(SyncError::Invalid(
+                "the folder is not stopped for suspicious changes",
+            ));
+        }
+        if revision != self.meta.suspicious_revision {
+            return Err(SyncError::Invalid("the suspicious changes changed"));
+        }
+        Ok(())
+    }
+
+    /// "That was me": the changes the folder stopped for go out as they are, and only those of
+    /// `revision`, the stop the person was shown. The record starts empty, so further files
+    /// that look encrypted count from zero. Returns the files let go.
+    pub fn approve_suspicious(
+        &mut self,
+        revision: u64,
+        store: &mut dyn Store,
+    ) -> Result<usize, SyncError> {
+        self.suspicious_stop(revision)?;
+        let n = self.meta.suspicious.len();
+        self.meta.suspicious.clear();
+        self.meta.state = FolderState::Active;
+        self.save(store)?;
+        Ok(n)
+    }
+
+    /// "Get the server's state back" after the stop of `revision`, for the files of the record
+    /// only: a file of the synced tree that differs here goes to the recycle bin and comes back
+    /// in its synced version, one missing here comes back, a new file of the record goes to the
+    /// recycle bin, and a synced original such a new file was made from comes back
+    /// ([`Self::suspicious_originals`]). Every other file stays as it is on the disk and syncs
+    /// as usual. None of the record's versions was published, so the synced version is the one
+    /// before the changes. A file that changed again since the scan is left as it is (its next
+    /// scan judges it anew). Ignored entries and items that cannot sync are never restored.
+    /// Returns the files that come back, with the server files at the places of trashed new
+    /// files, which the next round downloads.
+    pub fn revert_suspicious(
+        &mut self,
+        revision: u64,
+        cx: &mut Ctx<'_>,
+    ) -> Result<usize, SyncError> {
+        self.suspicious_stop(revision)?;
+        let ignored = ignored_items(&self.synced, &self.excluded());
+        let cannot_sync = &self.meta.cannot_sync;
+        let restorable = |id: &ItemId| !ignored.contains(id) && !cannot_sync.contains_key(id);
+        let mut back: BTreeSet<ItemId> = self
+            .suspicious_originals()
+            .into_iter()
+            .filter(|id| restorable(id))
+            .collect();
+        // The item, its path, what the disk holds there, and whether its synced version comes
+        // back once it is in the recycle bin.
+        let mut trash: Vec<(ItemId, Vec<String>, Expect, bool)> = Vec::new();
+        for id in self.meta.suspicious.keys().filter(|id| restorable(id)) {
+            let here = self.local.get(id).and_then(|n| n.kind.file());
+            match self.synced.get(id).map(|n| n.kind.file()) {
+                // A directory in the base: nothing of it to take back.
+                Some(None) => {}
+                Some(Some(was)) => match here {
+                    None if self.local.contains(id) => {}
+                    None => {
+                        back.insert(*id);
+                    }
+                    Some(now) if now.content != was.content => {
+                        if let Some(path) = self.local.path(id) {
+                            trash.push((*id, path, self.expect_of(id, now), true));
+                        }
+                    }
+                    Some(_) => {}
+                },
+                None => {
+                    if let (Some(v), Some(path)) = (here, self.local.path(id)) {
+                        trash.push((*id, path, self.expect_of(id, v), false));
+                    }
+                }
+            }
+        }
+        // A new file at the place of a server file (after "download again" every file on the
+        // disk is new) gets the server's version once it is in the recycle bin.
+        let remote_index = std::cell::OnceCell::new();
+        let mut from_server = 0usize;
+        for (id, path, expect, restore) in trash {
+            if cx.fs.trash_file(&id, &path, expect).is_err() {
+                continue;
+            }
+            if restore {
+                back.insert(id);
+            } else if remote_index
+                .get_or_init(|| NameIndex::new(&self.remote))
+                .lookup_exact(&path)
+                .and_then(|r| self.remote.get(&r))
+                .is_some_and(|n| !n.is_dir())
+            {
+                from_server += 1;
+            }
+        }
+        let n = back.len() + from_server;
+        for id in &back {
+            self.meta.held.remove(id);
+            self.meta.deleted_seen.remove(id);
+        }
+        self.meta.restore.extend(back);
+        self.meta.suspicious.clear();
+        self.meta.state = FolderState::Active;
+        self.request_full_scan();
+        self.save(cx.store)?;
+        Ok(n)
+    }
+
+    /// What a file operation expects to find of a local item.
+    fn expect_of(&self, id: &ItemId, v: &FileVersion) -> Expect {
+        Expect {
+            size: v.size,
+            mtime_ms: v.mtime_ms,
+            file_id: self.file_ids.get(id).copied(),
+        }
+    }
+
     fn plan_round(
         &mut self,
         cx: &mut Ctx<'_>,
@@ -3207,6 +3503,19 @@ impl FolderSync {
         self.meta
             .held
             .retain(|id| synced.contains(id) && !local.contains(id));
+        // An item to restore is never delayed: delayed items are left untouched on the disk, so
+        // a file the person's "get the server's state back" just put in the recycle bin (a
+        // delete seen a moment ago) would only come back once the delay is over.
+        let restore = self.meta.restore.clone();
+        // Changes that look encrypted are held on their own (ADR 0001, amendment "suspicious
+        // local changes"), and so are the deletes of the originals their new copies were made
+        // from.
+        let suspended: BTreeSet<ItemId> = self.meta.suspicious.keys().copied().collect();
+        let originals = if suspended.is_empty() {
+            BTreeSet::new()
+        } else {
+            self.suspicious_originals()
+        };
         let delayed: BTreeSet<ItemId> = self
             .meta
             .deleted_seen
@@ -3214,8 +3523,9 @@ impl FolderSync {
             .filter(|(_, seen)| now - **seen < delay)
             .map(|(id, _)| *id)
             .chain(self.meta.held.iter().copied())
+            .chain(originals)
+            .filter(|id| !restore.contains(id))
             .collect();
-        let restore = self.meta.restore.clone();
         let date = date_label(now, cx.settings.tz_offset_minutes);
         let device_name = cx.account.device_name().to_owned();
         let labels = MergeLabels {
@@ -3233,6 +3543,7 @@ impl FolderSync {
                 delayed: &delayed,
                 restore: &restore,
                 excluded: &excluded,
+                suspended: &suspended,
             },
             &labels,
             &mut ids,
@@ -3273,6 +3584,7 @@ impl FolderSync {
                     delayed: &delayed,
                     restore: &restore,
                     excluded: &excluded,
+                    suspended: &suspended,
                 },
                 &labels,
                 &mut ids,
@@ -4081,6 +4393,8 @@ impl FolderSync {
                 break;
             }
         }
+        // The files hashed now, for the check whether they look encrypted.
+        let mut shapes: Vec<(ItemId, Vec<String>, Option<Sample>, ContentKey)> = Vec::new();
         for (index, ((item, prev, stat), result)) in job_items.iter().zip(results).enumerate() {
             let Some(result) = result else {
                 // Left for the next scan: the known version stays meanwhile, and an unchanged
@@ -4146,6 +4460,7 @@ impl FolderSync {
                         },
                     };
                     versions.insert(*item, version);
+                    shapes.push((*item, jobs[index].path.clone(), hashed.sample, content));
                 }
                 Err(ChunkError::Fs(FsError::NotFound)) => {}
                 Err(_) => {
@@ -4156,6 +4471,14 @@ impl FolderSync {
                     let entry = self.meta.backoff.entry(*item).or_insert((0, 0));
                     entry.0 += 1;
                 }
+            }
+        }
+        let now = cx.clock.now_ms();
+        for (item, flagged) in suspicious_verdicts(&self.synced, &self.remote, shapes) {
+            if flagged {
+                self.meta.suspicious.entry(item).or_insert(now);
+            } else {
+                self.meta.suspicious.remove(&item);
             }
         }
         // 5. Build the new local tree.
@@ -5846,6 +6169,12 @@ impl FolderSync {
                 report.more |= self.hashed_in_scan;
             }
         }
+        // A remote item at the path of a new file held back for looking encrypted is left alone
+        // as well: the plan leaves that file out, so the merge gave its name away, and written
+        // now the item would meet the file on disk (`Exists`) and stay in the cannot-sync list
+        // for good. Once the file is let go, the merge sees both.
+        let held_new = held_new_paths(&self.meta.suspicious, &self.synced, &p.disk);
+        skip.extend(items_at_paths(&p.merged, &p.disk, &held_new));
         // Large incoming files wait while the device's conditions ask for it: left alone like
         // an item in its backoff, so the next round tries again. A file whose content the disk
         // holds already (a move, a metadata change) or whose download in parts is under way
@@ -6405,6 +6734,14 @@ impl FolderSync {
     /// The verified chain, its marks and the history stay, so the folder keeps its protection
     /// against an older state and its versions (ADR 0001, section 4).
     pub fn forget_disk(&mut self, store: &mut dyn Store) -> Result<(), SyncError> {
+        // Files that looked encrypted wait for their window or the person's decision; with the
+        // base forgotten they would meet the server's versions as a join, so the person decides
+        // first (ADR 0001, amendment "suspicious local changes"). The record itself is kept.
+        if !self.meta.suspicious.is_empty() {
+            return Err(SyncError::Invalid(
+                "files that look encrypted wait for a decision",
+            ));
+        }
         let synced: Vec<ItemId> = self.synced.ids().copied().collect();
         for id in synced {
             self.synced.remove(&id);
@@ -7108,6 +7445,103 @@ fn fits_one_commit(before: &BTreeSet<ObjectId>, after: &BTreeSet<ObjectId>, limi
             <= limit
 }
 
+/// A path compared as the file system compares names.
+fn case_path(path: &[String]) -> Vec<String> {
+    path.iter()
+        .map(|n| hangar_drive_protocol::name::case_key(n))
+        .collect()
+}
+
+/// The places on the disk `disk` of the new files (the base lacks them) of a record of files
+/// that looked encrypted.
+fn held_new_paths(
+    record: &BTreeMap<ItemId, i64>,
+    synced: &Tree,
+    disk: &Tree,
+) -> BTreeSet<Vec<String>> {
+    record
+        .keys()
+        .filter(|id| !synced.contains(id))
+        .filter_map(|id| disk.path(id))
+        .map(|path| case_path(&path))
+        .collect()
+}
+
+/// The items of `tree` that stand at one of `paths` while `disk` has them elsewhere or not at
+/// all (a new item, or a move onto that place), with everything below them.
+fn items_at_paths(tree: &Tree, disk: &Tree, paths: &BTreeSet<Vec<String>>) -> BTreeSet<ItemId> {
+    if paths.is_empty() {
+        return BTreeSet::new();
+    }
+    tree.iter()
+        .filter_map(|(id, _)| {
+            let path = case_path(&tree.path(id)?);
+            let here = disk.path(id).map(|p| case_path(&p));
+            (paths.contains(&path) && here.as_ref() != Some(&path)).then_some(*id)
+        })
+        .flat_map(|id| tree.subtree(&id))
+        .collect()
+}
+
+/// Which of the files hashed in a scan look encrypted (ADR 0001, amendment "suspicious local
+/// changes"; [`crate::shape`]). A file of the synced tree is judged against its synced name,
+/// and only when its content changed. A new file is judged against a file it may have been
+/// made from, whose content differs from it:
+///
+/// - the synced or the server's file at the same place: after "download again" the base is
+///   empty and every file on the disk is new, so a document encrypted in place meets the
+///   server's version at its place there, and nothing else would judge it;
+/// - a synced file at the same place whose name the new one extends by an extension (`a.docx`
+///   and `a.docx.locked`), whether that file is still here or not, so ransomware that writes
+///   every encrypted copy first and deletes the originals later is held from the first copy on.
+///
+/// `false` takes a file hashed again that no longer looks encrypted off the record.
+fn suspicious_verdicts(
+    synced: &Tree,
+    remote: &Tree,
+    hashed: Vec<(ItemId, Vec<String>, Option<Sample>, ContentKey)>,
+) -> Vec<(ItemId, bool)> {
+    let synced_index = std::cell::OnceCell::new();
+    let remote_index = std::cell::OnceCell::new();
+    // The file of `tree` at `at`, when its content is not `content`.
+    let other_file = |tree: &Tree, index: &NameIndex, at: &[String], content: &ContentKey| {
+        index
+            .lookup_exact(at)
+            .and_then(|id| tree.get(&id))
+            .and_then(|n| n.kind.file())
+            .is_some_and(|v| v.content != *content)
+    };
+    hashed
+        .into_iter()
+        .map(|(item, path, sample, content)| {
+            let flagged = sample.is_some_and(|sample| match synced.get(&item) {
+                Some(node) => node.kind.file().is_some_and(|v| {
+                    v.content != content && shape::looks_encrypted(&node.name, &sample)
+                }),
+                None => path.split_last().is_some_and(|(name, parent)| {
+                    let synced_index = synced_index.get_or_init(|| NameIndex::new(synced));
+                    let same_place = shape::looks_encrypted(name, &sample)
+                        && (other_file(synced, synced_index, &path, &content)
+                            || other_file(
+                                remote,
+                                remote_index.get_or_init(|| NameIndex::new(remote)),
+                                &path,
+                                &content,
+                            ));
+                    same_place
+                        || shape::earlier_names(name).any(|earlier| {
+                            let mut at = parent.to_vec();
+                            at.push(earlier.to_owned());
+                            other_file(synced, synced_index, &at, &content)
+                                && shape::looks_encrypted(earlier, &sample)
+                        })
+                }),
+            });
+            (item, flagged)
+        })
+        .collect()
+}
+
 /// How old a commit must be, by the server's time of its call, before a device accepts that
 /// the server no longer holds its trees (ADR 0001, amendment "reference deltas bound to the
 /// tree"). One day: the shortest retention an operator can set
@@ -7752,6 +8186,24 @@ mod tests {
         assert!(matches!(ids.check(), Err(SyncError::Entropy(_))));
     }
 
+    #[test]
+    fn a_stop_reason_this_version_does_not_know_reads_as_unknown() {
+        let mut stored = serde_json::to_value(FolderMeta {
+            name: "Docs".into(),
+            state: FolderState::Stopped(StopReason::Suspicious),
+            ..FolderMeta::default()
+        })
+        .unwrap();
+        assert_eq!(
+            stored["state"],
+            serde_json::json!({ "Stopped": "Suspicious" })
+        );
+        stored["state"] = serde_json::json!({ "Stopped": "AReasonOfLaterVersions" });
+        let meta: FolderMeta = serde_json::from_value(stored).unwrap();
+        assert_eq!(meta.state, FolderState::Stopped(StopReason::Unknown));
+        assert_eq!(meta.name, "Docs");
+    }
+
     /// Metadata stored before the incoming guard existed still loads, with no question open.
     #[test]
     fn metadata_without_the_incoming_guard_fields_loads() {
@@ -7770,11 +8222,14 @@ mod tests {
             "long_deletes",
             "file_minimums",
             "fresh_files",
+            "suspicious",
+            "suspicious_revision",
         ] {
             assert!(fields.remove(key).is_some(), "{key}");
         }
         let meta: FolderMeta = serde_json::from_value(stored).unwrap();
         assert_eq!(meta.name, "Docs");
+        assert!(meta.suspicious.is_empty() && meta.suspicious_revision == 0);
         assert!(meta.incoming_held.is_empty() && meta.incoming_approved.is_empty());
         assert_eq!(meta.incoming_revision, 0);
         assert!(meta.incoming_devices.is_empty() && meta.recent_incoming.is_empty());

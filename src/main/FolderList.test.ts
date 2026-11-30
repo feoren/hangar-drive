@@ -6,12 +6,15 @@ import {
   folderContentParts,
   folderContentText,
   folderCountText,
+  folderHints,
   folderMark,
   folderShortStatusText,
   folderStatusText,
   folderTone,
+  heldInStatus,
   nameParts,
   sameRowProps,
+  unopened,
 } from "./FolderList";
 
 function folder(status: FolderStatus): Folder {
@@ -22,6 +25,7 @@ function folder(status: FolderStatus): Folder {
     status,
     freezeDays: null,
     notSyncedCount: 0,
+    heldCount: 0,
     bytes: null,
     fileCount: null,
     excludedCount: 0,
@@ -41,6 +45,9 @@ describe("folder tone", () => {
       "removedHeads",
       "treeLimit",
       "tooLarge",
+      "suspicious",
+      "unknown",
+      "unreadable",
     ] as const) {
       for (const online of [true, false]) {
         expect(folderTone(folder({ kind: "stopped", reason }), online)).toBe("is-stopped");
@@ -120,6 +127,41 @@ describe("folder status line", () => {
     }
   });
 
+  // ADR 0001, amendment "suspicious local changes": files held back for looking encrypted are not
+  // "up to date"; the status names them as skipped, and the hint would only say it twice.
+  it("names files held back instead of 'up to date'", () => {
+    const held = { ...folder({ kind: "upToDate" }), notSyncedCount: 3, heldCount: 2 };
+    expect(folderShortStatusText(held, de)).toBe("3 ausgelassen");
+    expect(folderStatusText(held, de)).toBe("Aktuell, 2 Dateien zurückgehalten");
+    expect(heldInStatus(held)).toBe(true);
+    expect(folderHints(held, de)).toEqual([]);
+    // Without held files the skipped entries stay a hint next to "up to date".
+    const skipped = { ...held, heldCount: 0 };
+    expect(folderShortStatusText(skipped, de)).toBe("Aktuell");
+    expect(folderHints(skipped, de).map((hint) => hint.short)).toEqual(["3 ausgelassen"]);
+    for (const language of LANGUAGES) {
+      const t = createTranslator(language);
+      const upToDate = folderStatusText(folder({ kind: "upToDate" }), t);
+      for (const count of [1, 2, 5, 22]) {
+        const text = folderStatusText({ ...held, heldCount: count }, t);
+        expect(text, language).not.toBe(upToDate);
+        expect(text, language).toContain(String(count));
+      }
+    }
+  });
+
+  // A folder the engine could not open: a damaged index reads differently from a newer version's
+  // stop, and neither offers a command that would change it.
+  it("tells a damaged folder from one a newer version stopped", () => {
+    const damaged = folder({ kind: "stopped", reason: "unreadable" });
+    const newer = folder({ kind: "stopped", reason: "unknown" });
+    expect(folderShortStatusText(damaged, de)).toBe("Zustand beschädigt");
+    expect(folderShortStatusText(newer, de)).toBe("Aktualisierung nötig");
+    expect(folderStatusText(damaged, de)).toBe("Angehalten: gespeicherter Zustand nicht lesbar");
+    expect(unopened(damaged) && unopened(newer)).toBe(true);
+    expect(unopened(folder({ kind: "stopped", reason: "missing" }))).toBe(false);
+  });
+
   it("names a stopped folder's reason in a few words", () => {
     const stopped = folder({ kind: "stopped", reason: "removedHeads" });
     expect(folderShortStatusText(stopped, de)).toBe("Gerät entfernt");
@@ -133,9 +175,18 @@ describe("folder status line", () => {
     const statuses = [
       { kind: "uploading", count: 9222 },
       { kind: "downloading", count: 9222 },
-      ...(["missing", "olderState", "removedHeads", "treeLimit", "tooLarge"] as const).map(
-        (reason) => ({ kind: "stopped", reason }) as const,
-      ),
+      ...(
+        [
+          "missing",
+          "olderState",
+          "removedHeads",
+          "treeLimit",
+          "tooLarge",
+          "suspicious",
+          "unknown",
+          "unreadable",
+        ] as const
+      ).map((reason) => ({ kind: "stopped", reason }) as const),
     ] as const;
     for (const language of LANGUAGES) {
       const t = createTranslator(language);

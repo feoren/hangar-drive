@@ -551,6 +551,7 @@ mod tests {
                 },
                 freeze_days: None,
                 not_synced_count: 2,
+                held_count: 0,
                 bytes: Some(1_200),
                 file_count: Some(3),
                 excluded_count: 0,

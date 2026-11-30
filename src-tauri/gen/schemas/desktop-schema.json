@@ -687,6 +687,12 @@
           "markdownDescription": "Enables the resolve_mass_delete command without any pre-configured scope."
         },
         {
+          "description": "Enables the resolve_suspicious command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-resolve-suspicious",
+          "markdownDescription": "Enables the resolve_suspicious command without any pre-configured scope."
+        },
+        {
           "description": "Enables the restore_deleted_folder command without any pre-configured scope.",
           "type": "string",
           "const": "allow-restore-deleted-folder",
@@ -1339,6 +1345,12 @@
           "type": "string",
           "const": "deny-resolve-mass-delete",
           "markdownDescription": "Denies the resolve_mass_delete command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the resolve_suspicious command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-resolve-suspicious",
+          "markdownDescription": "Denies the resolve_suspicious command without any pre-configured scope."
         },
         {
           "description": "Denies the restore_deleted_folder command without any pre-configured scope.",

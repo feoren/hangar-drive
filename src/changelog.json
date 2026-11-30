@@ -16,6 +16,20 @@
         "ru": "Приложение распознаёт папки, которые программы создают сами (например, скачанные пакеты или результаты сборки), и один раз спрашивает, исключить ли их на этом устройстве; на других твоих устройствах всё останется как есть. Папка target, которая синхронизировалась ещё до этого обновления, будет распознана только после cargo clean.",
         "tr": "Uygulama, programların kendilerinin oluşturduğu klasörleri (örneğin indirilen paketler veya derleme sonuçları) tanır ve bunların bu cihazda hariç tutulup tutulmayacağını bir kez sorar; diğer cihazlarında her şey olduğu gibi kalır. Bu güncellemeden önce zaten eşitlenen bir target, ancak cargo clean sonrasında tanınır.",
         "zh": "应用会识别程序自己创建的文件夹（例如下载的软件包或构建结果），并询问一次是否在此设备上排除它们；其他设备上的一切保持不变。在此次更新之前就已同步的 target，要在 cargo clean 之后才会被识别。"
+      },
+      {
+        "de": "Wirken Dateien in einem Ordner plötzlich verschlüsselt, hält Hangar Drive sie zurück, statt sie hochzuladen. Ab 20 solchen Dateien hält der Ordner an und fragt dich: Ein Klick holt den Stand vom Server zurück, die verschlüsselt wirkenden Fassungen kommen in den Papierkorb.",
+        "en": "When files in a folder suddenly look encrypted, Hangar Drive holds them back instead of uploading them. From 20 such files the folder stops and asks you: one click gets the state from the server back, and the versions that look encrypted go to the trash.",
+        "el": "Όταν αρχεία ενός φακέλου φαίνονται ξαφνικά κρυπτογραφημένα, το Hangar Drive τα κρατά πίσω αντί να τα ανεβάσει. Από 20 τέτοια αρχεία ο φάκελος σταματά και σε ρωτά: με ένα κλικ φέρνεις πίσω την κατάσταση από τον διακομιστή, και οι εκδοχές που φαίνονται κρυπτογραφημένες πηγαίνουν στον κάδο.",
+        "es": "Si de repente los archivos de una carpeta parecen cifrados, Hangar Drive los retiene en lugar de subirlos. A partir de 20 archivos así, la carpeta se detiene y te pregunta: con un clic recuperas el estado del servidor, y las versiones que parecen cifradas van a la papelera.",
+        "fr": "Si des fichiers d’un dossier semblent soudain chiffrés, Hangar Drive les retient au lieu de les envoyer. À partir de 20 fichiers de ce type, le dossier s’arrête et te demande quoi faire : un clic récupère l’état du serveur, et les versions qui semblent chiffrées vont dans la corbeille.",
+        "it": "Se all’improvviso i file di una cartella sembrano cifrati, Hangar Drive li trattiene invece di caricarli. Da 20 file così la cartella si ferma e ti chiede cosa fare: con un clic recuperi lo stato dal server e le versioni che sembrano cifrate finiscono nel cestino.",
+        "ja": "フォルダー内のファイルが突然暗号化されたように見えると、Hangar Drive はアップロードせずに保留します。そのようなファイルが 20 個になるとフォルダーは停止して確認を求めます。ワンクリックでサーバーの状態を取り戻せ、暗号化されたように見えるファイルはごみ箱に移ります。",
+        "pl": "Jeśli pliki w folderze nagle wyglądają na zaszyfrowane, Hangar Drive je wstrzymuje zamiast wysyłać. Od 20 takich plików folder się zatrzymuje i pyta cię o decyzję: jednym kliknięciem przywracasz stan z serwera, a wersje wyglądające na zaszyfrowane trafiają do kosza.",
+        "pt": "Se os arquivos de uma pasta de repente parecem criptografados, o Hangar Drive os retém em vez de enviá-los. A partir de 20 arquivos assim, a pasta para e pergunta a você: com um clique você recupera o estado do servidor, e as versões que parecem criptografadas vão para a lixeira.",
+        "ru": "Если файлы в папке вдруг выглядят зашифрованными, Hangar Drive задерживает их, а не отправляет на сервер. Начиная с 20 таких файлов папка останавливается и спрашивает тебя: одним щелчком ты возвращаешь состояние с сервера, а версии, которые выглядят зашифрованными, попадают в корзину.",
+        "tr": "Bir klasördeki dosyalar birden şifrelenmiş gibi görünürse Hangar Drive onları yüklemek yerine bekletir. Bu tür 20 dosyadan itibaren klasör durur ve sana sorar: tek tıklamayla sunucudaki durumu geri alırsın, şifrelenmiş görünen sürümler çöp kutusuna gider.",
+        "zh": "如果文件夹中的文件突然看起来像被加密，Hangar Drive 会暂扣它们而不上传。此类文件达到 20 个时，文件夹会停止并询问你：一键即可从服务器取回原来的状态，看起来被加密的版本会移到回收站。"
       }
     ]
   },

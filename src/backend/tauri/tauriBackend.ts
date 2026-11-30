@@ -341,6 +341,9 @@ export class TauriBackend implements Backend {
   resolveIncomingDelete(warningId: string, decision: "restore" | "delete") {
     return this.call("resolveIncomingDelete", { warningId, decision }, d.massDeleteOutcome);
   }
+  resolveSuspicious(warningId: string, decision: "revert" | "continue") {
+    return this.call("resolveSuspicious", { warningId, decision }, d.massDeleteOutcome);
+  }
   findMissingFolder(folderId: FolderId) {
     return this.call("findMissingFolder", { folderId }, d.pickResult);
   }

@@ -292,6 +292,7 @@ fn measure_the_planner_on_large_trees() {
                 delayed: &empty,
                 restore: &empty,
                 excluded: &hangar_drive_sync::exclusions::Excluded::none(),
+                suspended: &empty,
             },
             &labels,
             &mut Ids(0),
