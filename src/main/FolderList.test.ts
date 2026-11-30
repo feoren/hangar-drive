@@ -155,6 +155,15 @@ describe("folder alerts", () => {
     expect(alerts.size).toBe(2);
   });
 
+  // Files that look encrypted get a red banner; the icon follows it, also on a running folder.
+  it("warns about files that look encrypted like their banner", () => {
+    const warnings: Warning[] = [
+      { kind: "suspiciousChanges", id: "s", folderId: "a", folderName: "A", count: 214 },
+      { kind: "removedHeads", id: "r", folderId: "a", folderName: "A", devices: [], count: 1 },
+    ];
+    expect(folderAlerts(warnings).get("a")).toBe("error");
+  });
+
   // The icon's exclamation mark and the words never disagree: a running folder with a banner says
   // that it needs the person, a stopped one keeps its own reason.
   it("makes the words of a folder with a banner say that it needs the person", () => {

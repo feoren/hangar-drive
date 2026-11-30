@@ -219,9 +219,9 @@ export type FolderAlert = "ask" | "error";
 
 /**
  * The folders the banners are about, by ID: deletes waiting for a decision, generated directories,
- * changes of a removed device and files that look encrypted ask a question; suspected ransomware
- * and the states a folder stops in are errors. Banners without a folder (conflicts, names) stay
- * with the header's attention state.
+ * changes of a removed device ask a question; suspected ransomware, files that look encrypted and
+ * the states a folder stops in are errors, red like their banner. Banners without a folder
+ * (conflicts, names) stay with the header's attention state.
  */
 export function folderAlerts(
   warnings: readonly ShownWarning[],
@@ -233,10 +233,10 @@ export function folderAlerts(
       case "incomingDelete":
       case "generated":
       case "removedHeads":
-      case "suspiciousChanges":
         if (alerts.get(warning.folderId) !== "error") alerts.set(warning.folderId, "ask");
         break;
       case "suspect":
+      case "suspiciousChanges":
       case "missingFolder":
       case "olderState":
       case "treeLimit":

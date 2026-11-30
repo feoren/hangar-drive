@@ -5500,8 +5500,8 @@ dot or arrow before the words is gone.
 | a transfer while offline | gray (`--muted`) | the arrow of its direction |
 | paused, waiting for the device's conditions | gray | two bars |
 | up to date while offline, files held back | gray | none |
-| a question about a running folder: held deletes in either direction, generated directories, changes of a removed device, files held back for looking encrypted | yellow (`--warn`) | exclamation mark |
-| an error or a stop: every stop reason (missing, older state on the server, too large, unknown or unreadable state, changes of a removed device, too many files that look encrypted), suspected ransomware | red (`--error`) | exclamation mark |
+| a question about a running folder: held deletes in either direction, generated directories, changes of a removed device | yellow (`--warn`) | exclamation mark |
+| an error or a stop: every stop reason (missing, older state on the server, too large, unknown or unreadable state, changes of a removed device, too many files that look encrypted), files held back for looking encrypted (the icon follows the red banner, owner's decision 2026-11-30), suspected ransomware | red (`--error`) | exclamation mark |
 
 - The brief asked for the accent for work; the accent is the green of "done" in this app, so work
   takes the existing download blue and differs from done by hue as well as by sign.
