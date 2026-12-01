@@ -6,7 +6,7 @@ Catalog of all wiki pages. Updated on every ingest.
 - [[overview]]: state of knowledge, open risks and questions (sources: 9, updated: 2026-11-30)
 
 ## Decisions
-- [[0001-foundation]]: scope, non-goals, sync model (one head per folder, merge commits, conflict rules, change feed), server, end-to-end encryption, backup, restore and quota rules, name policy and synced file types of version 1, performance under load (sources: 8, updated: 2026-11-30)
+- [[0001-foundation]]: scope, non-goals, sync model (one head per folder, merge commits, conflict rules, change feed), server, end-to-end encryption, backup, restore and quota rules, name policy and synced file types of version 1, performance under load (sources: 9, updated: 2026-12-01)
 - [[0002-version-scheme]]: version scheme X.Y.Z-B of the Hangar family, internal X.Y.Z+B, build number from the commit count, the code carries the upcoming version, changelog and version tests, signed updates and their delivery through the public GitHub release, the manual release checklist (sources: 3, updated: 2026-11-29)
 - [[0004-hangar-folder-handover]]: folder handover from Hangar: the `hangar-drive://add-folder` link (strict parsing, same checks as the picker, always a native question, one open proposal and a pause), the public folder list `public/folders.json` (contract `drive-folders 1`, written atomically and only on change, readable by the same user by the owner's decision); Hangar's side read against it, two mismatches (place of the list on Linux, invisible characters) (sources: 0, updated: 2026-11-29)
 
@@ -21,6 +21,7 @@ Catalog of all wiki pages. Updated on every ingest.
 _None yet._
 
 ## Sources
+- [[command-latency-measurement]]: own measurement of command waits on the engine thread while 184,000 files are prepared, before and after the resumable scan, on Windows 11 (sources: 0, updated: 2026-12-01)
 - [[llm-wiki-pattern]]: Karpathy's LLM Wiki idea file, the pattern this wiki follows (sources: 0, updated: 2026-11-26)
 - [[merge-collision-benchmark]]: own measurement of the merge's and the executor's collision handling before and after the linear time fix (unchanged folders, case variants, joins, new files, up to 262,144 entries) on Windows 11 (sources: 0, updated: 2026-11-26)
 - [[recycle-bin-measurement]]: own measurement of `IFileOperation` recycling (plain, verbatim and long paths, a subst drive) and of file IDs through `ReplaceFileW` on Windows 11 (sources: 0, updated: 2026-11-26)

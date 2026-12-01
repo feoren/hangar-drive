@@ -2,11 +2,11 @@
 title: "ADR 0001: Foundation: scope, sync model, server and encryption"
 type: decision
 tags: [scope, sync, server, backup, e2e, crypto, architecture, merge, restore, quota, performance]
-sources: ["[[sync-prior-art-research]]", "[[threat-model-and-crypto-design]]", "[[unix-inode-reuse-measurement]]", "[[tauri-nsis-uninstall-code-reading]]", "[[merge-collision-benchmark]]", "[[transfer-responsiveness-measurement]]", "[[sync-throughput-measurement]]", "[[sync-throughput-follow-up-measurement]]"]
+sources: ["[[sync-prior-art-research]]", "[[threat-model-and-crypto-design]]", "[[unix-inode-reuse-measurement]]", "[[tauri-nsis-uninstall-code-reading]]", "[[merge-collision-benchmark]]", "[[transfer-responsiveness-measurement]]", "[[sync-throughput-measurement]]", "[[sync-throughput-follow-up-measurement]]", "[[command-latency-measurement]]"]
 status: accepted
 superseded_by:
 created: 2026-11-26
-updated: 2026-11-30
+updated: 2026-12-01
 ---
 
 # ADR 0001: Foundation
@@ -5656,3 +5656,152 @@ order that pays off:
    measuring again once 1 to 3 are in.
 
 **Evidence.** [[sync-throughput-measurement]], [[sync-throughput-follow-up-measurement]].
+
+## Amendment 2026-12-01: the window never waits for the engine
+
+**Context.** The owner: "the tool has to become extremely fast"; every action in the window
+should answer at once, also while the engine prepares a very large folder (his repository with
+184,000 files in a `target` directory). Every command of the window runs on the one engine
+thread, which answers between slices of work (amendment "the engine stays responsive"). The
+measurement [[command-latency-measurement]] (`raw/2026-12-01-command-latency-measurement.md`)
+sent a command every second while the engine prepared 184,000 files: the median command waited
+1.2 s, the longest 5.6 s (the first walk, 7 s in one piece), and almost every command waited
+more than 100 ms. Worse, a command ended the hashing of its pass, and the next pass walked and
+identified all items again before it hashed: a person clicking slowed the preparation down to
+30 to 250 files a second (70,000 of 184,000 files after 600 s).
+
+**Options.**
+
+1. Make the long parts of a pass stop at a clean point and go on in the next pass.
+2. Serve reads off the engine thread from a copy of its state. Rejected: the engine is the one
+   owner of its state (trees, index, account); a second owner on another thread would need locks
+   or copies of trees with hundreds of thousands of items and opens races.
+3. Show the person's action at once in the window and correct it if the command fails.
+
+**Decision (done): 1 and 3.**
+
+- **The scan goes on across passes** (`FolderSync::scan`, `PendingScan`). With a work budget it
+  stops when the budget is spent or a command waits: between two directories of the walk,
+  between two entries of a directory (a new directory among them is listed once more by
+  `holds_only_ignored`, which made one directory of 460 new ones take about a second), after the
+  walk, after the identification and between two hash batches. What it read and decided is kept
+  in the folder (walk state, identified items, hash jobs and results) and the folder's next round
+  goes on from there, without walking or identifying again. A command therefore waits for one
+  directory, entry or hash batch. The hashing time `Budget::hash_until` grants counts across the
+  passes of a scan; once it is spent the scan ends as before even when a command waits, so the
+  local tree grows and the uploads go on while commands keep coming. Each hashed file is taken
+  into the scan at once (its chunk list into the index), so the end of a scan has only the tree
+  to build. A scan stops for a command only once it worked 50 ms of real time in the round
+  (`SCAN_YIELD_MS`, `FolderSettings::scan_yield_ms`): the scan of a small folder ends in its
+  round as before, which takes a command less time than a pass of its own, and a scan kept with
+  nothing left to walk goes on to the identification, so a scan gets on while commands keep
+  coming.
+- **Nothing of a kept scan reaches the folder's state** until it ends: the local tree, the files
+  waiting for their hash (`deferred`, `recheck`), `rehash` and the held transfers are replaced
+  only then, so dropping a kept scan loses nothing. Meanwhile the new files of a scan that
+  hashes count as waiting (`FolderSync::deferred`), so the folder never reads as up to date while
+  it is prepared (without this it did, test assertion in
+  `a_waiting_command_stops_hashing_and_the_next_pass_goes_on_without_a_walk`). It is
+  bound to the editions of the three trees and the writable generation (`ScanKey`), and dropped
+  by every change the person stores outside a round (`FolderSync::save`, as the pending publish),
+  by a folder the engine lets go (`release_transfers`: paused, stopped, the whole sync paused; a
+  hash in parts goes on only within a run of the folder, security review M3), by a new place
+  (`discard_partials`), by `forget_disk` and by a re-anchor (`FolderSync::reanchor`: the person
+  confirms it against the disk as it is then, security review L3). The paths it took from the
+  scan scope are then reported again. Failed hashes (locked files) count in `backoff` only when
+  the scan ends, so a scan dropped and run again counts them once (security review I3). The
+  hourly cache pruning keeps the chunk lists of the versions a kept scan hashed, which are in no
+  tree yet, and drops everything else, also the lists of a scan dropped since (security review M1:
+  a first version skipped the pruning while a scan was kept, and in a large folder, whose hourly
+  pass keeps its scan, the cache grew without a bound; tests
+  `the_hourly_pruning_runs_while_a_scan_is_kept_and_keeps_its_hashes`,
+  `the_hashes_of_a_dropped_scan_go_with_the_next_pruning`). Not stored: a restart scans in full,
+  as before.
+- **The round ends after its scan when a command waits** (`FolderSync::round_inner`) and the scan
+  worked at least `SCAN_YIELD_MS`: the scan is stored, nothing is planned, sent or applied, and
+  the next pass goes on with the plan. Once in a row only (`yielded`), so commands that keep
+  coming never hold the uploads back.
+- **The window shows its actions at once** (`src/ui/intents.ts`): pausing and resuming (header,
+  tray, folder menu) and the answers of banners ("That was me", hiding the started-over folder
+  list, the recovery reminder, the answer to generated directories) lay their intent over the
+  snapshot for every view alike; it ends once the command answered and a snapshot shows its
+  target (at most 2 s after the answer), and a failed command takes it back with its error and
+  moves the focus to the banner area. A pause claims a protection, so it shows only what holds
+  (security review L1): until the engine answered, the header, the folder row and the tray say
+  "Wird angehalten …" (`Changing`, `tray.state.pausing`) while the icon keeps the state that still
+  holds, since a commit may still go out; "Angehalten" comes with the answer or a snapshot. A
+  resume says "Wird fortgesetzt …" until a snapshot says what the folder does, never "up to date"
+  on the window's own word (security review L2); a folder under way is blue and counts under
+  "Wird synchronisiert". Choices about the same thing (all syncing from the tray or the header,
+  one folder, one banner) go out one after the other in the order chosen, each once the engine
+  answered the last (`intents.run`, chained per intent key), never dropped: the backend hands each
+  command to the engine from a blocking thread of its own (`Shell::engine`,
+  `src-tauri/src/state.rs`), so two commands sent at once may reach it in either order, and a pause for an hour chosen
+  first could otherwise win over "until I resume" chosen after it. A folder row shows the last
+  choice's error. An answer to
+  generated directories that took none of them brings the banner back without a word. A banner
+  button runs its command once per press (before,
+  the call started before the guard against a second click). Buttons that open a native question,
+  only read, or do something weighty (taking the server's state back) stay as they were, with
+  only the pressed button busy.
+
+**What stays in one piece, and why.** The identification of a fresh scan's items with its hash
+jobs (0.6 to 0.9 s at 184,000 items: it reads the three trees and the file IDs as one
+consistent picture), the end of a scan (building the local tree and storing it in one
+transaction, 0.3 to 0.8 s), the plan (about 0.3 s), the encoding of the merged tree (0.9 to
+1.6 s) and the first ask and queue of a new upload (0.4 to 1.0 s): 3 to 7 s in one piece at
+140,000 to 180,000 items. Plan and encoding are computed
+from the three trees as a whole, and a cut between them leaves nothing to go on from: the next
+round's scan changes the trees, so a kept encoding would be thrown away (the pending publish
+already keeps one when nothing changed). The clean point before them is the end of the scan,
+which is now taken. What removes these waits is incremental planning (amendment "sync throughput
+and several engines", step 3). The pull of the server's commits, re-anchoring and a person's
+restores stay unsplit as before.
+
+**Measured** ([[command-latency-measurement]], a command a second, 184,000 files):
+
+| | Before | After |
+| --- | --- | --- |
+| Median wait | 1,200 ms | 19 ms |
+| p90 | 1,985 ms | 814 ms |
+| Longest wait | 5,624 ms (first walk) | 7,298 ms (plan and encoding of 140,000 items) |
+| Commands over 1 s | 183 of 269 | 6 of 58 |
+| Wait during the walk | 5,624 ms | p90 2 ms, longest 710 ms |
+| Files hashed | 70,000 after 600 s | 184,000 after 86 s |
+
+With a command every 200 ms (an earlier build of the change): median 3 ms, p99 88 ms, longest
+1.4 s, every file hashed after 47 s. The longest waits are the whole-tree work below; on a loaded
+machine they stretch (7.8 s in a run while other test suites used every CPU).
+
+### The window's commands and the engine thread
+
+Every Tauri command in `src-tauri/src/commands.rs`, by what it needs:
+
+| Kind | Commands | How they wait |
+| --- | --- | --- |
+| Never on the engine thread | `get_snapshot`, `open_folder`, `copy_error_report`, `preview_error_report`, `save_error_report` (the newest snapshot the engine sent), `sync_now`, `retry_connection` (`Shell::nudge`, returns at once), `get_traffic`, settings, clipboard, tray, family, updates | not at all |
+| Changes the engine's state | `pause`, `resume`, `pause_folder`, `resume_folder`, `answer_generated`, `include_excluded`, `dismiss_suspect`, `resolve_mass_delete`, `resolve_incoming_delete`, `resolve_suspicious`, `add_folder`, `add_account_folder`, `stop_folder`, `delete_folder_everywhere`, `restore_deleted_folder`, `restore_remote_deleted`, `find_missing_folder`, `redownload_folder`, `confirm_server_number`, `fix_server_with_offer`, `reanchor`, `accept_removed_heads`, `keep_conflict_version`, `keep_both_conflict`, `undo`, `rename_name_issue`, `ignore_name_issue`, `restore_file`, `reset_folder`, `cancel_restore`, `restore_trash`, `rename_device`, `remove_device`, `create_pairing_offer`, `answer_pair_request`, `cancel_pairing`, `confirm_device_removed`, `reset_device`, `reset_device_discarding_recovery`, `disconnect_this_device`, `renew_recovery_code`, the setup and recovery commands | on the engine thread, the one owner of the state; the frequent ones show at once in the window (optimistic, `src/ui/intents.ts`) |
+| Reads the engine's own state (trees, index, account, verified log) or its server connection | `list_not_synced`, `list_exclusions`, `get_folder_number`, `list_mass_delete`, `list_incoming_delete`, `list_conflicts`, `list_name_issues`, `get_timeline`, `get_tree_at`, `get_trash`, `get_changes`, `find_before_device`, `list_devices`, `get_safety_number`, `recovery_devices`, `get_server_number`, `check_older_state`, `get_recovery_reminder`, `check_invite`, `inspect_link`, the folder checks of `pick_folder` and `list_account_folders`, `count_generated` (only the short call that hands out the job; the count itself runs off the thread) | on the engine thread, between two slices of work |
+| Reads a fresh snapshot before a native question | `delete_folder_everywhere`, `resolve_mass_delete`, `reanchor`, `accept_removed_heads`, `confirm_device_removed`, `reset_device`, `save_recovery_file`, `confirm_recovery_group`, `start_pairing`, `set_device_name`, `add_account_folder`, folder hand over | on the engine thread, on purpose |
+
+The reads stay on the engine thread: each needs state only the engine holds, and with the walk
+and the hashing split a read waits at most for the whole-tree work above. The checks before a
+native question read a fresh snapshot on purpose: the question names what the engine acts on
+(security reviews L2 and M4), so a snapshot one pass old is not enough there.
+
+**Tests.** `tests/engine_budget.rs`: `a_waiting_command_stops_the_first_walk_between_directories`
+(the walk stops at the next entry and lists nothing twice; fails with the walk in one piece),
+`a_waiting_command_stops_hashing_and_the_next_pass_goes_on_without_a_walk`,
+`a_persons_change_drops_a_kept_scan_and_nothing_is_lost`,
+`a_waiting_command_ends_the_round_after_its_scan_before_the_plan` (fails without the end after the
+scan), `files_changed_while_a_scan_is_kept_go_up_as_they_are_now`,
+`a_file_changed_behind_a_kept_walk_without_a_report_goes_up_as_it_is_now` (a second device gets
+the bytes on disk now), `commands_that_keep_coming_never_starve_the_sync` (a command in every
+pass, the scan stopping at its first clean point: the folder still ends up to date),
+`the_hourly_pruning_runs_while_a_scan_is_kept_and_keeps_its_hashes`,
+`the_hashes_of_a_dropped_scan_go_with_the_next_pruning`,
+`a_reanchor_reads_the_disk_afresh_instead_of_a_kept_scan` (ended in "the disk changed" before),
+`a_dropped_scan_counts_no_failed_hash`; the window: `src/main/optimistic.test.tsx`,
+`src/ui/intents.test.tsx`.
+
+**Evidence.** [[command-latency-measurement]].

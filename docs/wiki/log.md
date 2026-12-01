@@ -320,3 +320,6 @@ Added the amendment "sync throughput and several engines" to [[0001-foundation]]
 
 ## [2026-12-01] update | State filter and column sort of the folder list
 The folder list got a state filter (Alle, Wird synchronisiert, Fertig, Braucht dich, Wartet, with counts, from four folders on, derived from the icon's tone, not kept) and column heads in the list view that sort by name, size or state (three clicks: first direction, reversed, own order; kept per window in local storage). The head wraps its tools below a list width of 480 px and hides the words of "Ordner hinzufügen" below 420 px; the size leaves narrow rows. UX concept 6.3: new bullets "State filter" and "Column heads and sort". Pages: [[ux-concept]].
+
+## [2026-12-01] ingest | Command latency while a large folder is prepared
+Own measurement (raw/2026-12-01-command-latency-measurement.md): command waits on the engine thread before and after the resumable scan (184,000 files, one command a second: median 1,200 ms to 19 ms, preparation over 600 s to 86 s). New [[command-latency-measurement]]; [[0001-foundation]] amendment "the window never waits for the engine" (resumable scan, end of a round after its scan, pruning while a scan is kept, optimistic window with pausing and resuming states, commands of one kind in order, command classification).
