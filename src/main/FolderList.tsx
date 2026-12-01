@@ -302,18 +302,18 @@ export function estimateText(estimate: Estimate, language: Language, t: Translat
 }
 
 /**
- * The quiet count next to the "Folders" heading: the folders of the shown tab, and while
- * searching the hits out of those ("3 von 40"); null without folders.
+ * The quiet count next to the "Folders" heading: the folders of the shown tab, and while a search
+ * or the state filter narrows them the hits out of those ("3 von 40"); null without folders.
  */
 export function folderCountText(
   shown: number,
   total: number,
-  searching: boolean,
+  narrowed: boolean,
   language: Language,
   t: Translate,
 ): string | null {
   if (total === 0) return null;
-  if (!searching) return new Intl.NumberFormat(LOCALES[language]).format(total);
+  if (!narrowed) return new Intl.NumberFormat(LOCALES[language]).format(total);
   return t("main.folders.count", { shown, total });
 }
 

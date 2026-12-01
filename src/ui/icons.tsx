@@ -172,6 +172,15 @@ export function ChevronIcon(props: IconProps) {
   );
 }
 
+/** An arrow pointing up: the direction of a sorted column (turned around by CSS for descending). */
+export function SortArrowIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M10 15.5v-11M5.75 8.75 10 4.5l4.25 4.25" />
+    </Svg>
+  );
+}
+
 export function CheckIcon(props: IconProps) {
   return (
     <Svg {...props}>

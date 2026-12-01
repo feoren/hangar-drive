@@ -4,7 +4,7 @@ type: synthesis
 tags: [ux, ui, onboarding, tray, conflicts, restore, devices, settings, accessibility, i18n, plurals, re-anchor]
 sources: ["[[threat-model-and-crypto-design]]", "[[sync-prior-art-research]]", "[[recycle-bin-measurement]]"]
 created: 2026-11-26
-updated: 2026-11-30
+updated: 2026-12-01
 ---
 
 # UX concept of the desktop app
@@ -765,7 +765,8 @@ The tray shows one state for the whole app, the most urgent across all folders. 
   da es viele Ordner werden können"] The folder head (heading with a quiet count, `main.folders.count`,
   "40" or "2 von 40" while searching, a polite status; the search; the view switch; "Neue Gruppe"
   before the first group; the button "+ Ordner hinzufügen" with its words, only the plus below
-  600 px; and the group tabs) stays at the top while the list scrolls, and `scroll-padding-top`
+  a list width of 420 px, where below 480 px the tools take a line of their own under the heading;
+  the group tabs; the state filter and, in the list, the column heads) stays at the top while the list scrolls, and `scroll-padding-top`
   keeps a row reached by the arrow keys out from under it. There is no "Ordner hinzufügen" row or
   card at the end of the list any more: at the end of a long list it was hard to reach, and the
   button in the head is always in sight. An empty folder list keeps its own empty state with its
@@ -848,6 +849,35 @@ The tray shows one state for the whole app, the most urgent across all folders. 
   accents ("muller" finds "Müller"). Its ✕ and Escape clear it. While a search runs, the count
   says how many folders match, and with no hit a short line says "Kein Ordner passt zu „…“."
   (`search.*`). The search is not kept: a new window starts with all folders.
+- **State filter.** [Design, owner 2026-12-01: "eine Filterfunktion, was ist fertig und was wird
+  gerade synchronisiert"] From four folders on, a line of quiet buttons below the tabs: "Alle",
+  "Wird synchronisiert", "Fertig", "Braucht dich", "Wartet" (`filter.*`), each with a dot in the
+  color of its icons and the number of folders it holds among those of the shown tab that match the
+  search. The filter is the icon's tone (`folderLook`, `src/main/listRules.ts` `folderState`): green
+  is done, blue is at work (also preparing), gray waits (paused, a metered network or energy saver,
+  offline, files held back), yellow and red need the person; so the filter never disagrees with the
+  row. Pressed buttons (`aria-pressed`) in a labelled group; a second press shows all again. A
+  state without folders stays in its place, muted and inactive (`aria-disabled`), so the line never
+  shifts under the pointer. The count next to the heading says "4 von 14" while a filter or a
+  search narrows the list (its polite status reads it once). A filter that leaves nothing shows its
+  own sentence ("Gerade wird kein Ordner synchronisiert.") and "Alle Ordner zeigen", which puts the
+  focus on "Alle". Not kept: a new window shows every folder, so no folder is ever hidden by a
+  choice made days ago. Below four folders the status column answers the question at a glance and
+  there is no filter.
+- **Column heads and sort.** [Design, owner 2026-12-01] The list (not the cards) has quiet column
+  heads in line with the rows: "Name" over the names, "Größe" right-aligned over the sizes,
+  "Zustand" over the status column (`sort.*`). A click sorts by the column (names from A, the
+  largest first, the folders that need the person first), the second turns it around, the third
+  gives back the list's own order; the sorted head shows an arrow. Ties fall back to the name, then
+  the path, then the list's own order, so rows with equal values never swap between snapshots; a
+  row whose sorted value changes (its state, or its size during a scan) moves to its new place with
+  the next snapshot, as the list is sorted live; a size not known yet is last either way; names compare as people read them (`Intl.Collator`, numeric, without case and
+  accents). The list is no table, so `aria-sort` would not be exposed: the head's name says the
+  order ("Name, sortiert von A bis Z") and a polite status reads the new order once. The choice is a
+  convenience of this window, kept in its local storage (`hangar-drive.folderSort`) like the shown
+  tab; a value it does not know is ignored. The heads are in reading order for Tab. Below a list
+  width of 480 px the size leaves the rows (it stays in the row's name) and its head too, unless it
+  sorts the list, so the order is never a secret; below 400 px the status column narrows to 8.5rem.
 - **Folder groups as tabs.** [Design, owner 2026-11-28] The person may sort folders into own
   groups, shown as tabs above the list: "Alle" first, then the groups in the order they were made;
   a tab shows only its folders. Before the first group there is no tab bar, only a quiet button

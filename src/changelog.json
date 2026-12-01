@@ -30,6 +30,20 @@
         "ru": "Значок папки показывает её состояние: зелёный с галочкой значит, что всё актуально; синий со стрелкой: идёт передача или подготовка; серый с паузой: ожидание; жёлтый с восклицательным знаком: нужно твоё решение; красный с восклицательным знаком: ошибка. Знак в значке помогает и без цвета, например в режиме контрастности.",
         "tr": "Klasör simgesi durumunu gösterir: onay işaretli yeşil güncel, oklu mavi aktarılıyor veya hazırlanıyor, duraklatma işaretli gri bekliyor, ünlemli sarı senin kararını bekliyor, ünlemli kırmızı bir hata içeriyor. Simgedeki işaret, örneğin karşıtlık modunda, renkler olmadan da yardımcı olur.",
         "zh": "文件夹图标会显示状态：绿色带勾表示已是最新，蓝色带箭头表示正在传输或准备，灰色带暂停表示正在等待，黄色带感叹号表示需要你做决定，红色带感叹号表示出现错误。即使没有颜色（例如在对比度模式下），图标中的符号也能帮助辨认。"
+      },
+      {
+        "de": "Über der Ordnerliste kannst du nach Zustand filtern: Wird synchronisiert, Fertig, Braucht dich oder Wartet, jeweils mit Anzahl. In der Listenansicht sortiert ein Klick auf Name, Größe oder Zustand die Ordner, ein zweiter Klick dreht die Reihenfolge um; die Sortierung bleibt gespeichert.",
+        "en": "Above the folder list you can filter by state: Syncing, Done, Needs you or Waiting, each with its count. In the list view a click on Name, Size or State sorts the folders, a second click reverses the order; the sort is remembered.",
+        "el": "Πάνω από τη λίστα φακέλων μπορείς να φιλτράρεις ανά κατάσταση: Συγχρονίζονται, Έτοιμοι, Χρειάζεται εσένα ή Σε αναμονή, το καθένα με το πλήθος του. Στην προβολή λίστας ένα κλικ στο Όνομα, στο Μέγεθος ή στην Κατάσταση ταξινομεί τους φακέλους, ένα δεύτερο κλικ αντιστρέφει τη σειρά· η ταξινόμηση διατηρείται.",
+        "es": "Encima de la lista de carpetas puedes filtrar por estado: Sincronizando, Listas, Te necesita o En espera, cada uno con su número. En la vista de lista, un clic en Nombre, Tamaño o Estado ordena las carpetas y un segundo clic invierte el orden; el orden se guarda.",
+        "fr": "Au-dessus de la liste des dossiers, tu peux filtrer par état : En synchronisation, Terminés, Besoin de toi ou En attente, chacun avec son nombre. Dans la vue en liste, un clic sur Nom, Taille ou État trie les dossiers, un deuxième clic inverse l’ordre ; le tri est conservé.",
+        "it": "Sopra l’elenco delle cartelle puoi filtrare per stato: In sincronizzazione, Pronte, Ha bisogno di te o In attesa, ognuno con il suo numero. Nella vista elenco un clic su Nome, Dimensione o Stato ordina le cartelle, un secondo clic inverte l’ordine; l’ordinamento resta salvato.",
+        "ja": "フォルダー一覧の上で状態ごとに絞り込めます。「同期中」「完了」「確認が必要」「待機中」には、それぞれ件数が表示されます。リスト表示では「名前」「サイズ」「状態」をクリックすると並べ替え、もう一度クリックすると順序が逆になります。並べ替えは保存されます。",
+        "pl": "Nad listą folderów możesz filtrować według stanu: Synchronizowane, Gotowe, Czeka na ciebie lub Czeka, każdy z liczbą folderów. W widoku listy kliknięcie Nazwa, Rozmiar lub Stan sortuje foldery, a drugie kliknięcie odwraca kolejność; sortowanie zostaje zapamiętane.",
+        "pt": "Acima da lista de pastas você pode filtrar por estado: Sincronizando, Prontas, Precisa de você ou Aguardando, cada um com sua contagem. Na visualização em lista, um clique em Nome, Tamanho ou Estado ordena as pastas e um segundo clique inverte a ordem; a ordenação fica salva.",
+        "ru": "Над списком папок можно отфильтровать их по состоянию: «Синхронизируются», «Готовы», «Ждёт тебя» или «Ожидание», у каждого фильтра указано количество. В виде списка щелчок по «Название», «Размер» или «Состояние» сортирует папки, второй щелчок меняет порядок на обратный; сортировка сохраняется.",
+        "tr": "Klasör listesinin üstünde duruma göre süzebilirsin: Eşitleniyor, Hazır, Seni bekliyor veya Bekliyor, her biri sayısıyla. Liste görünümünde Ad, Boyut veya Durum’a tıklamak klasörleri sıralar, ikinci tıklama sırayı tersine çevirir; sıralama hatırlanır.",
+        "zh": "你可以在文件夹列表上方按状态筛选：同步中、已完成、需要处理或等待中，每项都显示数量。在列表视图中，点击“名称”“大小”或“状态”即可排序，再点一次则反转顺序；排序方式会被记住。"
       }
     ]
   },

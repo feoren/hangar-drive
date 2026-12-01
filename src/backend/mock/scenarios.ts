@@ -67,6 +67,7 @@ export const SCENARIOS = [
   { id: "syncing", label: "Syncing 120 files" },
   { id: "preparing", label: "Large folders being prepared (38 %)" },
   { id: "folderStates", label: "One folder per icon state" },
+  { id: "mixedStates", label: "14 folders in mixed states (filter, sort)" },
   { id: "paused", label: "Paused until tomorrow" },
   { id: "offline", label: "Offline (no network)" },
   { id: "serverSilent", label: "Server silent (5 min)" },
@@ -425,6 +426,71 @@ function folderStatesState(state: MockState): void {
   state.sync.waitingReason = "meteredNetwork";
 }
 
+/**
+ * A longer list in every state at once, for the state filter and the column sort: several folders
+ * per state, two with the same name in different places, one not scanned yet (no size), names with
+ * numbers and accents, so a sort by name, size or state shows its ties and its order.
+ */
+function mixedStatesState(state: MockState): void {
+  const [base] = fx.folders();
+  if (!base) return;
+  const one = (
+    id: string,
+    name: string,
+    gb: number | null,
+    extra: Partial<Folder> = {},
+  ): Folder => ({
+    ...base,
+    id,
+    name,
+    path: `D:\\${name}`,
+    bytes: gb === null ? null : gb * GB,
+    fileCount: gb === null ? null : Math.round(gb * 410),
+    ...extra,
+  });
+  state.folders = [
+    one("f-docs", "Dokumente", 2.4),
+    one("f-photos", "Fotos", 86.3, { status: { kind: "uploading", count: 117 } }),
+    one("f-projects", "Projekte 10", 12.1, { status: { kind: "downloading", count: 3 } }),
+    one("f-projects-2", "Projekte 2", 4.2),
+    one("f-videos", "Videos", 140, {
+      status: { kind: "uploading", count: 2_100 },
+      phase: {
+        kind: "preparing",
+        filesDone: 800,
+        filesTotal: 2_100,
+        bytesDone: 53 * GB,
+        bytesTotal: 140 * GB,
+      },
+    }),
+    one("f-archive", "Archiv", 31, { status: { kind: "paused" } }),
+    one("f-raw", "Rohdaten", 18, { phase: { kind: "waiting", reason: "meteredNetwork" } }),
+    one("f-code", "Code", 0.8),
+    one("f-usb", "USB-Stick", 7.5, { status: { kind: "stopped", reason: "missing" } }),
+    one("f-taxes", "Ärztebriefe", 0.2),
+    one("f-music", "Musik", null, { phase: { kind: "scanning" } }),
+    one("f-photos-old", "Fotos", 54, { path: "E:\\Sicherung\\Fotos" }),
+    one("f-recipes", "Rezepte", 0.05),
+    one("f-school", "Schule", 3.3),
+  ];
+  // "Musik" is on this device here, so "Add folder" does not offer it from the other devices.
+  state.remoteFolders = [];
+  state.warnings = [
+    {
+      kind: "generated",
+      id: "w-generated",
+      folderId: "f-code",
+      folderName: "Code",
+      entries: fx.generated(),
+    },
+    { kind: "missingFolder", id: "w-missing", folderId: "f-usb", folderName: "USB-Stick" },
+  ];
+  state.sync.pendingFiles = 117 + 3 + 2_100;
+  state.sync.bytesLeft = 900_000_000;
+  state.sync.waitingMetered = 1;
+  state.sync.waitingReason = "meteredNetwork";
+}
+
 /** The state of a scenario. Conflicts and name issues exist in the data of every scenario, but
  *  their banners appear only in the scenarios that are about them. */
 export function scenarioState(id: ScenarioId, now: Millis): MockState {
@@ -457,6 +523,9 @@ export function scenarioState(id: ScenarioId, now: Millis): MockState {
       break;
     case "folderStates":
       folderStatesState(state);
+      break;
+    case "mixedStates":
+      mixedStatesState(state);
       break;
     case "paused": {
       const tomorrow = new Date(now);

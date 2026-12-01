@@ -4,14 +4,14 @@
 // The header comes last in the tab order (UX 12), so it follows the content in the document and
 // is placed on top by the layout; the status sentence still opens the content as its heading.
 
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { FocusRequest, HeadsRequest, IncomingLink } from "../App";
-import type { FolderGroup, FolderId } from "../backend/types";
+import type { Folder, FolderGroup, FolderId } from "../backend/types";
 import { cleanLink, linkKind } from "../domain/links";
 import { shownWarnings, type ShownWarning } from "../domain/warnings";
 import { formatSize } from "../format";
-import { useLanguage, useT } from "../i18n";
+import { LOCALES, useLanguage, useT } from "../i18n";
 import { MassDeleteDialog } from "../problems/MassDeleteDialog";
 import { ConflictsDialog } from "../problems/ConflictsDialog";
 import { NamesDialog } from "../problems/NamesDialog";
@@ -58,10 +58,18 @@ import {
 import {
   folderAlerts,
   FolderList,
+  folderLook,
   FolderViewSwitch,
   folderCountText,
   useFolderView,
 } from "./FolderList";
+import {
+  ColumnHeads,
+  FILTER_EMPTY,
+  filterElementId,
+  StateFilterBar,
+  useFolderSort,
+} from "./FolderListControls";
 import {
   addGroup,
   ALL_TAB,
@@ -72,6 +80,13 @@ import {
   renameGroup,
   visibleFolders,
 } from "./groupRules";
+import {
+  arrangeFolders,
+  FILTER_MIN_FOLDERS,
+  needsYouTone,
+  nextFilter,
+  type StateFilter,
+} from "./listRules";
 import type { OpenDialog } from "./openDialog";
 import { StatusHeader, StatusHeading } from "./StatusHeader";
 import { TrafficBar } from "./TrafficBar";
@@ -179,11 +194,41 @@ export function MainWindow({
   const [folderView, setFolderView] = useFolderView();
   const groups = useFolderGroups(snapshot.folders);
   const [query, setQuery] = useState("");
+  // The state filter is not kept: a new window always starts with every folder in sight.
+  const [stateFilter, setStateFilter] = useState<StateFilter>("all");
+  const [sort, setSort] = useFolderSort();
   const tabsId = useId();
   const panelId = useId();
+  const filterId = useId();
   const hasGroups = groups.groups.length > 0;
-  const shown = visibleFolders(snapshot.folders, groups.groups, groups.tab, query);
+  const online = snapshot.sync.connection.kind === "online";
+  // The folders of the tab that match the search; the filter and the sort work on these.
+  const visible = visibleFolders(snapshot.folders, groups.groups, groups.tab, query);
+  const showFilter = snapshot.folders.length >= FILTER_MIN_FOLDERS;
+  // A filter whose bar is gone (folders removed) must not keep hiding folders.
+  const filter = showFilter ? stateFilter : "all";
+  const showColumns = folderView === "list" && snapshot.folders.length > 1;
+  const collator = useMemo(
+    () => new Intl.Collator(LOCALES[language], { numeric: true, sensitivity: "base" }),
+    [language],
+  );
+  // The state of a row comes from the same look as its icon and its words (FolderList.tsx).
+  const toneOf = (folder: Folder) => folderLook(folder, online, alerts.get(folder.id) ?? null).tone;
+  const { counts, shown } = arrangeFolders(visible, {
+    filter,
+    // Cards have no columns to sort by: the grid keeps the list's own order.
+    sort: showColumns ? sort : null,
+    toneOf,
+    compare: (a, b) => collator.compare(a, b),
+  });
   const searching = query.trim() !== "";
+  const showAllStates = () => {
+    setStateFilter("all");
+    // The button goes away with the empty line: the focus lands on "All" in the filter bar.
+    requestAnimationFrame(() => {
+      document.getElementById(filterElementId(filterId, "all"))?.focus();
+    });
+  };
   /** Moves the folders and says so in a line that can take it back. */
   const moveAndTell = (ids: readonly FolderId[], groupId: string | null) => {
     const before = groups.groups;
@@ -203,7 +248,7 @@ export function MainWindow({
   const folderCount = folderCountText(
     shown.length,
     foldersOfTab(snapshot.folders, groups.groups, groups.tab).length,
-    searching,
+    searching || filter !== "all",
     language,
     t,
   );
@@ -347,7 +392,7 @@ export function MainWindow({
             region={banner}
             dialogOpen={dialog !== null}
           />
-          <section className="section" aria-labelledby="folders-title">
+          <section className="section folders-section" aria-labelledby="folders-title">
             {/* Stays on top while the folders scroll, so the search, the tabs and "Add folder"
                 are always at hand in a long list. */}
             <div className="folder-head">
@@ -414,6 +459,18 @@ export function MainWindow({
                   }}
                 />
               )}
+              {showFilter && (
+                <StateFilterBar
+                  idBase={filterId}
+                  filter={filter}
+                  counts={counts}
+                  alertTone={needsYouTone(visible, toneOf)}
+                  onChange={(chosen) => {
+                    setStateFilter(nextFilter(filter, chosen));
+                  }}
+                />
+              )}
+              {showColumns && <ColumnHeads sort={sort} onSort={setSort} />}
             </div>
             {deletedGroup !== null && (
               <Feedback
@@ -478,10 +535,18 @@ export function MainWindow({
                 role={hasGroups ? "tabpanel" : undefined}
                 aria-labelledby={hasGroups ? tabElementId(tabsId, groups.tab) : undefined}
               >
-                {shown.length === 0 && (
+                {visible.length === 0 && (
                   <p className="list-empty">
                     {searching ? t("search.empty", { query: query.trim() }) : t("groups.empty")}
                   </p>
+                )}
+                {visible.length > 0 && shown.length === 0 && filter !== "all" && (
+                  <div className="list-empty">
+                    <p>{t(FILTER_EMPTY[filter])}</p>
+                    <button type="button" className="link-button" onClick={showAllStates}>
+                      {t("filter.showAll")}
+                    </button>
+                  </div>
                 )}
                 {shown.length > 0 && (
                   <FolderList

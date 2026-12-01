@@ -1322,6 +1322,13 @@ code.command {
   text-align: center;
 }
 
+/* The way back to every folder below an empty filter result. */
+.list-empty .link-button {
+  margin-top: 4px;
+  padding: 0 8px;
+  text-align: center;
+}
+
 /* "In Gruppe verschieben": one button per group, the current one checked. */
 .group-choices {
   display: flex;
@@ -1421,8 +1428,187 @@ code.command {
   white-space: nowrap;
 }
 
-.folder-list {
+/* The whole folder section is the container the list measures, so the head above the rows (the
+   filter, the column heads, "Add folder") drops its extras at the same widths as the rows. */
+.folders-section {
   container: folders / inline-size;
+}
+
+/* A very narrow head keeps the plus of "Add folder" and hides its words, which stay the button's
+   name; before, the button ran out of the window at 375 px. Down to 420 px the words fit, since
+   the tools have a line of their own below 480 px (further down). */
+@container folders (max-width: 420px) {
+  .tool-button.add-button {
+    width: 32px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .add-button-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+/* The state filter (FolderListControls.tsx): one line of quiet buttons below the tabs, each with
+   the mark of its state and its count; the pressed one is filled. A narrow head scrolls the line
+   sideways instead of wrapping it, like the tabs. The side padding keeps the focus ring of the
+   first and the last button out of the scrolling box's edge. */
+.state-filter {
+  display: flex;
+  gap: 6px;
+  margin: 0 -4px;
+  padding: 8px 4px;
+  overflow: auto hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--field-line) transparent;
+}
+
+.filter-chip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--radius-m);
+  color: var(--muted);
+  font-size: var(--text-s);
+  white-space: nowrap;
+  transition: background-color 120ms ease;
+}
+
+/* Pressed: filled and in the text color. The weight stays, so the line never shifts. */
+.filter-chip[aria-pressed="true"] {
+  color: var(--text);
+  background: var(--hover);
+  border-color: var(--field-line);
+}
+
+/* A state without folders keeps its place but does nothing (an inactive control). */
+.filter-chip[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.55;
+}
+
+@media (hover: hover) {
+  .filter-chip:not([aria-disabled="true"], [aria-pressed="true"]):hover {
+    color: var(--text);
+    background: var(--hover);
+  }
+}
+
+@media (pointer: coarse) {
+  .filter-chip {
+    height: 44px;
+  }
+}
+
+/* The dot in the color of the folder icons of that state; the word beside it carries the meaning. */
+.filter-mark {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.filter-mark[data-tone="ok"] {
+  background: var(--ok);
+}
+
+.filter-mark[data-tone="busy"] {
+  background: var(--busy);
+}
+
+.filter-mark[data-tone="ask"] {
+  background: var(--warn);
+}
+
+.filter-mark[data-tone="error"] {
+  background: var(--error);
+}
+
+.filter-count {
+  font-variant-numeric: tabular-nums;
+}
+
+/* The column heads of the list (FolderListControls.tsx), in line with the rows below: the same
+   insets as a row (the name starts after the icon, 41 px), the state column as wide as the rows'
+   and the size right-aligned before it, then the room of the row menu. */
+.folder-columns {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-bottom: 2px;
+}
+
+.folder-columns-main {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 11px;
+  min-width: 0;
+  padding: 0 4px 0 41px;
+}
+
+.folder-columns-end {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  min-width: 0;
+}
+
+.column-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 28px;
+  border-radius: var(--radius-s);
+  color: var(--muted);
+  font-size: var(--text-s);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.column-head.is-state {
+  width: 10.75rem;
+}
+
+/* The size is right-aligned like the numbers below it: its arrow goes before the word. */
+.column-head.is-size {
+  flex-direction: row-reverse;
+}
+
+.column-head[data-sorted] {
+  color: var(--text);
+}
+
+.column-head[data-sorted="desc"] .column-arrow {
+  transform: rotate(180deg);
+}
+
+.column-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (hover: hover) {
+  .column-head:hover {
+    color: var(--text);
+  }
+}
+
+@media (pointer: coarse) {
+  .column-head {
+    min-height: 44px;
+  }
 }
 
 /* The list: rows of 40 px, divided by inset hairlines from the name on. The row under the pointer
@@ -1799,6 +1985,41 @@ code.command {
 @container folders (max-width: 600px) {
   .folder-list:not(.is-grid) .row-files {
     display: none;
+  }
+}
+
+/* Narrower than the smallest window (a zoomed or docked view): the size goes too, with its column
+   head, so the names keep room next to the status column (at 375 px they were cut to four letters).
+   The size stays in the row's accessible name and on the cards. */
+@container folders (max-width: 480px) {
+  /* A head that sorts the list stays, so the order is never a secret. */
+  .folder-list:not(.is-grid) .row-size,
+  .column-head.is-size:not([data-sorted]) {
+    display: none;
+  }
+
+  /* The tools move below the heading and share its whole width, the search growing: in one line
+     they ran out of the window at 375 px and cut off the count and "Add folder". */
+  .folder-head .section-head {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+
+  .folder-head .folder-tools {
+    flex: 1 1 100%;
+  }
+
+  .folder-head .search {
+    flex: 1 1 auto;
+  }
+}
+
+/* Below the smallest window the status column gives way a little to the names; a long status ends
+   in an ellipsis, the whole sentence stays its tooltip and the row's name. */
+@container folders (max-width: 400px) {
+  .folder-list:not(.is-grid) .row-state,
+  .column-head.is-state {
+    width: 8.5rem;
   }
 }
 
@@ -3645,6 +3866,37 @@ label.setting-text {
 
   .drag-ghost {
     border: 1px solid CanvasText;
+  }
+
+  /* The filter's dots are backgrounds, which forced colors drop: one mark in the text color (the
+     words tell the states apart), and the pressed filter in the system's selection colors. */
+  .filter-mark,
+  .filter-mark[data-tone] {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+
+  .filter-chip[aria-pressed="true"] {
+    forced-color-adjust: none;
+    color: HighlightText;
+    background: Highlight;
+    border-color: Highlight;
+  }
+
+  .filter-chip[aria-pressed="true"] .filter-mark {
+    background: HighlightText;
+  }
+
+  .filter-chip[aria-disabled="true"] {
+    color: GrayText;
+    opacity: 1;
+  }
+
+  /* The pressed view (list or cards) was only a background, invisible in high contrast. */
+  .segment[aria-pressed="true"] {
+    forced-color-adjust: none;
+    color: HighlightText;
+    background: Highlight;
   }
 
   /* The shown tab's bar is a background, which forced colors drop: draw it in Highlight. */

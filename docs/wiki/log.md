@@ -317,3 +317,6 @@ Measured hashing, walk, uploads and a whole first sync (20,000 and 184,000 files
 
 ## [2026-11-30] update | ADR 0001 sync throughput and several engines, overview
 Added the amendment "sync throughput and several engines" to [[0001-foundation]]: one open file per hash with a reopen every 64 MiB and a change stamp check, waiting files carried between passes, hashing time in proportion to the walk, hash workers by CPU count, version file ID and execute flag from the hash, an in-memory open bound to its file, several engines proposed but not built (the server's upload rate limit and one flush per object bound a first sync). [[overview]] names the throughput work and narrows the open risk on transfer speed.
+
+## [2026-12-01] update | State filter and column sort of the folder list
+The folder list got a state filter (Alle, Wird synchronisiert, Fertig, Braucht dich, Wartet, with counts, from four folders on, derived from the icon's tone, not kept) and column heads in the list view that sort by name, size or state (three clicks: first direction, reversed, own order; kept per window in local storage). The head wraps its tools below a list width of 480 px and hides the words of "Ordner hinzufügen" below 420 px; the size leaves narrow rows. UX concept 6.3: new bullets "State filter" and "Column heads and sort". Pages: [[ux-concept]].
