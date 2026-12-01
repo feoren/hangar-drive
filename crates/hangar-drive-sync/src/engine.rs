@@ -12,12 +12,15 @@
 //!   steps (N1), watcher events, the hourly full scan, one round per folder, open pairing offers.
 //!   Every change of the snapshot is sent as [`BackendEvent::Snapshot`], and the stored state
 //!   once when the thread starts, before the first pass.
-//! - A pass works for about [`WORK_BUDGET_MS`]: hashing, uploads and downloads stop at a clean
-//!   point once it is spent (nothing committed half, nothing uploaded twice), and the loop
-//!   then runs every waiting command and the next pass without its pause. A single file or
-//!   object (hashed, sealed or written whole) and a single network call with its timeout can
-//!   run longer; the pull of the server's commits and trees, re-anchoring and a person's
-//!   restores are not split yet (ADR 0001, amendment "the engine stays responsive").
+//! - A pass works for about [`WORK_BUDGET_MS`]: the walk of a scan, hashing, uploads and
+//!   downloads stop at a clean point once it is spent or a command waits (nothing committed
+//!   half, nothing uploaded twice; a scan stopped part way goes on in the next pass), and the
+//!   loop then runs every waiting command and the next pass without its pause. A single file
+//!   or object (hashed, sealed or written whole) and a single network call with its timeout
+//!   can run longer; the identification of a scan's items, the end of a scan (building the
+//!   local tree), the plan and encoding of a publish, the pull of the server's commits and
+//!   trees, re-anchoring and a person's restores are not split (ADR 0001, amendments "the
+//!   engine stays responsive" and "the window never waits for the engine").
 //! - A folder with nothing to do is skipped ([`FolderSync::wants_round`]): its commits are pulled
 //!   only when the change feed names a new head, at start, after an error and hourly. A local
 //!   change wakes the loop through the watcher ([`crate::watch::Waker`]) after
@@ -5331,6 +5334,32 @@ impl EngineCore {
     /// [`Self::tick`] gets a full pass.
     pub fn note_continuation(&mut self) {
         self.continuation = true;
+    }
+
+    /// Sets how long a scan works in a round before it stops for a waiting command
+    /// ([`crate::folder::SCAN_YIELD_MS`]), for tests that stop it at the first clean point.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_scan_yield_ms(&mut self, ms: u64) {
+        self.folder_settings.scan_yield_ms = ms;
+    }
+
+    /// The failed hashes the folder counts (locked or changed while read), over all its files,
+    /// for tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn hash_failures(&self, folder: &str) -> u32 {
+        parse_folder(folder)
+            .ok()
+            .and_then(|id| self.folders.get(&id))
+            .map_or(0, |f| f.sync.meta().backoff.values().map(|(n, _)| *n).sum())
+    }
+
+    /// Whether the folder's next round goes on with a scan a round stopped part way, for tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn scan_pending(&self, folder: &str) -> bool {
+        parse_folder(folder)
+            .ok()
+            .and_then(|id| self.folders.get(&id))
+            .is_some_and(|f| f.sync.scan_pending())
     }
 
     /// Transfer lanes of every folder whose worker threads still take work, for tests that

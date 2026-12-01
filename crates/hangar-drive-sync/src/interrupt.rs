@@ -3,9 +3,10 @@
 //! The engine thread runs the person's commands between passes of its control loop, and a pass
 //! may work for its whole budget ([`crate::engine::WORK_BUDGET_MS`]). An [`Interrupt`] counts the
 //! commands sent but not started yet, so a round with a budget stops at its next clean point
-//! (between hash batches, downloaded files and uploaded objects) as soon as one waits, instead of
-//! at the end of its budget. A round without a budget (a person's action, a test that expects a
-//! whole round) never looks at it.
+//! (between two directories of a scan's walk, after the walk, after the items are identified,
+//! between hash batches, after a scan before its plan, between downloaded files and uploaded
+//! objects) as soon as one waits, instead of at the end of its budget. A round without a budget
+//! (a person's action, a test that expects a whole round) never looks at it.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;

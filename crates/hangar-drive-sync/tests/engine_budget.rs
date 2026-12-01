@@ -17,7 +17,8 @@ use hangar_drive_sync::engine::{Engine, EngineCore, EnginePorts, EngineSettings}
 use hangar_drive_sync::memory::{
     FsCall, MemFs, MemServer, MemStore, SeededRandom, ServerState, SharedClock, SharedKeychain,
 };
-use hangar_drive_sync::ports::{Clock, FileSystem, ServerApi};
+use hangar_drive_sync::ports::{ChunkList, Clock, FileSystem, ServerApi, Store};
+use hangar_drive_sync::tree::ContentKey;
 
 type Disks = Rc<RefCell<BTreeMap<PathBuf, Arc<MemFs>>>>;
 
@@ -1453,4 +1454,468 @@ fn live_snapshots_after_the_first_walk_no_longer_show_it() {
         phases[1..].iter().all(|p| *p != FolderPhase::Scanning),
         "{phases:?}"
     );
+}
+
+type Counter = Arc<std::sync::atomic::AtomicUsize>;
+type Raised = Arc<std::sync::Mutex<Option<hangar_drive_sync::interrupt::Waiting>>>;
+
+fn count(counter: &Counter) -> usize {
+    counter.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// A folder of `dirs` directories with two small files each, and a counter for the directory
+/// listings its disk serves.
+fn folder_of_directories(dirs: usize) -> (World, EngineCore, FolderId, Arc<MemFs>, Counter) {
+    folder_of_directories_in(dirs, &MemStore::new())
+}
+
+/// [`folder_of_directories`] with the local index `store`.
+fn folder_of_directories_in(
+    dirs: usize,
+    store: &MemStore,
+) -> (World, EngineCore, FolderId, Arc<MemFs>, Counter) {
+    let world = World::new(SharedClock::at(START_MS));
+    let mut core = world.device(1, &SharedKeychain::default(), store);
+    // Stops at the first clean point a waiting command meets, however short the work so far.
+    core.set_scan_yield_ms(0);
+    let folder = account_with_files(&world, &mut core, 0);
+    let fs = world.disk("mem:/a/Docs");
+    for d in 0..dirs {
+        let dir = format!("d{d:02}");
+        assert!(fs.user_mkdir(std::slice::from_ref(&dir)));
+        for f in 0..2 {
+            let content = format!("file {f} of directory {d}");
+            assert!(fs.user_write(&[dir.clone(), format!("f{f}.txt")], content.as_bytes()));
+        }
+    }
+    (world, core, folder, fs, Counter::default())
+}
+
+/// Counts the listings of `fs` in `lists`, and raises a waiting command on `core`'s thread at
+/// the `at`th call of `kind`, kept in the returned slot until the test drops it.
+fn raise_at(fs: &MemFs, core: &EngineCore, lists: &Counter, kind: FsCall, at: usize) -> Raised {
+    let slot = Raised::default();
+    let (raised, counter, interrupt) = (Arc::clone(&slot), Arc::clone(lists), core.interrupt());
+    let mut calls = 0usize;
+    fs.set_call_hook(Some(Box::new(move |_, call| {
+        if call == FsCall::List {
+            counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        if call == kind {
+            calls += 1;
+            if calls == at {
+                *raised.lock().unwrap() = Some(interrupt.raise());
+            }
+        }
+    })));
+    slot
+}
+
+/// Runs passes until the folder is up to date with nothing left to do.
+fn sync_to_the_end(world: &World, core: &mut EngineCore) {
+    let mut passes = 0;
+    while core.has_more_work() {
+        core.tick();
+        passes += 1;
+        assert!(passes < 200, "the sync did not finish");
+    }
+    world.clock.advance(20_000);
+    core.tick();
+    assert_eq!(folder_status(&core.snapshot()), FolderStatus::UpToDate);
+}
+
+/// The first walk of a large folder stops between two directories for a waiting command, and the
+/// next pass goes on where it stopped: no directory is listed twice, nothing of the half walk
+/// goes out, and every file goes up in the end. Before, the walk of a folder of 184,000 files
+/// held every command for 5 to 7 s
+/// (`docs/wiki/raw/2026-12-01-command-latency-measurement.md`).
+#[test]
+fn a_waiting_command_stops_the_first_walk_between_directories() {
+    const DIRS: usize = 30;
+    // The listings of a walk that no command stops.
+    let (world, mut core, _, fs, lists) = folder_of_directories(DIRS);
+    let _never = raise_at(&fs, &core, &lists, FsCall::List, usize::MAX);
+    core.tick();
+    sync_to_the_end(&world, &mut core);
+    let whole = count(&lists);
+
+    let (world, mut core, folder, fs, lists) = folder_of_directories(DIRS);
+    // The walk lists the reserved directory and the root, then looks into each new directory
+    // among the root's entries (`holds_only_ignored`). The command waits from the first of those
+    // on, and the walk stops at the root's next entry.
+    let waiting = raise_at(&fs, &core, &lists, FsCall::List, 3);
+    core.tick();
+    assert!(core.has_more_work(), "the walk goes on in the next pass");
+    assert_eq!(
+        count(&lists),
+        3,
+        "the walk stopped at the next entry once the command waited (of {whole} listings)"
+    );
+    assert!(core.scan_pending(&folder.to_string()));
+    assert_eq!(
+        core.snapshot().folders[0].phase,
+        FolderPhase::Scanning,
+        "the window still shows the first walk"
+    );
+    assert_eq!(
+        world.shared.borrow().head(&folder),
+        None,
+        "nothing went out"
+    );
+    drop(waiting.lock().unwrap().take());
+    sync_to_the_end(&world, &mut core);
+    assert!(!core.scan_pending(&folder.to_string()));
+    assert_eq!(count(&lists), whole, "no directory was listed twice");
+    assert_eq!(core.snapshot().folders[0].file_count, Some(2 * DIRS as u64));
+    assert_eq!(world.objects(&folder).0, 1, "an object was uploaded twice");
+}
+
+/// A command that comes while files are hashed stops the hashing; the next pass goes on with the
+/// files left instead of walking and identifying the folder again. The first pass is also the
+/// folder's hourly one, which prunes the index's caches after its round: the chunk lists of the
+/// files the kept scan hashed already must survive that, or the publish fails.
+#[test]
+fn a_waiting_command_stops_hashing_and_the_next_pass_goes_on_without_a_walk() {
+    const DIRS: usize = 30;
+    let (world, mut core, folder, fs, lists) = folder_of_directories(DIRS);
+    // The first reads are the root marker's; the tenth falls into the hashing.
+    let waiting = raise_at(&fs, &core, &lists, FsCall::Read, 10);
+    core.tick();
+    assert!(core.scan_pending(&folder.to_string()), "the scan waits");
+    let walked = count(&lists);
+    assert!(walked > DIRS, "the walk was through: {walked}");
+    assert!(matches!(
+        core.snapshot().folders[0].phase,
+        FolderPhase::Preparing { .. }
+    ));
+    // The files of the kept scan are in no tree yet: they count as waiting meanwhile, so the
+    // folder never reads as up to date while it is prepared.
+    assert_eq!(
+        folder_status(&core.snapshot()),
+        FolderStatus::Uploading {
+            count: 2 * DIRS as u64
+        }
+    );
+    drop(waiting.lock().unwrap().take());
+    core.tick();
+    assert_eq!(
+        count(&lists),
+        walked,
+        "the pass after the command lists no directory again"
+    );
+    sync_to_the_end(&world, &mut core);
+    assert_eq!(core.snapshot().folders[0].file_count, Some(2 * DIRS as u64));
+    assert_eq!(world.objects(&folder).0, 1, "an object was uploaded twice");
+}
+
+/// The person's change to a folder drops a scan kept part way: the next scan starts afresh, so
+/// nothing it read before the change is taken, and nothing is lost.
+#[test]
+fn a_persons_change_drops_a_kept_scan_and_nothing_is_lost() {
+    const DIRS: usize = 30;
+    let (world, mut core, folder, fs, lists) = folder_of_directories(DIRS);
+    let waiting = raise_at(&fs, &core, &lists, FsCall::List, 10);
+    core.tick();
+    let id = folder.to_string();
+    assert!(core.scan_pending(&id));
+    drop(waiting.lock().unwrap().take());
+    core.set_folder_paused(&id, true).unwrap();
+    assert!(!core.scan_pending(&id), "a pause lets the scan go");
+    core.set_folder_paused(&id, false).unwrap();
+    // A file comes while the folder was paused; the new scan reads it.
+    assert!(fs.user_write(&["late.txt".to_owned()], b"written during the pause"));
+    core.tick();
+    sync_to_the_end(&world, &mut core);
+    assert_eq!(
+        core.snapshot().folders[0].file_count,
+        Some(2 * DIRS as u64 + 1)
+    );
+    let head = core.get_timeline(&id, 1).unwrap().entries[0].id.clone();
+    let files = core
+        .get_tree_at(&id, &head)
+        .unwrap()
+        .nodes
+        .into_iter()
+        .filter(|n| n.path.ends_with(".txt"))
+        .count();
+    assert_eq!(files, 2 * DIRS + 1, "every file is on the server");
+}
+
+/// A command that comes while a scan builds the tree ends the round at that clean point: the
+/// scan is stored, and nothing is planned, encoded or sent for the command to wait for. The next
+/// pass goes on with the plan.
+#[test]
+fn a_waiting_command_ends_the_round_after_its_scan_before_the_plan() {
+    let world = World::new(SharedClock::at(START_MS));
+    let mut core = world.device(1, &SharedKeychain::default(), &MemStore::new());
+    // Stops at the first clean point a waiting command meets, however short the work so far.
+    core.set_scan_yield_ms(0);
+    let folder = account_with_files(&world, &mut core, 6);
+    let fs = world.disk("mem:/a/Docs");
+    // All six files are one hash batch: the command comes during it, after the walk.
+    let waiting = raise_at(&fs, &core, &Counter::default(), FsCall::Read, 3);
+    core.tick();
+    assert!(!core.scan_pending(&folder.to_string()), "the scan ended");
+    assert_eq!(core.snapshot().folders[0].file_count, Some(6));
+    assert!(core.has_more_work(), "the plan follows in the next pass");
+    assert_eq!(world.objects(&folder).1, 0, "nothing was sent");
+    assert_eq!(world.shared.borrow().head(&folder), None);
+    drop(waiting.lock().unwrap().take());
+    sync_to_the_end(&world, &mut core);
+    assert!(world.shared.borrow().head(&folder).is_some());
+}
+
+/// Files that change while a scan is kept part way go up as they are now, whether the kept scan
+/// hashed them before the change or not: the watcher's reports wait for the next scan, which reads
+/// them again, and a second device gets exactly the new bytes (acceptance of the resumable scan).
+#[test]
+fn files_changed_while_a_scan_is_kept_go_up_as_they_are_now() {
+    const DIRS: usize = 30;
+    let (world, mut core, folder, fs, lists) = folder_of_directories(DIRS);
+    let waiting = raise_at(&fs, &core, &lists, FsCall::Read, 10);
+    core.tick();
+    let id = folder.to_string();
+    assert!(core.scan_pending(&id), "the scan waits while it hashes");
+    let changed = |d: usize, f: usize| format!("changed file {f} of directory {d}, longer now");
+    for d in 0..DIRS {
+        for f in 0..2 {
+            let path = [format!("d{d:02}"), format!("f{f}.txt")];
+            assert!(fs.user_write(&path, changed(d, f).as_bytes()));
+        }
+    }
+    drop(waiting.lock().unwrap().take());
+    sync_to_the_end(&world, &mut core);
+    assert!(!core.scan_pending(&id));
+    // One second device for all of them: it pairs once.
+    assert_eq!(
+        as_second_device_sees(&world, &mut core, &folder, &["d00", "f0.txt"]),
+        Some(changed(0, 0).into_bytes())
+    );
+    let b = world.disk("mem:/b/Docs");
+    for d in 0..DIRS {
+        for f in 0..2 {
+            let path = [format!("d{d:02}"), format!("f{f}.txt")];
+            assert_eq!(
+                b.read_all(&path),
+                Some(changed(d, f).into_bytes()),
+                "{path:?} has the bytes on disk now"
+            );
+        }
+    }
+}
+
+/// A file changed in a directory the kept walk listed already, with the watcher's report lost,
+/// goes up as it is now: the hash reads its current bytes, not what the listing saw.
+#[test]
+fn a_file_changed_behind_a_kept_walk_without_a_report_goes_up_as_it_is_now() {
+    const DIRS: usize = 30;
+    let (world, mut core, folder, fs, lists) = folder_of_directories(DIRS);
+    let waiting = raise_at(&fs, &core, &lists, FsCall::List, 10);
+    core.tick();
+    assert!(core.scan_pending(&folder.to_string()), "the walk waits");
+    let new = b"rewritten behind the walk, and the watcher missed it".to_vec();
+    // The walk lists the root's directories from the last one on: d29 is behind it.
+    assert!(fs.user_write(&p(&["d29", "f0.txt"]), &new));
+    let _ = fs.take_events();
+    drop(waiting.lock().unwrap().take());
+    sync_to_the_end(&world, &mut core);
+    assert_eq!(
+        as_second_device_sees(&world, &mut core, &folder, &["d29", "f0.txt"]),
+        Some(new)
+    );
+}
+
+/// Commands that keep coming, one in every pass while it works, hold neither the scan nor the
+/// uploads back: the scan gets on in every pass, the round after a stop before the plan goes on to
+/// it, and the folder ends up to date with every file on the server.
+#[test]
+fn commands_that_keep_coming_never_starve_the_sync() {
+    const DIRS: usize = 30;
+    let (world, mut core, folder, fs, _lists) = folder_of_directories(DIRS);
+    // A command arrives at the first disk access of every pass and waits until the pass is over,
+    // when the engine runs it (here: the test drops it).
+    let slot = Raised::default();
+    let (raised, interrupt) = (Arc::clone(&slot), core.interrupt());
+    fs.set_call_hook(Some(Box::new(move |_, _| {
+        let mut waiting = raised.lock().unwrap();
+        if waiting.is_none() {
+            *waiting = Some(interrupt.raise());
+        }
+    })));
+    let mut passes = 0;
+    while core.has_more_work() || world.shared.borrow().head(&folder).is_none() {
+        core.tick();
+        drop(slot.lock().unwrap().take());
+        passes += 1;
+        // With the scan stopping at its first clean point (yield 0 ms), a pass walks one entry or
+        // directory, hashes one batch or sends one object: slow, but it never stands still.
+        assert!(
+            passes < 3_000,
+            "the sync starved under commands that keep coming"
+        );
+    }
+    fs.set_call_hook(None);
+    sync_to_the_end(&world, &mut core);
+    assert_eq!(core.snapshot().folders[0].file_count, Some(2 * DIRS as u64));
+    assert_eq!(world.objects(&folder).0, 1, "an object was uploaded twice");
+}
+
+/// A chunk list in `store` that no file of any tree and no scan names, as one of a scan dropped
+/// long ago leaves behind.
+fn orphan_chunk_list(store: &MemStore, folder: &FolderId, seed: u8) -> ContentKey {
+    let content = ContentKey([seed; 32]);
+    let list = ChunkList {
+        generation: Some(1),
+        chunks: vec![ObjectId::from_bytes([seed; 32])],
+    };
+    let mut store = store.clone();
+    store.put_chunk_list(folder, &content, &list).unwrap();
+    content
+}
+
+/// The hourly pruning of the index's caches runs also in a pass whose scan is kept part way, as it
+/// is in every hourly pass of a large folder: it drops chunk lists nothing names and keeps those of
+/// the files the kept scan hashed, so the publish after the scan still finds them (security
+/// review M1 of the resumable scan; before, the pruning left such a folder out every hour and its
+/// cache grew without a bound).
+#[test]
+fn the_hourly_pruning_runs_while_a_scan_is_kept_and_keeps_its_hashes() {
+    const DIRS: usize = 30;
+    let store = MemStore::new();
+    let (world, mut core, folder, fs, lists) = folder_of_directories_in(DIRS, &store);
+    let orphan = orphan_chunk_list(&store, &folder, 7);
+    // The first pass of a folder is its hourly one; the command comes while it hashes.
+    let waiting = raise_at(&fs, &core, &lists, FsCall::Read, 10);
+    core.tick();
+    assert!(
+        core.scan_pending(&folder.to_string()),
+        "the scan waits while it hashes"
+    );
+    assert_eq!(
+        store.chunk_list(&folder, &orphan).unwrap(),
+        None,
+        "the pruning ran and dropped what nothing names"
+    );
+    drop(waiting.lock().unwrap().take());
+    sync_to_the_end(&world, &mut core);
+    assert_eq!(core.snapshot().folders[0].file_count, Some(2 * DIRS as u64));
+    assert!(
+        world.shared.borrow().head(&folder).is_some(),
+        "the publish went out"
+    );
+    assert_eq!(world.objects(&folder).0, 1, "an object was uploaded twice");
+
+    // The next hour: the pruning goes on dropping what no one names.
+    let later = orphan_chunk_list(&store, &folder, 8);
+    world.clock.advance(60 * 60 * 1000);
+    sync_to_the_end(&world, &mut core);
+    assert_eq!(store.chunk_list(&folder, &later).unwrap(), None);
+}
+
+/// The chunk lists of a scan the person's change dropped are no one's: the next hourly pruning
+/// drops them, while the files the scan hashed and that are still there come back with the next
+/// scan.
+#[test]
+fn the_hashes_of_a_dropped_scan_go_with_the_next_pruning() {
+    const DIRS: usize = 30;
+    let store = MemStore::new();
+    let (world, mut core, folder, fs, lists) = folder_of_directories_in(DIRS, &store);
+    let waiting = raise_at(&fs, &core, &lists, FsCall::Read, 10);
+    core.tick();
+    let id = folder.to_string();
+    assert!(core.scan_pending(&id));
+    drop(waiting.lock().unwrap().take());
+    let hashed = store.cache_rows().2;
+    assert!(
+        hashed > 0,
+        "the kept scan stored the lists of what it hashed"
+    );
+    // Every file goes before the scan goes on; the pause drops the kept scan.
+    for d in 0..DIRS {
+        assert!(fs.user_delete(&p(&[&format!("d{d:02}")])));
+    }
+    core.set_folder_paused(&id, true).unwrap();
+    core.set_folder_paused(&id, false).unwrap();
+    assert!(!core.scan_pending(&id));
+    sync_to_the_end(&world, &mut core);
+    world.clock.advance(60 * 60 * 1000);
+    sync_to_the_end(&world, &mut core);
+    assert_eq!(
+        store.cache_rows().2,
+        0,
+        "no file is left, so no chunk list of the dropped scan stays"
+    );
+}
+
+/// A re-anchor the person confirms reads the disk as it is then: a scan kept from before is
+/// dropped, so a file changed meanwhile goes into the re-anchor commit with its new bytes and the
+/// re-anchor does not end in "the disk changed" (security review L3 of the resumable scan).
+#[test]
+fn a_reanchor_reads_the_disk_afresh_instead_of_a_kept_scan() {
+    let world = World::new(SharedClock::at(START_MS));
+    let mut core = world.device(1, &SharedKeychain::default(), &MemStore::new());
+    core.set_scan_yield_ms(0);
+    let folder = account_with_files(&world, &mut core, 40);
+    let id = folder.to_string();
+    let fs = world.disk("mem:/a/Docs");
+    sync_to_the_end(&world, &mut core);
+    // The server goes back to an older state; the device has not pulled it yet.
+    let older = world.shared.borrow().folder_sequence(&folder);
+    assert!(fs.user_write(&p(&["file-0001.txt"]), b"a second version"));
+    sync_to_the_end(&world, &mut core);
+    world.shared.borrow_mut().rewind_folder(&folder, older);
+    // Many files change on disk; a scan of them is kept part way.
+    for i in 0..40 {
+        let name = if i % 2 == 0 {
+            vec!["sub".to_owned(), format!("file-{i:04}.txt")]
+        } else {
+            vec![format!("file-{i:04}.txt")]
+        };
+        assert!(fs.user_write(&name, format!("third version of {i}").as_bytes()));
+    }
+    let lists = Counter::default();
+    let waiting = raise_at(&fs, &core, &lists, FsCall::Read, 6);
+    core.tick();
+    drop(waiting.lock().unwrap().take());
+    fs.set_call_hook(None);
+    // Whether or not a scan is kept now, the file changes once more before the person confirms.
+    let newest = b"changed again right before the re-anchor".to_vec();
+    assert!(fs.user_write(&p(&["file-0001.txt"]), &newest));
+    let _ = fs.take_events();
+    core.reanchor(&id).unwrap();
+    assert!(!core.scan_pending(&id));
+    sync_to_the_end(&world, &mut core);
+    assert_eq!(
+        as_second_device_sees(&world, &mut core, &folder, &["file-0001.txt"]),
+        Some(newest)
+    );
+}
+
+/// A file that cannot be read counts as one failure per scan that ended: a scan dropped before
+/// its end and read again counts it once, not twice (security review I3 of the resumable scan).
+#[test]
+fn a_dropped_scan_counts_no_failed_hash() {
+    const DIRS: usize = 30;
+    let (_world, mut core, folder, fs, lists) = folder_of_directories(DIRS);
+    let id = folder.to_string();
+    // The first file the scan hashes is locked.
+    fs.set_locked(&p(&["d00", "f0.txt"]), true);
+    let waiting = raise_at(&fs, &core, &lists, FsCall::Read, 10);
+    core.tick();
+    assert!(
+        core.scan_pending(&id),
+        "the scan waits after it tried the locked file"
+    );
+    drop(waiting.lock().unwrap().take());
+    assert_eq!(
+        core.hash_failures(&id),
+        0,
+        "nothing counts before the scan ends"
+    );
+    // The person's pause drops the kept scan; the next scan tries the file once more.
+    core.set_folder_paused(&id, true).unwrap();
+    core.set_folder_paused(&id, false).unwrap();
+    core.tick();
+    assert!(!core.scan_pending(&id));
+    assert_eq!(core.hash_failures(&id), 1, "one scan ended, one failure");
 }

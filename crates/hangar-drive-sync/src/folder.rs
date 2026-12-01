@@ -190,6 +190,9 @@ pub struct FolderSettings {
     /// at its next clean point once one waits, as at the end of its budget. A round without a
     /// budget never looks at it.
     pub interrupt: Interrupt,
+    /// The real time a scan works in a round before it stops part way for a waiting command
+    /// ([`FolderSync::scan`], [`SCAN_YIELD_MS`]); tests set 0 to stop at the first clean point.
+    pub scan_yield_ms: u64,
     /// Where the round reports the bytes it moved, for live progress in the window
     /// ([`crate::progress`]); the engine sets it.
     pub progress: crate::progress::Progress,
@@ -224,6 +227,7 @@ impl Default for FolderSettings {
             pull_on_demand: false,
             upload_workers: UPLOAD_WORKERS,
             interrupt: Interrupt::default(),
+            scan_yield_ms: SCAN_YIELD_MS,
             progress: crate::progress::Progress::default(),
             fetch_budget: crate::download::FetchBudget::default(),
             transfers: crate::ports::TransferGate::default(),
@@ -870,6 +874,13 @@ pub struct FolderSync {
     /// A publish the budget cut, continued by the next round while nothing it was planned from
     /// changed ([`PendingPublish`]). Not stored: a restart plans and asks again.
     pending: Option<PendingPublish>,
+    /// A scan the budget or a waiting command stopped part way, continued by the next round
+    /// while nothing it was made from changed ([`PendingScan`]). Not stored.
+    pending_scan: Option<PendingScan>,
+    /// The last round ended for a waiting command after its scan, before its plan
+    /// ([`FolderSync::round_inner`]); this one goes on to the plan whatever waits, so commands
+    /// that keep coming never hold the uploads back. Not stored.
+    yielded: bool,
     /// Counts the rounds and the person's publishes, so an upload knows whether its last ask of
     /// the server was in the running one. Not stored.
     round_seq: u64,
@@ -1017,6 +1028,121 @@ struct PendingKey {
     generation: Option<u32>,
 }
 
+/// How a scan ended ([`FolderSync::scan`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ScanEnd {
+    /// The local tree shows what the scan read.
+    Done,
+    /// Stopped part way for the round's budget or a waiting command; the next round of the
+    /// folder goes on ([`PendingScan`]).
+    Suspended,
+}
+
+/// A scan stopped part way ([`FolderSync::scan`]): what it read and decided so far. The local
+/// tree, the files waiting for their hash, `rehash`, the held transfers and the failure counts
+/// of [`FolderMeta::backoff`] change only when it ends, so dropping it loses nothing but the work:
+/// the paths it took from the scan scope are reported again, and the next scan reads them. What
+/// it does change before: the entries that cannot sync and the generated directories found (set
+/// again by every scan), the hashes in parts it no longer needs (`partial_hashes`) and the chunk
+/// lists of the files it hashed (a cache; the hourly pruning keeps those of a kept scan and drops
+/// those of a dropped one). Not stored: a restart scans in full.
+#[derive(Debug)]
+struct PendingScan {
+    key: ScanKey,
+    /// What the scan took from [`FolderSync::scan_scope`].
+    scope: ScanScope,
+    /// The time the walk and the identification took so far, over every round of the scan
+    /// ([`Budget::hash_until`]).
+    walk_ms: i64,
+    stage: ScanStage,
+}
+
+/// What a pending scan was made from: the three trees (their editions change with every insert
+/// and remove) and the writable generation its hashes use. The person's actions store outside a
+/// round and drop the pending scan ([`FolderSync::save`]), as does a folder the engine lets go
+/// ([`FolderSync::release_transfers`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ScanKey {
+    trees: (u64, u64, u64),
+    generation: Option<u32>,
+}
+
+/// Where a pending scan goes on.
+#[derive(Debug)]
+enum ScanStage {
+    /// The walk, with the directories still to list (none once it is through).
+    Walk(Box<WalkState>),
+    /// The items are identified; hashing goes on with the files left.
+    Hash(Box<HashState>),
+}
+
+/// How a round's part of the walk ended ([`FolderSync::walk`]).
+enum WalkEnd {
+    Done,
+    Suspended,
+    /// The folder is beyond its limits (follow-up check N-4).
+    TooLarge,
+}
+
+/// The walk of a scan so far ([`FolderSync::walk`]).
+#[derive(Debug)]
+struct WalkState {
+    /// Files that waited since an earlier scan; hashed first.
+    waited: BTreeSet<Vec<String>>,
+    /// New files the last scan left unhashed, by the directory the index knows that holds them.
+    carried: BTreeMap<Vec<String>, Vec<(String, Stat)>>,
+    /// The directories a partial scan lists again; `None` for a full scan.
+    relist: Option<BTreeSet<Vec<String>>>,
+    found: Vec<(Vec<String>, Stat)>,
+    unreadable: Vec<Vec<String>>,
+    not_synced: Vec<(String, String)>,
+    /// Directories still to list.
+    dirs: Vec<Vec<String>>,
+    /// The directory listed last and its entries not looked at yet.
+    listing: Option<(Vec<String>, VecDeque<crate::ports::ListEntry>)>,
+    quiet_paths: ExcludedPaths,
+    /// Directories whose listing holds a `package.json`, for a `node_modules` below them.
+    package_dirs: BTreeSet<Vec<String>>,
+    /// Findings of this scan, by path, and whether each waits for its answer.
+    generated: Vec<(Vec<String>, crate::exclusions::GeneratedKind, bool)>,
+    held_dirs: BTreeSet<Vec<String>>,
+    held_parents: BTreeMap<Vec<String>, Vec<Place>>,
+    vanished: Vec<Place>,
+}
+
+/// The hashing of a scan so far ([`FolderSync::hash_and_build`]): the identified items, the
+/// files to hash and their results, and the scan's view of what waits, which replaces the
+/// folder's once the scan ends.
+#[derive(Debug)]
+struct HashState {
+    items: Vec<(ItemId, Vec<String>, Stat)>,
+    by_path: BTreeMap<Vec<String>, ItemId>,
+    unreadable: Vec<Vec<String>>,
+    jobs: Vec<HashJob>,
+    job_items: Vec<(ItemId, Option<FileVersion>, Stat)>,
+    compare_to: Vec<Option<ContentKey>>,
+    deferrable: Vec<bool>,
+    versions: BTreeMap<ItemId, FileVersion>,
+    /// Per job: hashed (or found unreadable) and taken in ([`FolderSync::take_hash`]).
+    done: Vec<bool>,
+    /// The files hashed so far, for the check whether they look encrypted.
+    shapes: Vec<(ItemId, Vec<String>, Option<Sample>, ContentKey)>,
+    /// The file IDs the hashes read, which win over the walk's for those items.
+    hashed_ids: BTreeMap<ItemId, u128>,
+    /// Files whose hash failed (locked or changed while read), counted in
+    /// [`FolderMeta::backoff`] when the scan ends.
+    failed: Vec<ItemId>,
+    /// The jobs still to hash, in order.
+    queue: VecDeque<usize>,
+    deferred: BTreeMap<Vec<String>, Stat>,
+    recheck: BTreeSet<Vec<String>>,
+    held_up: BTreeMap<Vec<String>, crate::ports::HoldReason>,
+    /// [`FolderSync::rehash`] when the jobs were made.
+    rehash_contents: BTreeSet<ContentKey>,
+    /// The hashing time left when a command stopped it; `None` before it began.
+    hash_left_ms: Option<i64>,
+}
+
 /// What the window's numbers of a folder depend on ([`FolderSync::summary_key`]): equal keys
 /// give equal counts and sizes, so the engine keeps them until the key changes instead of
 /// walking every tree for each snapshot.
@@ -1054,8 +1180,9 @@ impl Budget {
     /// pass in a folder of 184,000 files, before anything is hashed; with a quarter of the
     /// budget left for hashing, a pass hashed about 750 files and the preparation ran at about
     /// 180 files a second instead of 885 (`docs/wiki/raw/2026-11-30-sync-throughput-
-    /// measurement.md`). A waiting command still ends the hashing at the next file or chunk
-    /// ([`FolderSettings::interrupt`]).
+    /// measurement.md`). A waiting command stops the hashing at the next batch or chunk
+    /// ([`FolderSettings::interrupt`]); the scan goes on with what is left of this time in the
+    /// next round ([`PendingScan`]).
     fn hash_until(self, now: i64, walk_ms: i64) -> i64 {
         let floor = walk_ms
             .max(0)
@@ -1064,6 +1191,12 @@ impl Budget {
         self.phase_until(now).max(now.saturating_add(floor))
     }
 }
+
+/// The real time a scan works in a round before it stops part way for a waiting command: the
+/// scan of a small folder ends in the round it began, which takes a command less than a pass of
+/// its own would, while the walk, identification and hashing of a large one stop within this
+/// much of a command ([`FolderSettings::scan_yield_ms`]).
+pub const SCAN_YIELD_MS: u64 = 50;
 
 /// Hashing time a scan grants per millisecond its walk took ([`Budget::hash_until`]): the walk
 /// stays at most a quarter of such a pass.
@@ -2186,6 +2319,8 @@ impl FolderSync {
             held_down: BTreeMap::new(),
             known_present: BTreeSet::new(),
             pending: None,
+            pending_scan: None,
+            yielded: false,
             round_seq: 0,
             upload_until: None,
             last_stage_ms: None,
@@ -2272,6 +2407,8 @@ impl FolderSync {
             held_down: BTreeMap::new(),
             known_present: BTreeSet::new(),
             pending: None,
+            pending_scan: None,
+            yielded: false,
             round_seq: 0,
             upload_until: None,
             last_stage_ms: None,
@@ -2350,6 +2487,7 @@ impl FolderSync {
         if !self.in_round {
             self.quiet = false;
             self.pending = None;
+            self.drop_pending_scan();
         }
         Ok(())
     }
@@ -2400,13 +2538,23 @@ impl FolderSync {
             )
             .collect();
         objects.extend(codec::cached_reachable(&roots, &self.folder, cx.store)?);
-        let contents: BTreeSet<ContentKey> = [&self.remote, &self.synced, &self.local]
+        let mut contents: BTreeSet<ContentKey> = [&self.remote, &self.synced, &self.local]
             .into_iter()
             .flat_map(|t| {
                 t.iter()
                     .filter_map(|(_, n)| n.kind.file().map(|v| v.content))
             })
             .collect();
+        // A scan kept while it hashes holds versions whose chunk lists are in the index but in
+        // no tree yet; the publish after the scan needs them. A kept walk holds none, and the
+        // lists of a scan dropped since are no one's and go with this pruning.
+        if let Some(PendingScan {
+            stage: ScanStage::Hash(h),
+            ..
+        }) = &self.pending_scan
+        {
+            contents.extend(h.versions.values().map(|v| v.content));
+        }
         Ok(cx.store.retain_cache(&self.folder, &objects, &contents)?)
     }
 
@@ -2562,6 +2710,7 @@ impl FolderSync {
             && !self.pull_due
             && self.deferred.is_empty()
             && self.recheck.is_empty()
+            && self.pending_scan.is_none()
         {
             return false;
         }
@@ -2571,6 +2720,7 @@ impl FolderSync {
                     || self.pull_due
                     || self.meta.full_next
                     || self.pending.is_some()
+                    || self.pending_scan.is_some()
                     || !self.deferred.is_empty()
                     || !self.recheck.is_empty()
                     || !self.rehash.is_empty()
@@ -2781,9 +2931,10 @@ impl FolderSync {
 
     /// One round of the control loop (module docs). With a work budget
     /// ([`FolderSettings::work_budget_ms`]) the round may stop early at a clean point:
-    /// between hash batches, between two object uploads before the commit, or between two
-    /// downloaded files. Then [`RoundReport::more`] is set and the next round carries on from
-    /// what is stored and what the server already holds; nothing is committed half.
+    /// within its scan ([`FolderSync::scan`]), after the scan before the plan when a command
+    /// waits, between two object uploads before the commit, or between two downloaded files.
+    /// Then [`RoundReport::more`] is set and the next round carries on from what is stored, the
+    /// scan it kept and what the server already holds; nothing is committed half.
     pub fn round(&mut self, cx: &mut Ctx<'_>) -> Result<RoundReport, SyncError> {
         self.round_with(cx, cx.settings.work_budget_ms, true)
     }
@@ -2815,8 +2966,17 @@ impl FolderSync {
         };
         self.commits_sent = 0;
         let result = self.round_inner(cx);
-        // The walk is over either way; a live snapshot showed it while it ran.
-        self.scanning = false;
+        // The walk is over either way, unless it waits for the next round; a live snapshot
+        // showed it while it ran.
+        if !matches!(
+            &self.pending_scan,
+            Some(PendingScan {
+                stage: ScanStage::Walk(_),
+                ..
+            })
+        ) {
+            self.scanning = false;
+        }
         self.gated = false;
         self.commits_left = None;
         self.round_commits = std::mem::take(&mut self.commits_sent);
@@ -2878,11 +3038,24 @@ impl FolderSync {
     /// New files the last scan left unhashed at its budget: how many and their bytes. They are
     /// not in the local tree yet, so without them a large first scan reads as up to date.
     pub fn deferred(&self) -> (u64, u64) {
-        let bytes = self
-            .deferred
-            .values()
-            .fold(0u64, |s, stat| s.saturating_add(stat.size));
-        (self.deferred.len() as u64, bytes)
+        let add =
+            |(n, b): (u64, u64), stat: &Stat| (n.saturating_add(1), b.saturating_add(stat.size));
+        // A scan kept while it hashes: its new files are in no tree yet, hashed or not, and the
+        // last scan's list of waiting files is among them; they count as waiting meanwhile, so a
+        // folder never reads as up to date while a scan of new files goes on.
+        if let Some(PendingScan {
+            stage: ScanStage::Hash(h),
+            ..
+        }) = &self.pending_scan
+        {
+            let new = h
+                .job_items
+                .iter()
+                .filter(|(_, prev, _)| prev.is_none())
+                .map(|(_, _, stat)| stat);
+            return new.chain(h.deferred.values()).fold((0, 0), add);
+        }
+        self.deferred.values().fold((0, 0), add)
     }
 
     /// The folder's local work for the window ([`FolderPhase`]): the first walk, or a
@@ -2911,6 +3084,19 @@ impl FolderSync {
         until.is_some_and(|u| cx.clock.now_ms() >= u || cx.settings.interrupt.pending())
     }
 
+    /// Whether a command waits and the scan that `began` then has worked long enough in this
+    /// round to stop for it ([`FolderSettings::scan_yield_ms`]).
+    fn yields(cx: &Ctx<'_>, began: std::time::Instant) -> bool {
+        cx.settings.interrupt.pending()
+            && began.elapsed() >= std::time::Duration::from_millis(cx.settings.scan_yield_ms)
+    }
+
+    /// [`Self::spent`] for a scan: at `until`, or for a waiting command once it may stop for one
+    /// ([`Self::yields`]); never without a budget.
+    fn stops(cx: &Ctx<'_>, until: Option<i64>, began: std::time::Instant) -> bool {
+        until.is_some_and(|u| cx.clock.now_ms() >= u || Self::yields(cx, began))
+    }
+
     fn round_inner(&mut self, cx: &mut Ctx<'_>) -> Result<RoundReport, SyncError> {
         let mut report = RoundReport::default();
         if self.meta.state == FolderState::Stopped(StopReason::LocalTooLarge) {
@@ -2932,11 +3118,26 @@ impl FolderSync {
             report.waiting_keys = true;
             return Ok(report);
         }
-        self.scan(cx)?;
+        let began = std::time::Instant::now();
+        let scanned = self.scan(cx)?;
         self.save(cx.store)?;
-        if self.meta.state != FolderState::Active {
+        // A scan stopped part way: the round ends here, and the next one goes on with it.
+        if scanned == ScanEnd::Suspended || self.meta.state != FolderState::Active {
             return Ok(report);
         }
+        // A command came while the scan built the tree: the round ends at this clean point, with
+        // the scan stored and nothing planned, sent or applied, so the command does not wait for
+        // the plan, the encoding of the whole tree and the first ask of its upload (3 to 6 s at
+        // 140,000 to 180,000 items, `docs/wiki/raw/2026-12-01-command-latency-measurement.md`).
+        // Once in a row only.
+        if self.budget.is_some()
+            && Self::yields(cx, began)
+            && !std::mem::replace(&mut self.yielded, true)
+        {
+            self.cut = true;
+            return Ok(report);
+        }
+        self.yielded = false;
         // Before anything is pulled or goes out (ADR 0001, amendment "suspicious local changes").
         if self.guard_suspicious(cx.clock.now_ms()) {
             self.save(cx.store)?;
@@ -3038,7 +3239,10 @@ impl FolderSync {
                 },
                 Err(PublishFailure::LocalChanged) => {
                     self.request_full_scan();
-                    self.scan(cx)?;
+                    if self.scan(cx)? == ScanEnd::Suspended {
+                        self.save(cx.store)?;
+                        return Ok(report);
+                    }
                 }
                 // Stopped at the budget before the commit: the next round goes on with this
                 // plan, its encoding and its upload's queue while nothing changed, and plans,
@@ -3685,27 +3889,90 @@ impl FolderSync {
         fs.expect_directories(ids);
     }
 
-    fn scan(&mut self, cx: &mut Ctx<'_>) -> Result<(), SyncError> {
-        // Nothing to read: no path reported since the last scan and nothing left waiting. The
-        // walk would take every directory from the index and build the same tree again, which
-        // costs a pass over the whole folder in every round of a long upload.
-        let nothing_reported = matches!(&self.scan_scope, ScanScope::Paths(p) if p.is_empty());
-        if nothing_reported
-            && self.local_known
-            && self.deferred.is_empty()
-            && self.recheck.is_empty()
-            && self.rehash.is_empty()
-        {
-            self.note_local_deletes(cx.clock.now_ms());
-            return Ok(());
-        }
-        let walk_started = cx.clock.now_ms();
-        self.expect_directories(cx.fs);
-        self.recover_parked(cx.fs)?;
-        let reader = cx.account.folder_reader(&self.folder)?;
-        let newest = reader.writable_generation();
-        let tolerance = cx.fs.mtime_tolerance_ms();
-        let exec_supported = cx.fs.exec_supported();
+    /// Reads the disk into the local tree: walk, identify the items, hash what changed, build
+    /// the tree. With a work budget the scan stops part way at a clean point, at the end of the
+    /// budget or when a command waits ([`FolderSettings::interrupt`]) once it worked
+    /// [`SCAN_YIELD_MS`] in the round: between two directories or entries of the walk, after the
+    /// walk, after the items are identified and between two hash batches. It is kept as it is
+    /// ([`PendingScan`]) and the folder's next round goes on
+    /// from there, so a command never waits for the walk of a large folder, and a command does
+    /// not make the next round walk and identify every item again. Nothing of it reaches the
+    /// local tree or the files waiting for their hash before it ends; only the entries that
+    /// cannot sync and the generated directories found are noted once the items are identified.
+    fn scan(&mut self, cx: &mut Ctx<'_>) -> Result<ScanEnd, SyncError> {
+        let began = std::time::Instant::now();
+        let (scope, mut walk_ms, stage) = match self.take_pending_scan(cx) {
+            Some(pending) => (pending.scope, pending.walk_ms, pending.stage),
+            None => {
+                // Nothing to read: no path reported since the last scan and nothing left
+                // waiting. The walk would take every directory from the index and build the same
+                // tree again, which costs a pass over the whole folder in every round of a long
+                // upload.
+                let nothing_reported =
+                    matches!(&self.scan_scope, ScanScope::Paths(p) if p.is_empty());
+                if nothing_reported
+                    && self.local_known
+                    && self.deferred.is_empty()
+                    && self.recheck.is_empty()
+                    && self.rehash.is_empty()
+                {
+                    self.note_local_deletes(cx.clock.now_ms());
+                    return Ok(ScanEnd::Done);
+                }
+                self.expect_directories(cx.fs);
+                self.recover_parked(cx.fs)?;
+                self.hashed_in_scan = false;
+                let scope =
+                    std::mem::replace(&mut self.scan_scope, ScanScope::Paths(BTreeSet::new()));
+                let walk = self.begin_walk(cx, &scope);
+                (scope, 0, ScanStage::Walk(Box::new(walk)))
+            }
+        };
+        let hash = match stage {
+            ScanStage::Hash(hash) => hash,
+            ScanStage::Walk(mut walk) => {
+                let started = cx.clock.now_ms();
+                let until = self.budget.map(|b| b.phase_until(started));
+                // A walk kept with nothing left to list goes on to the identification at once,
+                // so a scan gets on also while commands keep coming.
+                let walking = !walk.dirs.is_empty() || walk.listing.is_some();
+                let end = self.walk(cx, &mut walk, until, began)?;
+                walk_ms = walk_ms.saturating_add(cx.clock.now_ms().saturating_sub(started));
+                match end {
+                    WalkEnd::TooLarge => {
+                        self.stop_too_large_in_scan(cx.clock.now_ms());
+                        return Ok(ScanEnd::Done);
+                    }
+                    // Identifying the items of a large folder takes a while: a command that
+                    // came during the walk goes first.
+                    WalkEnd::Suspended | WalkEnd::Done
+                        if walking && Self::stops(cx, until, began) =>
+                    {
+                        return Ok(self.suspend_scan(cx, scope, walk_ms, ScanStage::Walk(walk)));
+                    }
+                    WalkEnd::Suspended | WalkEnd::Done => {}
+                }
+                let started = cx.clock.now_ms();
+                let identified = self.identify(cx, *walk)?;
+                walk_ms = walk_ms.saturating_add(cx.clock.now_ms().saturating_sub(started));
+                let Some(hash) = identified else {
+                    self.stop_too_large_in_scan(cx.clock.now_ms());
+                    return Ok(ScanEnd::Done);
+                };
+                let hash = Box::new(hash);
+                if self.budget.is_some() && Self::yields(cx, began) {
+                    return Ok(self.suspend_scan(cx, scope, walk_ms, ScanStage::Hash(hash)));
+                }
+                hash
+            }
+        };
+        self.hash_and_build(cx, scope, walk_ms, hash, began)
+    }
+
+    /// What the scan's walk starts from: the directories to list again and the files the
+    /// last scan left waiting, taken from `scope` and the folder's state, which stays as it is
+    /// until the scan ends.
+    fn begin_walk(&mut self, cx: &Ctx<'_>, scope: &ScanScope) -> WalkState {
         // 1. Walk: list every directory in a full scan; in a partial one only the directories
         // the watcher named (with their ancestors) and new ones, and take the rest from the
         // index.
@@ -3717,9 +3984,6 @@ impl FolderSync {
             .chain(self.recheck.iter())
             .cloned()
             .collect();
-        self.hashed_in_scan = false;
-        let deferred = std::mem::take(&mut self.deferred);
-        let recheck = std::mem::take(&mut self.recheck);
         let local_index = NameIndex::new(&self.local);
         // A directory the walk takes from the index: the root, or one whose path leads to a
         // directory of the local tree at that very path.
@@ -3742,31 +4006,33 @@ impl FolderSync {
         // refuses a file that changes while it is read; one deleted since is not found there
         // and drops out; a directory the watcher names is listed as always.
         let mut carried: BTreeMap<Vec<String>, Vec<(String, Stat)>> = BTreeMap::new();
-        let relist =
-            match std::mem::replace(&mut self.scan_scope, ScanScope::Paths(BTreeSet::new())) {
-                ScanScope::Full => None,
-                ScanScope::Paths(paths) => {
-                    let mut set = BTreeSet::new();
-                    let mut listed: Vec<Vec<String>> = paths.into_iter().chain(recheck).collect();
-                    for (mut path, stat) in deferred {
-                        let Some(name) = path.pop() else {
-                            continue;
-                        };
-                        if known_dir(&path).is_some() {
-                            carried.entry(path).or_default().push((name, stat));
-                        } else {
-                            path.push(name);
-                            listed.push(path);
-                        }
+        let relist = match scope {
+            ScanScope::Full => None,
+            ScanScope::Paths(paths) => {
+                let mut set = BTreeSet::new();
+                let mut listed: Vec<Vec<String>> =
+                    paths.iter().chain(self.recheck.iter()).cloned().collect();
+                for (path, stat) in &self.deferred {
+                    let Some((name, parent)) = path.split_last() else {
+                        continue;
+                    };
+                    if known_dir(parent).is_some() {
+                        carried
+                            .entry(parent.to_vec())
+                            .or_default()
+                            .push((name.clone(), *stat));
+                    } else {
+                        listed.push(path.clone());
                     }
-                    for path in listed {
-                        for len in 0..=path.len() {
-                            set.insert(path[..len].to_vec());
-                        }
-                    }
-                    Some(set)
                 }
-            };
+                for path in listed {
+                    for len in 0..=path.len() {
+                        set.insert(path[..len].to_vec());
+                    }
+                }
+                Some(set)
+            }
+        };
         // The first walk of a folder can list hundreds of thousands of entries before anything
         // is hashed: the window learns it at once instead of after the pass.
         if relist.is_none() && !self.local_known {
@@ -3775,9 +4041,7 @@ impl FolderSync {
                 .progress
                 .phase(&self.folder.to_string(), FolderPhase::Scanning);
         }
-        let mut found: Vec<(Vec<String>, Stat)> = Vec::new();
-        let mut unreadable: Vec<Vec<String>> = Vec::new();
-        let mut not_synced: Vec<(String, String)> = match &relist {
+        let not_synced: Vec<(String, String)> = match &relist {
             None => Vec::new(),
             Some(set) => self
                 .meta
@@ -3796,20 +4060,9 @@ impl FolderSync {
                 .cloned()
                 .collect(),
         };
-        let mut dirs: Vec<Vec<String>> = vec![Vec::new()];
-        // Every lookup of the scan goes through indexes of the names, built once per scan
-        // (security review of the scan, HIGH 1; the local one above); the remote one only when
-        // a new file needs it.
-        let remote_index = std::cell::OnceCell::new();
-        let local_dir_ids: std::cell::OnceCell<BTreeSet<u128>> = std::cell::OnceCell::new();
-        // Generated directories (`crate::exclusions`). The excluded ones and the findings held
-        // for their answer are left out like ignored entries, at their place as the index
-        // knows it; one whose directory above was renamed in this very scan is caught after
-        // the items are identified (step 2). Below a finding, an exclusion or a directory the
-        // person keeps syncing nothing is looked for: a `node_modules` holds many more.
-        let rule = self.excluded();
-        let excluded_paths = rule.paths_in(&self.local);
-        let mut quiet_paths = Excluded::of(
+        // Below a finding, an exclusion or a directory the person keeps syncing nothing is
+        // looked for: a `node_modules` holds many more.
+        let quiet_paths = Excluded::of(
             self.meta
                 .exclusions
                 .kept
@@ -3817,12 +4070,6 @@ impl FolderSync {
                 .chain(self.meta.exclusions.open.iter().map(|f| &f.place)),
         )
         .paths_in(&self.local);
-        let synced_index = std::cell::OnceCell::new();
-        // Directories whose listing holds a `package.json`, for a `node_modules` below them.
-        let mut package_dirs: BTreeSet<Vec<String>> = BTreeSet::new();
-        // Findings of this scan, by path, and whether each waits for its answer.
-        let mut generated: Vec<(Vec<String>, crate::exclusions::GeneratedKind, bool)> = Vec::new();
-        let mut held_dirs: BTreeSet<Vec<String>> = BTreeSet::new();
         // The parents of the held findings as the index knows them, with the directories their
         // listing holds: a held finding whose directory is gone leaves the question.
         let held_parents: BTreeMap<Vec<String>, Vec<Place>> = {
@@ -3836,7 +4083,46 @@ impl FolderSync {
             }
             map
         };
-        let mut vanished: Vec<Place> = Vec::new();
+        WalkState {
+            waited,
+            carried,
+            relist,
+            found: Vec::new(),
+            unreadable: Vec::new(),
+            not_synced,
+            dirs: vec![Vec::new()],
+            listing: None,
+            quiet_paths,
+            package_dirs: BTreeSet::new(),
+            generated: Vec::new(),
+            held_dirs: BTreeSet::new(),
+            held_parents,
+            vanished: Vec::new(),
+        }
+    }
+
+    /// Lists the directories of `w` until none is left, or until `until` passed or a command
+    /// waits; each round lists at least one directory, so a walk always gets on.
+    fn walk(
+        &self,
+        cx: &mut Ctx<'_>,
+        w: &mut WalkState,
+        until: Option<i64>,
+        began: std::time::Instant,
+    ) -> Result<WalkEnd, SyncError> {
+        let local_index = NameIndex::new(&self.local);
+        // Every lookup of the scan goes through indexes of the names, built once per scan
+        // (security review of the scan, HIGH 1; the local one above); the remote one only when
+        // a new file needs it.
+        let remote_index = std::cell::OnceCell::new();
+        let local_dir_ids: std::cell::OnceCell<BTreeSet<u128>> = std::cell::OnceCell::new();
+        // Generated directories (`crate::exclusions`). The excluded ones and the findings held
+        // for their answer are left out like ignored entries, at their place as the index
+        // knows it; one whose directory above was renamed in this very scan is caught after
+        // the items are identified (step 2).
+        let rule = self.excluded();
+        let excluded_paths = rule.paths_in(&self.local);
+        let synced_index = std::cell::OnceCell::new();
         // The limits of a folder (follow-up check N-4), checked while walking, so a folder far
         // beyond them is not read to its end: more items than a device decodes, or an item
         // deeper than it decodes.
@@ -3844,12 +4130,83 @@ impl FolderSync {
         let beyond = |found: &[(Vec<String>, Stat)]| {
             found.len() > max_items || found.last().is_some_and(|(p, _)| p.len() > max_depth)
         };
-        while let Some(dir) = dirs.pop() {
-            if beyond(&found) {
-                self.stop_too_large(cx.clock.now_ms());
-                return Ok(());
+        // A round lists at least one directory or takes one entry, so a walk always gets on.
+        let mut worked = false;
+        loop {
+            // The entries of the directory listed last, one by one: a new directory among them
+            // is looked into (`holds_only_ignored`), which in a directory of hundreds of new
+            // directories lists each of them once more before the walk gets to them.
+            if let Some((dir, mut entries)) = w.listing.take() {
+                while let Some(entry) = entries.pop_front() {
+                    if worked && Self::stops(cx, until, began) {
+                        entries.push_front(entry);
+                        w.listing = Some((dir, entries));
+                        return Ok(WalkEnd::Suspended);
+                    }
+                    worked = true;
+                    let Some(name) = entry.name else {
+                        w.not_synced.push((entry.display, "name".into()));
+                        continue;
+                    };
+                    if is_ignored(&name, dir.is_empty()) {
+                        continue;
+                    }
+                    let mut path = dir.clone();
+                    path.push(name);
+                    if excluded_paths.covers(&path) {
+                        continue;
+                    }
+                    match entry.stat.kind {
+                        EntryType::File => w.found.push((path, entry.stat)),
+                        // A directory this device does not know and the server's tree does
+                        // not hold, with nothing in it but ignored entries, is not taken in: it
+                        // is what a delete from another device left behind around a `.git` (the
+                        // executor's `remove_dir`), or a new repository without a file yet. It
+                        // syncs with its first real file; taking it in now would bring a
+                        // deleted directory back on every device.
+                        EntryType::Directory
+                            if local_index.lookup_exact(&path).is_none()
+                                && !entry.stat.file_id.is_some_and(|f| {
+                                    local_dir_ids
+                                        .get_or_init(|| {
+                                            self.file_ids
+                                                .iter()
+                                                .filter(|(item, _)| self.local.contains(item))
+                                                .map(|(_, f)| *f)
+                                                .collect()
+                                        })
+                                        .contains(&f)
+                                })
+                                && remote_index
+                                    .get_or_init(|| NameIndex::new(&self.remote))
+                                    .lookup_exact(&path)
+                                    .is_none()
+                                && holds_only_ignored(cx.fs, &path, &excluded_paths) => {}
+                        EntryType::Directory => {
+                            w.found.push((path.clone(), entry.stat));
+                            w.dirs.push(path);
+                        }
+                        EntryType::Symlink | EntryType::Reparse => {
+                            w.not_synced.push((path.join("/"), "link".into()))
+                        }
+                        EntryType::System | EntryType::Other => {
+                            w.not_synced.push((path.join("/"), "system".into()))
+                        }
+                    }
+                }
             }
-            if let Some(set) = &relist {
+            let Some(dir) = w.dirs.pop() else {
+                break;
+            };
+            if beyond(&w.found) {
+                return Ok(WalkEnd::TooLarge);
+            }
+            if worked && Self::stops(cx, until, began) {
+                w.dirs.push(dir);
+                return Ok(WalkEnd::Suspended);
+            }
+            worked = true;
+            if let Some(set) = &w.relist {
                 let known = if dir.is_empty() {
                     Some(ROOT)
                 } else {
@@ -3860,7 +4217,7 @@ impl FolderSync {
                 if let (false, Some(parent)) = (set.contains(&dir), known) {
                     // A directory taken from the index is looked at as well: one that came
                     // down from another device is found without a full scan.
-                    if !quiet_paths.covers(&dir) {
+                    if !w.quiet_paths.covers(&dir) {
                         let children: Vec<(&str, bool)> = self
                             .local
                             .children(&parent)
@@ -3876,14 +4233,14 @@ impl FolderSync {
                             remote: &self.remote,
                             remote_index: &remote_index,
                             fresh: self.meta.fresh_index,
-                            package_dirs: &package_dirs,
+                            package_dirs: &w.package_dirs,
                         }
                         .finding(&dir, &children);
                         if let Some((kind, held)) = finding {
-                            generated.push((dir.clone(), kind, held));
-                            quiet_paths.push(dir.clone());
+                            w.generated.push((dir.clone(), kind, held));
+                            w.quiet_paths.push(dir.clone());
                             if held {
-                                held_dirs.insert(dir.clone());
+                                w.held_dirs.insert(dir.clone());
                                 continue;
                             }
                         }
@@ -3905,7 +4262,7 @@ impl FolderSync {
                         let file_id = self.file_ids.get(child).copied();
                         match &node.kind {
                             NodeKind::Directory => {
-                                found.push((
+                                w.found.push((
                                     path.clone(),
                                     Stat {
                                         kind: EntryType::Directory,
@@ -3915,9 +4272,9 @@ impl FolderSync {
                                         executable: false,
                                     },
                                 ));
-                                dirs.push(path);
+                                w.dirs.push(path);
                             }
-                            NodeKind::File(v) => found.push((
+                            NodeKind::File(v) => w.found.push((
                                 path,
                                 Stat {
                                     kind: EntryType::File,
@@ -3931,7 +4288,7 @@ impl FolderSync {
                     }
                     // The new files of this directory that wait for their hash (`carried`),
                     // unless the index holds an entry at that path by now.
-                    for (name, stat) in carried.remove(&dir).unwrap_or_default() {
+                    for (name, stat) in w.carried.remove(&dir).unwrap_or_default() {
                         let mut path = dir.clone();
                         path.push(name);
                         let indexed = local_index
@@ -3940,7 +4297,7 @@ impl FolderSync {
                         if indexed || excluded_paths.covers(&path) {
                             continue;
                         }
-                        found.push((path, stat));
+                        w.found.push((path, stat));
                     }
                     continue;
                 }
@@ -3948,7 +4305,7 @@ impl FolderSync {
             let entries = match cx.fs.list(&dir) {
                 Ok(e) => e,
                 Err(_) if !dir.is_empty() => {
-                    unreadable.push(dir);
+                    w.unreadable.push(dir);
                     continue;
                 }
                 Err(e) => return Err(e.into()),
@@ -3960,9 +4317,9 @@ impl FolderSync {
                         .any(|e| e.stat.kind == EntryType::File && e.name.as_deref() == Some(name))
                 };
                 if holds_file(crate::exclusions::PACKAGE_JSON) {
-                    package_dirs.insert(dir.clone());
+                    w.package_dirs.insert(dir.clone());
                 }
-                for place in held_parents.get(&dir).into_iter().flatten() {
+                for place in w.held_parents.get(&dir).into_iter().flatten() {
                     let keys = crate::names::case_keys(&place.name);
                     let there = entries.iter().any(|e| {
                         e.stat.kind == EntryType::Directory
@@ -3971,10 +4328,10 @@ impl FolderSync {
                             })
                     });
                     if !there {
-                        vanished.push(place.clone());
+                        w.vanished.push(place.clone());
                     }
                 }
-                if !quiet_paths.covers(&dir) {
+                if !w.quiet_paths.covers(&dir) {
                     let children: Vec<(&str, bool)> = entries
                         .iter()
                         .filter_map(|e| {
@@ -3995,75 +4352,51 @@ impl FolderSync {
                         remote: &self.remote,
                         remote_index: &remote_index,
                         fresh: self.meta.fresh_index,
-                        package_dirs: &package_dirs,
+                        package_dirs: &w.package_dirs,
                     }
                     .finding(&dir, &children);
                     if let Some((kind, held)) = finding {
-                        generated.push((dir.clone(), kind, held));
-                        quiet_paths.push(dir.clone());
+                        w.generated.push((dir.clone(), kind, held));
+                        w.quiet_paths.push(dir.clone());
                         if held {
-                            held_dirs.insert(dir.clone());
+                            w.held_dirs.insert(dir.clone());
                             continue;
                         }
                     }
                 }
             }
-            for entry in entries {
-                let Some(name) = entry.name else {
-                    not_synced.push((entry.display, "name".into()));
-                    continue;
-                };
-                if is_ignored(&name, dir.is_empty()) {
-                    continue;
-                }
-                let mut path = dir.clone();
-                path.push(name);
-                if excluded_paths.covers(&path) {
-                    continue;
-                }
-                match entry.stat.kind {
-                    EntryType::File => found.push((path, entry.stat)),
-                    // A directory this device does not know and the server's tree does not
-                    // hold, with nothing in it but ignored entries, is not taken in: it is what
-                    // a delete from another device left behind around a `.git` (the executor's
-                    // `remove_dir`), or a new repository without a file yet. It syncs with its
-                    // first real file; taking it in now would bring a deleted directory back
-                    // on every device.
-                    EntryType::Directory
-                        if local_index.lookup_exact(&path).is_none()
-                            && !entry.stat.file_id.is_some_and(|f| {
-                                local_dir_ids
-                                    .get_or_init(|| {
-                                        self.file_ids
-                                            .iter()
-                                            .filter(|(item, _)| self.local.contains(item))
-                                            .map(|(_, f)| *f)
-                                            .collect()
-                                    })
-                                    .contains(&f)
-                            })
-                            && remote_index
-                                .get_or_init(|| NameIndex::new(&self.remote))
-                                .lookup_exact(&path)
-                                .is_none()
-                            && holds_only_ignored(cx.fs, &path, &excluded_paths) => {}
-                    EntryType::Directory => {
-                        found.push((path.clone(), entry.stat));
-                        dirs.push(path);
-                    }
-                    EntryType::Symlink | EntryType::Reparse => {
-                        not_synced.push((path.join("/"), "link".into()))
-                    }
-                    EntryType::System | EntryType::Other => {
-                        not_synced.push((path.join("/"), "system".into()))
-                    }
-                }
-            }
+            w.listing = Some((dir, entries.into()));
         }
-        if beyond(&found) {
-            self.stop_too_large(cx.clock.now_ms());
-            return Ok(());
+        if beyond(&w.found) {
+            return Ok(WalkEnd::TooLarge);
         }
+        Ok(WalkEnd::Done)
+    }
+
+    /// Identifies the items the walk found and decides which files need hashing; `None` when
+    /// the folder is beyond its limits.
+    fn identify(&mut self, cx: &mut Ctx<'_>, w: WalkState) -> Result<Option<HashState>, SyncError> {
+        let WalkState {
+            waited,
+            mut found,
+            unreadable,
+            mut not_synced,
+            generated,
+            held_dirs,
+            vanished,
+            ..
+        } = w;
+        let (max_items, max_depth) = (cx.settings.max_tree_items, cx.settings.max_tree_depth);
+        if found.len() > max_items || found.last().is_some_and(|(p, _)| p.len() > max_depth) {
+            return Ok(None);
+        }
+        let reader = cx.account.folder_reader(&self.folder)?;
+        let newest = reader.writable_generation();
+        let tolerance = cx.fs.mtime_tolerance_ms();
+        let local_index = NameIndex::new(&self.local);
+        let remote_index = std::cell::OnceCell::new();
+        let rule = self.excluded();
+        let excluded_paths = rule.paths_in(&self.local);
         // A finding held for its answer stays out like an excluded directory; its parent's
         // listing put it in before its own listing told what it is.
         if !held_dirs.is_empty() {
@@ -4277,13 +4610,15 @@ impl FolderSync {
 
         // 3. Which files need hashing. An unchanged file whose chunks an upload could not seal
         // ([`FolderSync::rehash`]) is hashed again under the newest generation.
-        let rehash_contents = std::mem::take(&mut self.rehash);
+        let rehash_contents = self.rehash.clone();
         // Large files wait for upload while the device's conditions ask for it: not hashed, the
         // known version (or none) stays meanwhile, and the next scan asks again. A hash that
         // started already goes on, as does one the synced or remote tree needs (leaving it out
         // would read as a local delete).
         let hold = cx.settings.transfers.current();
-        self.held_up.clear();
+        let mut held_up = BTreeMap::new();
+        let mut deferred = BTreeMap::new();
+        let mut recheck = BTreeSet::new();
         let mut jobs = Vec::new();
         let mut job_items = Vec::new();
         // Per job: the content of the previous version (or, for a join, of the remote file at
@@ -4335,11 +4670,11 @@ impl FolderSync {
                 if may_wait && !self.partial_hashes.contains_key(path) {
                     if let Some(v) = prev {
                         versions.insert(*item, v);
-                        self.recheck.insert(path.clone());
+                        recheck.insert(path.clone());
                     } else {
-                        self.deferred.insert(path.clone(), *stat);
+                        deferred.insert(path.clone(), *stat);
                     }
-                    self.held_up.insert(path.clone(), reason);
+                    held_up.insert(path.clone(), reason);
                     continue;
                 }
             }
@@ -4386,13 +4721,11 @@ impl FolderSync {
         // Files that waited since an earlier scan go first: in path order a folder that keeps
         // changing (a log, a database) would fill the first batch, the only one a spent budget
         // still hashes, in every scan, and the files that wait would starve (LOW 3).
+        let mut queue: VecDeque<usize> = (0..jobs.len()).collect();
         if !waited.is_empty() {
-            let mut order: Vec<usize> = (0..jobs.len()).collect();
-            order.sort_by_key(|i| !waited.contains(&jobs[*i].path));
-            jobs = order.iter().map(|i| jobs[*i].clone()).collect();
-            job_items = order.iter().map(|i| job_items[*i]).collect();
-            compare_to = order.iter().map(|i| compare_to[*i]).collect();
-            deferrable = order.iter().map(|i| deferrable[*i]).collect();
+            queue
+                .make_contiguous()
+                .sort_by_key(|i| !waited.contains(&jobs[*i].path));
         }
         self.hashed_in_scan = !jobs.is_empty();
         // What is left to hash is the preparation's remaining work: counted from the stats the
@@ -4412,13 +4745,52 @@ impl FolderSync {
                 .progress
                 .phase(&self.folder.to_string(), self.phase());
         }
+        let paths: BTreeSet<&Vec<String>> = jobs.iter().map(|j| &j.path).collect();
+        self.partial_hashes.retain(|path, _| paths.contains(path));
+        let done = vec![false; jobs.len()];
+        Ok(Some(HashState {
+            items,
+            by_path,
+            unreadable,
+            jobs,
+            job_items,
+            compare_to,
+            deferrable,
+            versions,
+            done,
+            shapes: Vec::new(),
+            hashed_ids: BTreeMap::new(),
+            failed: Vec::new(),
+            queue,
+            deferred,
+            recheck,
+            held_up,
+            rehash_contents,
+            hash_left_ms: None,
+        }))
+    }
 
+    /// Hashes the files of `h` and builds the new local tree, or keeps the scan for the next
+    /// round when a command waits before the hashing is through.
+    fn hash_and_build(
+        &mut self,
+        cx: &mut Ctx<'_>,
+        scope: ScanScope,
+        walk_ms: i64,
+        mut h: Box<HashState>,
+        began: std::time::Instant,
+    ) -> Result<ScanEnd, SyncError> {
+        let reader = cx.account.folder_reader(&self.folder)?;
+        let tolerance = cx.fs.mtime_tolerance_ms();
+        let exec_supported = cx.fs.exec_supported();
         // 4. Hash, in parallel with backpressure, in batches so the round's work budget is
-        // checked between them. `None`: left for the next scan.
+        // checked between them. `None`: left for the next scan. A scan that goes on after a
+        // command gets what was left of its hashing time, at least the phase's share.
         let now = cx.clock.now_ms();
-        let until = self
-            .budget
-            .map(|b| b.hash_until(now, now.saturating_sub(walk_started)));
+        let until = self.budget.map(|b| match h.hash_left_ms {
+            None => b.hash_until(now, walk_ms),
+            Some(left) => b.phase_until(now).max(now.saturating_add(left)),
+        });
         let threads = cx.settings.hash_threads;
         // A large file stops between two chunks at the budget or for a waiting command, checked
         // by the hashing threads themselves in wall time ([`ChunkError::Paused`]).
@@ -4431,190 +4803,119 @@ impl FolderSync {
             });
             move || deadline.is_some_and(|d| std::time::Instant::now() >= d || interrupt.pending())
         };
-        let paths: BTreeSet<&Vec<String>> = jobs.iter().map(|j| &j.path).collect();
-        self.partial_hashes.retain(|path, _| paths.contains(path));
-        let mut results: Vec<Option<Result<crate::chunker::Hashed, ChunkError>>> =
-            Vec::with_capacity(jobs.len());
-        let mut start = 0;
-        while start < jobs.len() {
-            let mut end = start;
+        // Large files stopped part way in this round: hashed first when the scan goes on.
+        let mut stopped: Vec<usize> = Vec::new();
+        while !h.queue.is_empty() {
+            let mut batch: Vec<usize> = Vec::new();
             let mut bytes = 0u64;
-            while end < jobs.len()
-                && (end == start || (bytes < HASH_BATCH_BYTES && end - start < HASH_BATCH_FILES))
-            {
-                bytes = bytes.saturating_add(job_items[end].2.size);
-                end += 1;
+            while let Some(&i) = h.queue.front() {
+                if !batch.is_empty()
+                    && (bytes >= HASH_BATCH_BYTES || batch.len() >= HASH_BATCH_FILES)
+                {
+                    break;
+                }
+                bytes = bytes.saturating_add(h.job_items[i].2.size);
+                batch.push(i);
+                h.queue.pop_front();
             }
-            let batch = hash_many(cx.fs, &jobs[start..end], reader.all_keys(), threads, &stop);
-            let mut paused = false;
-            for (index, result) in (start..end).zip(batch) {
-                let path = &jobs[index].path;
+            let batch_jobs: Vec<HashJob> = batch.iter().map(|i| h.jobs[*i].clone()).collect();
+            let hashed = hash_many(cx.fs, &batch_jobs, reader.all_keys(), threads, &stop);
+            for (&index, result) in batch.iter().zip(hashed) {
                 match result {
-                    // Left for the next scan, which goes on from these chunks.
+                    // Left for later, which goes on from these chunks.
                     Err(ChunkError::Paused(partial)) => {
-                        paused = true;
-                        let (_, prev, stat) = &job_items[index];
-                        if prev.is_some() {
-                            self.recheck.insert(path.clone());
-                        } else {
-                            self.deferred.insert(path.clone(), *stat);
-                        }
-                        self.partial_hashes.insert(path.clone(), *partial);
-                        results.push(None);
+                        h.jobs[index].resume = Some((*partial).clone());
+                        self.partial_hashes
+                            .insert(h.jobs[index].path.clone(), *partial);
+                        stopped.push(index);
                     }
                     other => {
-                        self.partial_hashes.remove(path);
-                        results.push(Some(other));
+                        self.partial_hashes.remove(&h.jobs[index].path);
+                        self.take_hash(cx, &mut h, index, other, exec_supported, tolerance)?;
                     }
                 }
             }
-            start = end;
-            if paused && start == jobs.len() {
-                self.cut = true;
+            if h.queue.is_empty() && stopped.is_empty() {
+                break;
             }
-            if start < jobs.len() && (paused || Self::spent(cx, until)) {
-                let must: Vec<HashJob> = (start..jobs.len())
-                    .filter(|i| !deferrable[*i])
-                    .map(|i| jobs[i].clone())
-                    .collect();
-                let mut hashed =
-                    hash_many(cx.fs, &must, reader.all_keys(), threads, &|| false).into_iter();
-                for (index, (job, may_wait)) in
-                    jobs[start..].iter().zip(&deferrable[start..]).enumerate()
-                {
-                    if *may_wait {
-                        let (_, prev, stat) = &job_items[start + index];
-                        if prev.is_some() {
-                            self.recheck.insert(job.path.clone());
-                        } else {
-                            self.deferred.insert(job.path.clone(), *stat);
-                        }
-                        results.push(None);
-                    } else {
-                        results.push(hashed.next());
-                    }
+            // A command waits within the hashing time: the scan stops here as it is, and the
+            // next round goes on with the files left, the stopped ones first, without walking
+            // the folder again. Once the time is over the scan ends as usual even when a
+            // command waits, so the tree grows and the uploads go on while commands keep
+            // coming; the end of a scan is bounded by the files of one hashing time.
+            let over = until.is_some_and(|u| cx.clock.now_ms() >= u);
+            if until.is_some() && !over && Self::yields(cx, began) {
+                for index in stopped.drain(..).rev() {
+                    h.queue.push_front(index);
+                }
+                h.hash_left_ms = until.map(|u| u.saturating_sub(cx.clock.now_ms()).max(0));
+                return Ok(self.suspend_scan(cx, scope, walk_ms, ScanStage::Hash(h)));
+            }
+            if !stopped.is_empty() && h.queue.is_empty() {
+                self.cut = true;
+                break;
+            }
+            if !stopped.is_empty() || Self::spent(cx, until) {
+                // The budget is spent: what may wait is left for the next scan, what may not
+                // is hashed now.
+                let rest: Vec<usize> = h.queue.drain(..).collect();
+                let must: Vec<usize> = rest.into_iter().filter(|i| !h.deferrable[*i]).collect();
+                let must_jobs: Vec<HashJob> = must.iter().map(|i| h.jobs[*i].clone()).collect();
+                let hashed = hash_many(cx.fs, &must_jobs, reader.all_keys(), threads, &|| false);
+                for (&index, result) in must.iter().zip(hashed) {
+                    self.take_hash(cx, &mut h, index, result, exec_supported, tolerance)?;
                 }
                 self.cut = true;
                 break;
             }
         }
-        // A file left for the next scan keeps the preparation going; without one it is over.
-        let mut left_for_next = false;
-        if let Some(prep) = &mut self.preparation {
-            for ((_, _, stat), result) in job_items.iter().zip(&results) {
-                match result {
-                    Some(_) => prep.hashed(stat.size),
-                    None => left_for_next = true,
-                }
-            }
+        let HashState {
+            items,
+            by_path,
+            unreadable,
+            jobs,
+            job_items,
+            mut versions,
+            done,
+            mut deferred,
+            mut recheck,
+            held_up,
+            rehash_contents,
+            shapes,
+            hashed_ids,
+            failed,
+            ..
+        } = *h;
+        for item in failed {
+            let entry = self.meta.backoff.entry(item).or_insert((0, 0));
+            entry.0 += 1;
         }
-        if !left_for_next {
+        // A file left for the next scan keeps the preparation going; without one it is over.
+        if done.iter().all(|d| *d) {
             self.preparation = None;
         }
-        // The files hashed now, for the check whether they look encrypted.
-        let mut shapes: Vec<(ItemId, Vec<String>, Option<Sample>, ContentKey)> = Vec::new();
-        // The file IDs the hashes read, which win over the walk's for those items (step 5).
-        let mut hashed_ids: BTreeMap<ItemId, u128> = BTreeMap::new();
-        for (index, ((item, prev, stat), result)) in job_items.iter().zip(results).enumerate() {
-            let Some(result) = result else {
-                // Left for the next scan: the known version stays meanwhile, and an unchanged
-                // file that waits for a new hash stays marked for it.
-                if let Some(v) = prev {
-                    versions.insert(*item, *v);
-                    if rehash_contents.contains(&v.content) {
-                        self.rehash.insert(v.content);
-                    }
-                }
+        let mut rehash = BTreeSet::new();
+        for (index, (item, prev, stat)) in job_items.iter().enumerate() {
+            if done[index] {
                 continue;
-            };
-            match result {
-                // The hash read another file than the walk saw at this path (replaced in
-                // between, or a waiting file's walk stat is out of date): its bytes are not the
-                // walked entry's. Nothing of it is taken; the known version stays, and the next
-                // scan lists the directory again and hashes what is there then (security
-                // review of the throughput change, N1).
-                Ok(hashed)
-                    if stat.file_id.is_some()
-                        && hashed.stat.file_id.is_some()
-                        && stat.file_id != hashed.stat.file_id =>
-                {
-                    if let Some(v) = prev {
-                        versions.insert(*item, *v);
-                    }
-                    self.recheck.insert(jobs[index].path.clone());
-                    // Not in sync yet: the next pass follows at once.
-                    self.cut = true;
+            }
+            // Left for the next scan: the known version stays meanwhile, and an unchanged file
+            // that waits for a new hash stays marked for it.
+            if let Some(v) = prev {
+                versions.insert(*item, *v);
+                recheck.insert(jobs[index].path.clone());
+                if rehash_contents.contains(&v.content) {
+                    rehash.insert(v.content);
                 }
-                Ok(hashed) => {
-                    let generation = jobs[index].generation;
-                    // The file ID the hash read, which the version's bytes belong to; the
-                    // walk's stat may be older (a waiting file's, carried from an earlier walk).
-                    if let Some(f) = hashed.stat.file_id {
-                        hashed_ids.insert(*item, f);
-                    }
-                    // The content of the previous version (or the remote file) when the bytes
-                    // are still its bytes: its chunks are known to this device and kept, and
-                    // the new IDs are not needed.
-                    let content = match (compare_to[index], &hashed.compare_chunks) {
-                        (Some(before), Some(old)) if ContentKey::of_chunks(old) == before => before,
-                        _ => ContentKey::of_chunks(&hashed.chunks),
-                    };
-                    if cx.store.chunk_list(&self.folder, &content)?.is_none() {
-                        cx.store.put_chunk_list(
-                            &self.folder,
-                            &content,
-                            &ChunkList {
-                                generation: Some(generation.0),
-                                chunks: hashed.chunks,
-                            },
-                        )?;
-                    }
-                    let executable = if exec_supported {
-                        hashed.stat.executable
-                    } else {
-                        prev.map(|v| v.executable)
-                            .or_else(|| {
-                                self.synced
-                                    .get(item)
-                                    .and_then(|n| n.kind.file())
-                                    .map(|v| v.executable)
-                            })
-                            .unwrap_or(false)
-                    };
-                    let version = match prev {
-                        Some(v) if v.content == content && v.size == hashed.stat.size => {
-                            FileVersion {
-                                mtime_ms: if (v.mtime_ms - hashed.stat.mtime_ms).abs() <= tolerance
-                                {
-                                    v.mtime_ms
-                                } else {
-                                    hashed.stat.mtime_ms
-                                },
-                                executable,
-                                ..*v
-                            }
-                        }
-                        _ => FileVersion {
-                            size: hashed.stat.size,
-                            mtime_ms: hashed.stat.mtime_ms,
-                            executable,
-                            content,
-                        },
-                    };
-                    versions.insert(*item, version);
-                    shapes.push((*item, jobs[index].path.clone(), hashed.sample, content));
-                }
-                Err(ChunkError::Fs(FsError::NotFound)) => {}
-                Err(_) => {
-                    // Locked or changed while reading: keep the known version for now.
-                    if let Some(v) = prev {
-                        versions.insert(*item, *v);
-                    }
-                    let entry = self.meta.backoff.entry(*item).or_insert((0, 0));
-                    entry.0 += 1;
-                }
+            } else {
+                deferred.insert(jobs[index].path.clone(), *stat);
             }
         }
+        // The scan's view of what waits replaces the last one's.
+        self.deferred = deferred;
+        self.recheck = recheck;
+        self.rehash = rehash;
+        self.held_up = held_up;
         let now = cx.clock.now_ms();
         for (item, flagged) in suspicious_verdicts(&self.synced, &self.remote, shapes) {
             if flagged {
@@ -4665,16 +4966,19 @@ impl FolderSync {
             }
         }
         // A directory that could not be read keeps what the index knew below it.
-        for dir in &unreadable {
-            if let Some(dir_id) = local_index.lookup(dir) {
-                for id in self.local.subtree(&dir_id) {
-                    if id == dir_id || tree.contains(&id) {
-                        continue;
-                    }
-                    if let Some(node) = self.local.get(&id) {
-                        tree.insert(id, node.clone());
-                        if let Some(f) = self.file_ids.get(&id) {
-                            file_ids.insert(id, *f);
+        if !unreadable.is_empty() {
+            let local_index = NameIndex::new(&self.local);
+            for dir in &unreadable {
+                if let Some(dir_id) = local_index.lookup(dir) {
+                    for id in self.local.subtree(&dir_id) {
+                        if id == dir_id || tree.contains(&id) {
+                            continue;
+                        }
+                        if let Some(node) = self.local.get(&id) {
+                            tree.insert(id, node.clone());
+                            if let Some(f) = self.file_ids.get(&id) {
+                                file_ids.insert(id, *f);
+                            }
                         }
                     }
                 }
@@ -4737,7 +5041,186 @@ impl FolderSync {
         );
         self.note_local_deletes(cx.clock.now_ms());
         self.local_known = true;
+        Ok(ScanEnd::Done)
+    }
+
+    /// Stops the folder as too large from a scan: what waited for its hash waits no longer.
+    fn stop_too_large_in_scan(&mut self, now: i64) {
+        self.deferred.clear();
+        self.recheck.clear();
+        self.stop_too_large(now);
+    }
+
+    /// Takes the hash of job `index` of `h` into the scan: its chunk list into the index and its
+    /// version, at once, so the end of a scan that hashed for a long time has little left to
+    /// do.
+    fn take_hash(
+        &mut self,
+        cx: &mut Ctx<'_>,
+        h: &mut HashState,
+        index: usize,
+        result: Result<crate::chunker::Hashed, ChunkError>,
+        exec_supported: bool,
+        tolerance: i64,
+    ) -> Result<(), SyncError> {
+        let (item, prev, stat) = h.job_items[index];
+        h.done[index] = true;
+        if let Some(prep) = &mut self.preparation {
+            prep.hashed(stat.size);
+        }
+        match result {
+            // The hash read another file than the walk saw at this path (replaced in between,
+            // or a waiting file's walk stat is out of date): its bytes are not the walked
+            // entry's. Nothing of it is taken; the known version stays, and the next scan lists
+            // the directory again and hashes what is there then (security review of the
+            // throughput change, N1).
+            Ok(hashed)
+                if stat.file_id.is_some()
+                    && hashed.stat.file_id.is_some()
+                    && stat.file_id != hashed.stat.file_id =>
+            {
+                if let Some(v) = prev {
+                    h.versions.insert(item, v);
+                }
+                h.recheck.insert(h.jobs[index].path.clone());
+                // Not in sync yet: the next pass follows at once.
+                self.cut = true;
+            }
+            Ok(hashed) => {
+                let generation = h.jobs[index].generation;
+                // The file ID the hash read, which the version's bytes belong to; the walk's
+                // stat may be older (a waiting file's, carried from an earlier walk).
+                if let Some(f) = hashed.stat.file_id {
+                    h.hashed_ids.insert(item, f);
+                }
+                // The content of the previous version (or the remote file) when the bytes are
+                // still its bytes: its chunks are known to this device and kept, and the new IDs
+                // are not needed.
+                let content = match (h.compare_to[index], &hashed.compare_chunks) {
+                    (Some(before), Some(old)) if ContentKey::of_chunks(old) == before => before,
+                    _ => ContentKey::of_chunks(&hashed.chunks),
+                };
+                if cx.store.chunk_list(&self.folder, &content)?.is_none() {
+                    cx.store.put_chunk_list(
+                        &self.folder,
+                        &content,
+                        &ChunkList {
+                            generation: Some(generation.0),
+                            chunks: hashed.chunks,
+                        },
+                    )?;
+                }
+                let executable = if exec_supported {
+                    hashed.stat.executable
+                } else {
+                    prev.map(|v| v.executable)
+                        .or_else(|| {
+                            self.synced
+                                .get(&item)
+                                .and_then(|n| n.kind.file())
+                                .map(|v| v.executable)
+                        })
+                        .unwrap_or(false)
+                };
+                let version = match prev {
+                    Some(v) if v.content == content && v.size == hashed.stat.size => FileVersion {
+                        mtime_ms: if (v.mtime_ms - hashed.stat.mtime_ms).abs() <= tolerance {
+                            v.mtime_ms
+                        } else {
+                            hashed.stat.mtime_ms
+                        },
+                        executable,
+                        ..v
+                    },
+                    _ => FileVersion {
+                        size: hashed.stat.size,
+                        mtime_ms: hashed.stat.mtime_ms,
+                        executable,
+                        content,
+                    },
+                };
+                h.versions.insert(item, version);
+                h.shapes
+                    .push((item, h.jobs[index].path.clone(), hashed.sample, content));
+            }
+            Err(ChunkError::Fs(FsError::NotFound)) => {}
+            Err(_) => {
+                // Locked or changed while reading: keep the known version for now. The failure
+                // counts once the scan ends, so a scan dropped and run again counts it once.
+                if let Some(v) = prev {
+                    h.versions.insert(item, v);
+                }
+                h.failed.push(item);
+            }
+        }
         Ok(())
+    }
+
+    /// What a pending scan holds is valid for now ([`ScanKey`]).
+    fn scan_key(&self, cx: &Ctx<'_>) -> ScanKey {
+        ScanKey {
+            trees: (
+                self.local.edition(),
+                self.synced.edition(),
+                self.remote.edition(),
+            ),
+            generation: cx.account.newest_generation(&self.folder).map(|g| g.0),
+        }
+    }
+
+    /// Keeps the scan for the folder's next round, which goes on from `stage`.
+    fn suspend_scan(
+        &mut self,
+        cx: &Ctx<'_>,
+        scope: ScanScope,
+        walk_ms: i64,
+        stage: ScanStage,
+    ) -> ScanEnd {
+        self.pending_scan = Some(PendingScan {
+            key: self.scan_key(cx),
+            scope,
+            walk_ms,
+            stage,
+        });
+        self.cut = true;
+        ScanEnd::Suspended
+    }
+
+    /// The scan the last round kept, while nothing it was made from changed since; otherwise
+    /// it is dropped and the next scan starts afresh.
+    fn take_pending_scan(&mut self, cx: &Ctx<'_>) -> Option<PendingScan> {
+        let pending = self.pending_scan.take()?;
+        if pending.key == self.scan_key(cx) {
+            return Some(pending);
+        }
+        self.pending_scan = Some(pending);
+        self.drop_pending_scan();
+        None
+    }
+
+    /// Drops a kept scan: the paths it took from [`Self::scan_scope`] are reported again, so
+    /// the next scan reads them. Nothing else of it reached the folder's state.
+    fn drop_pending_scan(&mut self) {
+        let Some(pending) = self.pending_scan.take() else {
+            return;
+        };
+        self.scanning = false;
+        match (pending.scope, &mut self.scan_scope) {
+            (ScanScope::Full, scope) => *scope = ScanScope::Full,
+            (ScanScope::Paths(_), ScanScope::Full) => {}
+            (ScanScope::Paths(paths), ScanScope::Paths(set)) => {
+                set.extend(paths);
+                if set.len() > crate::watch::MAX_CHANGED_PATHS {
+                    self.scan_scope = ScanScope::Full;
+                }
+            }
+        }
+    }
+
+    /// Whether a scan waits for the folder's next round ([`PendingScan`]), for tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn scan_pending(&self) -> bool {
+        self.pending_scan.is_some()
     }
 
     /// Local deletes: remembers when each was first seen.
@@ -5195,6 +5678,8 @@ impl FolderSync {
     /// nothing to do): upload lanes take nothing new and their workers end once their request
     /// is answered, while the answers stay for the next round to book. Nothing is lost.
     pub fn release_transfers(&mut self) {
+        // A scan goes on only within a run of the folder, as its hashes in parts do.
+        self.drop_pending_scan();
         for job in &mut self.jobs {
             if let Some(lane) = &mut job.flight {
                 lane.close();
@@ -5210,6 +5695,8 @@ impl FolderSync {
     /// review N1): the engine calls it before it lets the folder go (stopped, removed, the
     /// device signed out) or gives it another root.
     pub fn discard_partials(&mut self, fs: &dyn FileSystem) {
+        // What a kept scan read belongs to the place the folder leaves.
+        self.drop_pending_scan();
         for (_, gone) in std::mem::take(&mut self.partial_downloads) {
             let _ = fs.partial_remove(&gone.part.name);
         }
@@ -6884,6 +7371,7 @@ impl FolderSync {
                 "files that look encrypted wait for a decision",
             ));
         }
+        self.drop_pending_scan();
         let synced: Vec<ItemId> = self.synced.ids().copied().collect();
         for id in synced {
             self.synced.remove(&id);
@@ -6936,6 +7424,9 @@ impl FolderSync {
     /// device verified; the merge of base, server head and local tree is published as the
     /// re-anchor commit.
     pub fn reanchor(&mut self, cx: &mut Ctx<'_>) -> Result<(), SyncError> {
+        // The person confirmed this against the disk as it is now: a scan kept from before
+        // would merge what it read then.
+        self.drop_pending_scan();
         let folder = self.folder;
         let (delta, _) =
             crate::paging::collect_delta(0, |cursor| cx.server.commits(&folder, cursor))?;

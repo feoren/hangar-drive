@@ -713,3 +713,207 @@ fn first_sync() {
     drop(server);
     drop(run);
 }
+
+// ------------------------------------------------------------------------------------------
+// How long a command waits for the engine thread while it prepares a large folder
+// ------------------------------------------------------------------------------------------
+
+/// One command of [`command_latency`]: when it was sent, how long it waited for the engine
+/// thread, and what the folder showed then.
+struct Probe {
+    at: Duration,
+    waited: Duration,
+    phase: &'static str,
+}
+
+fn phase_label(phase: &FolderPhase, file_count: Option<u64>) -> &'static str {
+    match phase {
+        FolderPhase::Scanning => "walk",
+        FolderPhase::Preparing { .. } => "prepare",
+        FolderPhase::Waiting { .. } => "wait",
+        FolderPhase::Idle if file_count.is_none() => "walk",
+        FolderPhase::Idle => "upload",
+    }
+}
+
+fn quantile(sorted: &[Duration], q: f64) -> Duration {
+    if sorted.is_empty() {
+        return Duration::ZERO;
+    }
+    let at = ((sorted.len() - 1) as f64 * q).round() as usize;
+    sorted[at.min(sorted.len() - 1)]
+}
+
+fn ms(d: Duration) -> f64 {
+    d.as_secs_f64() * 1000.0
+}
+
+/// The app's engine thread ([`Engine::spawn`], 5 s pause, live progress) syncs the data set as
+/// one new folder, while this thread sends a command every `HANGAR_DRIVE_BENCH_PROBE_MS` (default
+/// 1000 ms) after the last answer, as a person clicking in the window would, and measures how long
+/// each waits until the engine thread starts it. The command itself does nothing, so the figures
+/// are the engine's answer time alone. Ends when the preparation is over (every file hashed), or
+/// with `HANGAR_DRIVE_BENCH_LATENCY_FULL=1` when the first sync is done, or at
+/// `HANGAR_DRIVE_BENCH_LIMIT_S` with what it measured so far.
+#[test]
+#[ignore = "measurement: writes gigabytes, run with --release --ignored --nocapture"]
+fn command_latency() {
+    use hangar_drive_sync::api::BackendEvent;
+    use hangar_drive_sync::engine::Engine;
+
+    let data = dataset();
+    clear_markers(&data.root);
+    let rate = env_usize("HANGAR_DRIVE_BENCH_UPLOADS_PER_MINUTE", 12_000) as u32;
+    let full = std::env::var("HANGAR_DRIVE_BENCH_LATENCY_FULL").is_ok_and(|v| v == "1");
+    let run = RunDir {
+        dir: data.base.join(format!("run-{}", std::process::id())),
+        root: data.root.clone(),
+    };
+    let run_dir = run.dir.clone();
+    let _ = std::fs::remove_dir_all(&run_dir);
+    std::fs::create_dir_all(run_dir.join("index")).expect("index directory");
+    let server = BenchServer::start(&run_dir.join("server"), rate);
+    let invite = server.invite();
+    let index = run_dir.join("index").join("index.sqlite3");
+    let root = data.root.to_string_lossy().into_owned();
+    let (handle, events) = Engine::spawn(
+        move || {
+            let ports = EnginePorts {
+                store: Box::new(SqliteStore::open(&index)?),
+                keychain: Box::new(FakeKeychain::default()),
+                clock: Box::new(SystemClock),
+                entropy: Box::new(OsEntropy),
+                fs: real_fs_factory(),
+                server: real_server_factory(),
+                roots: real_root_check(),
+            };
+            let mut core = EngineCore::open(ports, EngineSettings::default())?;
+            let ApiResult::Ok(code) = core.begin_account(&invite, "Bench")? else {
+                panic!("the invite was refused");
+            };
+            let group = code.groups[code.check_group as usize - 1].clone();
+            assert!(core.confirm_recovery_group(&group)?);
+            core.add_folder(&root, "Bench")?;
+            Ok(core)
+        },
+        Duration::from_secs(5),
+    )
+    .expect("engine");
+    eprintln!(
+        "bench: command latency over {} files ({:.0} MiB), {} CPUs",
+        data.files,
+        (data.small_bytes + data.large_bytes) as f64 / MIB as f64,
+        cores()
+    );
+    let limit = Duration::from_secs(env_usize("HANGAR_DRIVE_BENCH_LIMIT_S", 3600) as u64);
+    let started = Instant::now();
+    let mut probes: Vec<Probe> = Vec::new();
+    let mut phase = "walk";
+    let mut prepared = false;
+    let mut done = false;
+    let mut walked = None::<Duration>;
+    let mut hashed = None::<Duration>;
+    let pause = Duration::from_millis(env_usize("HANGAR_DRIVE_BENCH_PROBE_MS", 1000) as u64);
+    let mut last_report = Instant::now();
+    let mut files_done = 0u64;
+    while !done {
+        // A run that reaches the limit reports what it measured so far.
+        if started.elapsed() >= limit {
+            eprintln!("bench: stopped at the limit of {} s", limit.as_secs());
+            break;
+        }
+        std::thread::sleep(pause);
+        let sent = Instant::now();
+        let begun = handle.call(|_| Instant::now()).expect("engine answers");
+        probes.push(Probe {
+            at: sent - started,
+            waited: begun.saturating_duration_since(sent),
+            phase,
+        });
+        for event in events.try_iter() {
+            let BackendEvent::Snapshot { snapshot } = event else {
+                continue;
+            };
+            let Some(folder) = snapshot.folders.first() else {
+                continue;
+            };
+            phase = phase_label(&folder.phase, folder.file_count);
+            if let FolderPhase::Preparing { files_done: n, .. } = folder.phase {
+                files_done = n;
+            }
+            if phase != "walk" && walked.is_none() {
+                walked = Some(started.elapsed());
+            }
+            prepared |= matches!(folder.phase, FolderPhase::Preparing { .. });
+            let preparing = phase == "walk" || phase == "prepare";
+            if prepared && !preparing && hashed.is_none() {
+                hashed = Some(started.elapsed());
+                done |= !full;
+            }
+            // The first snapshots show the new folder as up to date before its first walk.
+            done |= hashed.is_some()
+                && folder.status == FolderStatus::UpToDate
+                && folder.phase == FolderPhase::Idle;
+        }
+        if last_report.elapsed() > Duration::from_secs(30) {
+            last_report = Instant::now();
+            eprintln!(
+                "bench:   {:>6.1} s: {phase}, {files_done} files hashed",
+                started.elapsed().as_secs_f64()
+            );
+        }
+    }
+    let total = started.elapsed();
+    eprintln!(
+        "bench: ran {:.1} s: walk until {:.1} s, hashing until {:.1} s; {} commands",
+        total.as_secs_f64(),
+        walked.map_or(f64::NAN, |d| d.as_secs_f64()),
+        hashed.map_or(f64::NAN, |d| d.as_secs_f64()),
+        probes.len()
+    );
+    let mut labels: Vec<&str> = vec!["all"];
+    for p in &probes {
+        if !labels.contains(&p.phase) {
+            labels.push(p.phase);
+        }
+    }
+    for label in labels {
+        let mut waits: Vec<Duration> = probes
+            .iter()
+            .filter(|p| label == "all" || p.phase == label)
+            .map(|p| p.waited)
+            .collect();
+        waits.sort();
+        let over = |bound: u64| {
+            waits
+                .iter()
+                .filter(|w| **w > Duration::from_millis(bound))
+                .count()
+        };
+        eprintln!(
+            "bench: wait {label:>7}: n {:>5}, p50 {:>6.0} ms, p90 {:>6.0} ms, p99 {:>6.0} ms, max {:>6.0} ms; over 100 ms {}, over 250 ms {}, over 1 s {}",
+            waits.len(),
+            ms(quantile(&waits, 0.5)),
+            ms(quantile(&waits, 0.9)),
+            ms(quantile(&waits, 0.99)),
+            ms(waits.last().copied().unwrap_or_default()),
+            over(100),
+            over(250),
+            over(1000)
+        );
+    }
+    let mut longest: Vec<&Probe> = probes.iter().collect();
+    longest.sort_by_key(|p| std::cmp::Reverse(p.waited));
+    for p in longest.iter().take(10) {
+        eprintln!(
+            "bench:   {:>7.0} ms at {:>6.1} s ({})",
+            ms(p.waited),
+            p.at.as_secs_f64(),
+            p.phase
+        );
+    }
+    drop(handle);
+    drop(events);
+    drop(server);
+    drop(run);
+}
