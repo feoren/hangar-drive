@@ -31,7 +31,7 @@ import {
   type Translate,
 } from "../i18n";
 import { usePreparations } from "../ui/appContext";
-import { useBackend } from "../ui/backendContext";
+import { useBackend, useIntents } from "../ui/backendContext";
 import {
   ClockIcon,
   FolderStateIcon,
@@ -111,6 +111,16 @@ function phaseText(
 }
 
 /**
+ * A pause or resume of the folder the engine has not confirmed yet (src/ui/intents.ts): short
+ * enough for the row's first line as well; null when none is under way. A stopped folder takes
+ * none, so its reason still speaks.
+ */
+function changingText(folder: Folder, t: Translate): string | null {
+  if (folder.status.kind === "stopped" || folder.changing === undefined) return null;
+  return folder.changing === "pausing" ? t("tray.state.pausing") : t("tray.state.resuming");
+}
+
+/**
  * The full status sentence. A banner about a running folder (`alert`) speaks first, so the words
  * say what the icon's exclamation mark says; a stopped folder names its own reason.
  */
@@ -122,6 +132,8 @@ export function folderStatusText(
 ): string {
   const status = folder.status;
   if (alert !== null && status.kind !== "stopped") return t("folder.status.needsYou");
+  const changing = changingText(folder, t);
+  if (changing !== null) return changing;
   const local = phaseText(folder, language, t, false);
   if (local !== null && status.kind !== "paused" && status.kind !== "stopped") return local;
   switch (status.kind) {
@@ -156,6 +168,8 @@ export function folderShortStatusText(
 ): string {
   const status = folder.status;
   if (alert !== null && status.kind !== "stopped") return t("folder.short.needsYou");
+  const changing = changingText(folder, t);
+  if (changing !== null) return changing;
   const local = phaseText(folder, language, t, true);
   if (local !== null && status.kind !== "paused" && status.kind !== "stopped") return local;
   switch (status.kind) {
@@ -255,6 +269,10 @@ export function folderLook(folder: Folder, online: boolean, alert: FolderAlert |
   // that look encrypted, changes of a removed device): red, as the card for the icon says.
   if (status.kind === "stopped") return { tone: "error", sign: "alert" };
   if (alert !== null) return { tone: alert, sign: "alert" };
+  // A pause or resume under way is work the engine still does: blue, never "up to date" or
+  // "paused" before the engine says so.
+  if (folder.changing === "pausing") return { tone: "busy", sign: "pause" };
+  if (folder.changing === "resuming") return { tone: "busy", sign: "up" };
   if (status.kind === "paused") return { tone: "quiet", sign: "pause" };
   switch (folder.phase.kind) {
     // Local work goes on without the server.
@@ -606,7 +624,14 @@ function FolderRowView({
   const t = useT();
   const language = useLanguage();
   const backend = useBackend();
+  const intents = useIntents();
   const action = useAction();
+  // Pause and resume of the row go out in the order chosen, each once the engine answered the last
+  // (`intents.run` chains the choices about one thing, also when the row leaves the list for a
+  // while); a second choice while the first waits is never dropped. The error shown is the last
+  // choice's.
+  const lastToggle = useRef(0);
+  const [toggleError, setToggleError] = useState<unknown>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const main = useRef<HTMLButtonElement>(null);
   const status = folderStatusText(folder, t, language, alert);
@@ -619,7 +644,9 @@ function FolderRowView({
   const left = ratio === null ? null : estimateText(estimate, language, t);
   // The time left goes with the status wherever the sentence is read: the tooltip and the name.
   const statusLine = left === null ? status : `${status}, ${left}`;
-  const paused = folder.status.kind === "paused";
+  // What the folder is going to be: a pause under way offers "Fortsetzen" already.
+  const paused =
+    folder.changing === undefined ? folder.status.kind === "paused" : folder.changing === "pausing";
   const hints = folderHints(folder, t);
   const marked = markedCount > 0;
 
@@ -686,10 +713,18 @@ function FolderRowView({
         {
           id: "pause",
           label: paused ? t("folder.menu.resume") : t("folder.menu.pause"),
+          // The row shows the new state at once; a failure brings the old one back with the
+          // error below the row.
           onSelect: () => {
-            void action.run(() =>
-              paused ? backend.resumeFolder(folder.id) : backend.pauseFolder(folder.id),
-            );
+            const choice = (lastToggle.current += 1);
+            setToggleError(null);
+            intents
+              .run({ kind: "folder", folderId: folder.id, paused: !paused }, () =>
+                paused ? backend.resumeFolder(folder.id) : backend.pauseFolder(folder.id),
+              )
+              .catch((error: unknown) => {
+                if (lastToggle.current === choice) setToggleError(error);
+              });
           },
         },
         {
@@ -896,7 +931,9 @@ function FolderRowView({
           text={[preparedPercentText(folder, language), left].filter(Boolean).join(", ")}
         />
       )}
-      {action.error !== null && <Feedback tone="error">{errorText(action.error, t)}</Feedback>}
+      {(action.error ?? toggleError) !== null && (
+        <Feedback tone="error">{errorText(action.error ?? toggleError, t)}</Feedback>
+      )}
     </div>
   );
 }

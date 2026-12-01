@@ -10,7 +10,7 @@ import { preparingFolders } from "../domain/preparation";
 import { formatSize, formatTime } from "../format";
 import { useLanguage, useT } from "../i18n";
 import { stateText, waitingLines, type TrayState } from "../tray/trayModel";
-import { useBackend, useNow, useSnapshot } from "../ui/backendContext";
+import { useBackend, useIntents, useNow, useSnapshot } from "../ui/backendContext";
 import { usePreparations, useTrayState } from "../ui/appContext";
 import { Feedback } from "../ui/parts";
 import { useFitWindow } from "../ui/fitWindow";
@@ -41,13 +41,18 @@ function useStatus() {
   const t = useT();
   const language = useLanguage();
   const backend = useBackend();
+  const intents = useIntents();
   const snapshot = useSnapshot();
   const state = useTrayState();
   const now = useNow();
   const preparations = usePreparations();
   // While folders are only prepared, the files to sync would read as a hang at 0 B/s: the header
   // names the preparation and its time left instead (ADR 0001, amendment 2026-11-30).
-  const preparing = state.kind === "syncing" ? preparingFolders(snapshot.folders) : null;
+  // A pause or resume under way speaks first: it is what the person just asked for.
+  const preparing =
+    state.kind === "syncing" && state.changing === undefined
+      ? preparingFolders(snapshot.folders)
+      : null;
   const estimate = estimateText(preparations.all, language, t);
   const sentence =
     preparing === null
@@ -75,7 +80,12 @@ function useStatus() {
       }
       break;
     case "paused":
-      action = { label: t("tray.resume"), run: () => backend.resume() };
+      // "Wird fortgesetzt …" at once; a failure brings the pause back with the error below.
+      if (state.changing !== undefined) break;
+      action = {
+        label: t("tray.resume"),
+        run: () => intents.run({ kind: "resume" }, () => backend.resume()),
+      };
       break;
     case "offline":
       if (state.reason === "noNetwork") {
@@ -134,6 +144,15 @@ export function StatusHeader({ danger }: { readonly danger: boolean }) {
   useLayoutEffect(() => {
     if (open) panel.current?.focus();
   }, [open]);
+
+  // "Fortsetzen" goes with the pause it ends: the focus stays in the panel instead of falling out.
+  const actionLabel = action?.label ?? null;
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    if (open && actionLabel === null && (active === null || active === document.body)) {
+      panel.current?.focus();
+    }
+  }, [open, actionLabel]);
 
   useEffect(() => {
     if (!open) return;
@@ -207,7 +226,8 @@ export function StatusHeader({ danger }: { readonly danger: boolean }) {
               <button
                 type="button"
                 className="button secondary small"
-                disabled={run.pending}
+                aria-disabled={run.pending || undefined}
+                aria-busy={run.pending || undefined}
                 onClick={() => {
                   void run.run(statusAction.run);
                 }}

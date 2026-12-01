@@ -284,6 +284,11 @@ button {
   cursor: default;
 }
 
+/* A button whose call waits for the engine: only it rests, the window stays usable. */
+.button[aria-busy="true"] {
+  cursor: progress;
+}
+
 /* The armed confirm button of a number check: visibly resting for one second (UX 5). */
 .button.arming {
   opacity: 0.5;
@@ -1004,6 +1009,18 @@ code.command {
 
 .banner-after {
   margin: -8px 0 var(--space-2);
+}
+
+/* The banner area without a banner holds the focus of an answered last banner. Empty, while the
+   answer is on its way, it has nothing to frame: no stray ring across the column. With its line,
+   the ring keeps some air around the text. */
+.banner-slot:empty:focus-visible {
+  outline: none;
+}
+
+.banner-slot:focus-visible {
+  border-radius: var(--radius-s);
+  outline-offset: 4px;
 }
 
 /* Sections and lists */

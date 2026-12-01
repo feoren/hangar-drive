@@ -14,7 +14,7 @@ const DAY = 24 * 60 * 60 * 1000;
 export interface RecoveryReminderState {
   /** The last answer; null until the first one arrived. */
   readonly reminder: RecoveryReminder | null;
-  /** "Ich habe es noch": tells the engine, then hides the reminder. */
+  /** "Ich habe es noch": hides the reminder and tells the engine. */
   readonly confirm: () => Promise<void>;
 }
 
@@ -42,11 +42,18 @@ export function useRecoveryReminder(dialogOpen: boolean): RecoveryReminderState 
     };
   }, [backend, dialogOpen, day]);
 
+  // Hidden at once, before the engine answers; a failed confirmation brings the reminder back.
   const confirm = useCallback(async () => {
     confirmations.current += 1;
-    await backend.confirmRecoveryReminder();
+    const before = reminder;
     setReminder({ due: false, reason: null });
-  }, [backend]);
+    try {
+      await backend.confirmRecoveryReminder();
+    } catch (error) {
+      setReminder(before);
+      throw error;
+    }
+  }, [backend, reminder]);
 
   return { reminder, confirm };
 }

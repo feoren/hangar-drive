@@ -233,6 +233,9 @@ export class MockBackend implements Backend {
   private counter = 0;
   /** Calls of generated directories held by `controls.holdGenerated`. */
   private heldGenerated: (() => void)[] = [];
+  /** Names of the calls `holdCalls` holds, and the calls waiting for `releaseCalls`. */
+  private holding = new Set<string>();
+  private heldCalls: ((fail: BackendErrorCode | null) => void)[] = [];
   /** Events sent before the window listened, delivered when it subscribes (like the shell). */
   private held: BackendEvent[] = [];
   private readonly trafficListeners = new Set<(sample: TrafficSample) => void>();
@@ -375,8 +378,50 @@ export class MockBackend implements Backend {
   // -------------------------------------------------------------------------------------------
   // Plumbing
 
+  /**
+   * Holds every later call of these methods (by name, as `calls` starts them) until
+   * `releaseCalls`, as every command waits while the engine works through a large folder.
+   */
+  holdCalls(...names: string[]): void {
+    for (const name of names) this.holding.add(name);
+  }
+
+  /**
+   * Lets the held calls go on, or fail with `fail`; later calls are not held any more. With
+   * `lastFirst` the call held last goes on first, as the backend may finish commands it runs on
+   * threads of their own in any order.
+   */
+  releaseCalls(fail: BackendErrorCode | null = null, lastFirst = false): void {
+    this.holding.clear();
+    const held = lastFirst ? [...this.heldCalls].reverse() : this.heldCalls;
+    this.heldCalls = [];
+    for (const resume of held) resume(fail);
+  }
+
+  /**
+   * Sends the state again, as the engine's live progress does between slices of its work: while
+   * a call is held, it still shows the state from before that call.
+   */
+  pushSnapshot(): void {
+    this.emitSnapshot();
+  }
+
+  /**
+   * Forgets every warning without sending a snapshot, as an engine whose questions were answered
+   * elsewhere before a held call runs: an answer then takes none of them.
+   */
+  forgetWarnings(): void {
+    this.state.warnings = [];
+  }
+
   private async call(name: string): Promise<void> {
     this.calls.push(name);
+    if (this.holding.has(name.split(":")[0] ?? name)) {
+      const fail = await new Promise<BackendErrorCode | null>((resolve) => {
+        this.heldCalls.push(resolve);
+      });
+      if (fail) throw new BackendError(fail, name);
+    }
     if (this.latency > 0) {
       await new Promise((resolve) => setTimeout(resolve, this.latency));
     } else {

@@ -51,10 +51,19 @@ export type Connection =
 /** Why large files (above 50 MiB) wait before they go up or come down. */
 export type HoldReason = "meteredNetwork" | "energySaver";
 
+/**
+ * A pause or resume the person asked for and the engine has not confirmed yet. Never sent by the
+ * backend: the window lays it over the snapshot (src/ui/intents.ts), so it says "Wird angehalten …"
+ * instead of claiming a pause that does not hold yet, or "up to date" for a folder that resumes.
+ */
+export type Changing = "pausing" | "resuming";
+
 export interface SyncSummary {
   readonly connection: Connection;
   /** Set while the person paused syncing; `until` null means "until I resume". */
   readonly pause: { readonly until: Millis | null } | null;
+  /** The window's own: a pause or resume of all syncing the engine has not confirmed yet. */
+  readonly changing?: Changing;
   /** Files with real work left (waiting files below are not counted). */
   readonly pendingFiles: number;
   readonly bytesLeft: Bytes;
@@ -142,6 +151,8 @@ export interface Folder {
   readonly fileCount: number | null;
   /** Directories this device leaves out of the folder (generated ones the person excluded). */
   readonly excludedCount: number;
+  /** The window's own: a pause or resume of this folder the engine has not confirmed yet. */
+  readonly changing?: Changing;
 }
 
 /** Why a directory counts as generated (ADR 0001, "generated directories excluded per device"). */

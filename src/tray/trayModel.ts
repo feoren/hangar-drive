@@ -3,19 +3,33 @@
 // and reports clicks back as `trayAction` events. The status sentence at the top of the main
 // window is the same text, so tray and window never disagree.
 
-import type { Folder, HoldReason, Millis, PauseDuration, Snapshot } from "../backend/types";
+import type {
+  Changing,
+  Folder,
+  HoldReason,
+  Millis,
+  PauseDuration,
+  Snapshot,
+} from "../backend/types";
 import { anyAttention } from "../domain/warnings";
 import { formatFutureTime, formatRelative } from "../format";
 import type { Language, Translate } from "../i18n";
 
-export type TrayState =
+export type TrayState = (
   | { readonly kind: "setup" }
   | { readonly kind: "attention" }
   | { readonly kind: "paused"; readonly until: Millis | null }
   | { readonly kind: "offline"; readonly reason: "noNetwork" | "server" }
   | { readonly kind: "syncing"; readonly count: number }
   /** `waiting`: large files are held (metered network, energy saver) or the upload budget waits. */
-  | { readonly kind: "upToDate"; readonly waiting: boolean };
+  | { readonly kind: "upToDate"; readonly waiting: boolean }
+) & {
+  /**
+   * A pause or resume the engine has not confirmed yet (`SyncSummary.changing`): the sentence says
+   * so, while the icon keeps the state that still holds.
+   */
+  readonly changing?: Changing;
+};
 
 /** One icon per state, each with its own shape (icons.ts). */
 export type TrayIcon = TrayState["kind"];
@@ -60,6 +74,13 @@ export class SyncHysteresis {
 export function trayState(snapshot: Snapshot, now: Millis, syncingShown: boolean): TrayState {
   if (snapshot.setup === "needed") return { kind: "setup" };
   if (anyAttention(snapshot, now)) return { kind: "attention" };
+  const state = workState(snapshot, syncingShown);
+  const { changing } = snapshot.sync;
+  return changing === undefined ? state : { ...state, changing };
+}
+
+/** The state of a set-up app without a problem to show. */
+function workState(snapshot: Snapshot, syncingShown: boolean): TrayState {
   const { sync } = snapshot;
   if (sync.pause) return { kind: "paused", until: sync.pause.until };
   if (sync.connection.kind === "noNetwork") return { kind: "offline", reason: "noNetwork" };
@@ -70,6 +91,8 @@ export function trayState(snapshot: Snapshot, now: Millis, syncingShown: boolean
 
 /** The state sentence: tray tooltip and the heading of the main window. */
 export function stateText(state: TrayState, t: Translate, language: Language, now: Millis): string {
+  if (state.changing === "pausing") return t("tray.state.pausing");
+  if (state.changing === "resuming") return t("tray.state.resuming");
   switch (state.kind) {
     case "setup":
       return t("tray.state.setup");

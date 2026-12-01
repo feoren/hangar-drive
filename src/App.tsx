@@ -9,7 +9,7 @@ import { createI18n, detectLanguage, I18nContext, useT, type Language } from "./
 import { HandoverNoticeDialog } from "./main/HandoverNoticeDialog";
 import { MainWindow } from "./main/MainWindow";
 import { SetupFlow } from "./setup/SetupFlow";
-import { parseActionId, trayModel } from "./tray/trayModel";
+import { parseActionId, pauseUntil, trayModel } from "./tray/trayModel";
 import {
   LanguageSettingContext,
   PreparationsContext,
@@ -19,7 +19,14 @@ import {
   useComputedPreparations,
   useComputedTrayState,
 } from "./ui/appContext";
-import { BackendContext, SnapshotContext, useBackend } from "./ui/backendContext";
+import {
+  BackendContext,
+  IntentsContext,
+  SnapshotContext,
+  useBackend,
+  useIntents,
+} from "./ui/backendContext";
+import { useIntentLayer } from "./ui/intents";
 import { UpdatesProvider } from "./update/UpdatesContext";
 
 // The mock panel exists only next to the mock backend; the production build never loads it.
@@ -47,7 +54,9 @@ function systemLanguage(): Language {
 }
 
 export function App({ backend }: { readonly backend: Backend }) {
-  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [raw, setSnapshot] = useState<Snapshot | null>(null);
+  // What the person just asked for shows before the engine answers (ui/intents.ts).
+  const { snapshot, intents } = useIntentLayer(raw);
   const [choice, setChoice] = useState<Language | "system">("system");
   const [showTraffic, setShowTraffic] = useState(true);
   const [link, setLink] = useState<IncomingLink | null>(null);
@@ -129,34 +138,36 @@ export function App({ backend }: { readonly backend: Backend }) {
 
   return (
     <BackendContext.Provider value={backend}>
-      <I18nContext.Provider value={i18n}>
-        <LanguageSettingContext.Provider value={languageSetting}>
-          <TrafficSettingContext.Provider value={trafficSetting}>
-            <UpdatesProvider>
-              {snapshot ? (
-                <SnapshotContext.Provider value={snapshot}>
-                  <Shell snapshot={snapshot} language={language} link={link} heads={heads} />
-                  {handover && (
-                    <HandoverNoticeDialog
-                      notice={handover}
-                      onClose={() => {
-                        setHandover(null);
-                      }}
-                    />
-                  )}
-                </SnapshotContext.Provider>
-              ) : (
-                <div className="app-loading" aria-busy="true" />
+      <IntentsContext.Provider value={intents}>
+        <I18nContext.Provider value={i18n}>
+          <LanguageSettingContext.Provider value={languageSetting}>
+            <TrafficSettingContext.Provider value={trafficSetting}>
+              <UpdatesProvider>
+                {snapshot ? (
+                  <SnapshotContext.Provider value={snapshot}>
+                    <Shell snapshot={snapshot} language={language} link={link} heads={heads} />
+                    {handover && (
+                      <HandoverNoticeDialog
+                        notice={handover}
+                        onClose={() => {
+                          setHandover(null);
+                        }}
+                      />
+                    )}
+                  </SnapshotContext.Provider>
+                ) : (
+                  <div className="app-loading" aria-busy="true" />
+                )}
+              </UpdatesProvider>
+              {MockPanel && backend.kind === "mock" && (
+                <Suspense fallback={null}>
+                  <MockPanel />
+                </Suspense>
               )}
-            </UpdatesProvider>
-            {MockPanel && backend.kind === "mock" && (
-              <Suspense fallback={null}>
-                <MockPanel />
-              </Suspense>
-            )}
-          </TrafficSettingContext.Provider>
-        </LanguageSettingContext.Provider>
-      </I18nContext.Provider>
+            </TrafficSettingContext.Provider>
+          </LanguageSettingContext.Provider>
+        </I18nContext.Provider>
+      </IntentsContext.Provider>
     </BackendContext.Provider>
   );
 }
@@ -173,6 +184,7 @@ function Shell({
   readonly heads: HeadsRequest | null;
 }) {
   const backend = useBackend();
+  const intents = useIntents();
   const state = useComputedTrayState(snapshot);
   const preparations = useComputedPreparations(snapshot);
   const [focus, setFocus] = useState<FocusRequest>({ warningId: null, at: 0 });
@@ -227,11 +239,16 @@ function Shell({
       case "openApp":
         done(backend.showWindow());
         break;
+      // The tray and the window show the new state at once; a failure takes it back.
       case "pause":
-        done(backend.pause(action.duration));
+        done(
+          intents.run({ kind: "pause", until: pauseUntil(action.duration, Date.now()) }, () =>
+            backend.pause(action.duration),
+          ),
+        );
         break;
       case "resume":
-        done(backend.resume());
+        done(intents.run({ kind: "resume" }, () => backend.resume()));
         break;
       case "quit":
         done(backend.quit());

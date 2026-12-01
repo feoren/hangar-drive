@@ -1,7 +1,7 @@
 // The banner area (UX 6.3): at most one banner, the most urgent; the others are counted on it
 // and can be stepped through. Banners are the only place where problems appear in the window.
 
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 import type { FocusRequest, HeadsRequest } from "../App";
 import { formatList, formatSince, formatSize } from "../format";
@@ -13,9 +13,10 @@ import { deleteBody, deleteTitle } from "../problems/MassDeleteDialog";
 import { headsBody } from "../problems/RemovedHeadsDialog";
 import { suspectTitle } from "../problems/SuspectDialog";
 import { suspiciousTitle } from "../problems/SuspiciousDialog";
-import { useBackend, useNow, useSnapshot } from "../ui/backendContext";
+import { useBackend, useIntents, useNow, useSnapshot } from "../ui/backendContext";
+import type { Intents } from "../ui/intents";
 import { Feedback } from "../ui/parts";
-import { errorText, useAction, useLoad } from "../ui/useAsync";
+import { errorText, useLoad } from "../ui/useAsync";
 import { useUpdates } from "../update/UpdatesContext";
 import type { Open } from "./openDialog";
 import { useRecoveryReminder } from "./recoveryReminder";
@@ -25,6 +26,12 @@ interface BannerButton {
   /** Opens a dialog, or runs a backend call whose result line `done` describes. */
   readonly onClick: () => Promise<string | null> | undefined;
   readonly primary?: boolean;
+  /**
+   * The call answers the banner, which goes at once (the call hides it through the intents or the
+   * reminder) and comes back with the error if the call fails. Every other call keeps its banner
+   * and shows its button busy until the answer is there.
+   */
+  readonly settles?: boolean;
 }
 
 interface BannerContent {
@@ -58,8 +65,12 @@ function content(
   },
   list: (items: readonly string[]) => string,
   confirmReminder: () => Promise<void>,
+  intents: Intents,
 ): BannerContent {
   const app = t("app.name");
+  /** Runs `call` with the banner hidden until it fails or `took` says it changed nothing. */
+  const settle = <T,>(call: () => Promise<T>, took?: (result: T) => boolean) =>
+    intents.run({ kind: "warningGone", warningId: warning.id }, call, took);
   const copyReport: BannerButton = {
     label: t("common.copyReport"),
     onClick: async () => {
@@ -110,8 +121,9 @@ function content(
           },
           {
             label: t("suspect.me"),
+            settles: true,
             onClick: async () => {
-              await backend.dismissSuspect(warning.id);
+              await settle(() => backend.dismissSuspect(warning.id));
               return t("suspect.meDone");
             },
           },
@@ -373,8 +385,9 @@ function content(
           : [
               {
                 label: t("unreadable.dismiss"),
+                settles: true,
                 onClick: async () => {
-                  await backend.dismissSuspect(warning.id);
+                  await settle(() => backend.dismissSuspect(warning.id));
                   return null;
                 },
               },
@@ -435,6 +448,8 @@ function content(
       const keep: BannerButton = {
         label: t("recoveryReminder.keep"),
         primary: warning.reason === "periodic",
+        // Not in the snapshot: the reminder's own state hides it at once (recoveryReminder.ts).
+        settles: true,
         onClick: async () => {
           await confirmReminder();
           return t("recoveryReminder.kept");
@@ -483,10 +498,17 @@ function content(
         };
       }
       const ids = warning.entries.map((entry) => entry.id);
+      // A full list of exclusions answers nothing: the banner comes back and says so. An answer
+      // that took none of the directories (the engine knows them no longer, a newer warning is on
+      // its way) brings the banner back without a word, never "0 excluded".
       const answer = async (exclude: boolean) => {
-        const outcome = await backend.answerGenerated(warning.folderId, ids, exclude);
+        const outcome = await settle(
+          () => backend.answerGenerated(warning.folderId, ids, exclude),
+          (result) => result.kind === "done" && result.count > 0,
+        );
         if (outcome.kind === "full") return t("generated.full");
         const answered = outcome.count;
+        if (answered === 0) return null;
         return exclude
           ? t("generated.excluded", { count: answered })
           : t("generated.kept", { count: answered });
@@ -495,8 +517,13 @@ function content(
         title,
         body: t("generated.body", { names: list(named) }),
         buttons: [
-          { label: t("generated.exclude"), primary: true, onClick: () => answer(true) },
-          { label: t("generated.keep"), onClick: () => answer(false) },
+          {
+            label: t("generated.exclude"),
+            primary: true,
+            settles: true,
+            onClick: () => answer(true),
+          },
+          { label: t("generated.keep"), settles: true, onClick: () => answer(false) },
         ],
       };
     }
@@ -557,13 +584,19 @@ export function BannerArea({
   const t = useT();
   const language = useLanguage();
   const backend = useBackend();
+  const intents = useIntents();
   const snapshot = useSnapshot();
   const now = useNow();
   const recoveryReminder = useRecoveryReminder(dialogOpen);
   const warnings = withRecoveryReminder(shownWarnings(snapshot, now), recoveryReminder.reminder);
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ id: string; text: string } | null>(null);
-  const action = useAction();
+  const [failure, setFailure] = useState<{ id: string; error: unknown } | null>(null);
+  // The buttons whose call runs (`banner id:label`): each is busy on its own, the rest of the
+  // window stays usable, and a call never runs twice at once.
+  const running = useRef(new Set<string>());
+  const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
+  const [refocus, setRefocus] = useState(0);
   const autoOpened = useRef(new Set<string>());
   const handledHeads = useRef(0);
   // Only a needed update asks whether this build can update itself.
@@ -599,6 +632,17 @@ export function BannerArea({
     if (focus.at > 0) region.current?.focus();
   }, [focus.at, region]);
 
+  // An answered banner goes at once and one whose answer failed comes back: the focus moves with
+  // it to the banner area instead of falling out of the window, unless the person has moved it
+  // elsewhere meanwhile (a dialog, the folder list).
+  useLayoutEffect(() => {
+    if (refocus === 0) return;
+    const active = document.activeElement;
+    if (active === null || active === document.body || region.current?.contains(active)) {
+      region.current?.focus();
+    }
+  }, [refocus, region]);
+
   // Many deletions and changes of a removed device need a decision, so they also open their
   // dialog once (UX 8.1, 8.9); a new `removedHeads` event opens its question again.
   useEffect(() => {
@@ -628,13 +672,68 @@ export function BannerArea({
     }
   }, [warnings, open, heads]);
 
+  /** A line of banner `id`: on its banner, or on the one shown once it has gone. */
+  const belongs = (id: string) =>
+    warning === undefined || id === warning.id || !warnings.some((item) => item.id === id);
+  const lines = (
+    <>
+      {feedback && belongs(feedback.id) && <Feedback>{feedback.text}</Feedback>}
+      {failure && belongs(failure.id) && (
+        <Feedback tone="error">{errorText(failure.error, t)}</Feedback>
+      )}
+    </>
+  );
+
   if (!warning) {
-    return feedback ? (
-      <div className="banner-after">
-        <Feedback>{feedback.text}</Feedback>
+    // Stays as the banner area even without a line, so the focus of an answered last banner has
+    // a place to go; without a line it takes no room.
+    return (
+      <div
+        ref={region}
+        className={feedback || failure ? "banner-slot banner-after" : "banner-slot"}
+        tabIndex={-1}
+      >
+        {lines}
       </div>
-    ) : null;
+    );
   }
+
+  const press = (button: BannerButton) => {
+    const id = warning.id;
+    const key = `${id}:${button.label}`;
+    if (running.current.has(key)) return;
+    running.current.add(key);
+    setFeedback(null);
+    setFailure(null);
+    // Inside the guard: the backend call starts here, once per press.
+    const result = button.onClick();
+    if (!(result instanceof Promise)) {
+      running.current.delete(key);
+      return;
+    }
+    if (button.settles) setRefocus((n) => n + 1);
+    else setBusy((keys) => new Set(keys).add(key));
+    void result
+      .then(
+        (text) => {
+          setFeedback(text ? { id, text } : null);
+        },
+        (error: unknown) => {
+          setFailure({ id, error });
+          // A banner that came back stands in front, with its error.
+          if (button.settles) setCurrentId(id);
+        },
+      )
+      .finally(() => {
+        running.current.delete(key);
+        setBusy((keys) => {
+          const left = new Set(keys);
+          left.delete(key);
+          return left;
+        });
+        if (button.settles) setRefocus((n) => n + 1);
+      });
+  };
 
   const view = content(
     warning,
@@ -652,6 +751,7 @@ export function BannerArea({
     },
     (items) => formatList(language, items),
     recoveryReminder.confirm,
+    intents,
   );
   const others = warnings.length - 1;
   const kind = tone(warning);
@@ -674,41 +774,38 @@ export function BannerArea({
           </h2>
         )}
         {view.body !== null && <p className="banner-body">{view.body}</p>}
-        {feedback &&
-          (feedback.id === warning.id || !warnings.some((item) => item.id === feedback.id)) && (
-            <Feedback>{feedback.text}</Feedback>
-          )}
-        {action.error !== null && <Feedback tone="error">{errorText(action.error, t)}</Feedback>}
+        {lines}
       </div>
       {(view.buttons.length > 0 || others > 0) && (
         <div className="banner-actions">
-          {view.buttons.map((button) => (
-            <button
-              key={button.label}
-              type="button"
-              className={button.primary ? "button primary small" : "button secondary small"}
-              disabled={action.pending}
-              onClick={() => {
-                const result = button.onClick();
-                if (result instanceof Promise) {
-                  void action.run(async () => {
-                    const text = await result;
-                    setFeedback(text ? { id: warning.id, text } : null);
-                  });
-                } else {
-                  setFeedback(null);
-                }
-              }}
-            >
-              {button.label}
-            </button>
-          ))}
+          {view.buttons.map((button) => {
+            const pending = busy.has(`${warning.id}:${button.label}`);
+            return (
+              <button
+                key={button.label}
+                type="button"
+                className={button.primary ? "button primary small" : "button secondary small"}
+                aria-disabled={pending || undefined}
+                aria-busy={pending || undefined}
+                onClick={(event) => {
+                  // The second click of a double click lands on whatever took the place of the
+                  // first one's button (the next banner, once an answer hid this one): only
+                  // single clicks and the keyboard press a banner's button.
+                  if (event.detail > 1) return;
+                  press(button);
+                }}
+              >
+                {button.label}
+              </button>
+            );
+          })}
           {others > 0 && next && (
             <button
               type="button"
               className="link-button banner-more"
               onClick={() => {
                 setFeedback(null);
+                setFailure(null);
                 setCurrentId(next.id);
               }}
             >
