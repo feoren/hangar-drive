@@ -21,7 +21,7 @@
 # Cross-compilation helpers (xx-cargo, xx-apk, xx-verify): compiler, linker and C library of
 # the target platform on the build machine's own architecture. An arm64 image builds in minutes
 # instead of the hour Rust needs under emulation.
-FROM --platform=$BUILDPLATFORM tonistiigi/xx:1.9.0@sha256:c64defb9ed5a91eacb37f96ccc3d4cd72521c4bd18d5442905b95e2226b0e707 AS xx
+FROM --platform=$BUILDPLATFORM tonistiigi/xx:1.10.0@sha256:40fe21f44bb8cddf1eb1226db190d0a984118f62ee02a91b77d99448d28264a6 AS xx
 
 FROM --platform=$BUILDPLATFORM rust:1.100.0-alpine@sha256:8d0e82abfdf9a38071e07cabc5afba4ddbe077631a80e4e742a760c38beadc33 AS build
 COPY --from=xx / /
