@@ -529,6 +529,15 @@ export class TauriBackend implements Backend {
   async setFolderGroups(groups: readonly FolderGroup[]) {
     await this.saveSetting("setFolderGroups", { groups });
   }
+  getFolderLocation() {
+    return this.call("getFolderLocation", {}, d.folderLocation);
+  }
+  chooseFolderLocation() {
+    return this.call("chooseFolderLocation", {}, d.folderLocationChoice);
+  }
+  resetFolderLocation() {
+    return this.call("resetFolderLocation", {}, d.folderLocation);
+  }
   getAbout() {
     return this.call("getAbout", {}, d.about);
   }

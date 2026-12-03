@@ -18,6 +18,7 @@ mod error;
 mod events;
 mod family;
 mod family_os;
+mod folder_location;
 mod handover;
 mod keychain;
 mod notifications;

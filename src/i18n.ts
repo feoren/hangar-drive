@@ -1034,6 +1034,17 @@ const de = {
   "settings.autostart.offConfirm": "Nicht mehr starten",
   "settings.language": "Sprache",
   "settings.languageSystem": "Wie das System",
+  "settings.location": "Ort für neue Ordner",
+  "settings.locationHelp":
+    "Hier legt {app} die Ordner an, die du aus deinem Konto auf dieses Gerät holst. Bestehende Ordner bleiben, wo sie sind.",
+  "settings.locationChange": "Ändern …",
+  "settings.locationReset": "Zurücksetzen",
+  "settings.locationUnreachable":
+    "„{path}“ ist gerade nicht erreichbar. Bis es wieder da ist, legt {app} neue Ordner in „{fallback}“ an.",
+  "settings.locationRefused":
+    "„{path}“ geht nicht mehr, etwa weil es jetzt in einem synchronisierten Ordner liegt. Bis du einen anderen Ort wählst, legt {app} neue Ordner in „{fallback}“ an.",
+  "settings.locationNested":
+    "Dieser Ort liegt in deinem Ordner „{folder}“. Neue Ordner dürfen nicht in einem synchronisierten Ordner liegen. Wähle einen Ort außerhalb.",
   "settings.account": "Konto",
   "settings.general": "Allgemein",
   "settings.serverLabel": "Server",
@@ -2122,6 +2133,17 @@ const en: Dictionary = {
   "settings.autostart.offConfirm": "Stop starting",
   "settings.language": "Language",
   "settings.languageSystem": "Same as system",
+  "settings.location": "Place for new folders",
+  "settings.locationHelp":
+    "{app} puts the folders you bring from your account to this device here. Existing folders stay where they are.",
+  "settings.locationChange": "Change …",
+  "settings.locationReset": "Reset",
+  "settings.locationUnreachable":
+    "“{path}” cannot be reached right now. Until it is back, {app} puts new folders in “{fallback}”.",
+  "settings.locationRefused":
+    "“{path}” no longer works, for example because it is now inside a synced folder. Until you choose another place, {app} puts new folders in “{fallback}”.",
+  "settings.locationNested":
+    "This place is inside your folder “{folder}”. New folders cannot go inside a synced folder. Choose a place outside it.",
   "settings.account": "Account",
   "settings.general": "General",
   "settings.serverLabel": "Server",
@@ -3193,6 +3215,17 @@ const el: Dictionary = {
   "settings.autostart.offConfirm": "Να μην ξεκινά",
   "settings.language": "Γλώσσα",
   "settings.languageSystem": "Όπως το σύστημα",
+  "settings.location": "Θέση για νέους φακέλους",
+  "settings.locationHelp":
+    "Εδώ το {app} δημιουργεί τους φακέλους που φέρνεις από τον λογαριασμό σου σε αυτή τη συσκευή. Οι υπάρχοντες φάκελοι μένουν εκεί που είναι.",
+  "settings.locationChange": "Αλλαγή …",
+  "settings.locationReset": "Επαναφορά",
+  "settings.locationUnreachable":
+    "Το «{path}» δεν είναι προσβάσιμο αυτή τη στιγμή. Μέχρι να επιστρέψει, το {app} δημιουργεί νέους φακέλους στο «{fallback}».",
+  "settings.locationRefused":
+    "Το «{path}» δεν μπορεί πια να χρησιμοποιηθεί, για παράδειγμα επειδή βρίσκεται τώρα μέσα σε συγχρονισμένο φάκελο. Μέχρι να επιλέξεις άλλη θέση, το {app} δημιουργεί νέους φακέλους στο «{fallback}».",
+  "settings.locationNested":
+    "Αυτή η θέση βρίσκεται μέσα στον φάκελό σου «{folder}». Οι νέοι φάκελοι δεν μπορούν να βρίσκονται μέσα σε συγχρονισμένο φάκελο. Επίλεξε μια θέση έξω από αυτόν.",
   "settings.account": "Λογαριασμός",
   "settings.general": "Γενικά",
   "settings.serverLabel": "Διακομιστής",
@@ -4337,6 +4370,17 @@ const es: Dictionary = {
   "settings.autostart.offConfirm": "Dejar de iniciar",
   "settings.language": "Idioma",
   "settings.languageSystem": "Igual que el sistema",
+  "settings.location": "Ubicación de las carpetas nuevas",
+  "settings.locationHelp":
+    "Aquí {app} crea las carpetas que traes de tu cuenta a este dispositivo. Las carpetas que ya existen se quedan donde están.",
+  "settings.locationChange": "Cambiar …",
+  "settings.locationReset": "Restablecer",
+  "settings.locationUnreachable":
+    "Ahora mismo no se puede acceder a «{path}». Hasta que vuelva, {app} crea las carpetas nuevas en «{fallback}».",
+  "settings.locationRefused":
+    "«{path}» ya no sirve, por ejemplo porque ahora está dentro de una carpeta sincronizada. Hasta que elijas otra ubicación, {app} crea las carpetas nuevas en «{fallback}».",
+  "settings.locationNested":
+    "Esta ubicación está dentro de tu carpeta «{folder}». Las carpetas nuevas no pueden estar dentro de una carpeta sincronizada. Elige una ubicación fuera de ella.",
   "settings.account": "Cuenta",
   "settings.general": "General",
   "settings.serverLabel": "Servidor",
@@ -5479,6 +5523,17 @@ const fr: Dictionary = {
   "settings.autostart.offConfirm": "Ne plus démarrer",
   "settings.language": "Langue",
   "settings.languageSystem": "Comme le système",
+  "settings.location": "Emplacement des nouveaux dossiers",
+  "settings.locationHelp":
+    "{app} crée ici les dossiers que tu ramènes de ton compte sur cet appareil. Les dossiers existants restent où ils sont.",
+  "settings.locationChange": "Modifier …",
+  "settings.locationReset": "Réinitialiser",
+  "settings.locationUnreachable":
+    "« {path} » est inaccessible pour le moment. En attendant, {app} crée les nouveaux dossiers dans « {fallback} ».",
+  "settings.locationRefused":
+    "« {path} » ne convient plus, par exemple parce qu’il se trouve maintenant dans un dossier synchronisé. En attendant que tu choisisses un autre emplacement, {app} crée les nouveaux dossiers dans « {fallback} ».",
+  "settings.locationNested":
+    "Cet emplacement se trouve dans ton dossier « {folder} ». Les nouveaux dossiers ne peuvent pas se trouver dans un dossier synchronisé. Choisis un emplacement en dehors.",
   "settings.account": "Compte",
   "settings.general": "Général",
   "settings.serverLabel": "Serveur",
@@ -6633,6 +6688,17 @@ const it: Dictionary = {
   "settings.autostart.offConfirm": "Non avviare più",
   "settings.language": "Lingua",
   "settings.languageSystem": "Come il sistema",
+  "settings.location": "Posizione delle nuove cartelle",
+  "settings.locationHelp":
+    "Qui {app} crea le cartelle che porti dal tuo account su questo dispositivo. Le cartelle esistenti restano dove sono.",
+  "settings.locationChange": "Cambia …",
+  "settings.locationReset": "Reimposta",
+  "settings.locationUnreachable":
+    "«{path}» non è raggiungibile in questo momento. Finché non torna disponibile, {app} crea le nuove cartelle in «{fallback}».",
+  "settings.locationRefused":
+    "«{path}» non va più bene, ad esempio perché ora si trova dentro una cartella sincronizzata. Finché non scegli un’altra posizione, {app} crea le nuove cartelle in «{fallback}».",
+  "settings.locationNested":
+    "Questa posizione si trova dentro la tua cartella «{folder}». Le nuove cartelle non possono stare dentro una cartella sincronizzata. Scegli una posizione al di fuori.",
   "settings.account": "Account",
   "settings.general": "Generali",
   "settings.serverLabel": "Server",
@@ -7627,6 +7693,17 @@ const ja: Dictionary = {
   "settings.autostart.offConfirm": "起動しない",
   "settings.language": "言語",
   "settings.languageSystem": "システムと同じ",
+  "settings.location": "新しいフォルダーの場所",
+  "settings.locationHelp":
+    "アカウントからこのデバイスに追加するフォルダーは、{app} がここに作成します。既存のフォルダーは移動しません。",
+  "settings.locationChange": "変更…",
+  "settings.locationReset": "リセット",
+  "settings.locationUnreachable":
+    "「{path}」に現在アクセスできません。戻るまでの間、{app} は新しいフォルダーを「{fallback}」に作成します。",
+  "settings.locationRefused":
+    "「{path}」は使えなくなりました。たとえば、同期中のフォルダーの中に入った場合です。別の場所を選ぶまでの間、{app} は新しいフォルダーを「{fallback}」に作成します。",
+  "settings.locationNested":
+    "この場所はフォルダー「{folder}」の中にあります。新しいフォルダーは同期中のフォルダーの中には置けません。その外の場所を選んでください。",
   "settings.account": "アカウント",
   "settings.general": "一般",
   "settings.serverLabel": "サーバー",
@@ -8855,6 +8932,17 @@ const pl: Dictionary = {
   "settings.autostart.offConfirm": "Nie uruchamiaj",
   "settings.language": "Język",
   "settings.languageSystem": "Jak w systemie",
+  "settings.location": "Miejsce na nowe foldery",
+  "settings.locationHelp":
+    "Tutaj {app} tworzy foldery, które przenosisz ze swojego konta na to urządzenie. Istniejące foldery zostają tam, gdzie są.",
+  "settings.locationChange": "Zmień …",
+  "settings.locationReset": "Zresetuj",
+  "settings.locationUnreachable":
+    "„{path}” jest teraz niedostępne. Dopóki nie wróci, {app} tworzy nowe foldery w „{fallback}”.",
+  "settings.locationRefused":
+    "„{path}” nie nadaje się już do tego, na przykład dlatego, że leży teraz w synchronizowanym folderze. Dopóki nie wybierzesz innego miejsca, {app} tworzy nowe foldery w „{fallback}”.",
+  "settings.locationNested":
+    "To miejsce znajduje się w twoim folderze „{folder}”. Nowe foldery nie mogą leżeć w synchronizowanym folderze. Wybierz miejsce poza nim.",
   "settings.account": "Konto",
   "settings.general": "Ogólne",
   "settings.serverLabel": "Serwer",
@@ -10009,6 +10097,17 @@ const pt: Dictionary = {
   "settings.autostart.offConfirm": "Deixar de iniciar",
   "settings.language": "Idioma",
   "settings.languageSystem": "Igual ao sistema",
+  "settings.location": "Local das novas pastas",
+  "settings.locationHelp":
+    "Aqui o {app} cria as pastas que você traz da sua conta para este dispositivo. As pastas existentes ficam onde estão.",
+  "settings.locationChange": "Alterar …",
+  "settings.locationReset": "Redefinir",
+  "settings.locationUnreachable":
+    "“{path}” não está acessível no momento. Até voltar, o {app} cria as novas pastas em “{fallback}”.",
+  "settings.locationRefused":
+    "“{path}” não serve mais, por exemplo porque agora está dentro de uma pasta sincronizada. Até você escolher outro local, o {app} cria as novas pastas em “{fallback}”.",
+  "settings.locationNested":
+    "Este local está dentro da sua pasta “{folder}”. Novas pastas não podem ficar dentro de uma pasta sincronizada. Escolha um local fora dela.",
   "settings.account": "Conta",
   "settings.general": "Geral",
   "settings.serverLabel": "Servidor",
@@ -11231,6 +11330,17 @@ const ru: Dictionary = {
   "settings.autostart.offConfirm": "Не запускать",
   "settings.language": "Язык",
   "settings.languageSystem": "Как в системе",
+  "settings.location": "Место для новых папок",
+  "settings.locationHelp":
+    "Здесь {app} создаёт папки, которые ты переносишь из своей учётной записи на это устройство. Существующие папки остаются на своих местах.",
+  "settings.locationChange": "Изменить …",
+  "settings.locationReset": "Сбросить",
+  "settings.locationUnreachable":
+    "«{path}» сейчас недоступно. Пока оно не вернётся, {app} создаёт новые папки в «{fallback}».",
+  "settings.locationRefused":
+    "«{path}» больше не подходит, например потому что оно теперь находится внутри синхронизируемой папки. Пока ты не выберешь другое место, {app} создаёт новые папки в «{fallback}».",
+  "settings.locationNested":
+    "Это место находится внутри твоей папки «{folder}». Новые папки не могут лежать внутри синхронизируемой папки. Выбери место за её пределами.",
   "settings.account": "Учётная запись",
   "settings.general": "Общие",
   "settings.serverLabel": "Сервер",
@@ -12292,6 +12402,17 @@ const tr: Dictionary = {
   "settings.autostart.offConfirm": "Başlatma",
   "settings.language": "Dil",
   "settings.languageSystem": "Sistemle aynı",
+  "settings.location": "Yeni klasörlerin konumu",
+  "settings.locationHelp":
+    "{app}, hesabından bu cihaza getirdiğin klasörleri burada oluşturur. Mevcut klasörler oldukları yerde kalır.",
+  "settings.locationChange": "Değiştir …",
+  "settings.locationReset": "Sıfırla",
+  "settings.locationUnreachable":
+    "“{path}” şu anda erişilebilir değil. Geri gelene kadar {app} yeni klasörleri “{fallback}” içinde oluşturur.",
+  "settings.locationRefused":
+    "“{path}” artık kullanılamıyor; örneğin artık eşitlenen bir klasörün içinde. Başka bir konum seçene kadar {app} yeni klasörleri “{fallback}” içinde oluşturur.",
+  "settings.locationNested":
+    "Bu konum “{folder}” klasörünün içinde. Yeni klasörler eşitlenen bir klasörün içinde olamaz. Dışında bir konum seç.",
   "settings.account": "Hesap",
   "settings.general": "Genel",
   "settings.serverLabel": "Sunucu",
@@ -13205,6 +13326,16 @@ const zh: Dictionary = {
   "settings.autostart.offConfirm": "不再启动",
   "settings.language": "语言",
   "settings.languageSystem": "跟随系统",
+  "settings.location": "新文件夹的位置",
+  "settings.locationHelp": "{app} 会在这里创建你从账户添加到此设备的文件夹。已有的文件夹保持原位。",
+  "settings.locationChange": "更改…",
+  "settings.locationReset": "重置",
+  "settings.locationUnreachable":
+    "当前无法访问“{path}”。在它恢复之前，{app} 会在“{fallback}”中创建新文件夹。",
+  "settings.locationRefused":
+    "“{path}”已不能再使用，例如因为它现在位于已同步的文件夹中。在你选择其他位置之前，{app} 会在“{fallback}”中创建新文件夹。",
+  "settings.locationNested":
+    "此位置位于你的文件夹“{folder}”中。新文件夹不能放在已同步的文件夹中。请选择该文件夹以外的位置。",
   "settings.account": "账户",
   "settings.general": "常规",
   "settings.serverLabel": "服务器",

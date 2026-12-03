@@ -18,6 +18,8 @@ import type {
   Device,
   DeviceList,
   FamilyMember,
+  FolderLocation,
+  FolderLocationChoice,
   FolderPlace,
   GeneratedAnswer,
   GeneratedEntry,
@@ -492,6 +494,19 @@ export const settings = object({
   folderGroups: orDefault(array(object({ id: str, name: str, folders: array(str) })), []),
   autoUpdateCheck: orDefault(bool, true),
 }) satisfies Decoder<Settings>;
+
+export const folderLocation = union("kind", {
+  standard: { path: str },
+  chosen: { path: str },
+  unreachable: { path: str, fallback: str },
+  refused: { path: str, fallback: str },
+}) satisfies Decoder<FolderLocation>;
+
+export const folderLocationChoice = union("kind", {
+  chosen: { location: folderLocation },
+  cancelled: {},
+  refused: { reason: literal("root", "system", "nested", "noAccess"), folder: nullable(str) },
+}) satisfies Decoder<FolderLocationChoice>;
 
 /**
  * `updates` is the proposed field of `get_about`. A shell without it reads as "on": the button

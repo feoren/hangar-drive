@@ -886,6 +886,33 @@ export interface Settings {
   readonly autoUpdateCheck: boolean;
 }
 
+/**
+ * Where new folders go (UX 11): the first folder of a new account and the account folders this
+ * device takes in. "standard" is `Hangar Drive` in the home folder; "chosen" a place the person
+ * picked in the native folder dialog; "unreachable" a chosen `path` that is not there now (a
+ * drive that is not attached), so new folders go to `fallback` until it is back; "refused" a
+ * chosen `path` the shell's checks refuse now (it lies in a folder that syncs since), so new
+ * folders go to `fallback` until another place is chosen. Folders that already sync never move.
+ */
+export type FolderLocation =
+  | { readonly kind: "standard"; readonly path: string }
+  | { readonly kind: "chosen"; readonly path: string }
+  | { readonly kind: "unreachable"; readonly path: string; readonly fallback: string }
+  | { readonly kind: "refused"; readonly path: string; readonly fallback: string };
+
+/** Why a place cannot take new folders: the rules of a picked folder, plus "not inside one". */
+export type FolderLocationRefusal = "root" | "system" | "nested" | "noAccess";
+
+export type FolderLocationChoice =
+  | { readonly kind: "chosen"; readonly location: FolderLocation }
+  | { readonly kind: "cancelled" }
+  | {
+      readonly kind: "refused";
+      readonly reason: FolderLocationRefusal;
+      /** The synced folder the place lies in, for "nested". */
+      readonly folder: string | null;
+    };
+
 export interface About {
   readonly version: string;
   readonly build: number | null;
@@ -1334,6 +1361,12 @@ export interface Backend {
   setAutoUpdateCheck(on: boolean): Promise<void>;
   /** The whole list; the shell drops what breaks a rule. */
   setFolderGroups(groups: readonly FolderGroup[]): Promise<void>;
+  /** Where new folders go now; a chosen place that is gone reads as "unreachable". */
+  getFolderLocation(): Promise<FolderLocation>;
+  /** Opens the native folder dialog; the shell checks and keeps the place. No path is sent. */
+  chooseFolderLocation(): Promise<FolderLocationChoice>;
+  /** New folders go to the default place again. */
+  resetFolderLocation(): Promise<FolderLocation>;
   getAbout(): Promise<About>;
   /**
    * The third-party notices (THIRD_PARTY_NOTICES.md) the app ships, as plain text. Read from the

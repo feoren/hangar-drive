@@ -57,6 +57,11 @@ pub struct Stored {
     /// When the person last answered the reminder of the recovery sheet with "I still have it"
     /// (Unix ms); the engine's rule (`hangar_drive_sync::reminder`) counts from it.
     pub recovery_reminded_ms: Option<i64>,
+    /// Where new folders go when the person chose a place (`folder_location`); none means the
+    /// default. Only ever set from the native folder dialog; anything but an absolute path reads
+    /// as none, so a damaged entry costs only itself.
+    #[serde(deserialize_with = "lenient_location")]
+    pub folder_location: Option<PathBuf>,
 }
 
 impl Default for Stored {
@@ -70,6 +75,7 @@ impl Default for Stored {
             folder_groups: Vec::new(),
             auto_update_check: true,
             recovery_reminded_ms: None,
+            folder_location: None,
         }
     }
 }
@@ -121,6 +127,19 @@ where
         .into_iter()
         .filter_map(|item| serde_json::from_value(item).ok())
         .collect())
+}
+
+/// An absolute path without NUL; anything else, or nothing, is none.
+fn lenient_location<'de, D>(deserializer: D) -> Result<Option<PathBuf>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(value
+        .as_str()
+        .filter(|text| !text.contains('\0'))
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute()))
 }
 
 /// The groups as the window may show them: ids of the right form and unique, names trimmed, free
@@ -255,6 +274,7 @@ mod tests {
             folder_groups: vec![group("g1", "Arbeit", &["f-main"])],
             auto_update_check: false,
             recovery_reminded_ms: Some(1_795_651_200_000),
+            folder_location: Some(dir.join("Sync")),
         };
         stored.save(&path).unwrap();
         assert_eq!(Stored::load(&path), stored);
@@ -277,6 +297,8 @@ mod tests {
         assert!(!Stored::load(&path).auto_update_check);
         // A file from before the reminder of the recovery sheet has never reminded.
         assert_eq!(Stored::load(&path).recovery_reminded_ms, None);
+        // A file from before the place for new folders uses the default.
+        assert_eq!(Stored::load(&path).folder_location, None);
         std::fs::write(&path, b"not json").unwrap();
         assert_eq!(Stored::load(&path), Stored::default());
         let _ = std::fs::remove_dir_all(&dir);
@@ -391,6 +413,39 @@ mod tests {
         // A file from before the groups has none.
         std::fs::write(&path, br#"{"language": "fr"}"#).unwrap();
         assert!(Stored::load(&path).folder_groups.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // The place for new folders is only ever an absolute path; a damaged entry costs only itself.
+    #[test]
+    fn a_damaged_folder_location_reads_as_the_default() {
+        let dir = dir("settings-location");
+        let path = dir.join(FILE_NAME);
+        std::fs::create_dir_all(&dir).unwrap();
+        let absolute = serde_json::to_string(&dir.join("Sync")).unwrap();
+        std::fs::write(
+            &path,
+            format!(r#"{{"language": "fr", "folderLocation": {absolute}}}"#),
+        )
+        .unwrap();
+        assert_eq!(Stored::load(&path).folder_location, Some(dir.join("Sync")));
+        for bad in [
+            r#""relative\\path""#,
+            r#""Sync""#,
+            r#""""#,
+            "7",
+            "null",
+            "[]",
+        ] {
+            std::fs::write(
+                &path,
+                format!(r#"{{"language": "fr", "folderLocation": {bad}}}"#),
+            )
+            .unwrap();
+            let read = Stored::load(&path);
+            assert_eq!(read.folder_location, None, "{bad}");
+            assert_eq!(read.language, "fr", "{bad}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

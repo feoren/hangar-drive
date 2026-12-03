@@ -656,6 +656,66 @@ describe("tauri backend after the security review (L2, M2)", () => {
     await expect(old.backend.defaultFolderPlace()).rejects.toMatchObject({ code: "badResponse" });
   });
 
+  // The place for new folders comes from the shell's own dialog: the window sends no path.
+  it("reads the place for new folders and never sends a path for it", async () => {
+    const unreachable = { kind: "unreachable", path: "D:\\Sync", fallback: "C:\\Hangar Drive" };
+    const { backend, calls } = backendWith({
+      get_folder_location: unreachable,
+      choose_folder_location: { kind: "refused", reason: "nested", folder: "Docs" },
+      reset_folder_location: { kind: "standard", path: "C:\\Hangar Drive" },
+    });
+    await expect(backend.getFolderLocation()).resolves.toEqual(unreachable);
+    await expect(backend.chooseFolderLocation()).resolves.toEqual({
+      kind: "refused",
+      reason: "nested",
+      folder: "Docs",
+    });
+    await expect(backend.resetFolderLocation()).resolves.toEqual({
+      kind: "standard",
+      path: "C:\\Hangar Drive",
+    });
+    expect(calls.map((call) => [call.command, call.args])).toEqual([
+      ["get_folder_location", {}],
+      ["choose_folder_location", {}],
+      ["reset_folder_location", {}],
+    ]);
+    const chosen = backendWith({
+      choose_folder_location: { kind: "chosen", location: { kind: "chosen", path: "D:\\Sync" } },
+    });
+    await expect(chosen.backend.chooseFolderLocation()).resolves.toEqual({
+      kind: "chosen",
+      location: { kind: "chosen", path: "D:\\Sync" },
+    });
+    const broken = backendWith({ get_folder_location: { kind: "unreachable", path: "D:\\Sync" } });
+    await expect(broken.backend.getFolderLocation()).rejects.toMatchObject({
+      code: "badResponse",
+    });
+    const refused = { kind: "refused", path: "D:\\Sync", fallback: "C:\\Hangar Drive" };
+    const now = backendWith({ get_folder_location: refused });
+    await expect(now.backend.getFolderLocation()).resolves.toEqual(refused);
+  });
+
+  // The folder dialog stays open as long as the person likes; it is not one of the settings
+  // changes sent one after the other, so it never holds a change of the language back. The
+  // shell numbers the writes of the settings file, so the two cannot overwrite each other.
+  it("sends other settings while the folder dialog for new folders is open", async () => {
+    const sent: string[] = [];
+    let close: (answer: unknown) => void = () => undefined;
+    const invoke: Invoke = (command) => {
+      sent.push(command);
+      if (command === "choose_folder_location") {
+        return new Promise((resolve) => (close = resolve));
+      }
+      return Promise.resolve(null);
+    };
+    const backend = new TauriBackend(invoke, () => Promise.resolve(() => undefined));
+    const choice = backend.chooseFolderLocation();
+    await backend.setLanguage("en");
+    expect(sent).toEqual(["choose_folder_location", "set_language"]);
+    close({ kind: "cancelled" });
+    await expect(choice).resolves.toEqual({ kind: "cancelled" });
+  });
+
   // The window names a sister by its word only; a sister a newer shell knows is left out.
   it("reads the Hangar family and names a sister by its word only", async () => {
     const { backend, calls } = backendWith({

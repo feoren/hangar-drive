@@ -147,6 +147,66 @@ pub struct SettingsView {
     auto_update_check: bool,
 }
 
+/// Where new folders go, as the settings show it (`folder_location::FolderLocation`).
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum FolderLocationView {
+    Standard {
+        path: String,
+    },
+    Chosen {
+        path: String,
+    },
+    /// The chosen `path` is not there now; new folders go to `fallback`.
+    Unreachable {
+        path: String,
+        fallback: String,
+    },
+    /// The chosen `path` no longer passes the checks; new folders go to `fallback`.
+    Refused {
+        path: String,
+        fallback: String,
+    },
+}
+
+impl From<&crate::folder_location::FolderLocation> for FolderLocationView {
+    fn from(location: &crate::folder_location::FolderLocation) -> Self {
+        use crate::folder_location::FolderLocation;
+        match location {
+            FolderLocation::Standard(path) => Self::Standard {
+                path: path_text(path),
+            },
+            FolderLocation::Chosen(path) => Self::Chosen {
+                path: path_text(path),
+            },
+            FolderLocation::Unreachable { chosen, standard } => Self::Unreachable {
+                path: path_text(chosen),
+                fallback: path_text(standard),
+            },
+            FolderLocation::Refused { chosen, standard } => Self::Refused {
+                path: path_text(chosen),
+                fallback: path_text(standard),
+            },
+        }
+    }
+}
+
+/// How `chooseFolderLocation` ended.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum LocationChoice {
+    /// The place is kept in the settings; new folders go there.
+    Chosen {
+        location: FolderLocationView,
+    },
+    Cancelled,
+    /// Nothing changed; `folder` names the synced folder the place lies in.
+    Refused {
+        reason: crate::folder_location::Refusal,
+        folder: Option<String>,
+    },
+}
+
 #[derive(Debug, Serialize)]
 pub struct About {
     version: String,
@@ -1043,10 +1103,21 @@ async fn check_recovery_group(
     Ok(RecoveryCheck::Confirmed)
 }
 
+/// The place of the first folder (`FolderLocation::first_folder`): the default place itself, or
+/// a new folder in a chosen place.
 #[tauri::command]
 pub async fn default_folder_place(shell: State<'_, Shell>) -> Answer<FolderPlace> {
-    let path = crate::platform::default_folder()
-        .ok_or_else(|| CommandError::unexpected("no home folder"))?;
+    first_folder_place(&shell).await
+}
+
+async fn first_folder_place(shell: &Shell) -> Answer<FolderPlace> {
+    let location = folder_location(shell).await?;
+    let path = blocking(move || {
+        location
+            .first_folder()
+            .ok_or(SyncError::Invalid("no free place for the first folder").into())
+    })
+    .await?;
     Ok(FolderPlace {
         name: folder_name_of(&path_text(&path)),
         path: path_text(&path),
@@ -1179,8 +1250,7 @@ pub async fn list_account_folders(shell: State<'_, Shell>) -> Answer<AccountFold
 }
 
 async fn account_folders(shell: &Shell) -> Answer<AccountFolders> {
-    let base = crate::platform::default_folder()
-        .ok_or_else(|| CommandError::unexpected("no home folder"))?;
+    let base = folder_location(shell).await?.base().to_path_buf();
     let probe = base.clone();
     let proposals = shell
         .engine(move |core| {
@@ -1211,11 +1281,17 @@ async fn account_folders(shell: &Shell) -> Answer<AccountFolders> {
             proposed_token: shell.places.issue(place)?,
         });
     }
-    let home = base.parent().map(Path::to_path_buf).unwrap_or(base);
-    Ok(AccountFolders {
-        folders,
-        free: crate::platform::free_bytes(&home).unwrap_or(0),
+    // The free space of the volume the folders go to: the place, or the nearest folder above it
+    // that is there (the default place is created with its first folder).
+    let free = blocking(move || {
+        Ok(base
+            .ancestors()
+            .find(|dir| dir.is_dir())
+            .and_then(crate::platform::free_bytes)
+            .unwrap_or(0))
     })
+    .await?;
+    Ok(AccountFolders { folders, free })
 }
 
 /// Joins every chosen folder; answers the IDs of those whose place holds files and for which
@@ -2955,6 +3031,94 @@ pub async fn set_auto_update_check(shell: State<'_, Shell>, on: bool) -> Answer<
     shell.save_settings_off_thread().await
 }
 
+/// Where new folders go now (`folder_location`); a chosen place that is not there falls back to
+/// the default for now.
+#[tauri::command]
+pub async fn get_folder_location(shell: State<'_, Shell>) -> Answer<FolderLocationView> {
+    Ok((&folder_location(&shell).await?).into())
+}
+
+/// "Change …" of the setting: the place comes from the native folder dialog only, never as text
+/// from the window, and is kept once it passes the checks of `folder_location::check`. Folders
+/// that already sync stay where they are.
+#[tauri::command]
+pub async fn choose_folder_location(
+    app: AppHandle,
+    shell: State<'_, Shell>,
+) -> Answer<LocationChoice> {
+    let Some(path) = pick_directory(&app, &shell).await? else {
+        return Ok(LocationChoice::Cancelled);
+    };
+    take_folder_location(&shell, path).await
+}
+
+/// "Reset" of the setting: new folders go to the default place again.
+#[tauri::command]
+pub async fn reset_folder_location(shell: State<'_, Shell>) -> Answer<FolderLocationView> {
+    forget_folder_location(&shell).await
+}
+
+async fn forget_folder_location(shell: &Shell) -> Answer<FolderLocationView> {
+    lock(&shell.settings).folder_location = None;
+    shell.save_settings_off_thread().await?;
+    Ok((&folder_location(shell).await?).into())
+}
+
+/// The place for new folders as it is now: the chosen one, checked again against the folders
+/// that sync now, or the default.
+async fn folder_location(shell: &Shell) -> Answer<crate::folder_location::FolderLocation> {
+    let standard = crate::platform::default_folder()
+        .ok_or_else(|| CommandError::unexpected("no home folder"))?;
+    let chosen = lock(&shell.settings).folder_location.clone();
+    let synced = match chosen {
+        Some(_) => synced_folders(shell).await?,
+        None => Vec::new(),
+    };
+    blocking(move || {
+        Ok(crate::folder_location::FolderLocation::resolve(
+            chosen.as_deref(),
+            standard,
+            &synced,
+        ))
+    })
+    .await
+}
+
+/// The name and path of every synced folder, from the newest snapshot the engine sent
+/// (`window_snapshot`): during a long round the engine answers only between slices of work, and
+/// the settings row must not wait that long. A folder added since is in the next snapshot, which
+/// the event thread keeps at once.
+async fn synced_folders(shell: &Shell) -> Answer<Vec<(String, PathBuf)>> {
+    Ok(window_snapshot(shell)
+        .await?
+        .folders
+        .into_iter()
+        .map(|f| (f.name, PathBuf::from(f.path)))
+        .collect())
+}
+
+/// Keeps `path` from the folder dialog as the place for new folders if it passes the checks, in
+/// its resolved form. The settings change through the shell's numbered writes
+/// (`Shell::save_settings_off_thread`), so a quicker later change is never written over.
+async fn take_folder_location(shell: &Shell, path: PathBuf) -> Answer<LocationChoice> {
+    let synced = synced_folders(shell).await?;
+    let checked = blocking(move || Ok(crate::folder_location::check(&path, &synced))).await?;
+    let place = match checked {
+        Ok(place) => place,
+        Err(refused) => {
+            return Ok(LocationChoice::Refused {
+                reason: refused.reason,
+                folder: refused.folder,
+            })
+        }
+    };
+    lock(&shell.settings).folder_location = Some(place);
+    shell.save_settings_off_thread().await?;
+    Ok(LocationChoice::Chosen {
+        location: (&folder_location(shell).await?).into(),
+    })
+}
+
 /// Version and build: the build is the `+B` of the version (ADR 0002), absent in a plain
 /// `X.Y.Z`.
 #[tauri::command]
@@ -3188,6 +3352,9 @@ macro_rules! command_handler {
             $crate::commands::set_show_traffic,
             $crate::commands::set_auto_update_check,
             $crate::commands::set_folder_groups,
+            $crate::commands::get_folder_location,
+            $crate::commands::choose_folder_location,
+            $crate::commands::reset_folder_location,
             $crate::commands::get_about,
             $crate::commands::get_licenses,
             $crate::commands::get_family,
@@ -3304,6 +3471,9 @@ pub const COMMAND_NAMES: &[&str] = &[
     "set_show_traffic",
     "set_auto_update_check",
     "set_folder_groups",
+    "get_folder_location",
+    "choose_folder_location",
+    "reset_folder_location",
     "get_about",
     "get_licenses",
     "get_family",
@@ -3744,6 +3914,45 @@ mod tests {
             assert!(started.elapsed() < Duration::from_millis(500));
             assert_eq!(shown, sent);
         });
+    }
+
+    // The settings show where new folders go while the engine works through a long round: the
+    // kept place is checked against the folders of the snapshot the engine already sent, so the
+    // row never waits minutes for the engine, as the window's first snapshot never does.
+    #[test]
+    fn the_place_for_new_folders_does_not_wait_on_a_busy_engine() {
+        let (shell, _events) = engine_shell();
+        let sent = tauri::async_runtime::block_on(fresh_snapshot(&shell)).unwrap();
+        *lock(&shell.snapshot) = Some(sent);
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join(".tmp")
+            .join("folder-location-busy");
+        let _ = std::fs::remove_dir_all(&dir);
+        let chosen = dir.join("Sync");
+        std::fs::create_dir_all(&chosen).unwrap();
+        lock(&shell.settings).folder_location = Some(chosen.clone());
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                tauri::async_runtime::block_on(shell.engine(|_| {
+                    std::thread::sleep(Duration::from_secs(2));
+                    Ok(())
+                }))
+            });
+            std::thread::sleep(Duration::from_millis(100));
+            let started = std::time::Instant::now();
+            let location = tauri::async_runtime::block_on(folder_location(&shell)).unwrap();
+            assert!(
+                started.elapsed() < Duration::from_millis(500),
+                "{:?}",
+                started.elapsed()
+            );
+            assert_eq!(
+                location,
+                crate::folder_location::FolderLocation::Chosen(chosen.clone())
+            );
+        });
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -4776,9 +4985,163 @@ mod tests {
         let source = include_str!("commands.rs");
         let at = source.find("async fn account_folders").unwrap();
         let body = &source[at..at + source[at..].find("\n}\n").unwrap()];
-        assert!(body.contains("default_folder()"), "{body}");
+        assert!(body.contains("folder_location(shell)"), "{body}");
         assert!(!body.contains("home_dir()"), "{body}");
         let _ = std::fs::remove_dir_all(base.parent().unwrap());
+    }
+
+    // The place for new folders (ux-concept 11): a place from the folder dialog is kept in the
+    // settings file, in its resolved form, and holds the first folder and the account folders;
+    // while it is gone the default takes over without failing, and "Reset" brings the default
+    // back.
+    #[test]
+    fn a_chosen_place_for_new_folders_is_kept_falls_back_and_resets() {
+        let (running, _events) = engine_shell();
+        let handle = running.engine_slot().wait().unwrap();
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join(".tmp")
+            .join("folder-location");
+        let _ = std::fs::remove_dir_all(&dir);
+        let chosen = dir.join("Sync");
+        std::fs::create_dir_all(&chosen).unwrap();
+        let file = dir.join(crate::settings::FILE_NAME);
+        let shell = Shell::new(
+            Ok(handle),
+            0,
+            Some(file.clone()),
+            crate::settings::Stored::default(),
+        );
+        fn run<T>(future: impl std::future::Future<Output = T>) -> T {
+            tauri::async_runtime::block_on(future)
+        }
+        let standard = path_text(&crate::platform::default_folder().unwrap());
+        let shown = |shell: &Shell| {
+            let location = run(folder_location(shell)).unwrap();
+            FolderLocationView::from(&location)
+        };
+        assert_eq!(
+            shown(&shell),
+            FolderLocationView::Standard {
+                path: standard.clone()
+            }
+        );
+
+        let answer = run(take_folder_location(&shell, chosen.clone())).unwrap();
+        let expected = FolderLocationView::Chosen {
+            path: path_text(&chosen),
+        };
+        assert_eq!(answer, LocationChoice::Chosen { location: expected });
+        assert_eq!(
+            crate::settings::Stored::load(&file).folder_location,
+            Some(chosen.clone()),
+            "kept across restarts"
+        );
+        // The chosen place holds folders: the first folder of a new account is a new folder in
+        // it, never the place itself with everything already there (security review 0.2.3).
+        std::fs::write(chosen.join("notes.txt"), b"marker").unwrap();
+        std::fs::create_dir_all(chosen.join("Hangar Drive")).unwrap();
+        let first = run(first_folder_place(&shell)).unwrap();
+        let below = chosen.join("Hangar Drive (2)");
+        assert_eq!(first.path, path_text(&below));
+        assert_eq!(first.name, "Hangar Drive (2)");
+        assert!(!below.exists());
+        assert_eq!(shell.places.path(&first.token).unwrap(), below);
+
+        // A place the checks refuse changes nothing.
+        let refused = run(take_folder_location(&shell, dir.join("missing"))).unwrap();
+        assert_eq!(
+            refused,
+            LocationChoice::Refused {
+                reason: crate::folder_location::Refusal::NoAccess,
+                folder: None
+            }
+        );
+        assert_eq!(lock(&shell.settings).folder_location, Some(chosen.clone()));
+
+        // The drive is gone: the default is proposed, the choice stays.
+        std::fs::remove_dir_all(&chosen).unwrap();
+        assert_eq!(
+            shown(&shell),
+            FolderLocationView::Unreachable {
+                path: path_text(&chosen),
+                fallback: standard.clone()
+            }
+        );
+        assert_eq!(run(first_folder_place(&shell)).unwrap().path, standard);
+        assert_eq!(lock(&shell.settings).folder_location, Some(chosen.clone()));
+
+        // "Reset" brings the default back, also in the file.
+        let reset = run(forget_folder_location(&shell)).unwrap();
+        assert_eq!(
+            reset,
+            FolderLocationView::Standard {
+                path: standard.clone()
+            }
+        );
+        assert_eq!(crate::settings::Stored::load(&file).folder_location, None);
+        assert_eq!(
+            shown(&shell),
+            FolderLocationView::Standard { path: standard }
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // The settings file is checked at every use, not only at the choice (security review 0.2.3):
+    // a place it names that the checks refuse now (a whole drive, a folder's `.hangar-drive`, a
+    // place inside a folder that syncs since) is not used, and the row says so.
+    #[test]
+    fn a_kept_place_that_the_checks_refuse_now_falls_back_to_the_default() {
+        let (shell, _events) = set_up_shell();
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join(".tmp")
+            .join("folder-location-refused");
+        let _ = std::fs::remove_dir_all(&dir);
+        let synced = dir.join("Docs");
+        let inside = synced.join("Projects");
+        let reserved = dir.join("Old").join(".hangar-drive");
+        std::fs::create_dir_all(&inside).unwrap();
+        std::fs::create_dir_all(&reserved).unwrap();
+        let drive = dir.ancestors().last().unwrap().to_path_buf();
+        let standard = crate::platform::default_folder().unwrap();
+        fn run<T>(future: impl std::future::Future<Output = T>) -> T {
+            tauri::async_runtime::block_on(future)
+        }
+        let used = |place: &Path| {
+            lock(&shell.settings).folder_location = Some(place.to_path_buf());
+            let location = run(folder_location(&shell)).unwrap();
+            let view = FolderLocationView::from(&location);
+            if matches!(view, FolderLocationView::Refused { .. }) {
+                assert_eq!(location.base(), standard, "{}", place.display());
+            }
+            view
+        };
+        for place in [&drive, &reserved] {
+            assert_eq!(
+                used(place),
+                FolderLocationView::Refused {
+                    path: path_text(place),
+                    fallback: path_text(&standard)
+                }
+            );
+        }
+
+        // Fine while nothing syncs there; refused once its folder syncs.
+        assert_eq!(
+            used(&inside),
+            FolderLocationView::Chosen {
+                path: path_text(&inside)
+            }
+        );
+        let root = path_text(&synced);
+        run(shell.engine(move |core| core.add_folder(&root, "Docs").map(drop))).unwrap();
+        assert!(matches!(used(&inside), FolderLocationView::Refused { .. }));
+        assert_eq!(
+            run(first_folder_place(&shell)).unwrap().path,
+            path_text(&standard)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // Security review MEDIUM 1: a folder name from the account (chosen on another device) never

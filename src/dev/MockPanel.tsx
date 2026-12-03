@@ -22,6 +22,8 @@ const PICKS: Options<"pick"> = [
   "wrongFolder",
   "cancel",
 ];
+const LOCATIONS: Options<"location"> = ["ok", "root", "system", "nested", "noAccess", "cancel"];
+const LOCATIONS_NOW: Options<"locationNow"> = ["usable", "unreachable", "refused"];
 const RESTORES: Options<"restore"> = [
   "done",
   "renamed",
@@ -136,6 +138,7 @@ export default function MockPanel() {
         </select>
       </label>
       {select("pick", PICKS, "Next folder pick")}
+      {select("location", LOCATIONS, "Next place for new folders")}
       {select("restore", RESTORES, "Next restore")}
       {select("save", SAVES, "Next save dialog")}
       {select("nativeConfirm", CONFIRMS, "Native confirmation")}
@@ -190,6 +193,7 @@ export default function MockPanel() {
         />
         Camera present
       </label>
+      {select("locationNow", LOCATIONS_NOW, "Chosen place now (reopen the settings)")}
       <div className="mock-actions">
         <button
           type="button"

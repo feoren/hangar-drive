@@ -3056,6 +3056,21 @@ label.setting-text {
   max-width: 100%;
 }
 
+/* The place for new folders: the path below its help line, the buttons at the right edge. */
+.location-path {
+  margin-top: 2px;
+  font-size: var(--text-s);
+  user-select: text;
+}
+
+.location-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-1);
+  margin-left: auto;
+}
+
 /* A sister app of the Hangar family: its logo, on its own dark tile, before its name. */
 .family-logo {
   flex: none;

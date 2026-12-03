@@ -49,9 +49,12 @@ fn raw_host_name() -> Option<String> {
     None
 }
 
+/// The name of the first folder of a new account.
+pub const APP_FOLDER: &str = "Hangar Drive";
+
 /// The default place of the first folder: `Hangar Drive` in the home folder (ux-concept 4.2).
 pub fn default_folder() -> Option<PathBuf> {
-    dirs::home_dir().map(|home| home.join("Hangar Drive"))
+    dirs::home_dir().map(|home| home.join(APP_FOLDER))
 }
 
 /// Free bytes for this user on the volume of `path`.

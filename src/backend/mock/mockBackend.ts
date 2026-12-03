@@ -35,6 +35,9 @@ import type {
   FolderChoice,
   FolderId,
   FolderGroup,
+  FolderLocation,
+  FolderLocationChoice,
+  FolderLocationRefusal,
   FolderView,
   FolderPlace,
   FolderRefusal,
@@ -120,12 +123,22 @@ export const MOCK_CHANGES_PAGE = 5;
 /** The version "Update now" and the update check find (the mock app is 0.1.0). */
 const MOCK_UPDATE_VERSION = "0.2.0";
 
+/** The place the folder dialog of "Place for new folders" picks. */
+export const MOCK_CHOSEN_LOCATION = "D:\\Sync";
+
 /** The host of the "idn" pairing link before the window sees it in punycode. */
 const IDN_HOST = "drïve.example.org";
 
 export interface MockControls {
   /** Outcome of the next folder picker. */
   pick: "ok" | "existing" | Exclude<FolderRefusal, "wrongFolder"> | "wrongFolder" | "cancel";
+  /** Outcome of the next folder dialog of "Place for new folders" in the settings. */
+  location: "ok" | FolderLocationRefusal | "cancel";
+  /**
+   * The chosen place for new folders as the shell finds it at use: there and fine, gone (its
+   * drive is not attached) or refused by the checks now (it lies in a folder that syncs since).
+   */
+  locationNow: "usable" | "unreachable" | "refused";
   /** Outcome of the next restore. */
   restore: "done" | "renamed" | "waitBudget" | "noSpace" | "expired" | "failed";
   save: "saved" | "inSync" | "inCloud" | "cancel";
@@ -183,6 +196,8 @@ export interface MockOptions {
 
 const DEFAULT_CONTROLS: MockControls = {
   pick: "ok",
+  location: "ok",
+  locationNow: "usable",
   restore: "done",
   save: "saved",
   nativeConfirm: "yes",
@@ -236,6 +251,8 @@ export class MockBackend implements Backend {
   private undoTokens = new Map<string, () => void>();
   /** Places handed out with a token, as the shell keeps them (security review L2). */
   private places = new Map<string, { path: string; name: string }>();
+  /** The place for new folders the person chose in the settings; null is the default. */
+  private chosenLocation: string | null = null;
   private hiddenTrash = new Set<string>();
   private counter = 0;
   /** Calls of generated directories held by `controls.holdGenerated`. */
@@ -774,7 +791,13 @@ export class MockBackend implements Backend {
 
   async defaultFolderPlace(): Promise<FolderPlace> {
     await this.call("defaultFolderPlace");
-    return this.place(`${fx.HOME}\\Hangar Drive`, "Hangar Drive");
+    // As the shell: the default place is the first folder itself, a chosen place gets a new
+    // folder in it (the mock's chosen place is empty).
+    if (this.location().kind === "chosen") {
+      return this.place(`${this.locationBase()}\\Hangar Drive`, "Hangar Drive");
+    }
+    const base = this.locationBase();
+    return this.place(base, base.split("\\").at(-1) ?? "Hangar Drive");
   }
 
   async pickFolder(purpose: PickPurpose): Promise<PickResult> {
@@ -890,8 +913,8 @@ export class MockBackend implements Backend {
   async listAccountFolders(): Promise<{ folders: AccountFolder[]; free: number }> {
     await this.call("listAccountFolders");
     const proposal = (id: string, name: string, size: number): AccountFolder => {
-      // Always a new folder below the app's folder, never one of the home folder (H1, N8).
-      const place = this.place(`${fx.HOME}\\Hangar Drive\\${name}`, name);
+      // Always a new folder below the place for new folders, never one of the home folder (H1, N8).
+      const place = this.place(`${this.locationBase()}\\${name}`, name);
       return { id, name, size, proposedPath: place.path, proposedToken: place.token };
     };
     // The account's folders, and any other folder the other devices have (scenarios add some).
@@ -1998,6 +2021,53 @@ export class MockBackend implements Backend {
   async setAutoUpdateCheck(on: boolean): Promise<void> {
     await this.call(`setAutoUpdateCheck:${String(on)}`);
     this.state.settings = { ...this.state.settings, autoUpdateCheck: on };
+  }
+
+  async getFolderLocation(): Promise<FolderLocation> {
+    await this.call("getFolderLocation");
+    return this.location();
+  }
+
+  async chooseFolderLocation(): Promise<FolderLocationChoice> {
+    await this.call("chooseFolderLocation");
+    const outcome = this.controls.location;
+    switch (outcome) {
+      case "cancel":
+        return { kind: "cancelled" };
+      case "ok":
+        this.chosenLocation = MOCK_CHOSEN_LOCATION;
+        this.controls.locationNow = "usable";
+        return { kind: "chosen", location: this.location() };
+      default:
+        return {
+          kind: "refused",
+          reason: outcome,
+          folder: outcome === "nested" ? "Hangar Drive" : null,
+        };
+    }
+  }
+
+  async resetFolderLocation(): Promise<FolderLocation> {
+    await this.call("resetFolderLocation");
+    this.chosenLocation = null;
+    return this.location();
+  }
+
+  /** Where new folders go, as the shell resolves it. */
+  private location(): FolderLocation {
+    const standard = `${fx.HOME}\\Hangar Drive`;
+    if (this.chosenLocation === null) return { kind: "standard", path: standard };
+    const now = this.controls.locationNow;
+    if (now !== "usable") return { kind: now, path: this.chosenLocation, fallback: standard };
+    return { kind: "chosen", path: this.chosenLocation };
+  }
+
+  /** The place new folders are proposed at. */
+  private locationBase(): string {
+    const location = this.location();
+    return location.kind === "unreachable" || location.kind === "refused"
+      ? location.fallback
+      : location.path;
   }
 
   async getAbout(): Promise<About> {

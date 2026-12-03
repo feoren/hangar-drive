@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-folder-location"
+description = "Enables the get_folder_location command without any pre-configured scope."
+commands.allow = ["get_folder_location"]
+
+[[permission]]
+identifier = "deny-get-folder-location"
+description = "Denies the get_folder_location command without any pre-configured scope."
+commands.deny = ["get_folder_location"]

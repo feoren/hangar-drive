@@ -364,3 +364,159 @@ describe("reset this device", () => {
     expect(autostart()?.checked).toBe(false);
   });
 });
+
+describe("place for new folders (UX 11)", () => {
+  const row = () => document.querySelector<HTMLElement>('[role="dialog"] .location-row');
+  const shownPath = () => row()?.querySelector(".location-path")?.getAttribute("title");
+  const rowButtons = () =>
+    Array.from(row()?.querySelectorAll("button") ?? []).map((element) => element.textContent);
+  const rowButton = (name: string) =>
+    Array.from(row()?.querySelectorAll("button") ?? []).find(
+      (element) => element.textContent === name,
+    ) ?? document.body;
+
+  it("shows the default with its help, and a change keeps the place from the native dialog", async () => {
+    const { mock } = await renderApp();
+    await openMenu("Einstellungen");
+    expect(row()?.querySelector(".setting-title")?.textContent).toBe("Ort für neue Ordner");
+    expect(row()?.querySelector(".setting-help")?.textContent).toBe(
+      "Hier legt Hangar Drive die Ordner an, die du aus deinem Konto auf dieses Gerät holst. Bestehende Ordner bleiben, wo sie sind.",
+    );
+    expect(shownPath()).toBe("C:\\Users\\Alex\\Hangar Drive");
+    // The default has nothing to reset.
+    expect(rowButtons()).toEqual(["Ändern …"]);
+    const change = rowButton("Ändern …");
+    const described = (change.getAttribute("aria-describedby") ?? "")
+      .split(" ")
+      .map((id) => document.getElementById(id)?.textContent);
+    expect(described[0]).toBe("Ort für neue Ordner");
+    await click(change);
+    expect(mock.calls).toContain("chooseFolderLocation");
+    expect(shownPath()).toBe("D:\\Sync");
+    expect(rowButtons()).toEqual(["Zurücksetzen", "Ändern …"]);
+    // New folders from the account are proposed there now.
+    const proposals = await mock.listAccountFolders();
+    expect(proposals.folders.map((folder) => folder.proposedPath)).toContain("D:\\Sync\\Fotos");
+    // Kept across a new start of the window.
+    await renderWith(mock);
+    await openMenu("Einstellungen");
+    expect(shownPath()).toBe("D:\\Sync");
+  });
+
+  it("resets to the default", async () => {
+    const { mock } = await renderApp();
+    await openMenu("Einstellungen");
+    await click(rowButton("Ändern …"));
+    expect(shownPath()).toBe("D:\\Sync");
+    const reset = rowButton("Zurücksetzen");
+    reset.focus();
+    await click(reset);
+    expect(mock.calls).toContain("resetFolderLocation");
+    expect(shownPath()).toBe("C:\\Users\\Alex\\Hangar Drive");
+    expect(rowButtons()).toEqual(["Ändern …"]);
+    // "Reset" goes away with the chosen place; the keyboard focus stays in the row (UX 12).
+    expect(document.activeElement?.textContent).toBe("Ändern …");
+    const proposals = await mock.listAccountFolders();
+    expect(proposals.folders.map((folder) => folder.proposedPath)).toContain(
+      "C:\\Users\\Alex\\Hangar Drive\\Fotos",
+    );
+  });
+
+  it("says where new folders go while the chosen place cannot be reached", async () => {
+    const { mock } = await renderApp();
+    await openMenu("Einstellungen");
+    await click(rowButton("Ändern …"));
+    mock.controls.locationNow = "unreachable";
+    await renderWith(mock);
+    await openMenu("Einstellungen");
+    expect(shownPath()).toBe("D:\\Sync");
+    expect(row()?.querySelector(".feedback")?.textContent).toBe(
+      "„D:\\Sync“ ist gerade nicht erreichbar. Bis es wieder da ist, legt Hangar Drive neue Ordner in „C:\\Users\\Alex\\Hangar Drive“ an.",
+    );
+    expect(rowButtons()).toEqual(["Zurücksetzen", "Ändern …"]);
+    const place = await mock.defaultFolderPlace();
+    expect(place.path).toBe("C:\\Users\\Alex\\Hangar Drive");
+    // Reset ends the notice.
+    await click(rowButton("Zurücksetzen"));
+    expect(row()?.querySelector(".feedback")).toBeNull();
+  });
+
+  it("says where new folders go while the checks refuse the chosen place now", async () => {
+    const { mock } = await renderApp();
+    await openMenu("Einstellungen");
+    await click(rowButton("Ändern …"));
+    // A folder that syncs since holds the place: the shell no longer uses it.
+    mock.controls.locationNow = "refused";
+    await renderWith(mock);
+    await openMenu("Einstellungen");
+    expect(shownPath()).toBe("D:\\Sync");
+    expect(row()?.querySelector(".feedback")?.textContent).toBe(
+      "„D:\\Sync“ geht nicht mehr, etwa weil es jetzt in einem synchronisierten Ordner liegt. Bis du einen anderen Ort wählst, legt Hangar Drive neue Ordner in „C:\\Users\\Alex\\Hangar Drive“ an.",
+    );
+    expect(rowButtons()).toEqual(["Zurücksetzen", "Ändern …"]);
+    expect((await mock.defaultFolderPlace()).path).toBe("C:\\Users\\Alex\\Hangar Drive");
+    // A new choice ends the notice.
+    await click(rowButton("Ändern …"));
+    expect(row()?.querySelector(".feedback")).toBeNull();
+  });
+
+  it("proposes a new folder in a chosen place as the first folder of a new account", async () => {
+    const { mock } = await renderApp();
+    await openMenu("Einstellungen");
+    expect((await mock.defaultFolderPlace()).path).toBe("C:\\Users\\Alex\\Hangar Drive");
+    await click(rowButton("Ändern …"));
+    const place = await mock.defaultFolderPlace();
+    expect(place.path).toBe("D:\\Sync\\Hangar Drive");
+    expect(place.name).toBe("Hangar Drive");
+  });
+
+  // Settings changes are sent one after the other (`saveSetting`); the folder dialog is not one
+  // of them, so a dialog left open never holds the language back. The row itself takes one
+  // action at a time, so a reset cannot overtake a choice.
+  it("keeps the other settings usable while the folder dialog is open", async () => {
+    const { mock } = await renderApp();
+    await openMenu("Einstellungen");
+    let close: () => void = () => undefined;
+    const original = mock.chooseFolderLocation.bind(mock);
+    vi.spyOn(mock, "chooseFolderLocation").mockImplementation(
+      () => new Promise((resolve) => (close = () => void original().then(resolve))),
+    );
+    await click(rowButton("Ändern …"));
+    const change = rowButton("Ändern …");
+    expect(change instanceof HTMLButtonElement && change.disabled).toBe(true);
+    const language = document.querySelector<HTMLSelectElement>('[role="dialog"] select');
+    if (language === null) throw new Error("no language select");
+    language.value = "en";
+    language.dispatchEvent(new Event("change", { bubbles: true }));
+    await flush();
+    expect(mock.calls).toContain("setLanguage:en");
+    expect(document.documentElement.lang).toBe("en");
+    close();
+    await flush();
+    expect(shownPath()).toBe("D:\\Sync");
+  });
+
+  it("explains a refused place and keeps the one before", async () => {
+    const { mock } = await renderApp();
+    await openMenu("Einstellungen");
+    mock.controls.location = "nested";
+    await click(rowButton("Ändern …"));
+    expect(row()?.querySelector('[role="alert"]')?.textContent).toBe(
+      "Dieser Ort liegt in deinem Ordner „Hangar Drive“. Neue Ordner dürfen nicht in einem synchronisierten Ordner liegen. Wähle einen Ort außerhalb.",
+    );
+    expect(shownPath()).toBe("C:\\Users\\Alex\\Hangar Drive");
+    mock.controls.location = "system";
+    await click(rowButton("Ändern …"));
+    expect(row()?.querySelector('[role="alert"]')?.textContent).toBe(
+      "Dieser Ordner gehört zum System. Wähle einen eigenen Ordner.",
+    );
+    // Cancelling the dialog changes nothing; a good place clears the refusal.
+    mock.controls.location = "cancel";
+    await click(rowButton("Ändern …"));
+    expect(shownPath()).toBe("C:\\Users\\Alex\\Hangar Drive");
+    mock.controls.location = "ok";
+    await click(rowButton("Ändern …"));
+    expect(row()?.querySelector('[role="alert"]')).toBeNull();
+    expect(shownPath()).toBe("D:\\Sync");
+  });
+});
