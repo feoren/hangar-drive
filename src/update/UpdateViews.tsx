@@ -1,11 +1,12 @@
 // The three places updates show up: a quiet hint in the header while an update waits (one click
 // installs it after the native question), the dialog of "Check for updates" in the main menu, and
 // the Updates group in Settings: the version with its status line and one button, and the "on its
-// own" switch.
+// own" switch. The group is the app's "About" as well, so it ends with the licenses.
 
 import { useId } from "react";
 
 import { useLanguage, useT } from "../i18n";
+import { LicensesRow } from "../settings/LicensesDialog";
 import { SettingsGroup, SwitchRow } from "../settings/SettingRows";
 import { Dialog } from "../ui/Dialog";
 import { UpdateIcon } from "../ui/icons";
@@ -274,6 +275,7 @@ export function UpdatesSection({ version }: { readonly version: string | null })
             )}
           </SwitchRow>
         )}
+        <LicensesRow />
       </div>
     </SettingsGroup>
   );

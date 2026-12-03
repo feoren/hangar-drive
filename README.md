@@ -448,4 +448,5 @@ on [hangar.feoren.com](https://hangar.feoren.com).
 ## License
 
 Hangar Drive is licensed under the [MIT License](LICENSE). Third-party components and their licenses
-are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The app shows them under Settings,
+Updates, Licenses; the server image carries them in `/licenses/`.

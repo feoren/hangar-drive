@@ -1328,6 +1328,11 @@ export interface Backend {
   /** The whole list; the shell drops what breaks a rule. */
   setFolderGroups(groups: readonly FolderGroup[]): Promise<void>;
   getAbout(): Promise<About>;
+  /**
+   * The third-party notices (THIRD_PARTY_NOTICES.md) the app ships, as plain text. Read from the
+   * installed app only when the window shows them, so they cost nothing before.
+   */
+  getLicenses(): Promise<string>;
 
   // The Hangar family (11): the shell reads each sister's install.json anew; the window names an
   // app only, never a path or an address.

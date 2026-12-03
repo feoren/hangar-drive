@@ -2,6 +2,7 @@
   "name": "hangar-drive",
   "private": true,
   "version": "0.2.3",
+  "license": "MIT",
   "buildNumberBase": 0,
   "type": "module",
   "packageManager": "pnpm@12.18.0",

@@ -5,6 +5,9 @@
 *
 !Cargo.toml
 !Cargo.lock
+# The license and the third-party notices go into the image under /licenses/.
+!LICENSE
+!THIRD_PARTY_NOTICES.md
 !crates/hangar-drive-protocol/Cargo.toml
 !crates/hangar-drive-protocol/src/
 !crates/hangar-drive-crypto/Cargo.toml

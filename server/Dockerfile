@@ -100,6 +100,9 @@ LABEL org.opencontainers.image.title="Hangar Drive server" \
       org.opencontainers.image.documentation="https://github.com/feoren/hangar-drive/blob/main/docs/self-hosting.md" \
       org.opencontainers.image.licenses="MIT"
 COPY --from=build /hangar-drive-server /usr/local/bin/hangar-drive-server
+# The project's license and the notices of every third-party component in the binary (the crates,
+# the Rust standard library and musl), readable by anyone who receives the image.
+COPY LICENSE THIRD_PARTY_NOTICES.md /licenses/
 # The data volume belongs to the user nonroot (65532), so the server can write to it. With a
 # bind mount and another user (`user:` in Compose), the host folder must belong to that user.
 COPY --from=build --chown=65532:65532 /data-empty /data

@@ -1980,6 +1980,12 @@ export class MockBackend implements Backend {
     return { version: "0.1.0", build: null, updates: this.updatesOn() };
   }
 
+  async getLicenses(): Promise<string> {
+    await this.call("getLicenses");
+    // A stand-in: the real file has several hundred kilobytes and is no part of the preview.
+    return "# Third-party notices\n\n| Component | Version | License | Shipped in |\n| react | 19.3.1 | MIT | App |\n";
+  }
+
   // Hangar family
 
   async getFamily(): Promise<readonly FamilyMember[]> {

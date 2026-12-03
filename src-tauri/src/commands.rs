@@ -2931,6 +2931,19 @@ pub async fn get_about(updates: State<'_, crate::updater::Updates>) -> Answer<Ab
     Ok(about(env!("CARGO_PKG_VERSION"), *updates))
 }
 
+/// The bundle resource (tauri.conf.json `bundle.resources`) with the third-party notices.
+pub const NOTICES_RESOURCE: &str = "THIRD_PARTY_NOTICES.md";
+
+/// The third-party notices, read from the installed app only when the window shows them: the
+/// text (several hundred kilobytes) stays out of the window's code and out of memory until then.
+#[tauri::command]
+pub async fn get_licenses(app: AppHandle) -> Answer<String> {
+    let path = app
+        .path()
+        .resolve(NOTICES_RESOURCE, tauri::path::BaseDirectory::Resource)?;
+    blocking(move || std::fs::read_to_string(&path).map_err(CommandError::from)).await
+}
+
 pub fn about(version: &str, updates: crate::updater::Updates) -> About {
     let (base, build) = match version.split_once('+') {
         Some((base, build)) => (base, build.parse::<u64>().ok()),
@@ -3145,6 +3158,7 @@ macro_rules! command_handler {
             $crate::commands::set_auto_update_check,
             $crate::commands::set_folder_groups,
             $crate::commands::get_about,
+            $crate::commands::get_licenses,
             $crate::commands::get_family,
             $crate::commands::open_sibling,
             $crate::commands::open_sibling_page,
@@ -3260,6 +3274,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "set_auto_update_check",
     "set_folder_groups",
     "get_about",
+    "get_licenses",
     "get_family",
     "open_sibling",
     "open_sibling_page",

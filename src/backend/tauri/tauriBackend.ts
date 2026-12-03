@@ -519,6 +519,9 @@ export class TauriBackend implements Backend {
   getAbout() {
     return this.call("getAbout", {}, d.about);
   }
+  getLicenses() {
+    return this.call("getLicenses", {}, d.str);
+  }
 
   getFamily() {
     return this.call("getFamily", {}, d.family);

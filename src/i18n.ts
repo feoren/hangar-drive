@@ -1051,6 +1051,11 @@ const de = {
   "settings.reportHelp":
     "Enthält Versionen, Zustände und Fehlercodes. Keine Dateinamen, keine Inhalte, keine Schlüssel.",
   "settings.reportPreview": "Das steht im Fehlerbericht",
+  "licenses.title": "Lizenzen",
+  "licenses.help": "Die Open-Source-Bausteine in {app} und ihre Lizenzen.",
+  "licenses.show": "Anzeigen",
+  "licenses.intro":
+    "{app} steht unter der MIT-Lizenz und nutzt Open-Source-Bausteine anderer. Hier stehen ihre Lizenzen und Urheber im Originalwortlaut, auf Englisch.",
   "reset.action": "Dieses Gerät zurücksetzen",
   "reset.button": "Zurücksetzen",
   "reset.help":
@@ -2125,6 +2130,11 @@ const en: Dictionary = {
   "settings.reportHelp":
     "Contains versions, states and error codes. No file names, no contents, no keys.",
   "settings.reportPreview": "What the error report contains",
+  "licenses.title": "Licenses",
+  "licenses.help": "The open-source components in {app} and their licenses.",
+  "licenses.show": "Show",
+  "licenses.intro":
+    "{app} is licensed under the MIT License and uses open-source components by others. Their licenses and copyright holders follow in their original wording.",
   "reset.action": "Reset this device",
   "reset.button": "Reset",
   "reset.help": "To start over: {app} forgets your account on this device. Your files stay here.",
@@ -3182,6 +3192,11 @@ const el: Dictionary = {
   "settings.reportHelp":
     "Περιέχει εκδόσεις, καταστάσεις και κωδικούς σφάλματος. Χωρίς ονόματα αρχείων, χωρίς περιεχόμενα, χωρίς κλειδιά.",
   "settings.reportPreview": "Τι περιέχει η αναφορά σφάλματος",
+  "licenses.title": "Άδειες",
+  "licenses.help": "Τα στοιχεία ανοιχτού κώδικα στο {app} και οι άδειές τους.",
+  "licenses.show": "Εμφάνιση",
+  "licenses.intro":
+    "Το {app} διατίθεται με την άδεια MIT και χρησιμοποιεί στοιχεία ανοιχτού κώδικα άλλων. Ακολουθούν οι άδειές τους και οι δικαιούχοι στο πρωτότυπο κείμενο, στα αγγλικά.",
   "reset.action": "Επαναφορά αυτής της συσκευής",
   "reset.button": "Επαναφορά",
   "reset.help":
@@ -4312,6 +4327,11 @@ const es: Dictionary = {
   "settings.reportHelp":
     "Contiene versiones, estados y códigos de error. Ningún nombre de archivo, ningún contenido, ninguna clave.",
   "settings.reportPreview": "Qué contiene el informe de errores",
+  "licenses.title": "Licencias",
+  "licenses.help": "Los componentes de código abierto de {app} y sus licencias.",
+  "licenses.show": "Mostrar",
+  "licenses.intro":
+    "{app} se distribuye bajo la licencia MIT y usa componentes de código abierto de terceros. Aquí están sus licencias y titulares de derechos en su redacción original, en inglés.",
   "reset.action": "Restablecer este dispositivo",
   "reset.button": "Restablecer",
   "reset.help":
@@ -5441,6 +5461,11 @@ const fr: Dictionary = {
   "settings.reportHelp":
     "Contient les versions, les états et les codes d’erreur. Pas de noms de fichiers, pas de contenus, pas de clés.",
   "settings.reportPreview": "Contenu du rapport d’erreur",
+  "licenses.title": "Licences",
+  "licenses.help": "Les composants open source de {app} et leurs licences.",
+  "licenses.show": "Afficher",
+  "licenses.intro":
+    "{app} est distribué sous licence MIT et utilise des composants open source de tiers. Voici leurs licences et leurs titulaires de droits dans leur version originale, en anglais.",
   "reset.action": "Réinitialiser cet appareil",
   "reset.button": "Réinitialiser",
   "reset.help":
@@ -6581,6 +6606,11 @@ const it: Dictionary = {
   "settings.reportHelp":
     "Contiene versioni, stati e codici di errore. Nessun nome di file, nessun contenuto, nessuna chiave.",
   "settings.reportPreview": "Cosa contiene il rapporto errori",
+  "licenses.title": "Licenze",
+  "licenses.help": "I componenti open source di {app} e le loro licenze.",
+  "licenses.show": "Mostra",
+  "licenses.intro":
+    "{app} è distribuito con licenza MIT e usa componenti open source di terzi. Ecco le loro licenze e i titolari dei diritti nel testo originale, in inglese.",
   "reset.action": "Reimposta questo dispositivo",
   "reset.button": "Reimposta",
   "reset.help":
@@ -7560,6 +7590,11 @@ const ja: Dictionary = {
   "settings.reportHelp":
     "バージョン、状態、エラーコードが含まれます。ファイル名、内容、鍵は含まれません。",
   "settings.reportPreview": "エラーレポートの内容",
+  "licenses.title": "ライセンス",
+  "licenses.help": "{app} に含まれるオープンソースのコンポーネントとそのライセンス。",
+  "licenses.show": "表示",
+  "licenses.intro":
+    "{app} は MIT ライセンスで提供され、他者のオープンソースのコンポーネントを使用しています。そのライセンスと著作権者を原文（英語）のまま示します。",
   "reset.action": "このデバイスをリセット",
   "reset.button": "リセット",
   "reset.help":
@@ -8776,6 +8811,11 @@ const pl: Dictionary = {
   "settings.reportHelp":
     "Zawiera wersje, stany i kody błędów. Bez nazw plików, bez zawartości, bez kluczy.",
   "settings.reportPreview": "Co zawiera raport o błędzie",
+  "licenses.title": "Licencje",
+  "licenses.help": "Komponenty open source w {app} i ich licencje.",
+  "licenses.show": "Pokaż",
+  "licenses.intro":
+    "{app} jest udostępniany na licencji MIT i korzysta z komponentów open source innych autorów. Poniżej ich licencje i właściciele praw w oryginalnym brzmieniu, po angielsku.",
   "reset.action": "Zresetuj to urządzenie",
   "reset.button": "Zresetuj",
   "reset.help":
@@ -9915,6 +9955,11 @@ const pt: Dictionary = {
   "settings.reportHelp":
     "Contém versões, estados e códigos de erro. Nenhum nome de arquivo, nenhum conteúdo, nenhuma chave.",
   "settings.reportPreview": "O que o relatório de erro contém",
+  "licenses.title": "Licenças",
+  "licenses.help": "Os componentes de código aberto do {app} e suas licenças.",
+  "licenses.show": "Mostrar",
+  "licenses.intro":
+    "O {app} é distribuído sob a licença MIT e usa componentes de código aberto de terceiros. Aqui estão suas licenças e titulares de direitos no texto original, em inglês.",
   "reset.action": "Redefinir este dispositivo",
   "reset.button": "Redefinir",
   "reset.help":
@@ -11123,6 +11168,11 @@ const ru: Dictionary = {
   "settings.reportHelp":
     "Содержит версии, состояния и коды ошибок. Никаких имён файлов, никакого содержимого, никаких ключей.",
   "settings.reportPreview": "Что содержит отчёт об ошибке",
+  "licenses.title": "Лицензии",
+  "licenses.help": "Компоненты с открытым исходным кодом в {app} и их лицензии.",
+  "licenses.show": "Показать",
+  "licenses.intro":
+    "{app} распространяется по лицензии MIT и использует компоненты с открытым исходным кодом других авторов. Ниже их лицензии и правообладатели в оригинальной редакции, на английском.",
   "reset.action": "Сбросить это устройство",
   "reset.button": "Сбросить",
   "reset.help":
@@ -12168,6 +12218,11 @@ const tr: Dictionary = {
   "settings.reportHelp":
     "Sürümleri, durumları ve hata kodlarını içerir. Dosya adı yok, içerik yok, anahtar yok.",
   "settings.reportPreview": "Hata raporunda neler var",
+  "licenses.title": "Lisanslar",
+  "licenses.help": "{app} içindeki açık kaynak bileşenler ve lisansları.",
+  "licenses.show": "Göster",
+  "licenses.intro":
+    "{app}, MIT Lisansı ile sunulur ve başkalarının açık kaynak bileşenlerini kullanır. Lisansları ve telif hakkı sahipleri aşağıda özgün İngilizce metinleriyle yer alır.",
   "reset.action": "Bu cihazı sıfırla",
   "reset.button": "Sıfırla",
   "reset.help":
@@ -13068,6 +13123,11 @@ const zh: Dictionary = {
   "settings.reportButton": "保存…",
   "settings.reportHelp": "包含版本、状态和错误代码。不含文件名、内容或密钥。",
   "settings.reportPreview": "错误报告包含哪些内容",
+  "licenses.title": "许可证",
+  "licenses.help": "{app} 中的开源组件及其许可证。",
+  "licenses.show": "显示",
+  "licenses.intro":
+    "{app} 采用 MIT 许可证，并使用了他人的开源组件。以下是这些组件的许可证和版权所有者，保留英文原文。",
   "reset.action": "重置此设备",
   "reset.button": "重置",
   "reset.help": "如需重新开始：{app} 会在此设备上忘记你的账户。文件仍保留在这里。",

@@ -3149,6 +3149,16 @@ label.setting-text {
   background: var(--panel-raised);
 }
 
+/* The licenses (Settings, Updates group): the notices fill the dialog and scroll on their own. */
+.licenses-text {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  margin-top: var(--space-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* Windows high contrast: the cards keep their outline. */
 @media (forced-colors: active) {
   .settings-card,

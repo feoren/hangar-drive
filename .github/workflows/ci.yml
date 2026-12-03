@@ -110,22 +110,32 @@ jobs:
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo test --workspace --locked --no-fail-fast
 
-      # The Python tools. Their tests build the updater's signature verifier, an example of the
-      # app package, so they need what this job has by now: the Linux packages, the built
-      # frontend and every crate fetched (the tool builds with --offline). One platform is enough.
       - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
-        if: runner.os == 'Linux'
         with:
           python-version: "3.14"
 
+      # THIRD_PARTY_NOTICES.md must follow Cargo.lock and pnpm-lock.yaml. The script reads the
+      # license texts from Cargo's cache and node_modules and runs Cargo with --offline, so the
+      # crates of every target platform are fetched first, in a step of their own: the builds
+      # above only fetched this platform's. On all three platforms, so the file is proven to
+      # come out the same wherever it is generated.
+      - name: Fetch the crates of every platform
+        run: cargo fetch --locked
+
+      - name: Third-party notices
+        shell: bash
+        run: python -I tools/third_party_notices.py --check
+
+      # The Python tools. Their tests build the updater's signature verifier, an example of the
+      # app package, so they need what this job has by now: the Linux packages, the built
+      # frontend and every crate fetched (the tool builds with --offline). One platform is enough.
       - name: Python tools
         if: runner.os == 'Linux'
         shell: bash
         run: python3 -m unittest discover tools
 
   # The crypto crate's fixed vectors (testdata/vectors.json), recomputed independently with the
-  # Python standard library, and the third-party notices. One platform is enough: the scripts
-  # only do arithmetic and read metadata.
+  # Python standard library. One platform is enough: the script only does arithmetic.
   crypto-vectors:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -143,16 +153,6 @@ jobs:
       - name: Recompute the test vectors
         run: python3 -I crates/hangar-drive-crypto/test_vectors.py
 
-      # THIRD_PARTY_NOTICES.md must follow Cargo.lock; the script reads `cargo metadata`, so the
-      # job needs Cargo, but no build.
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          toolchain: 1.100.0
-
-      # The Python tools' own tests run in the Linux check job, where the app builds.
-      - name: Third-party notices
-        run: python3 -I tools/third_party_notices.py --check
-
   # The server image as users build it: from the repository root with server/Dockerfile. It must
   # start as a container and answer its health endpoint, then stop cleanly on SIGTERM.
   server-image:
@@ -165,6 +165,16 @@ jobs:
 
       - name: Build
         run: docker build -f server/Dockerfile -t hangar-drive-server:ci .
+
+      # The license and the third-party notices travel with the image, unchanged (/licenses/).
+      - name: Licenses
+        run: |
+          set -euo pipefail
+          docker create --name licenses hangar-drive-server:ci
+          docker cp licenses:/licenses/. image-licenses/
+          docker rm licenses
+          cmp LICENSE image-licenses/LICENSE
+          cmp THIRD_PARTY_NOTICES.md image-licenses/THIRD_PARTY_NOTICES.md
 
       - name: Start test
         run: |

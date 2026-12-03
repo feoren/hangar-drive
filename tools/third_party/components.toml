@@ -1,0 +1,90 @@
+# What tools/third_party_notices.py cannot read from Cargo or node_modules: components that reach
+# a shipped binary without being a crate or an npm package, and additions to single crates. Every
+# text file next to this one is an unmodified copy from the component's own published source,
+# named in `source`; the script reads them from here, so `--check` needs no network.
+#
+# A crate addition names the exact locked version: a new version of the crate fails the script
+# until the addition was looked at again and its version raised here.
+
+[[component]]
+name = "Rust standard library"
+# The toolchain of rust-toolchain.toml; tools/test_third_party_notices.py keeps both equal.
+version = "1.100.0"
+license = "MIT OR Apache-2.0"
+used = "MIT"
+shipped = "App (Windows, macOS, Linux), Server"
+source = "https://github.com/rust-lang/rust/tree/1.100.0/library"
+# share/doc/rust/licenses/MIT.txt of the 1.100.0 toolchain; its copyright line is a template, the
+# holders below are the ones of share/doc/rust/COPYRIGHT-library.html.
+files = ["rust-1.100.0/MIT.txt"]
+copyright = ["The Rust Project Developers (see https://thanks.rust-lang.org)"]
+note = """Every Rust binary links the standard library statically. The notices of the crates the \
+standard library itself is built from are in share/doc/rust/COPYRIGHT-library.html of the Rust \
+1.100.0 toolchain."""
+
+[[component]]
+name = "musl"
+version = "1.2.6"
+license = "MIT"
+used = "MIT"
+shipped = "Server"
+source = "https://musl.libc.org/releases/musl-1.2.6.tar.gz"
+# COPYRIGHT of the release archive. 1.2.6 is the musl-dev package of the Alpine build stage in
+# server/Dockerfile (rust:1.100.0-alpine, Alpine 3.24, musl-1.2.6-r3).
+files = ["musl-1.2.6/COPYRIGHT"]
+note = """The server image holds one static binary (server/Dockerfile), linked against the musl C \
+library."""
+
+[[component]]
+name = "WebView2 loader (Microsoft.Web.WebView2 SDK)"
+version = "1.0.3800.47"
+license = "BSD-3-Clause"
+used = "BSD-3-Clause"
+shipped = "App (Windows)"
+source = "https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3800.47"
+# LICENSE.txt and NOTICE.txt of the NuGet package. The crate webview2-com-sys 0.39.1 links its
+# x64/WebView2LoaderStatic.lib statically on MSVC targets; that file is byte for byte the one of
+# this package version (SHA-256 compared on 2026-12-02).
+files = ["webview2-1.0.3800.47/LICENSE.txt", "webview2-1.0.3800.47/NOTICE.txt"]
+note = """The Windows app links Microsoft's WebView2 loader statically, through the crate \
+webview2-com-sys."""
+
+# ring keeps the license of code it took from once_cell outside its top-level license files, and
+# the holders of its BoringSSL and OpenSSL code (Apache-2.0, LICENSE-BoringSSL) only in the
+# headers of its source files. The lines below are every holder of those headers (`grep -rh
+# Copyright` over the crate's .c, .h, .rs, .pl and .S files), one line per holder with its years
+# merged. The fiat-crypto code (third_party/fiat, compiled in through the curve25519 and P-256
+# sources) carries no header; its holders are in third_party/fiat/LICENSE (Apache-2.0).
+[crate."ring@0.17.14"]
+files = ["src/polyfill/once_cell/LICENSE-MIT"]
+copyright = [
+    "Copyright 2015-2025 Brian Smith.",
+    "Copyright 1995-2020 The OpenSSL Project Authors. All Rights Reserved.",
+    "Copyright 2014-2024 The BoringSSL Authors",
+    "Copyright (c) 2014, 2015, 2019, Google Inc.",
+    "Copyright (c) 2014, Intel Corporation. All Rights Reserved.",
+    "Copyright (c) 2015, Intel Inc.",
+    "Copyright (c) 2015 CloudFlare, Inc.",
+    "Copyright (c) 2015, 2020, CloudFlare Ltd.",
+    "Copyright (c) 2022, ARM Inc.",
+    "Copyright (c) 2002, Oracle and/or its affiliates. All rights reserved.",
+    "Copyright 2016 David Judd.",
+    "Copyright 2016 Simon Sapin.",
+    "Copyright 2018 Trent Clarke.",
+    "Copyright 2015-2020 the fiat-crypto authors (see the AUTHORS file)",
+]
+note = """Parts of ring come from BoringSSL and OpenSSL; their files are under the Apache License \
+2.0 (LICENSE-BoringSSL). The code taken from fiat-crypto is under the Apache License 2.0 as well \
+(third_party/fiat/LICENSE). The code taken from once_cell is under MIT \
+(src/polyfill/once_cell/LICENSE-MIT)."""
+
+# The crate builds the loader into the Windows app; its license is under "Other components".
+[crate."webview2-com-sys@0.39.1"]
+note = """Contains Microsoft's WebView2 loader, linked statically on Windows; see "WebView2 loader \
+(Microsoft.Web.WebView2 SDK)" under Other components."""
+
+# With the `bundled` feature (rusqlite in the sync crate, `sqlite-bundled` of sqlx in the server)
+# the crate compiles its copy of SQLite into the binary.
+[crate."libsqlite3-sys@0.40.0"]
+note = """Contains SQLite 3.54.1 (sqlite3/sqlite3.c), compiled into the binary. Its authors \
+disclaim copyright to it; it is in the public domain."""

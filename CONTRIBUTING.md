@@ -41,7 +41,10 @@ Python standard library, independently of the Rust code. It needs Python 3.14, w
 has the Unicode version of the name policy; on Linux and macOS run it as `python3`.
 After a deliberate format change, regenerate the file with `--write` and review the diff.
 The two lines after it test the Python tools and check that `THIRD_PARTY_NOTICES.md` still follows
-`Cargo.lock`; after a dependency change, regenerate it with `py -3 tools/third_party_notices.py`.
+`Cargo.lock` and `pnpm-lock.yaml`; after a dependency change, regenerate it with
+`py -3 tools/third_party_notices.py`. The script never goes online: it reads the license texts from
+Cargo's cache and `node_modules`, so run `cargo fetch --locked` (the crates of every platform) and
+`pnpm install` first.
 A change to the server should also pass an image build:
 `docker build -f server/Dockerfile -t hangar-drive-server .`
 

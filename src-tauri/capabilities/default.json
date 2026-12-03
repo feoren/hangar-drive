@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Main window: the Backend interface of src/backend/types.ts, one command per method (snapshot, network traffic, setup, pairing, recovery, folders, the directories this device excludes, problems, conflicts, restore, devices, settings, reset, signed updates: looking for one, installing it after a native question and the automatic check setting, the Hangar family: which sister apps are installed, starting one or opening its fixed product page by its name alone, tray, window, opened links), and listening to the event channel hangar-drive://event and the traffic readings on hangar-drive://traffic. No plugin permission: dialogs, clipboard, notifications, autostart, deep links and the updater are used by the backend only.",
+  "description": "Main window: the Backend interface of src/backend/types.ts, one command per method (snapshot, network traffic, setup, pairing, recovery, folders, the directories this device excludes, problems, conflicts, restore, devices, settings, reset, the third-party notices shipped with the app, signed updates: looking for one, installing it after a native question and the automatic check setting, the Hangar family: which sister apps are installed, starting one or opening its fixed product page by its name alone, tray, window, opened links), and listening to the event channel hangar-drive://event and the traffic readings on hangar-drive://traffic. No plugin permission: dialogs, clipboard, notifications, autostart, deep links and the updater are used by the backend only.",
   "windows": [
     "main"
   ],
@@ -110,6 +110,7 @@
     "allow-set-auto-update-check",
     "allow-set-folder-groups",
     "allow-get-about",
+    "allow-get-licenses",
     "allow-get-family",
     "allow-open-sibling",
     "allow-open-sibling-page",

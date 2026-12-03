@@ -118,6 +118,7 @@ const COMMANDS: &[&str] = &[
     "set_auto_update_check",
     "set_folder_groups",
     "get_about",
+    "get_licenses",
     "get_family",
     "open_sibling",
     "open_sibling_page",
