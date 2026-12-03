@@ -806,4 +806,12 @@ describe("tauri backend after the security review (L2, M2)", () => {
     });
     await expect(old.backend.removeDevice("d")).rejects.toMatchObject({ code: "badResponse" });
   });
+
+  // Security review S1 of the re-anchor: "held" (the folder stopped for files that look
+  // encrypted) decodes for the re-anchor, and only there.
+  it("decodes a re-anchor that stopped for files that look encrypted", async () => {
+    const { backend } = backendWith({ reanchor: "held", remove_device: "held" });
+    await expect(backend.reanchor("f", true)).resolves.toBe("held");
+    await expect(backend.removeDevice("d")).rejects.toMatchObject({ code: "badResponse" });
+  });
 });

@@ -946,6 +946,13 @@ export type Confirmation = "confirmed" | "declined";
 export type ResetOutcome = Confirmation | "recoveryPending";
 
 /**
+ * How continuing with the server's older state ended. `held`: the person confirmed, and the
+ * folder stopped before anything went out, because many files on this disk look encrypted; it
+ * waits for the decision on them (the `suspiciousChanges` warning), it does not run again.
+ */
+export type ReanchorOutcome = Confirmation | "held";
+
+/**
  * How the group check ended: "wrong" for a group that does not match, "declined" when the
  * person said no to taking a renewed code in the native dialog (the old code stays valid).
  */
@@ -1231,7 +1238,7 @@ export interface Backend {
   fixServerWithOffer(link: string): Promise<Result<null, "notALink" | "otherAccount" | "expired">>;
   checkOlderState(folderId: FolderId): Promise<"stillOlder" | "resolved">;
   /** Asks natively with the folder and what is lost; the window asks nothing more before it. */
-  reanchor(folderId: FolderId, compared: boolean): Promise<Confirmation>;
+  reanchor(folderId: FolderId, compared: boolean): Promise<ReanchorOutcome>;
   dismissSuspect(warningId: string): Promise<void>;
   /**
    * Takes in the changes of a removed device that stopped a folder (UX 8.9): the barrier after

@@ -55,7 +55,9 @@ use crate::api::*;
 use crate::chunker::DynEntropy;
 use crate::error::SyncError;
 use crate::exclusions::{CountStop, FileCountJob};
-use crate::folder::{Ctx, FolderSettings, FolderState, FolderSync, StopReason, UndoState};
+use crate::folder::{
+    Ctx, FolderSettings, FolderState, FolderSync, ReanchorOutcome, StopReason, UndoState,
+};
 use crate::http::{HttpServer, ServerConfig, SessionIdentity};
 use crate::interrupt::Interrupt;
 use crate::names::LabelWords;
@@ -4140,8 +4142,8 @@ impl EngineCore {
         ))
     }
 
-    /// The re-anchor after the person confirmed (`reanchor`).
-    pub fn reanchor(&mut self, folder: &str) -> Result<(), SyncError> {
+    /// The re-anchor after the person confirmed (`reanchor`), with how it ended.
+    pub fn reanchor(&mut self, folder: &str) -> Result<ReanchorOutcome, SyncError> {
         let id = parse_folder(folder)?;
         let (Some(account), Some(server)) = (self.account.as_mut(), self.server.as_mut()) else {
             return Err(SyncError::NotSetUp("no account"));

@@ -13,6 +13,7 @@ import { BackendError, type BackendErrorCode } from "../errors";
 import type {
   About,
   Confirmation,
+  ReanchorOutcome,
   ResetOutcome,
   HeadsAnswer,
   JoinOutcome,
@@ -149,6 +150,11 @@ export interface MockControls {
   pairLookAlike: string | null;
   folderNumber: "number" | "offline";
   olderCheck: "stillOlder" | "resolved";
+  /**
+   * The next confirmed re-anchor finds many files that look encrypted and stops for them
+   * instead ("held"), as the engine does before anything goes out.
+   */
+  reanchorHeld: boolean;
   clipboard: string;
   /** Files already at a place an account folder comes to (merge question, UX 6.5). */
   localFiles: number;
@@ -187,6 +193,7 @@ const DEFAULT_CONTROLS: MockControls = {
   pairAnswer: "link",
   folderNumber: "number",
   olderCheck: "stillOlder",
+  reanchorHeld: false,
   clipboard: MOCK_INPUTS.invite,
   localFiles: 0,
   family: ["hangar"],
@@ -1437,9 +1444,27 @@ export class MockBackend implements Backend {
     this.emitSnapshot();
   }
 
-  async reanchor(folderId: FolderId, compared: boolean): Promise<Confirmation> {
+  async reanchor(folderId: FolderId, compared: boolean): Promise<ReanchorOutcome> {
     await this.call(`reanchor:${compared ? "compared" : "blind"}`);
     if (this.controls.nativeConfirm === "no") return "declined";
+    if (this.controls.reanchorHeld) {
+      // As the engine: nothing goes out, and the folder waits for the decision on the files.
+      this.state.warnings = [
+        ...this.state.warnings.filter(
+          (warning) => !(warning.kind === "olderState" && warning.folderId === folderId),
+        ),
+        {
+          kind: "suspiciousChanges",
+          id: this.id("w-suspicious"),
+          folderId,
+          folderName: this.folderName(folderId),
+          count: 20,
+        },
+      ];
+      this.setStatus(folderId, { kind: "stopped", reason: "suspicious" });
+      this.emitSnapshot();
+      return "held";
+    }
     this.clearOlder(folderId);
     return "confirmed";
   }

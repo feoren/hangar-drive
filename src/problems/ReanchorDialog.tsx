@@ -13,7 +13,10 @@ import { Dialog } from "../ui/Dialog";
 import { ArmedButton, Feedback, Loading, NumberRows } from "../ui/parts";
 import { errorText, useAction, useLoad } from "../ui/useAsync";
 
-type Screen = "compare" | "blind" | "mismatch" | "done";
+// "held": the person confirmed, and the folder stopped before anything went out because many
+// files on this disk look encrypted; it is not running again (security review S1 of the
+// re-anchor).
+type Screen = "compare" | "blind" | "mismatch" | "done" | "held";
 
 export function ReanchorDialog({
   folderId,
@@ -39,6 +42,7 @@ export function ReanchorDialog({
     void action.run(async () => {
       const outcome = await backend.reanchor(folderId, compared);
       if (outcome === "confirmed") setScreen("done");
+      if (outcome === "held") setScreen("held");
     });
   };
 
@@ -47,6 +51,7 @@ export function ReanchorDialog({
     blind: t("older.blind.title"),
     mismatch: t("older.mismatch.title"),
     done: t("older.done", { folder: folderName }),
+    held: t("older.held.title", { folder: folderName }),
   }[screen];
 
   return (
@@ -100,6 +105,16 @@ export function ReanchorDialog({
         </>
       )}
       {screen === "mismatch" && <MismatchScreen onClose={onClose} />}
+      {screen === "held" && (
+        <>
+          <p className="dialog-body">{t("older.held.body")}</p>
+          <div className="dialog-actions">
+            <button type="button" className="button primary" data-autofocus onClick={onClose}>
+              {t("common.close")}
+            </button>
+          </div>
+        </>
+      )}
       {screen === "done" && (
         <>
           {hasOthers && <p className="dialog-body">{t("older.donePerDevice")}</p>}

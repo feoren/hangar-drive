@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use hangar_drive_protocol::ids::*;
 use hangar_drive_sync::api::{ApiResult, BackendEvent, FolderPhase, FolderStatus, Snapshot};
 use hangar_drive_sync::engine::{Engine, EngineCore, EnginePorts, EngineSettings};
+use hangar_drive_sync::folder::ReanchorOutcome;
 use hangar_drive_sync::memory::{
     FsCall, MemFs, MemServer, MemStore, SeededRandom, ServerState, SharedClock, SharedKeychain,
 };
@@ -1847,9 +1848,9 @@ fn the_hashes_of_a_dropped_scan_go_with_the_next_pruning() {
     );
 }
 
-/// A re-anchor the person confirms reads the disk as it is then: a scan kept from before is
-/// dropped, so a file changed meanwhile goes into the re-anchor commit with its new bytes and the
-/// re-anchor does not end in "the disk changed" (security review L3 of the resumable scan).
+/// A re-anchor the person confirms reads the disk as it is then (a scan kept from before would
+/// be dropped), so a file changed meanwhile goes into the re-anchor commit with its new bytes and
+/// the re-anchor does not end in "the disk changed" (security review L3 of the resumable scan).
 #[test]
 fn a_reanchor_reads_the_disk_afresh_instead_of_a_kept_scan() {
     let world = World::new(SharedClock::at(START_MS));
@@ -1864,7 +1865,17 @@ fn a_reanchor_reads_the_disk_afresh_instead_of_a_kept_scan() {
     assert!(fs.user_write(&p(&["file-0001.txt"]), b"a second version"));
     sync_to_the_end(&world, &mut core);
     world.shared.borrow_mut().rewind_folder(&folder, older);
-    // Many files change on disk; a scan of them is kept part way.
+    // Only a folder that waits for it re-anchors (security review S3): the device pulls the
+    // older state and stops for it.
+    for _ in 0..10 {
+        if core.check_older_state(&id).unwrap() {
+            break;
+        }
+        world.clock.advance(20_000);
+        core.tick();
+    }
+    assert!(core.check_older_state(&id).unwrap());
+    // Many files change on disk meanwhile; a folder that waits keeps no scan of them.
     for i in 0..40 {
         let name = if i % 2 == 0 {
             vec!["sub".to_owned(), format!("file-{i:04}.txt")]
@@ -1873,16 +1884,13 @@ fn a_reanchor_reads_the_disk_afresh_instead_of_a_kept_scan() {
         };
         assert!(fs.user_write(&name, format!("third version of {i}").as_bytes()));
     }
-    let lists = Counter::default();
-    let waiting = raise_at(&fs, &core, &lists, FsCall::Read, 6);
     core.tick();
-    drop(waiting.lock().unwrap().take());
-    fs.set_call_hook(None);
-    // Whether or not a scan is kept now, the file changes once more before the person confirms.
+    assert!(!core.scan_pending(&id));
+    // The file changes once more before the person confirms.
     let newest = b"changed again right before the re-anchor".to_vec();
     assert!(fs.user_write(&p(&["file-0001.txt"]), &newest));
     let _ = fs.take_events();
-    core.reanchor(&id).unwrap();
+    assert_eq!(core.reanchor(&id).unwrap(), ReanchorOutcome::Reanchored);
     assert!(!core.scan_pending(&id));
     sync_to_the_end(&world, &mut core);
     assert_eq!(

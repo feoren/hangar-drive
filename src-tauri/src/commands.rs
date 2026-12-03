@@ -17,6 +17,7 @@ use hangar_drive_sync::api::{
     ServerNumberView, SetupState, Snapshot, Timeline, TrashItem, VersionTree, Warning,
 };
 use hangar_drive_sync::error::SyncError;
+use hangar_drive_sync::folder::ReanchorOutcome;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager as _, State};
 use tauri_plugin_autostart::ManagerExt as _;
@@ -198,6 +199,29 @@ pub enum ResetOutcome {
     Declined,
     /// Refused while a recovery is pending; nothing changed.
     RecoveryPending,
+}
+
+/// How `reanchor` ended. `Held`: the person confirmed, and the re-anchor stopped before anything
+/// went out, because many files on the disk look encrypted (security review S1 of the
+/// re-anchor); the folder waits for the decision on them, not "running again".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ReanchorAnswer {
+    /// The person confirmed; the re-anchor commit went out.
+    Confirmed,
+    /// The person said no in the native dialog; nothing changed.
+    Declined,
+    /// The person confirmed; the folder stopped for files that look encrypted instead.
+    Held,
+}
+
+impl From<ReanchorOutcome> for ReanchorAnswer {
+    fn from(outcome: ReanchorOutcome) -> Self {
+        match outcome {
+            ReanchorOutcome::Reanchored => Self::Confirmed,
+            ReanchorOutcome::StoppedSuspicious => Self::Held,
+        }
+    }
 }
 
 impl From<bool> for Confirmation {
@@ -2104,7 +2128,7 @@ pub async fn reanchor(
     shell: State<'_, Shell>,
     folder_id: String,
     compared: bool,
-) -> Answer<Confirmation> {
+) -> Answer<ReanchorAnswer> {
     continue_older(&shell, &Native(&app), folder_id, compared).await
 }
 
@@ -2113,7 +2137,7 @@ async fn continue_older(
     asker: &impl Ask,
     folder_id: String,
     compared: bool,
-) -> Answer<Confirmation> {
+) -> Answer<ReanchorAnswer> {
     let snapshot = fresh_snapshot(shell).await?;
     let name = snapshot
         .folders
@@ -2123,10 +2147,10 @@ async fn continue_older(
         .ok_or_else(|| CommandError::invalid("unknown folder"))?;
     let confirm = crate::confirm::reanchor(shell.language(), &name, compared);
     if !asker.ask(shell, confirm).await? {
-        return Ok(Confirmation::Declined);
+        return Ok(ReanchorAnswer::Declined);
     }
-    shell.engine(move |core| core.reanchor(&folder_id)).await?;
-    Ok(Confirmation::Confirmed)
+    let outcome = shell.engine(move |core| core.reanchor(&folder_id)).await?;
+    Ok(outcome.into())
 }
 
 #[tauri::command]
@@ -4020,6 +4044,33 @@ mod tests {
             serde_json::to_value(ResetOutcome::RecoveryPending).unwrap(),
             json!("recoveryPending")
         );
+    }
+
+    // Security review S1 of the re-anchor: a re-anchor that stopped for files that look
+    // encrypted reaches the window as "held", never as "confirmed" ("running again").
+    #[test]
+    fn a_reanchor_that_stopped_answers_held() {
+        assert_eq!(
+            ReanchorAnswer::from(ReanchorOutcome::StoppedSuspicious),
+            ReanchorAnswer::Held
+        );
+        assert_eq!(
+            ReanchorAnswer::from(ReanchorOutcome::Reanchored),
+            ReanchorAnswer::Confirmed
+        );
+        for (answer, wire) in [
+            (ReanchorAnswer::Confirmed, "confirmed"),
+            (ReanchorAnswer::Declined, "declined"),
+            (ReanchorAnswer::Held, "held"),
+        ] {
+            assert_eq!(serde_json::to_value(answer).unwrap(), json!(wire));
+        }
+        // The command passes the engine's outcome on instead of answering "confirmed" itself.
+        let source = include_str!("commands.rs");
+        let at = source.find("async fn continue_older(").unwrap();
+        let body = &source[at..at + source[at..].find("\n}\n").unwrap()];
+        assert!(body.contains("Ok(outcome.into())"), "{body}");
+        assert!(!body.contains("Confirmed"), "{body}");
     }
 
     // Follow-up review LOW 7: the forced reset runs only after its own native question, which

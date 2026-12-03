@@ -745,6 +745,9 @@ const de = {
   "older.mismatch.title": "Dann setze nicht fort",
   "older.mismatch.body":
     "Deine Geräte sehen gerade nicht denselben Stand deines Servers. Sag dem Betreiber Bescheid und schick ihm den Fehlerbericht. Deine Dateien hier bleiben, wie sie sind.",
+  "older.held.title": "„{folder}“ ist weiter angehalten",
+  "older.held.body":
+    "Viele Dateien auf diesem Gerät wirken plötzlich verschlüsselt, darum wurde nichts übertragen. Prüf zuerst diese Dateien: Die Warnung dazu zeigt dir die Schritte.",
   "older.done": "„{folder}“ läuft wieder.",
   "older.donePerDevice":
     "Ist der Ordner auf einem anderen Gerät auch angehalten, bestätige es dort genauso.",
@@ -1840,6 +1843,9 @@ const en: Dictionary = {
   "older.mismatch.title": "Then do not continue",
   "older.mismatch.body":
     "Your devices do not see the same state of your server right now. Let the operator know and send them the error report. Your files here stay as they are.",
+  "older.held.title": "“{folder}” is still paused",
+  "older.held.body":
+    "Many files on this device suddenly look encrypted, so nothing was sent. Check these files first: the warning about them shows you the steps.",
   "older.done": "“{folder}” is running again.",
   "older.donePerDevice":
     "If the folder is paused on another device too, confirm there the same way.",
@@ -2896,6 +2902,9 @@ const el: Dictionary = {
   "older.mismatch.title": "Τότε μη συνεχίσεις",
   "older.mismatch.body":
     "Οι συσκευές σου δεν βλέπουν αυτή τη στιγμή την ίδια κατάσταση του διακομιστή σου. Ενημέρωσε τον διαχειριστή και στείλε του την αναφορά σφάλματος. Τα αρχεία σου εδώ μένουν όπως είναι.",
+  "older.held.title": "Ο φάκελος «{folder}» παραμένει σε παύση",
+  "older.held.body":
+    "Πολλά αρχεία σε αυτή τη συσκευή φαίνονται ξαφνικά κρυπτογραφημένα, γι’ αυτό δεν στάλθηκε τίποτα. Έλεγξε πρώτα αυτά τα αρχεία: η προειδοποίηση για αυτά σου δείχνει τα βήματα.",
   "older.done": "Ο φάκελος «{folder}» λειτουργεί ξανά.",
   "older.donePerDevice":
     "Αν ο φάκελος είναι σε παύση και σε άλλη συσκευή, επιβεβαίωσε κι εκεί με τον ίδιο τρόπο.",
@@ -4024,6 +4033,9 @@ const es: Dictionary = {
   "older.mismatch.title": "Entonces no continúes",
   "older.mismatch.body":
     "Tus dispositivos no ven ahora el mismo estado de tu servidor. Avisa al administrador y envíale el informe de errores. Tus archivos de aquí se quedan como están.",
+  "older.held.title": "«{folder}» sigue en pausa",
+  "older.held.body":
+    "Muchos archivos de este dispositivo parecen cifrados de repente, así que no se ha enviado nada. Revisa primero esos archivos: el aviso sobre ellos te muestra los pasos.",
   "older.done": "«{folder}» vuelve a funcionar.",
   "older.donePerDevice":
     "Si la carpeta también está en pausa en otro dispositivo, confírmalo allí de la misma forma.",
@@ -5162,6 +5174,9 @@ const fr: Dictionary = {
   "older.mismatch.title": "Alors ne continue pas",
   "older.mismatch.body":
     "Tes appareils ne voient pas le même état de ton serveur en ce moment. Préviens l’administrateur et envoie-lui le rapport d’erreur. Tes fichiers ici restent tels quels.",
+  "older.held.title": "« {folder} » reste en pause",
+  "older.held.body":
+    "De nombreux fichiers de cet appareil semblent soudain chiffrés, donc rien n’a été envoyé. Vérifie d’abord ces fichiers : l’avertissement qui les concerne t’indique les étapes.",
   "older.done": "« {folder} » fonctionne à nouveau.",
   "older.donePerDevice":
     "Si le dossier est aussi en pause sur un autre appareil, confirme là-bas de la même façon.",
@@ -6308,6 +6323,9 @@ const it: Dictionary = {
   "older.mismatch.title": "Allora non continuare",
   "older.mismatch.body":
     "I tuoi dispositivi al momento non vedono lo stesso stato del tuo server. Avvisa il gestore e inviagli il rapporto errori. I tuoi file qui restano come sono.",
+  "older.held.title": "«{folder}» resta in pausa",
+  "older.held.body":
+    "Molti file su questo dispositivo sembrano all’improvviso cifrati, quindi non è stato inviato nulla. Controlla prima questi file: l’avviso che li riguarda ti mostra i passaggi.",
   "older.done": "«{folder}» funziona di nuovo.",
   "older.donePerDevice":
     "Se la cartella è in pausa anche su un altro dispositivo, conferma lì allo stesso modo.",
@@ -7346,6 +7364,9 @@ const ja: Dictionary = {
   "older.mismatch.title": "その場合は続けないでください",
   "older.mismatch.body":
     "現在、デバイスごとにサーバーの状態が違って見えています。管理者に知らせて、エラーレポートを送ってください。ここにあるファイルはそのまま残ります。",
+  "older.held.title": "「{folder}」は一時停止したままです",
+  "older.held.body":
+    "このデバイス上の多くのファイルが突然暗号化されたように見えるため、何も送信されていません。まずこれらのファイルを確認してください。関連する警告に手順が表示されます。",
   "older.done": "「{folder}」は再び動作しています。",
   "older.donePerDevice":
     "別のデバイスでもフォルダーが一時停止している場合は、そちらでも同じように確認してください。",
@@ -8506,6 +8527,9 @@ const pl: Dictionary = {
   "older.mismatch.title": "W takim razie nie kontynuuj",
   "older.mismatch.body":
     "Twoje urządzenia widzą teraz różne stany twojego serwera. Daj znać administratorowi i wyślij mu raport o błędzie. Twoje pliki tutaj zostają bez zmian.",
+  "older.held.title": "Folder „{folder}” jest nadal wstrzymany",
+  "older.held.body":
+    "Wiele plików na tym urządzeniu nagle wygląda na zaszyfrowane, więc nic nie zostało wysłane. Najpierw sprawdź te pliki: ostrzeżenie o nich pokazuje ci kolejne kroki.",
   "older.done": "Folder „{folder}” znowu działa.",
   "older.donePerDevice":
     "Jeśli folder jest wstrzymany także na innym urządzeniu, potwierdź tam w ten sam sposób.",
@@ -9676,6 +9700,9 @@ const pt: Dictionary = {
   "older.mismatch.title": "Então não continue",
   "older.mismatch.body":
     "Seus dispositivos não estão vendo o mesmo estado do seu servidor agora. Avise o administrador e envie o relatório de erro para ele. Seus arquivos aqui ficam como estão.",
+  "older.held.title": "“{folder}” continua em pausa",
+  "older.held.body":
+    "Muitos arquivos neste dispositivo parecem criptografados de repente, então nada foi enviado. Verifique esses arquivos primeiro: o aviso sobre eles mostra os passos.",
   "older.done": "“{folder}” voltou a funcionar.",
   "older.donePerDevice":
     "Se a pasta também estiver pausada em outro dispositivo, confirme lá do mesmo jeito.",
@@ -10877,6 +10904,9 @@ const ru: Dictionary = {
   "older.mismatch.title": "Тогда не продолжай",
   "older.mismatch.body":
     "Сейчас твои устройства видят разное состояние твоего сервера. Сообщи администратору и отправь ему отчёт об ошибке. Твои файлы здесь остаются как есть.",
+  "older.held.title": "Папка «{folder}» по-прежнему приостановлена",
+  "older.held.body":
+    "Многие файлы на этом устройстве внезапно выглядят зашифрованными, поэтому ничего не отправлено. Сначала проверь эти файлы: в предупреждении о них показаны шаги.",
   "older.done": "Папка «{folder}» снова работает.",
   "older.donePerDevice": "Если папка приостановлена и на другом устройстве, подтверди там так же.",
   "freeze.line.one":
@@ -11981,6 +12011,9 @@ const tr: Dictionary = {
   "older.mismatch.title": "O zaman devam etme",
   "older.mismatch.body":
     "Cihazların şu an sunucunun aynı durumunu görmüyor. Yöneticiye haber ver ve ona hata raporunu gönder. Buradaki dosyaların olduğu gibi kalır.",
+  "older.held.title": "“{folder}” hâlâ duraklatılmış",
+  "older.held.body":
+    "Bu cihazdaki birçok dosya birden şifrelenmiş görünüyor, bu yüzden hiçbir şey gönderilmedi. Önce bu dosyaları kontrol et: bunlarla ilgili uyarı sana adımları gösteriyor.",
   "older.done": "“{folder}” yeniden çalışıyor.",
   "older.donePerDevice":
     "Klasör başka bir cihazda da duraklatıldıysa orada da aynı şekilde onayla.",
@@ -12936,6 +12969,9 @@ const zh: Dictionary = {
   "older.mismatch.title": "那就不要继续",
   "older.mismatch.body":
     "各设备目前看到的服务器状态不一致。请告知管理员并发送错误报告。本机上的文件保持不变。",
+  "older.held.title": "“{folder}”仍处于暂停状态",
+  "older.held.body":
+    "此设备上的许多文件突然看起来像是被加密了，因此没有发送任何内容。请先检查这些文件：相关警告会显示操作步骤。",
   "older.done": "“{folder}”已恢复运行。",
   "older.donePerDevice": "如果此文件夹在另一台设备上也已暂停，请在那里以同样方式确认。",
   "freeze.line.other":

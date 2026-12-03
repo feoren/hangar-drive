@@ -11,6 +11,7 @@ import type {
   ChangeEntry,
   ChangePage,
   Confirmation,
+  ReanchorOutcome,
   ResetOutcome,
   ConflictGroup,
   DeleteOutcome,
@@ -536,6 +537,7 @@ export const resetOutcome: Decoder<ResetOutcome> = literal(
   "declined",
   "recoveryPending",
 );
+export const reanchorOutcome: Decoder<ReanchorOutcome> = literal("confirmed", "declined", "held");
 export const recoveryCheck: Decoder<RecoveryCheck> = literal("confirmed", "wrong", "declined");
 export const joinOutcome: Decoder<JoinOutcome> = literal("joined", "declined");
 export const massDeleteOutcome = union("kind", {

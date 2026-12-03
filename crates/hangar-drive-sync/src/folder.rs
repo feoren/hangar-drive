@@ -564,6 +564,15 @@ pub struct FolderMeta {
     /// or content.
     #[serde(default)]
     pub suspicious: BTreeMap<ItemId, i64>,
+    /// The synced originals each new file of [`Self::suspicious`] was made from, by the new
+    /// file, kept from the round that found them by name ([`FolderSync::suspicious_originals`]):
+    /// a re-anchor makes an older base the synced tree, where the original can have another
+    /// name, and its delete must stay held all the same (security review S2). Keyed by the new
+    /// file, so two copies of one original each keep it; the originals of a new file leave with
+    /// its record. An index of an older version loads it empty and finds the originals by name
+    /// alone.
+    #[serde(default)]
+    pub suspicious_sources: BTreeMap<ItemId, BTreeSet<ItemId>>,
     /// Grows by one whenever the folder stops for [`StopReason::Suspicious`], so a decision
     /// names the stop the person saw.
     #[serde(default)]
@@ -1026,6 +1035,16 @@ struct PendingKey {
     frontier: Option<CommitId>,
     remote_root: Option<ObjectId>,
     generation: Option<u32>,
+}
+
+/// How a re-anchor the person confirmed ended ([`FolderSync::reanchor`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReanchorOutcome {
+    /// The re-anchor commit went out; the folder syncs on.
+    Reanchored,
+    /// Nothing went out: the scan found as many files that look encrypted as stop the folder
+    /// ([`StopReason::Suspicious`]), and the person decides on them first.
+    StoppedSuspicious,
 }
 
 /// How a scan ended ([`FolderSync::scan`]).
@@ -3540,6 +3559,17 @@ impl FolderSync {
                 && (synced.contains(id) || local.contains(id))
                 && !excluded.contains(id)
         });
+        let suspicious = &self.meta.suspicious;
+        self.meta
+            .suspicious_sources
+            .retain(|copy, _| suspicious.contains_key(copy));
+        for (original, copy) in self.originals_by_name() {
+            self.meta
+                .suspicious_sources
+                .entry(copy)
+                .or_default()
+                .insert(original);
+        }
         if self.meta.suspicious.len() < SUSPICIOUS_THRESHOLD {
             return false;
         }
@@ -3552,9 +3582,32 @@ impl FolderSync {
     /// ([`shape::earlier_names`]: `a.docx` for `a.docx.locked` at the same place) that are gone
     /// from this disk, as when ransomware writes an encrypted copy and deletes the original.
     /// Their deletes are held with the copies, and "get the server's state back" restores them.
+    /// Those found by name in an earlier round count too ([`FolderMeta::suspicious_sources`]).
     fn suspicious_originals(&self) -> BTreeSet<ItemId> {
+        let mut out: BTreeSet<ItemId> = self
+            .originals_by_name()
+            .into_iter()
+            .map(|(original, _)| original)
+            .collect();
+        out.extend(
+            self.meta
+                .suspicious_sources
+                .iter()
+                .filter(|(copy, _)| self.meta.suspicious.contains_key(copy))
+                .flat_map(|(_, originals)| originals)
+                .filter(|original| {
+                    self.synced.get(original).is_some_and(|n| !n.is_dir())
+                        && !self.local.contains(original)
+                }),
+        );
+        out
+    }
+
+    /// The originals of [`Self::suspicious_originals`] found by name in the synced tree, each
+    /// with the new file it was made from.
+    fn originals_by_name(&self) -> Vec<(ItemId, ItemId)> {
         let index = std::cell::OnceCell::new();
-        let mut out = BTreeSet::new();
+        let mut out = Vec::new();
         for id in self.meta.suspicious.keys() {
             if self.synced.contains(id) {
                 continue;
@@ -3577,7 +3630,7 @@ impl FolderSync {
                 if self.synced.get(&original).is_some_and(|n| !n.is_dir())
                     && !self.local.contains(&original)
                 {
-                    out.insert(original);
+                    out.push((original, *id));
                 }
             }
         }
@@ -3628,6 +3681,7 @@ impl FolderSync {
         self.suspicious_stop(revision)?;
         let n = self.meta.suspicious.len();
         self.meta.suspicious.clear();
+        self.meta.suspicious_sources.clear();
         self.meta.state = FolderState::Active;
         self.save(store)?;
         Ok(n)
@@ -3710,6 +3764,7 @@ impl FolderSync {
         }
         self.meta.restore.extend(back);
         self.meta.suspicious.clear();
+        self.meta.suspicious_sources.clear();
         self.meta.state = FolderState::Active;
         self.request_full_scan();
         self.save(cx.store)?;
@@ -3784,29 +3839,8 @@ impl FolderSync {
             &mut ids,
         );
         ids.check()?;
-        // The guard (security review, LOW 1): deletes the person approved pass; the others are
-        // held while a question is open, or when they reach the threshold together with what
-        // this device propagated within the window.
-        let unapproved: Vec<ItemId> = p
-            .local_deletes
-            .iter()
-            .filter(|id| !self.meta.approved.contains(id))
-            .copied()
-            .collect();
-        let asking = !self.meta.held.is_empty();
-        let recent = self.recent_deletes(now);
-        let threshold = cx.settings.mass_delete_threshold as u64;
         let files = self.files_before(now);
-        // The long window (security review M3): the old files this device deleted since the
-        // last decision, by the share rule of the incoming guard and never below the set
-        // threshold.
-        let old = self.old_files(unapproved.iter());
-        let long =
-            window_sum(&mut self.meta.long_deletes, now, LONG_DELETE_WINDOW_MS).saturating_add(old);
-        let slow = old > 0 && long >= threshold && hold_deletes(long, files);
-        if !unapproved.is_empty()
-            && (asking || slow || (unapproved.len() as u64).saturating_add(recent) >= threshold)
-        {
+        if let Some(unapproved) = self.mass_delete_holds(cx, files, &p.local_deletes) {
             self.meta.held.extend(unapproved);
             report.held = self.meta.held.iter().copied().collect();
             let delayed: BTreeSet<ItemId> = delayed.union(&self.meta.held).copied().collect();
@@ -3829,6 +3863,37 @@ impl FolderSync {
         self.guard_incoming(now, files, *cx.account.device(), &mut p);
         report.copies.extend(p.copies.iter().copied());
         Ok(p)
+    }
+
+    /// The mass delete guard (security review, LOW 1) for the local `deletes` of a plan, with
+    /// `files` from [`Self::files_before`]: deletes the person approved pass; the others are
+    /// held while a question is open, or when they reach the threshold together with what this
+    /// device propagated within the window. Returns the deletes to hold, if any.
+    fn mass_delete_holds(
+        &mut self,
+        cx: &Ctx<'_>,
+        files: u64,
+        deletes: &[ItemId],
+    ) -> Option<Vec<ItemId>> {
+        let now = cx.clock.now_ms();
+        let unapproved: Vec<ItemId> = deletes
+            .iter()
+            .filter(|id| !self.meta.approved.contains(id))
+            .copied()
+            .collect();
+        let asking = !self.meta.held.is_empty();
+        let recent = self.recent_deletes(now);
+        let threshold = cx.settings.mass_delete_threshold as u64;
+        // The long window (security review M3): the old files this device deleted since the
+        // last decision, by the share rule of the incoming guard and never below the set
+        // threshold.
+        let old = self.old_files(unapproved.iter());
+        let long =
+            window_sum(&mut self.meta.long_deletes, now, LONG_DELETE_WINDOW_MS).saturating_add(old);
+        let slow = old > 0 && long >= threshold && hold_deletes(long, files);
+        let holds = !unapproved.is_empty()
+            && (asking || slow || (unapproved.len() as u64).saturating_add(recent) >= threshold);
+        holds.then_some(unapproved)
     }
 
     // -- Scan -------------------------------------------------------------------------------
@@ -7422,8 +7487,13 @@ impl FolderSync {
     /// The re-anchor after "the server shows an older state", once the person confirmed
     /// (ADR 0001, section 4). The base is the newest commit of the server's chain that this
     /// device verified; the merge of base, server head and local tree is published as the
-    /// re-anchor commit.
-    pub fn reanchor(&mut self, cx: &mut Ctx<'_>) -> Result<(), SyncError> {
+    /// re-anchor commit. Only a folder stopped for [`StopReason::OlderState`] re-anchors.
+    pub fn reanchor(&mut self, cx: &mut Ctx<'_>) -> Result<ReanchorOutcome, SyncError> {
+        if self.meta.state != FolderState::Stopped(StopReason::OlderState) {
+            return Err(SyncError::Invalid(
+                "the folder does not wait for a re-anchor",
+            ));
+        }
         // The person confirmed this against the disk as it is now: a scan kept from before
         // would merge what it read then.
         self.drop_pending_scan();
@@ -7463,22 +7533,102 @@ impl FolderSync {
             None => Tree::new(),
         };
         self.meta.state = FolderState::Active;
-        self.scan(cx)?;
-        let date = date_label(cx.clock.now_ms(), cx.settings.tz_offset_minutes);
-        let device_name = cx.account.device_name().to_owned();
-        let labels = MergeLabels {
-            words: &cx.settings.words,
-            device: &device_name,
-            date: &date,
+        let scanned = self.scan(cx);
+        // Only what a whole scan read is merged. A stop the scan made (the folder grew too
+        // large) stays; anything else leaves the folder waiting for the person as before.
+        if !matches!(scanned, Ok(ScanEnd::Done)) || self.meta.state != FolderState::Active {
+            if self.meta.state == FolderState::Active {
+                self.meta.state = FolderState::Stopped(StopReason::OlderState);
+            }
+            self.drop_pending_scan();
+            self.save(cx.store)?;
+            return Err(match scanned {
+                Err(e) => e,
+                Ok(_) => SyncError::Invalid("the scan for the re-anchor did not end"),
+            });
+        }
+        let now = cx.clock.now_ms();
+        // The person confirmed the re-anchor, not what ransomware may have written meanwhile:
+        // the guard of every round runs before anything goes out (ADR 0001, amendment
+        // "suspicious local changes"). From the threshold the folder stops for the decision
+        // instead; once it is made, the next round finds the older state again and asks again.
+        if self.guard_suspicious(now) {
+            self.save(cx.store)?;
+            return Ok(ReanchorOutcome::StoppedSuspicious);
+        }
+        let published = self.publish_reanchor(cx, newest, &base, &remote, base_tree);
+        // A re-anchor that failed after the scan (the server, the upload, the disk changed)
+        // published nothing: the folder waits for the person again, as after a failed scan, and
+        // never syncs on against the older state.
+        if published.is_err() && self.meta.state == FolderState::Active {
+            self.meta.state = FolderState::Stopped(StopReason::OlderState);
+            self.save(cx.store)?;
+        }
+        published
+    }
+
+    /// The re-anchor after its scan and the guard: merges, uploads and publishes the re-anchor
+    /// commit on `base`, then makes `base_tree` the synced tree. Changes nothing of the folder's
+    /// stored state before the commit landed but the guard's windows.
+    fn publish_reanchor(
+        &mut self,
+        cx: &mut Ctx<'_>,
+        newest: Generation,
+        base: &hangar_drive_crypto::commit::ReanchorBase,
+        remote: &Tree,
+        base_tree: Tree,
+    ) -> Result<ReanchorOutcome, SyncError> {
+        let now = cx.clock.now_ms();
+        // Below it, everything every round's plan holds back stays out of the re-anchor commit
+        // as well (acceptance review N1): the files that look encrypted are taken as the base
+        // has them, and the items to restore ("get the server's state back" put their versions
+        // in the recycle bin), the held and the delayed deletes and the deletes of the originals
+        // the encrypted copies were made from are taken as present. None of them goes out as a
+        // delete, and the rounds after it bring the items to restore back.
+        let suspended: BTreeSet<ItemId> = self.meta.suspicious.keys().copied().collect();
+        let mut present: BTreeSet<ItemId> = self
+            .meta
+            .deleted_seen
+            .iter()
+            .filter(|(_, seen)| now - **seen < cx.settings.delete_delay_ms)
+            .map(|(id, _)| *id)
+            .chain(self.meta.held.iter().copied())
+            .chain(self.meta.restore.iter().copied())
+            .collect();
+        if !suspended.is_empty() {
+            present.extend(self.suspicious_originals());
+        }
+        let files = self.files_before(now);
+        let mut newly_held = Vec::new();
+        let (mut merged, local) = loop {
+            let (merged, local) =
+                self.reanchor_merge(cx, &base_tree, remote, &present, &suspended)?;
+            // The mass delete guard of every round: the deletes the re-anchor would publish meet
+            // it as well, together with what this device propagated within its windows, and the
+            // ones it holds wait for the person's decision, once the re-anchor went out.
+            let deletes = reanchor_deletes(&base_tree, remote, &local, &merged.tree);
+            match self.mass_delete_holds(cx, files, &deletes) {
+                Some(held) => {
+                    present.extend(held.iter().copied());
+                    newly_held.extend(held);
+                }
+                None => break (merged, local),
+            }
         };
-        let mut ids = EntropyIds::new(cx.entropy);
-        // As in every round, the ignored entries of the base are present and unchanged, so the
-        // re-anchor never publishes their absence from the scan as a delete (`crate::ignored`).
-        let rule = self.excluded();
-        let local = with_ignored_of(&self.local, &base_tree, &rule);
-        let mut merged = crate::merge::merge3(&base_tree, &remote, &local, &labels, &mut ids);
-        remove_ignored(&mut merged.local, &rule);
-        ids.check()?;
+        // The local tree that follows is the disk as it is: the held files stay there as they
+        // are, for the person's decision, and what was put back only for the merge is not
+        // there (the next round downloads the items to restore).
+        let (_, put_back) =
+            crate::planner::hold_back(&self.local, &base_tree, &present, &suspended);
+        crate::planner::keep_held_on_disk(
+            &mut merged.local,
+            &self.local,
+            &put_back,
+            &suspended,
+            &merged.rekeys,
+        );
+        remove_ignored(&mut merged.local, &self.excluded());
+        let local_deletes = reanchor_deletes(&base_tree, remote, &local, &merged.tree);
         let crypto = cx
             .account
             .folder_crypto(&self.folder, Some(base.head.generation))?;
@@ -7509,10 +7659,14 @@ impl FolderSync {
         };
         let response = cx.server.commit(&self.folder, &request)?;
         self.meta.full_next = false;
+        // The deletes that went out count for the guard's windows, as those of a round do;
+        // counted against the synced tree before it is replaced.
+        self.note_deletes(now, &local_deletes);
+        self.meta.held.extend(newly_held);
         self.view = self.view.apply_reanchor(
             cx.account.state(),
             newest,
-            &base,
+            base,
             &signed,
             response.sequence,
         )?;
@@ -7543,7 +7697,36 @@ impl FolderSync {
             dropped_files: None,
             files_before: None,
         });
-        self.save(cx.store)
+        self.save(cx.store)?;
+        Ok(ReanchorOutcome::Reanchored)
+    }
+
+    /// The merge of a re-anchor: `base`, the server's head `remote` and the local tree with
+    /// what the round holds back ([`crate::planner::hold_back`]). Returns the merge and its
+    /// local input.
+    fn reanchor_merge(
+        &self,
+        cx: &mut Ctx<'_>,
+        base: &Tree,
+        remote: &Tree,
+        present: &BTreeSet<ItemId>,
+        suspended: &BTreeSet<ItemId>,
+    ) -> Result<(crate::merge::MergeOutcome, Tree), SyncError> {
+        let (held, _) = crate::planner::hold_back(&self.local, base, present, suspended);
+        let date = date_label(cx.clock.now_ms(), cx.settings.tz_offset_minutes);
+        let device_name = cx.account.device_name().to_owned();
+        let labels = MergeLabels {
+            words: &cx.settings.words,
+            device: &device_name,
+            date: &date,
+        };
+        let mut ids = EntropyIds::new(cx.entropy);
+        // As in every round, the ignored entries of the base are present and unchanged, so the
+        // re-anchor never publishes their absence from the scan as a delete (`crate::ignored`).
+        let local = with_ignored_of(&held, base, &self.excluded());
+        let merged = crate::merge::merge3(base, remote, &local, &labels, &mut ids);
+        ids.check()?;
+        Ok((merged, local))
     }
 
     /// Writes the barrier commit after a removal (ADR 0001, section 4; N1): the same tree on
@@ -8031,6 +8214,18 @@ fn fits_one_commit(before: &BTreeSet<ObjectId>, after: &BTreeSet<ObjectId>, limi
             .count()
             .saturating_add(before.difference(after).count())
             <= limit
+}
+
+/// The local deletes a re-anchor's merge publishes, as [`crate::planner::plan`] counts them for
+/// a round: items of `base` the server's head holds unchanged, that the local input lacks and
+/// the merged tree drops.
+fn reanchor_deletes(base: &Tree, remote: &Tree, local: &Tree, merged: &Tree) -> Vec<ItemId> {
+    base.iter()
+        .filter(|(id, node)| {
+            remote.get(id) == Some(*node) && !local.contains(id) && !merged.contains(id)
+        })
+        .map(|(id, _)| *id)
+        .collect()
 }
 
 /// A path compared as the file system compares names.
@@ -8834,6 +9029,7 @@ mod tests {
             "file_minimums",
             "fresh_files",
             "suspicious",
+            "suspicious_sources",
             "suspicious_revision",
         ] {
             assert!(fields.remove(key).is_some(), "{key}");
@@ -8841,6 +9037,7 @@ mod tests {
         let meta: FolderMeta = serde_json::from_value(stored).unwrap();
         assert_eq!(meta.name, "Docs");
         assert!(meta.suspicious.is_empty() && meta.suspicious_revision == 0);
+        assert!(meta.suspicious_sources.is_empty());
         assert!(meta.incoming_held.is_empty() && meta.incoming_approved.is_empty());
         assert_eq!(meta.incoming_revision, 0);
         assert!(meta.incoming_devices.is_empty() && meta.recent_incoming.is_empty());

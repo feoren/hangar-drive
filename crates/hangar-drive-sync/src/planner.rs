@@ -151,6 +151,54 @@ fn as_synced(local: &Tree, synced: &Tree, ids: &BTreeSet<ItemId>) -> (Tree, BTre
     (out, parents)
 }
 
+/// The local input of a merge against `base` with what [`plan`] holds back: the `present`
+/// items (items to restore, delayed and held deletes, the originals the new copies that look
+/// encrypted were made from) are taken as present, so their deletes do not go out, and the
+/// `suspended` items as `base` has them. Also returns the items put back only for that, which
+/// the disk does not hold ([`keep_held_on_disk`] takes them out of the merge's disk again).
+pub(crate) fn hold_back(
+    local: &Tree,
+    base: &Tree,
+    present: &BTreeSet<ItemId>,
+    suspended: &BTreeSet<ItemId>,
+) -> (Tree, BTreeSet<ItemId>) {
+    let (local, mut put_back) = with_present(local, base, present);
+    let (local, parents) = as_synced(&local, base, suspended);
+    put_back.extend(parents);
+    (local, put_back)
+}
+
+/// Brings the disk side of a merge's output (`merge3`'s `local`, under the merged IDs) back to
+/// what the disk really holds at the held items: an item put back only for the merge leaves it,
+/// and a `suspended` item gets its node of `real` (under the merged ID of its parent), or leaves
+/// it when the disk lacks it. The executor starts from this and leaves those items alone.
+pub(crate) fn keep_held_on_disk(
+    disk: &mut Tree,
+    real: &Tree,
+    put_back: &BTreeSet<ItemId>,
+    suspended: &BTreeSet<ItemId>,
+    rekeys: &[Rekey],
+) {
+    for id in put_back {
+        disk.remove(id);
+    }
+    let rekeyed: BTreeMap<ItemId, ItemId> = rekeys.iter().map(|r| (r.from, r.to)).collect();
+    for id in suspended {
+        match real.get(id) {
+            Some(node) => {
+                let mut node = node.clone();
+                if let Some(to) = rekeyed.get(&node.parent) {
+                    node.parent = *to;
+                }
+                disk.insert(*id, node);
+            }
+            None => {
+                disk.remove(id);
+            }
+        }
+    }
+}
+
 /// The directories above the held items on the disk that `merged` no longer has, up to the
 /// first one it keeps.
 pub fn held_ancestors(disk: &Tree, merged: &Tree, held: &BTreeSet<ItemId>) -> BTreeSet<ItemId> {
@@ -330,24 +378,13 @@ pub fn plan(input: PlanInput<'_>, labels: &MergeLabels<'_>, ids: &mut dyn ItemId
     // A held change stays on the disk as it is: the executor starts from what the disk really
     // holds there and leaves it alone ([`Plan::skip`]); a parent the planner put back only for
     // it is not on the disk.
-    let rekeyed: BTreeMap<ItemId, ItemId> = rekeys.iter().map(|r| (r.from, r.to)).collect();
-    for id in &suspended_parents {
-        disk.remove(id);
-    }
-    for id in input.suspended {
-        match input.local.get(id) {
-            Some(node) => {
-                let mut node = node.clone();
-                if let Some(to) = rekeyed.get(&node.parent) {
-                    node.parent = *to;
-                }
-                disk.insert(*id, node);
-            }
-            None => {
-                disk.remove(id);
-            }
-        }
-    }
+    keep_held_on_disk(
+        &mut disk,
+        input.local,
+        &suspended_parents,
+        input.suspended,
+        &rekeys,
+    );
     remove_ignored(&mut disk, &rule);
     let (kept, kept_copies) = keep_local_work(
         &mut merged,

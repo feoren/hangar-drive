@@ -381,7 +381,7 @@ export class TauriBackend implements Backend {
     return this.call("checkOlderState", { folderId }, d.olderCheck);
   }
   reanchor(folderId: FolderId, compared: boolean) {
-    return this.call("reanchor", { folderId, compared }, d.confirmation);
+    return this.call("reanchor", { folderId, compared }, d.reanchorOutcome);
   }
   async dismissSuspect(warningId: string) {
     await this.run("dismissSuspect", { warningId });

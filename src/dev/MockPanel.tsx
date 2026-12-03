@@ -36,6 +36,7 @@ const UPDATES: Options<"update"> = ["installed", "upToDate", "off"];
 const ANSWERS: Options<"pairAnswer"> = ["link", "typed", "none"];
 const NUMBERS: Options<"folderNumber"> = ["number", "offline"];
 const OLDER: Options<"olderCheck"> = ["stillOlder", "resolved"];
+const HELD: Options<"reanchorHeld"> = [false, true];
 const FAILS = ["none", "notImplemented", "busy", "unexpected"] as const;
 const CLIPBOARDS = {
   invite: MOCK_INPUTS.invite,
@@ -142,6 +143,7 @@ export default function MockPanel() {
       {select("pairAnswer", ANSWERS, "New device answers via")}
       {select("folderNumber", NUMBERS, "Folder number")}
       {select("olderCheck", OLDER, "Check again")}
+      {select("reanchorHeld", HELD, "Re-anchor finds encrypted files")}
       <label className="mock-field">
         <span>Clipboard</span>
         <select
