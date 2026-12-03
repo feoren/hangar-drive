@@ -332,3 +332,6 @@ ADR 0001 (history of one file: only entries with a new version of it, the file t
 
 ## [2026-12-03] update | ADR 0001: the re-anchor holds what every round holds
 The re-anchor takes items to restore, held and delayed deletes and the originals of copies that look encrypted as present, runs the mass delete guard, checks the folder state and its scan, returns to the stop when it fails after its scan, and reports a stop for suspicious files to the window (`ReanchorOutcome`); originals are kept by the ID of their copy (`suspicious_sources`). Known limit: the suspicion window keeps running while a folder is stopped. Changed: [[0001-foundation]].
+
+## [2026-12-03] update | Place for new folders in the settings
+The settings got the place for new folders (owner 2026-12-03): where the shell proposes account folders, `Hangar Drive` in the home folder by default. Chosen only in the native folder dialog and checked like a picked folder, not inside a synced folder or a reserved `.hangar-drive`, and it must take a new folder. A chosen place is a container: the first folder of a new account is a new folder `Hangar Drive` in it, never the place itself. The kept place passes the checks again at every use against the last snapshot; one that is gone or refused falls back to the default with a note in the row. The resolved path is kept; nothing moves. Pages: [[ux-concept]].

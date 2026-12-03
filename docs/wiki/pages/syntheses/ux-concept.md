@@ -1813,13 +1813,59 @@ As few as possible; every entry needs a reason that holds against "just pick a g
 | **Beim Anmelden starten** / Start at sign-in | on | The owner wants autostart on by default. A switch is still needed: people who sync only now and then, shared computers, and the expectation from every OS that background apps can be stopped from starting. [Design] |
 | **Netzwerkanzeige in der Kopfzeile** / Network activity in the header | on | The tiles move every second; someone who finds that distracting, or who works on a metered or watched connection and does not want to be reminded, can switch them off. Off, the header holds only the status. [Design, owner 2026-11-28] |
 | **Sprache** / Language | System | Twelve languages [project rules]; the system language is not always the one a person reads best, and the sister app has the same picker. [Design] |
+| **Ort für neue Ordner** / Place for new folders | `Hangar Drive` in the home folder | The home folder sits on a small system drive on many computers, while the files belong on a data drive. A person who keeps everything on `D:` would otherwise pick the place again for every folder that comes from the account. [Design, owner 2026-12-03] |
+
+**Place for new folders** (2026-12-03). [Design] One row: title, the help line "Hier legt {app}
+die Ordner an, die du aus deinem Konto auf dieses Gerät holst. Bestehende Ordner bleiben, wo sie
+sind.", the current path below it (truncated in the middle like every path), and at the right
+"Ändern …" plus, only while a place is chosen, "Zurücksetzen". Both buttons are described by the
+title, so a screen reader hears what they change.
+
+- **What it decides.** The place is where the shell proposes new folders: the account folders
+  this device takes in (setup of an additional device and recovery, "Hierher holen" in the main
+  window; each a new folder below the place, as in 4.3) and the first folder of a new
+  account. The place is a container: with a chosen place the first folder is a new folder
+  `Hangar Drive` in it (numbered, `Hangar Drive (2)`, if the name is taken), never the place
+  itself, so choosing a data folder such as `D:\Daten` never uploads what it holds already
+  (security review 0.2.3). Only the default stays the first folder itself, as
+  `%USERPROFILE%\Hangar Drive` always was. Folders that already sync never move; the help line
+  says so.
+- **Only through the native dialog.** "Ändern …" opens the shell's folder dialog
+  (`chooseFolderLocation`); the window never sends a path, so a compromised page cannot point new
+  folders anywhere (as security review L2 for picked folders).
+- **Checks.** The rules of a picked folder (4.2 step 3: no drive root, no system folder, not the
+  user profile itself, no other cloud's folder, no shell junction on the way), plus: not inside a
+  synced folder or a reserved `.hangar-drive`, and the place must take a new folder (the shell
+  creates and removes an empty probe folder). Holding synced folders is fine; that is what the
+  place is for. A refusal shows below the row and keeps the place before it; a place inside a
+  synced folder has its own sentence ("Dieser Ort liegt in deinem Ordner „{folder}“ …").
+- **A place that is gone.** A chosen place that is not there later (a drive that is not
+  attached) stays chosen; proposals use the default until it is back, and the row says so below
+  the path ("„{path}“ ist gerade nicht erreichbar. Bis es wieder da ist, legt {app} neue Ordner in
+  „{fallback}“ an."). Nothing fails and nothing is created on the missing drive.
+- **A place the checks refuse now.** The kept place passes the checks again at every use, the
+  write probe aside, against the folders that sync then (those of the newest snapshot the engine
+  sent, so the row never waits on an engine busy with a long round); the settings file is not
+  trusted. A
+  place that lies in a folder that syncs since, or one a hand-edited file names (a drive root, a
+  `.hangar-drive`), stays chosen but is not used: proposals use the default, and the row says
+  so in the tone of the notice above ("„{path}“ geht nicht mehr, etwa weil es jetzt in einem
+  synchronisierten Ordner liegt. Bis du einen anderen Ort wählst, legt {app} neue Ordner in
+  „{fallback}“ an."). "Ändern …" or "Zurücksetzen" ends it.
+- **Kept** in `settings.json` (`folderLocation`, absolute path; anything else reads as the
+  default), per device, in its resolved form (links and junctions followed, shown like the
+  dialog shows a path, without the Windows `\\?\` prefix; a network path keeps the dialog's
+  form). Written through the shell's numbered settings writes, so a quicker later change of
+  another setting is never written over; the folder dialog is not one of the window's queued
+  settings changes (`saveSetting`), so a dialog left open never holds the language back, and the
+  row takes one action at a time.
 
 Plus one switch for updates (below). The window shows five groups, each a card of rows with the
 name and at most one line of help on the left and the control on the right; title and "Schließen"
 stay in place while only the groups scroll. A narrow window or large text puts the control under
 its text. [Design, owner 2026-11-29: "absolut benutzerfreundlich, einfach und schön"]
 
-1. **Allgemein:** the three settings above.
+1. **Allgemein:** the four settings above.
 2. **Updates:** "Version X.Y.Z-B" with the update status below it and one button ("Nach Updates
    suchen", or "Jetzt aktualisieren" when an update waits, with its progress in the same row), and
    the switch "Automatisch nach Updates suchen" (on). Without an updater key only the version and
@@ -1872,7 +1918,7 @@ Deliberately left out, with the default that replaces them: [Design]
 | Ignore patterns | the built-in list of [ADR 7]; user-defined patterns are a non-goal [ADR 2] |
 | Mass deletion threshold | fixed at 100 [ADR 5] |
 | Device name | Devices, where it belongs |
-| Folder location | row menu of the folder |
+| Moving a synced folder | row menu of the folder ("Place for new folders" moves nothing) |
 | Update channel | one stable channel; signed updates, the automatic check is a switch (ADR 0002) |
 
 ## 12. Accessibility
@@ -2635,6 +2681,13 @@ is the kind of small mistake that makes an app feel careless. [Design]
 | `settings.showTraffic` | Netzwerkanzeige in der Kopfzeile | Network activity in the header |
 | `settings.language` | Sprache | Language |
 | `settings.languageSystem` | Wie das System | Same as system |
+| `settings.location` | Ort für neue Ordner | Place for new folders |
+| `settings.locationHelp` | Hier legt {app} die Ordner an, die du aus deinem Konto auf dieses Gerät holst. Bestehende Ordner bleiben, wo sie sind. | {app} puts the folders you bring from your account to this device here. Existing folders stay where they are. |
+| `settings.locationChange` | Ändern … | Change … |
+| `settings.locationReset` | Zurücksetzen | Reset |
+| `settings.locationUnreachable` | „{path}“ ist gerade nicht erreichbar. Bis es wieder da ist, legt {app} neue Ordner in „{fallback}“ an. | “{path}” cannot be reached right now. Until it is back, {app} puts new folders in “{fallback}”. |
+| `settings.locationRefused` | „{path}“ geht nicht mehr, etwa weil es jetzt in einem synchronisierten Ordner liegt. Bis du einen anderen Ort wählst, legt {app} neue Ordner in „{fallback}“ an. | “{path}” no longer works, for example because it is now inside a synced folder. Until you choose another place, {app} puts new folders in “{fallback}”. |
+| `settings.locationNested` | Dieser Ort liegt in deinem Ordner „{folder}“. Neue Ordner dürfen nicht in einem synchronisierten Ordner liegen. Wähle einen Ort außerhalb. | This place is inside your folder “{folder}”. New folders cannot go inside a synced folder. Choose a place outside it. |
 | `settings.account` | Konto | Account |
 | `settings.general` | Allgemein | General |
 | `settings.serverLabel` | Server | Server |
