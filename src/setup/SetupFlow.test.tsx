@@ -338,7 +338,9 @@ describe("additional device", () => {
   });
 
   it("shows the numbers at once on the typed path", async () => {
-    await renderApp("setup", { timeScale: 0.04 });
+    // At full time scale the pairing result comes 2500 ms after the start, so the numbers stay
+    // while the test reads them, also on a loaded machine (at 0.04 they lasted only 100 ms).
+    const { mock } = await renderApp("setup", { timeScale: 1 });
     await click("Ich nutze Hangar Drive schon auf einem anderen Gerät");
     await click("Kein Kopieren möglich? Code abtippen");
     await type(field("Serveradresse"), "drive.example.org");
@@ -346,6 +348,8 @@ describe("additional device", () => {
     await click("Koppeln");
     expect(text()).toContain("Dort steht dieselbe Zahlenreihe:");
     expect(all(".number-group")).toHaveLength(6);
+    // No result of this pairing reaches a later test.
+    await mock.cancelPairing();
   });
 
   it("explains a typed text that is not a pairing link", async () => {

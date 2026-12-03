@@ -139,7 +139,11 @@ describe("device name in the pairing", () => {
   }
 
   it("sends ' Laptop ' trimmed with the link", async () => {
-    const { mock } = await toPairing();
+    // The pairing result comes 2500 ms of mock time after the start. At the scale of toPairing
+    // that is 100 ms, which a loaded machine spends between "Verbinden" and the check, so the
+    // waiting step was already gone; at full scale it stays while the test reads it.
+    const { mock } = await renderApp("setup", { timeScale: 1 });
+    await click("Ich nutze Hangar Drive schon auf einem anderen Gerät");
     const start = vi.spyOn(mock, "startPairing");
     await type(field("Name dieses Geräts"), " Laptop ");
     await type(field("Kopplungslink"), MOCK_INPUTS.pair);
@@ -148,6 +152,8 @@ describe("device name in the pairing", () => {
     await click("Verbinden");
     expect(start).toHaveBeenCalledWith({ kind: "link", link: MOCK_INPUTS.pair }, "Laptop");
     expect(text()).toContain("Bestätige jetzt auf deinem anderen Gerät.");
+    // No result of this pairing reaches a later test.
+    await mock.cancelPairing();
   });
 
   it("refuses a blank name at the field before anything is sent", async () => {
