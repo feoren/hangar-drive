@@ -4,7 +4,7 @@ type: synthesis
 tags: [ux, ui, onboarding, tray, conflicts, restore, devices, settings, accessibility, i18n, plurals, re-anchor]
 sources: ["[[threat-model-and-crypto-design]]", "[[sync-prior-art-research]]", "[[recycle-bin-measurement]]"]
 created: 2026-11-26
-updated: 2026-12-02
+updated: 2026-12-03
 ---
 
 # UX concept of the desktop app
@@ -1536,7 +1536,10 @@ Right move between the tabs and wrap around, Home and End jump to the first and 
   `(restored <date>)` pattern next to the current file, so there is one pattern to learn.
   [Design]
 - **Versions of one file**: the row menu "Alle Versionen dieser Datei" filters the timeline to
-  sessions that changed that file. [Design]
+  the entries that hold a new state of that file, by its path: not those that changed only other
+  files, and not the one that deleted it. After a rename the list starts at the new name; the
+  versions under the old name are in the full list ("Alle Versionen zeigen"). [Design, ADR 0001
+  amendment "recent changes per folder"]
 - **Waiting or refused.** The same cases and texts as in 9.1 apply, shown in the feedback line of
   the row. While a restore waits, the row shows "Wartet" (`restore.file.waiting`) and the file
   keeps its current content. The trash (9.3) uses the same line. [ADR 5, Design]
@@ -1686,8 +1689,12 @@ Right move between the tabs and wrap around, Home and End jump to the first and 
   verschlüsselt"), tray "Braucht dich", the folder row "Verdächtige Änderungen", and a red banner,
   the second red one besides 9.4 and the first in the order, since data on this device is at
   risk right now. It cannot be hidden, only decided.
-- **"Stand vom Server zurückholen"** (primary, in the banner and in the dialog, one click, no
-  further question): exactly the files that looked encrypted get their version from before
+- **"Stand vom Server zurückholen"** (primary, in the banner and in the dialog) asks once more
+  natively, like every weighty decision: "{count} Dateien in „{folder}“ vom Server
+  zurückholen?" / "Die verschlüsselt wirkenden Fassungen kommen in den Papierkorb, der Stand
+  vom Server tritt an ihre Stelle." [Ja, zurückholen] [Abbrechen]; "Abbrechen" leaves the
+  banner and the dialog as they are (security review before 0.2.2, low finding). After the
+  yes, exactly the files that looked encrypted get their version from before
   back; their encrypted versions and the new encrypted copies go to the recycle bin first, so
   even a false alarm loses nothing, and originals the attack deleted come back as well. Every
   other change since the last sync stays on the disk and syncs as usual. Feedback: "{count}
@@ -1832,7 +1839,16 @@ its text. [Design, owner 2026-11-29: "absolut benutzerfreundlich, einfach und sc
    A sister whose program lies in a synced folder, or on a path that other users of the computer
    may change (the program or any folder above it, such as a data drive where Authenticated
    Users have Modify), counts as not installed and shows "Mehr erfahren"; the default per-user
-   install in the local app data folder passes. [Security review MEDIUM]
+   install in the local app data folder passes. [Security review MEDIUM] On Windows that means
+   since 2026-12-03 (`src-tauri/src/family_os.rs`): the program and every folder above it are
+   owned by this user, SYSTEM, the administrators or TrustedInstaller (`owner_trusted`; the
+   owner may always change the permissions, and CREATOR OWNER is never a real owner), and no
+   allowing entry of anyone else grants a write: on a folder adding or deleting files, its
+   attributes or extended attributes, on the program its data, attributes or extended
+   attributes, and on both deleting or changing permissions or owner. A callback entry counts
+   like a plain allowing one, an allowing entry of a kind the check cannot read refuses the app,
+   denying entries and entries only handed down are skipped (`ace_lets_others_write`).
+   [Security review of the allow list, M1, L1, L2]
    Placed after Konto and before Bei Problemen: it is no setting of this app and is used rarely,
    so it follows the app's own groups, and starting over stays the last thing, set apart. Without
    an answer from the shell the group is left out. [Design, owner 2026-11-29: every app of the

@@ -4,7 +4,7 @@ type: overview
 tags: []
 sources: ["[[llm-wiki-pattern]]", "[[sync-prior-art-research]]", "[[threat-model-and-crypto-design]]", "[[version-number-wikipedia]]", "[[tauri-version-handling-code-reading]]", "[[tauri-nsis-uninstall-code-reading]]", "[[transfer-responsiveness-measurement]]", "[[sync-throughput-measurement]]", "[[sync-throughput-follow-up-measurement]]"]
 created: 2026-11-25
-updated: 2026-11-30
+updated: 2026-12-02
 ---
 
 # Overview
@@ -47,6 +47,10 @@ that only the operator sets, and an account quota that counts only live data.
 - Transfer speed is measured against the in-memory server with simulated delays and, for
   uploads, against the real server on `localhost` ([[sync-throughput-measurement]]); downloads,
   and any transfer over a real network, a reverse proxy or a NAS disk, are not measured yet.
+- Recovery sheets of version 3 are accepted with no end planned and bind no server, and the
+  recovery screen does not set them apart from version 4; the detection of files that look
+  encrypted is a heuristic with known gaps. Both are listed in [[0001-foundation]] (amendments
+  "recovery sheet version 4" and "suspicious local changes").
 
 ## Open questions
 > [!question] Unverified

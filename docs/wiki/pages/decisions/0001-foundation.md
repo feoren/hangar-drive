@@ -6,7 +6,7 @@ sources: ["[[sync-prior-art-research]]", "[[threat-model-and-crypto-design]]", "
 status: accepted
 superseded_by:
 created: 2026-11-26
-updated: 2026-12-01
+updated: 2026-12-03
 ---
 
 # ADR 0001: Foundation
@@ -4722,6 +4722,29 @@ check.
     new sheet follows in the window.
   - The sentence "Server URL, server ID and pin are not bound" of the amendment "recovery link
     bound to the code" (2026-11-26) holds for version 3 sheets only.
+  - **Limits of version 3, as of 2026-12-02** (security review before 0.2.2, low finding;
+    from the code, nothing decided yet):
+    - **No end of acceptance.** `VersionedSheet::decode` reads version 3 with no date, app
+      version or account condition (`SheetVersion::from_byte`,
+      `crates/hangar-drive-crypto/src/recovery.rs`), and a recovery from it goes through
+      (`a_version_3_sheet_still_recovers_and_asks_for_a_reprint` in
+      `crates/hangar-drive-sync/tests/engine.rs`). The mirror attack above therefore stays
+      possible for as long as an old sheet and its code exist. Ending the acceptance (for
+      example after a release that has asked every account for a new sheet for long enough) is
+      still to be planned; until then a version 3 sheet is only reported, never refused.
+    - **The window does not tell the versions apart.** `InspectedLink` (`src/backend/types.ts`)
+      carries host, account and pin flag, no sheet version, and the recovery screen shows the
+      host of either version in the same small help line (`recover.linkOk`, "Gefunden:
+      {host}", `src/setup/RecoverFlow.tsx`). With a version 3 sheet the host is the only thing
+      that tells the real server from a mirror, and nothing checks it but the person: showing
+      the server address prominently for version 3 (and saying that this sheet does not vouch
+      for it) is still to be built.
+    - **The reminder reaches only the issuing device.** `oldSheet` comes only from the device
+      that issued the current code (section "Recovery sheet reminder" below); a device that
+      joined later reminds periodically, without saying that the sheet is an old one.
+    - **Who can use the gap:** as above, someone who holds a copy of the server's database and
+      can make the person recover on a mirror with an old sheet; the recovery then runs on the
+      mirror, and the real server never sees the lost device removed.
 - **Chunk IDs after a rotation** (`folder.rs`, `chunker.rs`):
   - A changed file and a join are always hashed under the newest generation. Whether the bytes
     are still those of the previous version (or of the remote file) is told locally from the
@@ -4920,10 +4943,25 @@ memory of the running session only, for all folders together.
   - A changed file carries `before_id`, the timeline entry before the change. "Frühere Fassung"
     opens the versions tab on that entry, where `restoreFile` with its rules (UX 9.2) brings the
     old content back; the list itself never replaces a file.
-- **Why not more:** the history of one file stays the timeline's filter (the shell still does
-  not narrow `getTimeline` by `path`, see `get_timeline` in `src-tauri/src/commands.rs`). A
-  persistent activity log was rejected: it would be a second record of the same facts that can
-  disagree with the history, and unlike the history it would be neither signed nor verified.
+- **Why not more:** the history of one file stays the timeline's filter: since 2026-12-02
+  `getTimeline` with a `path` runs `EngineCore::get_file_timeline`, which keeps of the folder's
+  newest 500 entries (`TIMELINE_LIMIT`) only those whose tree holds a file at that path with
+  content the next older entry does not hold there (`holds_new_file_version` in
+  `crates/hangar-drive-sync/src/engine.rs`; entries that changed only other files or deleted
+  this one are left out, an expired entry only counts as expired; tests
+  `the_history_of_one_file_lists_only_its_own_versions` and, for the command,
+  `the_timeline_of_one_file_lists_only_its_entries` in `src-tauri/src/commands.rs`). Since
+  2026-12-03 the file test comes first and the change counts (`diff_counts`) are computed only
+  for the entries kept (`entry_view`, test
+  `the_history_of_one_file_counts_only_the_entries_it_keeps`), so the filter no longer compares
+  up to 500 pairs of whole trees to show a handful. `expired_count` stays the folder's count in
+  the file view too: an expired entry has no tree left that could tell whether it touched the
+  file, so "older versions are no longer available" may overstate there but never hides one.
+  Before that the shell ignored `path` and the filtered view showed every entry of the folder. The path decides, as in a restore: after a
+  rename the list starts at the entry that brought the new name, and the versions under the
+  old name are only in the folder's full list. A persistent activity log was rejected: it would
+  be a second record of the same facts that can disagree with the history, and unlike the
+  history it would be neither signed nor verified.
 - **Command:** `get_changes(folder_id, cursor)`, granted in the main window's capability like
   every other command.
 
@@ -5290,9 +5328,11 @@ recovery from the pin then cost a restore on every device and the budget of the 
   next to its original, say) is a day's delay before it reaches the other devices.
 - **Decisions** (`EngineCore::resolve_suspicious`, bound to `suspicious_revision`, read by the
   app before its native question, so a stale dialog cannot decide a later stop):
-  - **"Stand vom Server zurückholen"** (`FolderSync::revert_suspicious`) takes back the files of
-    the record only: a synced file of the record that differs on this disk goes to the recycle
-    bin (`FileSystem::trash_file` with the indexed size, time and file ID, so a file changed
+  - **"Stand vom Server zurückholen"** (`FolderSync::revert_suspicious`) asks natively first
+    as well (`confirm::suspicious_revert`, with the folder and the number; added after the
+    security review before 0.2.2, low finding: reversible through the recycle bin, but a weighty
+    decision like the others), then takes back the files of the record only: a synced file of
+    the record that differs on this disk goes to the recycle bin (`FileSystem::trash_file` with the indexed size, time and file ID, so a file changed
     again since the scan stays) and comes back in its synced version, one missing here comes
     back, a new file of the record goes to the recycle bin, and the synced originals of those
     new files that are gone come back (`meta.restore`). Ignored entries (a `.git` an older
@@ -5367,9 +5407,10 @@ recovery from the pin then cost a restore on every device and the budget of the 
 folder_name, count }` (not dismissible), `StopReasonApi::Suspicious`, `StopReasonApi::Unknown`,
 `StopReasonApi::Unreadable`,
 `EngineCore::suspicious_revision`, `EngineCore::resolve_suspicious`; Tauri command
-`resolve_suspicious` with `revert` or `continue` (native question before `continue`, checked by
-`destructive_commands_ask_natively_first`); notification `suspicious.title`; UX 9.6, keys
-`suspicious.*`, `folder.reason.suspicious`, `folder.short.stopped.suspicious`,
+`resolve_suspicious` with `revert` or `continue` (native question before either, checked by
+`destructive_commands_ask_natively_first` and
+`getting_the_server_state_back_runs_only_after_a_yes`); notification `suspicious.title`; UX 9.6,
+keys `suspicious.*`, `folder.reason.suspicious`, `folder.short.stopped.suspicious`,
 `folder.reason.unknown`, `folder.short.stopped.unknown`, `folder.reason.unreadable`,
 `folder.short.stopped.unreadable`, `folder.status.held`,
 `names.notSynced.suspicious` in all twelve languages; `Folder::held_count`,
@@ -5390,6 +5431,20 @@ click. Limits:
   in is not seen.
 - **New encrypted files under names that extend no synced file** are not seen; neither is an
   attack slower than 20 files a day.
+- **The detection is a heuristic** (security review before 0.2.2, low finding). Further gaps,
+  read from `crates/hangar-drive-sync/src/shape.rs` as of 2026-12-02:
+  - **Small files:** a sample under 1 KiB (`MIN_SAMPLE`) is never judged.
+  - **Encoded ciphertext:** only a sample from 7.5 bits per byte (`RANDOM_MILLIBITS`) counts as
+    random. Base64 has 65 symbols with `=`, so its entropy cannot exceed about 6.02 bits per
+    byte, hex 4 bits: ciphertext written as base64 or hex into a `.docx` or `.txt` is not seen.
+  - **More than three added extensions:** `earlier_names` strips at most three
+    (`EXTRA_EXTENSIONS`), so `report.docx.a.b.c.d` is not linked to `report.docx` and counts as
+    a new file under an unrelated name.
+  - **Chance matches** (conclusion, not measured): a random start passes as a known format when
+    it begins with an MP3 frame sync (`0xFF` and three set bits, 1 in 2048) or one of the
+    two-byte signatures `MZ`, `BM`, `1F 8B` (3 in 65,536), so about 0.05 % of encrypted files
+    are not counted. Against the threshold of 20 this delays the stop by a file now and then; it
+    does not hide an attack.
 - **A long revert:** "Stand vom Server zurückholen" for thousands of files moves them to the
   recycle bin one by one on the engine thread; every other folder and command waits until it is
   done.
