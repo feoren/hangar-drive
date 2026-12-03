@@ -11,7 +11,7 @@ Catalog of all wiki pages. Updated on every ingest.
 - [[0004-hangar-folder-handover]]: folder handover from Hangar: the `hangar-drive://add-folder` link (strict parsing, same checks as the picker, always a native question, one open proposal and a pause), the public folder list `public/folders.json` (contract `drive-folders 1`, written atomically and only on change, readable by the same user by the owner's decision); Hangar's side read against it, two mismatches (place of the list on Linux, invisible characters) (sources: 0, updated: 2026-11-29)
 
 ## Syntheses
-- [[ux-concept]]: UX concept of the desktop app: setup in three steps, pairing, tray states, main window, problems, restore, devices, settings, accessibility and the full UI copy in German and English (sources: 3, updated: 2026-12-01)
+- [[ux-concept]]: UX concept of the desktop app: setup in three steps, pairing, tray states, main window, problems, restore, devices, settings, accessibility and the full UI copy in German and English (sources: 3, updated: 2026-12-02)
 
 ## Platforms
 - [[windows-explorer-integration]]: Explorer context menu (classic verbs with `AppliesTo`, the modern menu with a sparse package and signing) and status icons (overlay slots, Cloud Files) (sources: 1, updated: 2026-11-29)

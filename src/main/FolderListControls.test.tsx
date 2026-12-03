@@ -359,3 +359,37 @@ async function mouseClick(target: HTMLElement, init: MouseEventInit = {}): Promi
     await Promise.resolve();
   });
 }
+
+describe("the size of the folders beside their count", () => {
+  /** The size as a screen reader reads it: without the separator, which is decoration. */
+  function size(): string | null {
+    const element = document.querySelector(".section-size");
+    if (element === null) return null;
+    const separator = element.querySelector(".section-separator")?.textContent ?? "";
+    // The narrow and the no-break spaces `Intl` puts before a unit, made plain.
+    return element.textContent.slice(separator.length).replace(/[\u00a0\u202f]/g, " ");
+  }
+
+  it("adds up the folders, as a floor while one is not scanned yet, outside the live count", async () => {
+    await renderApp("mixedStates");
+    // "Musik" has no size before its first scan, so the sum of the others is only a floor.
+    expect(size()).toBe("mindestens 360 GB");
+    expect(count()).toBe("14");
+    expect(document.querySelector(".section-size")?.closest('[role="status"]')).toBeNull();
+    const separator = document.querySelector(".section-size .section-separator");
+    expect(separator?.getAttribute("aria-hidden")).toBe("true");
+    expect(separator?.textContent).toBe("·");
+  });
+
+  it("names the part in sight of the whole while a filter or a search narrows the list", async () => {
+    await renderApp("mixedStates");
+    await click(chip("Fertig"));
+    expect(count()).toBe("6 von 14");
+    expect(size()).toBe("64,2 GB von mindestens 360 GB");
+    await click(chip("Fertig"));
+    await type(search(), "Musik");
+    // The only hit has no size yet: no sum rather than a made-up one.
+    expect(count()).toBe("1 von 14");
+    expect(size()).toBeNull();
+  });
+});

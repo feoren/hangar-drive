@@ -34,7 +34,7 @@ import { useUpdates } from "../update/UpdatesContext";
 import { UpdateDialog, UpdateHint } from "../update/UpdateViews";
 import { GroupAddIcon, PlusIcon } from "../ui/icons";
 import { ActivityDialog } from "./ActivityList";
-import { BannerArea } from "./BannerArea";
+import { BannerArea, focusBannerArea } from "./BannerArea";
 import { Brand } from "./Brand";
 import {
   AddFolderDialog,
@@ -83,6 +83,7 @@ import {
 import {
   arrangeFolders,
   FILTER_MIN_FOLDERS,
+  folderSizeText,
   needsYouTone,
   nextFilter,
   type StateFilter,
@@ -147,6 +148,7 @@ export function MainWindow({
     readonly before: readonly FolderGroup[];
   } | null>(null);
   const banner = useRef<HTMLDivElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   // A dialog the window opened by itself gives the focus back to the banner, not to whatever had
   // it by chance (UX 8.1: Escape leaves the decision open, the banner stays).
   const focusBanner = useRef(false);
@@ -163,7 +165,8 @@ export function MainWindow({
   useLayoutEffect(() => {
     if (dialog || !focusBanner.current) return;
     focusBanner.current = false;
-    banner.current?.focus();
+    // A decision made in the dialog may have ended its banner: then the next one, or what is left.
+    focusBannerArea(banner.current, heading.current);
   }, [dialog]);
   const warnings = shownWarnings(snapshot, now);
   const danger = warnings.some((warning) => warning.kind === "suspect");
@@ -245,13 +248,11 @@ export function MainWindow({
       moveAndTell(ids, tab === ALL_TAB ? null : tab);
     },
   );
-  const folderCount = folderCountText(
-    shown.length,
-    foldersOfTab(snapshot.folders, groups.groups, groups.tab).length,
-    searching || filter !== "all",
-    language,
-    t,
-  );
+  const tabFolders = foldersOfTab(snapshot.folders, groups.groups, groups.tab);
+  const narrowed = searching || filter !== "all";
+  const folderCount = folderCountText(shown.length, tabFolders.length, narrowed, language, t);
+  // Beside the count and of the same folders, so it always describes the list below it.
+  const sizeText = folderSizeText(shown, tabFolders, narrowed, language, t);
   // With more than one folder marked, the count says how many, so a move holds no surprise.
   const count =
     folderCount !== null && marks.selected.size > 1
@@ -384,12 +385,13 @@ export function MainWindow({
     <div className="window">
       <main className="main">
         <div className="column">
-          <StatusHeading />
+          <StatusHeading heading={heading} />
           <BannerArea
             open={open}
             focus={focus}
             heads={heads}
             region={banner}
+            heading={heading}
             dialogOpen={dialog !== null}
           />
           <section className="section folders-section" aria-labelledby="folders-title">
@@ -401,8 +403,20 @@ export function MainWindow({
                   {t("main.folders")}
                 </h2>
                 {count !== null && (
-                  <span className="section-count" role="status">
-                    {count}
+                  <span className="section-meta">
+                    <span className="section-count" role="status">
+                      {count}
+                    </span>
+                    {/* Not in the live region: the size changes with every scanned file, and
+                        a screen reader would read it out each time. */}
+                    {sizeText !== null && (
+                      <span className="section-size" title={sizeText}>
+                        <span className="section-separator" aria-hidden="true">
+                          ·
+                        </span>
+                        {sizeText}
+                      </span>
+                    )}
                   </span>
                 )}
                 {snapshot.folders.length > 0 && (

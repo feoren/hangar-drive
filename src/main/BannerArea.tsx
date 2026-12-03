@@ -565,11 +565,28 @@ export function folderRefusalText(
   }
 }
 
+/**
+ * Where the focus goes when the banner that had it went away (UX 12): to the next banner, else to
+ * the line below that says how the answer went, else to the status heading that opens the content.
+ * `region` is the banner area's element: the banner shown, or the slot that holds only the lines.
+ */
+export function focusBannerArea(region: HTMLElement | null, heading: HTMLElement | null): void {
+  const hasContent =
+    region !== null && (region.classList.contains("banner") || region.childElementCount > 0);
+  (hasContent ? region : heading)?.focus();
+}
+
+function focusIsLost(): boolean {
+  const active = document.activeElement;
+  return active === null || active === document.body;
+}
+
 export function BannerArea({
   open,
   focus,
   heads,
   region,
+  heading,
   dialogOpen,
 }: {
   readonly open: Open;
@@ -578,6 +595,8 @@ export function BannerArea({
   readonly heads: HeadsRequest | null;
   /** The banner element, so the window can put the focus back on it. */
   readonly region: RefObject<HTMLDivElement | null>;
+  /** The status heading, where the focus goes when no banner and no line is left. */
+  readonly heading: RefObject<HTMLHeadingElement | null>;
   /** Whether a dialog of the window is open; the reminder is asked again once it closes. */
   readonly dialogOpen: boolean;
 }) {
@@ -629,19 +648,62 @@ export function BannerArea({
     else setCurrentId(null);
   }
   useEffect(() => {
-    if (focus.at > 0) region.current?.focus();
-  }, [focus.at, region]);
+    if (focus.at > 0) focusBannerArea(region.current, heading.current);
+  }, [focus.at, region, heading]);
 
-  // An answered banner goes at once and one whose answer failed comes back: the focus moves with
-  // it to the banner area instead of falling out of the window, unless the person has moved it
-  // elsewhere meanwhile (a dialog, the folder list).
+  // Whether the window's focus was last in the banner area. A dialog lies over the window and
+  // leaves this as it was: what counts once it closes is where the person was before it opened.
+  const focusWasHere = useRef(false);
+
+  // An answered banner goes at once and one whose answer failed comes back; the line saying how
+  // the answer went comes later. The focus follows each step (`focusBannerArea`) instead of
+  // falling out of the window, unless the person has moved it elsewhere meanwhile (a dialog, the
+  // folder list, a button of the next banner, a click on a spot that focuses nothing).
   useLayoutEffect(() => {
     if (refocus === 0) return;
-    const active = document.activeElement;
-    if (active === null || active === document.body || region.current?.contains(active)) {
-      region.current?.focus();
+    if ((focusIsLost() && focusWasHere.current) || document.activeElement === heading.current) {
+      focusBannerArea(region.current, heading.current);
     }
-  }, [refocus, region]);
+  }, [refocus, region, heading]);
+  useEffect(() => {
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target;
+      if (!(target instanceof Element) || target.closest(".overlay") !== null) return;
+      focusWasHere.current = region.current?.contains(target) ?? false;
+    };
+    // A click beside the banner area moves the person's attention, even where it focuses nothing.
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Element) || target.closest(".overlay") !== null) return;
+      if (!(region.current?.contains(target) ?? false)) focusWasHere.current = false;
+    };
+    // A press of a banner button counts even where it does not focus the button (a click in
+    // WebKit on macOS focuses no button).
+    const onClick = (event: MouseEvent) => {
+      const target = event.target;
+      if (target instanceof Element && (region.current?.contains(target) ?? false)) {
+        focusWasHere.current = true;
+      }
+    };
+    document.addEventListener("focusin", onFocusIn);
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("click", onClick, true);
+    return () => {
+      document.removeEventListener("focusin", onFocusIn);
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("click", onClick, true);
+    };
+  }, [region]);
+
+  // A banner that goes by itself (the snapshot no longer has it after a call that keeps it busy, a
+  // dialog that decided it, a new recovery code, the button to the next banner) takes its focused
+  // button with it: the focus moves on as after an answer. Never under an open dialog, never when
+  // the person was elsewhere.
+  const shownId = warning?.id ?? null;
+  useLayoutEffect(() => {
+    if (dialogOpen || !focusWasHere.current || !focusIsLost()) return;
+    focusBannerArea(region.current, heading.current);
+  }, [shownId, dialogOpen, region, heading]);
 
   // Many deletions and changes of a removed device need a decision, so they also open their
   // dialog once (UX 8.1, 8.9); a new `removedHeads` event opens its question again.
@@ -731,7 +793,9 @@ export function BannerArea({
           left.delete(key);
           return left;
         });
-        if (button.settles) setRefocus((n) => n + 1);
+        // Also after a call that kept its banner: the banner may have gone meanwhile, and the
+        // line with the answer is where the focus belongs then.
+        setRefocus((n) => n + 1);
       });
   };
 

@@ -4,7 +4,7 @@ type: synthesis
 tags: [ux, ui, onboarding, tray, conflicts, restore, devices, settings, accessibility, i18n, plurals, re-anchor]
 sources: ["[[threat-model-and-crypto-design]]", "[[sync-prior-art-research]]", "[[recycle-bin-measurement]]"]
 created: 2026-11-26
-updated: 2026-12-01
+updated: 2026-12-02
 ---
 
 # UX concept of the desktop app
@@ -92,9 +92,15 @@ first setup step ("Nur deine Geräte können deine Dateien lesen") and in the "A
 > Quick Access are assumed to work without a packaged app on Windows 10 1809 and later. Check
 > before committing to it; without it, the folder is still reachable through the tray menu.
 
-- **Window size.** [Design] Default 720 × 520, minimum 640 × 420, resizable, position and size
-  remembered. One window only; every dialog is a modal inside it (the sister app's `Dialog`
-  pattern with focus trap and Escape).
+- **Window size.** [Design] Default 1040 × 850 (the owner's working size, 2026-12-02; before:
+  720 × 520), centered and limited to the monitor's work area at creation, minimum 640 × 420,
+  resizable. Position and size are not remembered: every start opens at the default size in the
+  middle of the primary monitor; closing only hides the window, so a size changed by hand lasts
+  until the app quits. Tauri 2.12 does not limit a window to its monitor by itself;
+  `prevent_overflow()` shrinks it to the work area of the primary monitor once, at creation
+  (`tauri-runtime-wry` 2.12.5, `create_window`), so a laptop at 150 % scaling gets a window that
+  fits (`src-tauri/src/lib.rs`, `build_main_window`). One window only; every dialog is a modal
+  inside it (the sister app's `Dialog` pattern with focus trap and Escape).
 
 ## 4. First start
 
@@ -757,15 +763,30 @@ The tray shows one state for the whole app, the most urgent across all folders. 
   "Jetzt versuchen", "Jetzt synchronisieren"); Escape closes it. Long words end in an ellipsis,
   below 480 px only the mark stays; the words remain the name and tooltip. For screen readers the sentence is also the page's `h1`
   at the start of the content, and the live region announces state changes.
+- **Narrow header.** [Design, 2026-12-02] The menu and the brand keep their width and the status
+  words give way with an ellipsis, so they never run under the traffic tiles (seen between 481 and
+  560 px). Below 480 px (a zoomed or docked window) the header keeps the menu, the logo, the status
+  mark, the update hint's mark and both traffic tiles; the brand's name and version and the update
+  hint's words leave (the window title names the app, Help its version, the hint keeps its name
+  and tooltip), and the actions keep their own width, which before let the status mark slide under
+  the traffic tile at 375 px. Below 360 px the traffic tiles narrow to what a rate needs. Measured
+  in the mock (`mixedStates`, headless Edge) at 1000, 640, 560, 520, 481, 480, 375 and 320 px,
+  light and dark: nothing overlaps and nothing leaves the window.
 - **Banner area.** [Design] At most one banner at a time, the most urgent; further problems are
   counted on it ("Noch 2 weitere Hinweise"). A banner has a title, one sentence and one or two
   buttons. Banners are the only place where problems appear in the window, so the person never
-  has to search.
+  has to search. When the banner that had the keyboard focus goes (an answer, a decision in its
+  dialog, a new recovery code, a call that ended it, stepping on with "Noch 2 weitere Hinweise"),
+  the focus goes to the next banner, else to the line below that says how the answer went, else to
+  the status `h1` (focusable with `tabindex="-1"`); an answer shown at once parks it on the heading
+  and moves it to the line once the engine has answered (`src/main/BannerArea.tsx`
+  `focusBannerArea`). Never under an open dialog and never when the person was elsewhere.
 - **Many folders.** [Design, owner 2026-11-28: "absolut benutzerfreundlich, einfach und schön ...
   da es viele Ordner werden können"] The folder head (heading with a quiet count, `main.folders.count`,
   "40" or "2 von 40" while searching, a polite status; the search; the view switch; "Neue Gruppe"
   before the first group; the button "+ Ordner hinzufügen" with its words, only the plus below
-  a list width of 420 px, where below 480 px the tools take a line of their own under the heading;
+  a list width of 420 px, where up to a list width of 700 px (2026-12-02, before: 480 px) the tools
+  take a line of their own under the heading (see "Total size");
   the group tabs; the state filter and, in the list, the column heads) stays at the top while the list scrolls, and `scroll-padding-top`
   keeps a row reached by the arrow keys out from under it. There is no "Ordner hinzufügen" row or
   card at the end of the list any more: at the end of a long list it was hard to reach, and the
@@ -864,6 +885,21 @@ The tray shows one state for the whole app, the most urgent across all folders. 
   focus on "Alle". Not kept: a new window shows every folder, so no folder is ever hidden by a
   choice made days ago. Below four folders the status column answers the question at a glance and
   there is no filter.
+- **Total size.** [Design, owner 2026-12-02: "Füge eine Gesamtkapazitätsanzeige wieviel MB/GB/TB
+  die Ordner gesamt sind"] After the count, "14 · 1,2 TB": the folders' sizes added up
+  (`src/main/listRules.ts` `sumSizes`, `folderSizeText`) and formatted like the rows
+  (`formatSize`). It sums the same folders as the count (the shown tab), so it always describes
+  the list below it; while a search or a filter narrows the list it names the part in sight of the
+  whole, "120 GB von 1,2 TB" (`main.size.of`), like "3 von 14", so a part is never read as the
+  total. A folder not scanned yet (`bytes` null) is left out and the sum says "mindestens 360 GB"
+  (`main.size.atLeast`); with no known size in sight there is no sum. The size is outside the
+  count's live region, since it changes with every scanned file. Up to a window of about 780 px
+  (the folder section's container at 700 px, the smallest window included) the tools take a line
+  of their own below the heading, whether a filter is on or not, so neither the size, the count
+  nor the search is cut and choosing a filter never moves the chips; measured in the mock
+  (`mixedStates`, German, headless Edge) from 320 to 1040 px with and without the filter "Fertig".
+  Should a longer language still not fit, the size is cut before the count (its tooltip keeps
+  the whole).
 - **Column heads and sort.** [Design, owner 2026-12-01] The list (not the cards) has quiet column
   heads in line with the rows: "Name" over the names, "Größe" right-aligned over the sizes,
   "Zustand" over the status column (`sort.*`). A click sorts by the column (names from A, the

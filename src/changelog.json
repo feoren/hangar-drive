@@ -44,6 +44,34 @@
         "ru": "Над списком папок можно отфильтровать их по состоянию: «Синхронизируются», «Готовы», «Ждёт тебя» или «Ожидание», у каждого фильтра указано количество. В виде списка щелчок по «Название», «Размер» или «Состояние» сортирует папки, второй щелчок меняет порядок на обратный; сортировка сохраняется.",
         "tr": "Klasör listesinin üstünde duruma göre süzebilirsin: Eşitleniyor, Hazır, Seni bekliyor veya Bekliyor, her biri sayısıyla. Liste görünümünde Ad, Boyut veya Durum’a tıklamak klasörleri sıralar, ikinci tıklama sırayı tersine çevirir; sıralama hatırlanır.",
         "zh": "你可以在文件夹列表上方按状态筛选：同步中、已完成、需要处理或等待中，每项都显示数量。在列表视图中，点击“名称”“大小”或“状态”即可排序，再点一次则反转顺序；排序方式会被记住。"
+      },
+      {
+        "de": "Neben der Zahl der Ordner steht jetzt, wie groß alle Ordner zusammen sind, in MB, GB oder TB. Suchst oder filterst du, siehst du die Größe der gezeigten Ordner und die aller Ordner.",
+        "en": "Next to the number of folders you now see how large all folders are together, in MB, GB or TB. While you search or filter, it shows the size of the folders in sight and of all folders.",
+        "el": "Δίπλα στον αριθμό των φακέλων βλέπεις τώρα πόσο μεγάλοι είναι όλοι οι φάκελοι μαζί, σε MB, GB ή TB. Όταν κάνεις αναζήτηση ή φιλτράρεις, δείχνει το μέγεθος των φακέλων που φαίνονται και όλων των φακέλων.",
+        "es": "Junto al número de carpetas ahora ves cuánto ocupan todas juntas, en MB, GB o TB. Mientras buscas o filtras, muestra el tamaño de las carpetas visibles y el de todas.",
+        "fr": "À côté du nombre de dossiers, tu vois maintenant la taille de tous les dossiers réunis, en Mo, Go ou To. Pendant une recherche ou un filtre, elle indique la taille des dossiers affichés et celle de tous les dossiers.",
+        "it": "Accanto al numero delle cartelle ora vedi quanto occupano tutte insieme, in MB, GB o TB. Mentre cerchi o filtri, mostra la dimensione delle cartelle visibili e quella di tutte.",
+        "ja": "フォルダー数の横に、すべてのフォルダーの合計サイズが MB、GB、TB で表示されるようになりました。検索や絞り込みの間は、表示中のフォルダーのサイズと全体のサイズを示します。",
+        "pl": "Obok liczby folderów widzisz teraz, ile zajmują wszystkie foldery razem, w MB, GB lub TB. Gdy szukasz albo filtrujesz, widać rozmiar pokazanych folderów i wszystkich folderów.",
+        "pt": "Ao lado do número de pastas, agora você vê o tamanho de todas as pastas juntas, em MB, GB ou TB. Enquanto você pesquisa ou filtra, aparece o tamanho das pastas exibidas e o de todas.",
+        "ru": "Рядом с числом папок теперь видно, сколько места занимают все папки вместе, в МБ, ГБ или ТБ. Во время поиска или фильтра показан размер видимых папок и всех папок.",
+        "tr": "Klasör sayısının yanında artık tüm klasörlerin toplam boyutunu MB, GB veya TB olarak görürsün. Arama ya da süzme sırasında görünen klasörlerin ve tüm klasörlerin boyutunu gösterir.",
+        "zh": "文件夹数量旁边现在会显示所有文件夹的总大小，单位为 MB、GB 或 TB。搜索或筛选时，会显示当前可见文件夹的大小和全部文件夹的大小。"
+      },
+      {
+        "de": "Das Fenster öffnet sich größer und in der Mitte des Bildschirms, aber nie größer als der Bildschirm. Die Kopfzeile bleibt auch in schmalen oder vergrößert angezeigten Fenstern ordentlich.",
+        "en": "The window opens larger and in the middle of the screen, but never larger than the screen. The header stays tidy in narrow or zoomed windows too.",
+        "el": "Το παράθυρο ανοίγει μεγαλύτερο και στη μέση της οθόνης, αλλά ποτέ μεγαλύτερο από την οθόνη. Η κεφαλίδα μένει τακτοποιημένη και σε στενά ή μεγεθυμένα παράθυρα.",
+        "es": "La ventana se abre más grande y en el centro de la pantalla, pero nunca más grande que la pantalla. El encabezado se mantiene ordenado también en ventanas estrechas o ampliadas.",
+        "fr": "La fenêtre s’ouvre plus grande et au centre de l’écran, mais jamais plus grande que l’écran. L’en-tête reste net aussi dans une fenêtre étroite ou agrandie par le zoom.",
+        "it": "La finestra si apre più grande e al centro dello schermo, ma mai più grande dello schermo. L’intestazione resta ordinata anche in finestre strette o ingrandite.",
+        "ja": "ウィンドウはより大きく画面の中央に開きますが、画面より大きくなることはありません。幅の狭いウィンドウや拡大表示でも、ヘッダーは整ったままです。",
+        "pl": "Okno otwiera się większe i na środku ekranu, ale nigdy większe niż ekran. Nagłówek pozostaje uporządkowany także w wąskich lub powiększonych oknach.",
+        "pt": "A janela abre maior e no centro da tela, mas nunca maior que a tela. O cabeçalho continua organizado também em janelas estreitas ou ampliadas.",
+        "ru": "Окно открывается крупнее и посередине экрана, но никогда не больше экрана. Заголовок остаётся аккуратным и в узких или увеличенных окнах.",
+        "tr": "Pencere daha büyük ve ekranın ortasında açılır, ama hiçbir zaman ekrandan büyük olmaz. Başlık dar ya da yakınlaştırılmış pencerelerde de düzenli kalır.",
+        "zh": "窗口现在以更大的尺寸在屏幕中央打开，但绝不会超过屏幕大小。在较窄或放大显示的窗口中，标题栏也保持整齐。"
       }
     ]
   },

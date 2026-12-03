@@ -4,7 +4,7 @@
 // sentence as the page heading and hear only changes of the state itself, never the per-file
 // counts (UX 12), through a separate live region.
 
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 import { preparingFolders } from "../domain/preparation";
 import { formatSize, formatTime } from "../format";
@@ -113,15 +113,25 @@ function useStatus() {
   return { state, sentence, short, lines, action };
 }
 
-/** The sentence as the page's heading and the live region, at the start of the content. */
-export function StatusHeading() {
+/**
+ * The sentence as the page's heading and the live region, at the start of the content. The heading
+ * takes the focus when an answered banner leaves nothing behind it (BannerArea.tsx
+ * `focusBannerArea`), so the focus starts again at the top of the content, not of the page.
+ */
+export function StatusHeading({
+  heading,
+}: {
+  readonly heading: RefObject<HTMLHeadingElement | null>;
+}) {
   const { state, sentence } = useStatus();
   // The live region keeps the sentence from the moment the state kind changed.
   const [announced, setAnnounced] = useState({ kind: state.kind, text: sentence });
   if (announced.kind !== state.kind) setAnnounced({ kind: state.kind, text: sentence });
   return (
     <>
-      <h1 className="sr-only">{sentence}</h1>
+      <h1 ref={heading} className="sr-only" tabIndex={-1}>
+        {sentence}
+      </h1>
       <p className="sr-only" role="status">
         {announced.text}
       </p>

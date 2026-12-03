@@ -1,8 +1,11 @@
-// The state filter and the column sort of the folder list (UX 6.3). Pure, so the rules are tested
-// without a DOM; the views only call these. A folder's state comes from the tone of its icon
-// (FolderList.tsx `folderLook`), so the filter never disagrees with the color and sign a row shows.
+// The state filter, the column sort and the summed size of the folder list (UX 6.3). Pure, so the
+// rules are tested without a DOM; the views only call these. A folder's state comes from the tone
+// of its icon (FolderList.tsx `folderLook`), so the filter never disagrees with the color and sign
+// a row shows.
 
 import type { Folder } from "../backend/types";
+import { formatSize } from "../format";
+import type { Language, Translate } from "../i18n";
 import type { FolderTone } from "./FolderList";
 
 /** What the filter bar sorts the folders into: one state per icon tone, the two alerts together. */
@@ -207,4 +210,47 @@ export function arrangeFolders(
   const counts = countStates(folders, options.toneOf);
   const filtered = filterByState(folders, options.filter, options.toneOf);
   return { counts, shown: sortFolders(filtered, options.sort, options) };
+}
+
+/** The folders' sizes added up. */
+export interface SizeSum {
+  readonly bytes: number;
+  /** False while a folder's size is not known yet (before its first scan): the sum is a floor. */
+  readonly complete: boolean;
+}
+
+/** The size of the folders together; null when none of their sizes is known yet. */
+export function sumSizes(folders: readonly Folder[]): SizeSum | null {
+  let bytes = 0;
+  let known = 0;
+  for (const folder of folders) {
+    if (folder.bytes === null) continue;
+    bytes += folder.bytes;
+    known += 1;
+  }
+  return known === 0 ? null : { bytes, complete: known === folders.length };
+}
+
+/**
+ * The size beside the folder count ("1.2 TB"): of the folders in sight, so it always describes the
+ * list below it. A search or a filter narrows it like the count, and then it names the whole as
+ * well ("120 GB of 1.2 TB"), so the part is never read as the total. A sum that leaves out a
+ * folder not scanned yet says "at least"; null while no size in sight is known.
+ */
+export function folderSizeText(
+  shown: readonly Folder[],
+  all: readonly Folder[],
+  narrowed: boolean,
+  language: Language,
+  t: Translate,
+): string | null {
+  const part = sumSizes(shown);
+  if (part === null) return null;
+  const text = (sum: SizeSum) => {
+    const size = formatSize(language, sum.bytes);
+    return sum.complete ? size : t("main.size.atLeast", { size });
+  };
+  if (!narrowed) return text(part);
+  // The shown folders are some of all, so the whole has a known size whenever the part has one.
+  return t("main.size.of", { shown: text(part), total: text(sumSizes(all) ?? part) });
 }

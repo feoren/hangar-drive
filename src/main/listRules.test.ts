@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import type { Folder, FolderStatus } from "../backend/types";
+import { createTranslator, LANGUAGES } from "../i18n";
 import { folderLook, type FolderAlert, type FolderTone } from "./FolderList";
 import {
   arrangeFolders,
   countStates,
   filterByState,
+  folderSizeText,
   folderState,
   formatSort,
   needsYouTone,
@@ -14,6 +16,7 @@ import {
   parseSort,
   sortFolders,
   STATE_FILTERS,
+  sumSizes,
   type FolderSort,
 } from "./listRules";
 
@@ -246,5 +249,68 @@ describe("arranging the folders in sight", () => {
     expect(counts.all).toBe(3);
     expect(counts.syncing).toBe(2);
     expect(names(shown)).toEqual(["Apfel", "Zebra"]);
+  });
+});
+
+describe("the size of the folders together", () => {
+  const GB = 1_000_000_000;
+  const de = createTranslator("de");
+  const sized = (id: string, gb: number | null) =>
+    folder(id, { bytes: gb === null ? null : gb * GB });
+  /** The text with the narrow and the no-break spaces `Intl` puts before a unit made plain. */
+  const sizeText = (...args: Parameters<typeof folderSizeText>) =>
+    folderSizeText(...args)?.replace(/[\u00a0\u202f]/g, " ") ?? null;
+
+  it("adds up every known size and says whether it knows them all", () => {
+    expect(sumSizes([sized("a", 1), sized("b", 2.5)])).toEqual({ bytes: 3.5 * GB, complete: true });
+    expect(sumSizes([sized("a", 1), sized("b", null)])).toEqual({ bytes: GB, complete: false });
+    // An empty folder is known to be empty: it counts as known.
+    expect(sumSizes([sized("a", 0)])).toEqual({ bytes: 0, complete: true });
+  });
+
+  it("knows no sum while no size is known, nor for no folders", () => {
+    expect(sumSizes([sized("a", null), sized("b", null)])).toBeNull();
+    expect(sumSizes([])).toBeNull();
+  });
+
+  it("names the size of the list, in the units of the rows", () => {
+    const list = [sized("a", 1000), sized("b", 200)];
+    expect(sizeText(list, list, false, "de", de)).toBe("1,2 TB");
+    expect(sizeText(list, list, false, "en", createTranslator("en"))).toBe("1.2 TB");
+    expect(sizeText([sized("a", 0.004)], [], false, "de", de)).toBe("4 MB");
+  });
+
+  it("calls a sum that leaves a folder out a floor, and shows none without a known size", () => {
+    expect(sizeText([sized("a", 360), sized("b", null)], [], false, "de", de)).toBe(
+      "mindestens 360 GB",
+    );
+    const unknown = [sized("a", null), sized("b", null)];
+    expect(sizeText(unknown, unknown, false, "de", de)).toBeNull();
+  });
+
+  it("names the part in sight of the whole while a search or a filter narrows the list", () => {
+    const all = [sized("a", 100), sized("b", 20), sized("c", 1080)];
+    const shown = all.slice(0, 2);
+    expect(sizeText(shown, all, true, "de", de)).toBe("120 GB von 1,2 TB");
+    expect(sizeText(shown, all, true, "en", createTranslator("en"))).toBe("120 GB of 1.2 TB");
+    // Each number says for itself whether it leaves a folder out.
+    const partly = [...all, sized("d", null)];
+    expect(sizeText(shown, partly, true, "de", de)).toBe("120 GB von mindestens 1,2 TB");
+    expect(sizeText([...shown, sized("d", null)], partly, true, "de", de)).toBe(
+      "mindestens 120 GB von mindestens 1,2 TB",
+    );
+    // Nothing in sight, or nothing in sight with a known size: no size, like no rows.
+    expect(sizeText([], all, true, "de", de)).toBeNull();
+    expect(sizeText([sized("d", null)], partly, true, "de", de)).toBeNull();
+  });
+
+  it("puts both sizes and the floor into the words of every language", () => {
+    const all = [sized("a", 100), sized("b", null)];
+    for (const language of LANGUAGES) {
+      const t = createTranslator(language);
+      const text = folderSizeText(all.slice(0, 1), all, true, language, t) ?? "";
+      expect(text, language).toMatch(/100.*100/);
+      expect(text, language).toContain(t("main.size.atLeast", { size: "" }).trim());
+    }
   });
 });

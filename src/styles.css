@@ -626,11 +626,12 @@ code.command {
   border-bottom: var(--hairline) solid var(--border);
 }
 
+/* The menu and the brand keep their width; the status gives way with its ellipsis. */
 .topbar-start {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 6px;
-  min-width: 0;
 }
 
 /* Laid out like Hangar's brand: the logo spans two lines, the name in bold above the version in
@@ -875,8 +876,10 @@ code.command {
   margin-right: 8px;
 }
 
+/* Never wider than its place in the header: a long status ends in an ellipsis instead of running
+   under the traffic tiles (seen between 481 and 560 px). */
 .status-button {
-  max-width: 22em;
+  max-width: min(22em, 100%);
   color: var(--text);
 }
 
@@ -1418,18 +1421,40 @@ code.command {
   margin: 0;
 }
 
-/* How many folders the tab holds, or how many of them the search found: quiet, after the title. */
-.section-count {
+/* How many folders the tab holds, or how many of them the search found, and their size: quiet,
+   after the title. A narrow head cuts the size short first; the count stays whole. */
+.section-meta {
+  display: flex;
   min-width: 0;
-  overflow: hidden;
   font-size: var(--text-s);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.section-count,
+.section-size {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.section-size {
+  flex-shrink: 1000;
+}
+
+.section-separator {
+  margin: 0 0.35em;
+}
+
+/* The tools take the room the heading, the count and the size leave (basis 0), so the search
+   field gives way first and the size is cut only once the search is at its smallest. Never
+   narrower than their controls, so the tools never run into each other. Below a 700 px container
+   they get a line of their own (the container rule further down). */
 .folder-tools {
+  flex: 1 1 0;
+  justify-content: flex-end;
+  min-width: min-content;
   margin-left: auto;
 }
 
@@ -2014,9 +2039,14 @@ code.command {
   .column-head.is-size:not([data-sorted]) {
     display: none;
   }
+}
 
-  /* The tools move below the heading and share its whole width, the search growing: in one line
-     they ran out of the window at 375 px and cut off the count and "Add folder". */
+/* Up to a window of about 780 px (the smallest window included) the tools move below the heading
+   and share its whole width, the search growing. In one line they ran out of the window at 375 px
+   and cut off the count and "Add folder"; with the total size beside the count, a filter cut the
+   size, the count and the search's placeholder already at 640 px. The breakpoint does not depend
+   on the filter, so choosing one never moves the chips under the pointer. */
+@container folders (max-width: 700px) {
   .folder-head .section-head {
     flex-wrap: wrap;
     row-gap: 8px;
@@ -3834,9 +3864,45 @@ label.setting-text {
     display: none;
   }
 
+  /* The header keeps the menu, the logo, the status mark, the update mark and both traffic tiles.
+     The brand's name and version give way (the window title names the app, Help its version), and
+     so do the update hint's words, which stay its name and tooltip. The actions keep their own
+     width, so the status mark never slides under the traffic tiles (seen at 375 px). */
+  .topbar {
+    padding-right: 10px;
+  }
+
+  .brand-name,
+  .brand-version,
+  .update-hint-label {
+    display: none;
+  }
+
+  .update-hint {
+    padding: 0 6px;
+  }
+
+  .topbar-actions,
+  .status {
+    flex: none;
+  }
+
   /* A narrower status column, so the name keeps room. */
   .row-status {
     max-width: 10em;
+  }
+}
+
+/* The narrowest view (320 px, a phone width or 200 % zoom of the smallest window): the traffic
+   tiles shrink to what a rate needs, so they fit beside the status mark. */
+@media (max-width: 360px) {
+  .traffic-gauge {
+    min-width: 4.6rem;
+    padding: 0 5px;
+  }
+
+  .status {
+    margin-right: 0;
   }
 }
 
