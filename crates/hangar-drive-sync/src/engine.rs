@@ -4633,6 +4633,36 @@ impl EngineCore {
 
     /// The folder's history, newest first, at most `limit` entries (`getTimeline`).
     pub fn get_timeline(&mut self, folder: &str, limit: usize) -> Result<Timeline, SyncError> {
+        self.timeline(folder, None, limit)
+    }
+
+    /// The history of the file at `path` ("All versions of this file"): of the folder's newest
+    /// `limit` entries, those that hold a new state of it, newest first. An entry that changed
+    /// only other files, or deleted this one, holds no version of it to restore; an entry whose
+    /// tree has expired cannot tell and only counts as expired.
+    pub fn get_file_timeline(
+        &mut self,
+        folder: &str,
+        path: &str,
+        limit: usize,
+    ) -> Result<Timeline, SyncError> {
+        let path: Vec<String> = path
+            .split('/')
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect();
+        if path.is_empty() {
+            return Err(SyncError::Invalid("path"));
+        }
+        self.timeline(folder, Some(&path), limit)
+    }
+
+    fn timeline(
+        &mut self,
+        folder: &str,
+        file: Option<&[String]>,
+        limit: usize,
+    ) -> Result<Timeline, SyncError> {
         let names = self.current_device_names();
         self.with_ctx(folder, |sync, cx| {
             let heads: Vec<crate::folder::TimelineRec> = sync
@@ -4651,11 +4681,19 @@ impl EngineCore {
                 trees.push(sync.tree_at(cx, &t.commit).ok());
             }
             for (i, t) in heads.iter().enumerate().take(limit.max(1)) {
-                let (changed, added, deleted) = match (trees.get(i), trees.get(i + 1)) {
-                    (Some(Some(now)), Some(Some(before))) => diff_counts(before, now),
-                    (Some(Some(now)), _) => (0, now.count_files() as u64, 0),
-                    _ => {
+                let now = trees.get(i).and_then(Option::as_ref);
+                let before = trees.get(i + 1).and_then(Option::as_ref);
+                let (changed, added, deleted) = match entry_view(now, before, file, diff_counts) {
+                    EntryView::Shown(counts) => counts,
+                    EntryView::Left => continue,
+                    // In the history of one file an expired entry is left out, and it counts
+                    // although it may never have touched the file: its tree is gone, so nothing
+                    // tells. "Older versions are gone" can thus overstate there, never hide one.
+                    EntryView::Expired => {
                         expired += 1;
+                        if file.is_some() {
+                            continue;
+                        }
                         (0, 0, 0)
                     }
                 };
@@ -5750,6 +5788,54 @@ fn diff_counts(before: &Tree, now: &Tree) -> (u64, u64, u64) {
     (changed, added, deleted)
 }
 
+/// What one timeline entry shows: its counts, nothing (an entry the history of one file leaves
+/// out) or that its tree has expired.
+#[derive(Debug, PartialEq, Eq)]
+enum EntryView {
+    Shown((u64, u64, u64)),
+    Left,
+    Expired,
+}
+
+/// The view of the entry with tree `now` over the next older tree `before`, for the whole folder
+/// or, with `file`, for the history of that path. `diff` counts the changes between two trees.
+fn entry_view(
+    now: Option<&Tree>,
+    before: Option<&Tree>,
+    file: Option<&[String]>,
+    diff: impl FnOnce(&Tree, &Tree) -> (u64, u64, u64),
+) -> EntryView {
+    let Some(now) = now else {
+        return EntryView::Expired;
+    };
+    // The cheap test first: of up to 500 entries the history of one file keeps few.
+    if let Some(path) = file {
+        if !holds_new_file_version(now, before, path) {
+            return EntryView::Left;
+        }
+    }
+    EntryView::Shown(match before {
+        Some(before) => diff(before, now),
+        None => (0, now.count_files() as u64, 0),
+    })
+}
+
+/// True when `now` holds a file at `path` whose content `before` (the next older entry, `None`
+/// for the oldest one known) does not hold there. The path decides, as in a restore, so a file
+/// written anew under the same name continues its history.
+fn holds_new_file_version(now: &Tree, before: Option<&Tree>, path: &[String]) -> bool {
+    let file_at = |tree: &Tree| {
+        tree.lookup(path)
+            .and_then(|id| tree.get(&id))
+            .and_then(|node| node.kind.file().copied())
+    };
+    match (file_at(now), before.and_then(file_at)) {
+        (Some(now), Some(before)) => !now.same_content(&before),
+        (Some(_), None) => true,
+        (None, _) => false,
+    }
+}
+
 /// Why a restore changed nothing, as the window says it; `WaitBudget` names no job yet.
 fn restore_refusal(error: SyncError) -> RestoreOutcome {
     match error {
@@ -5960,6 +6046,46 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Load check after the security review: the history of one file looks at up to 500 entries
+    // and keeps few of them, so the changes of an entry are counted only for the entries it
+    // keeps, never for the ones it leaves out.
+    #[test]
+    fn the_history_of_one_file_counts_only_the_entries_it_keeps() {
+        use crate::tree::tests::{file, id};
+        use crate::tree::{Node, ROOT};
+        let tree = |files: &[(u8, &str, u8)]| {
+            let mut tree = Tree::new();
+            for (n, name, version) in files {
+                tree.insert(id(*n), Node::file(ROOT, *name, file(*version)));
+            }
+            tree
+        };
+        let plan = vec!["plan.txt".to_owned()];
+        let before = tree(&[(1, "plan.txt", 1), (2, "other.txt", 2)]);
+        let only_other = tree(&[(1, "plan.txt", 1), (2, "other.txt", 3)]);
+        let new_plan = tree(&[(1, "plan.txt", 4), (2, "other.txt", 2)]);
+        let counted = std::cell::Cell::new(0);
+        let diff = |a: &Tree, b: &Tree| {
+            counted.set(counted.get() + 1);
+            diff_counts(a, b)
+        };
+
+        let left = entry_view(Some(&only_other), Some(&before), Some(&plan), diff);
+        assert_eq!(left, EntryView::Left);
+        assert_eq!(counted.get(), 0, "no count for an entry left out");
+        let shown = entry_view(Some(&new_plan), Some(&before), Some(&plan), diff);
+        assert_eq!(shown, EntryView::Shown((1, 0, 0)));
+        assert_eq!(counted.get(), 1);
+        // The folder's history counts every entry; an expired tree is no entry to count.
+        let all = entry_view(Some(&only_other), Some(&before), None, diff);
+        assert_eq!(all, EntryView::Shown((1, 0, 0)));
+        assert_eq!(
+            entry_view(None, Some(&before), None, diff),
+            EntryView::Expired
+        );
+        assert_eq!(counted.get(), 2);
+    }
 
     // Security re-check N-new-2: the answer to the question before syncing an excluded directory
     // again holds only while the server's head is the same and no more entries meet.

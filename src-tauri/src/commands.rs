@@ -2304,17 +2304,22 @@ pub async fn ignore_name_issue(shell: State<'_, Shell>, issue_id: String) -> Ans
 // ---------------------------------------------------------------------------------------------
 // Restore
 
-/// The folder's history; `path` (the history of one file) is not narrowed yet, the window
-/// filters the tree of each entry itself.
+/// The folder's history, or with `path` only the entries that hold a version of that file.
 #[tauri::command]
 pub async fn get_timeline(
     shell: State<'_, Shell>,
     folder_id: String,
     path: Option<String>,
 ) -> Answer<Timeline> {
-    let _ = path;
+    timeline_of(&shell, folder_id, path).await
+}
+
+async fn timeline_of(shell: &Shell, folder_id: String, path: Option<String>) -> Answer<Timeline> {
     shell
-        .engine(move |core| core.get_timeline(&folder_id, TIMELINE_LIMIT))
+        .engine(move |core| match path {
+            Some(path) => core.get_file_timeline(&folder_id, &path, TIMELINE_LIMIT),
+            None => core.get_timeline(&folder_id, TIMELINE_LIMIT),
+        })
         .await
 }
 
@@ -4262,6 +4267,51 @@ mod tests {
         assert!(
             disk.read_all(&name(0)) == Some(doc(0)),
             "the server's state is back"
+        );
+    }
+
+    // "All versions of this file": the window's `path` reaches the engine. The command once
+    // dropped it, and the filtered view listed every entry of the folder.
+    #[test]
+    fn the_timeline_of_one_file_lists_only_its_entries() {
+        let disk = std::sync::Arc::new(hangar_drive_sync::memory::MemFs::new(true));
+        let (shell, _events) = set_up_shell_on(Some(std::sync::Arc::clone(&disk)));
+        disk.user_write(&["plan.txt".to_owned()], b"1");
+        let folder = tauri::async_runtime::block_on(
+            shell.engine(|core| core.add_folder("mem:/Docs", "Docs")),
+        )
+        .unwrap();
+        tauri::async_runtime::block_on(shell.engine(|core| {
+            core.tick();
+            Ok(())
+        }))
+        .unwrap();
+        // The clock of the test engine stands still: the same place again asks for the full
+        // scan that finds the new file.
+        disk.user_write(&["other.txt".to_owned()], b"o");
+        let probe = folder.clone();
+        tauri::async_runtime::block_on(shell.engine(move |core| {
+            assert!(core.relocate_folder(&probe, "mem:/Docs")?);
+            core.tick();
+            Ok(())
+        }))
+        .unwrap();
+
+        let all = tauri::async_runtime::block_on(timeline_of(&shell, folder.clone(), None))
+            .unwrap()
+            .entries;
+        let plan = tauri::async_runtime::block_on(timeline_of(
+            &shell,
+            folder,
+            Some("plan.txt".to_owned()),
+        ))
+        .unwrap()
+        .entries;
+        assert!(all.len() >= 2, "{all:?}");
+        assert_eq!(plan.len(), 1, "{plan:?}");
+        assert_ne!(
+            plan[0].id, all[0].id,
+            "the newest entry only added other.txt"
         );
     }
 

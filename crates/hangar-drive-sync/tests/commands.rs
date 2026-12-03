@@ -389,6 +389,58 @@ fn a_folder_deleted_everywhere_comes_back() {
     assert!(a.restore_deleted_folder(&folder).is_err());
 }
 
+// "All versions of this file" lists only the entries that hold a new state of that file: not
+// the entries that changed other files, and not the one that deleted it.
+#[test]
+fn the_history_of_one_file_lists_only_its_own_versions() {
+    let world = World::new();
+    let (mut a, mut b, folder) = two_devices(&world);
+    let disk = world.disk("mem:/a/Docs");
+    disk.user_write(&p(&["other.txt"]), b"o1");
+    world.settle(&mut [&mut a, &mut b]);
+    disk.user_write(&p(&["plan.txt"]), b"v2");
+    world.settle(&mut [&mut a, &mut b]);
+    disk.user_write(&p(&["other.txt"]), b"o2");
+    world.settle(&mut [&mut a, &mut b]);
+    disk.user_delete(&p(&["plan.txt"]));
+    world.settle(&mut [&mut a, &mut b]);
+    assert!(a.get_timeline(&folder, 50).unwrap().entries.len() >= 5);
+
+    let history = a.get_file_timeline(&folder, "plan.txt", 50).unwrap();
+    assert_eq!(history.entries.len(), 2, "two versions of plan.txt");
+    let contents: Vec<Vec<u8>> = history
+        .entries
+        .iter()
+        .map(|entry| {
+            let RestoreOutcome::Done { .. } =
+                a.restore_file(&folder, &entry.id, "plan.txt").unwrap()
+            else {
+                panic!("restore");
+            };
+            world.settle(&mut [&mut a, &mut b]);
+            let data = world
+                .disk("mem:/b/Docs")
+                .read_all(&p(&["plan.txt"]))
+                .unwrap();
+            world.disk("mem:/a/Docs").user_delete(&p(&["plan.txt"]));
+            world.settle(&mut [&mut a, &mut b]);
+            data
+        })
+        .collect();
+    assert_eq!(
+        contents,
+        vec![b"v2".to_vec(), b"v1".to_vec()],
+        "newest first"
+    );
+
+    // A path no entry holds has no history.
+    assert!(a
+        .get_file_timeline(&folder, "missing.txt", 50)
+        .unwrap()
+        .entries
+        .is_empty());
+}
+
 // UX 9.1: a restore the upload budget holds back waits as a job, runs by itself later, and can
 // be cancelled.
 #[test]
