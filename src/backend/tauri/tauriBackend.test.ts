@@ -352,6 +352,49 @@ describe("tauri backend", () => {
     await expect(new TauriBackend(busy).resume()).rejects.toMatchObject({ code: "busy" });
   });
 
+  // Security review 0.2.0, low: the shell runs each command on a worker of its own, so two quick
+  // changes of a setting could take effect in either order. The window sends a setting only once
+  // the one before has answered, so the last choice is the one that stays; a failed one does not
+  // hold the next back.
+  it("sends a setting only after the one before has answered", async () => {
+    const sent: { command: string; args: Record<string, unknown> | undefined }[] = [];
+    const answers: { resolve: () => void; reject: (error: Error) => void }[] = [];
+    const invoke: Invoke = (command, args) => {
+      sent.push({ command, args });
+      return new Promise((resolve, reject) => {
+        answers.push({
+          resolve: () => {
+            resolve(null);
+          },
+          reject,
+        });
+      });
+    };
+    const backend = new TauriBackend(invoke);
+    const first = backend.setShowTraffic(false);
+    const second = backend.setFolderGroups([]);
+    const third = backend.setShowTraffic(true);
+    await vi.waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(sent.map((call) => call.command)).toEqual(["set_show_traffic"]);
+    answers[0]?.reject(new Error("disk full"));
+    await expect(first).rejects.toMatchObject({ code: "unexpected" });
+    await vi.waitFor(() => {
+      expect(sent).toHaveLength(2);
+    });
+    expect(sent[1]?.command).toBe("set_folder_groups");
+    answers[1]?.resolve();
+    await second;
+    await vi.waitFor(() => {
+      expect(sent).toHaveLength(3);
+    });
+    expect(sent[2]).toEqual({ command: "set_show_traffic", args: { on: true } });
+    answers[2]?.resolve();
+    await third;
+  });
+
   it("delivers checked events and drops unreadable ones", async () => {
     const box: { handler: ((payload: unknown) => void) | null } = { handler: null };
     const listen: Listen = (channel, next) => {

@@ -1,7 +1,7 @@
 //! What the shell keeps between commands: the engine handle, its settings file, the recovery
 //! code on screen, open pairing links, the newest snapshot and the notification policy.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
@@ -18,6 +18,32 @@ use crate::settings::Stored;
 const MAX_OFFERS: usize = 8;
 /// Folder places the window holds a token for; older ones fall out.
 const MAX_PLACES: usize = 32;
+
+/// The writes of the settings file. Every command changes the settings under their lock and then
+/// writes a copy on a blocking thread; two quick changes could write their copies in either order,
+/// and the older one would land last (security review 0.2.0, low finding). So each copy is
+/// numbered when it is taken, under the settings lock, and never written over a newer one: one
+/// write at a time, which also keeps two writes off the one temporary file.
+#[derive(Debug, Default)]
+struct SettingsWrites {
+    /// The number of the last copy taken.
+    taken: AtomicU64,
+    /// The number of the copy the file holds.
+    written: Mutex<u64>,
+}
+
+impl SettingsWrites {
+    /// Writes copy `number` unless the file holds a newer one already.
+    fn write(&self, path: &Path, stored: &Stored, number: u64) -> std::io::Result<()> {
+        let mut written = lock(&self.written);
+        if number < *written {
+            return Ok(());
+        }
+        stored.save(path)?;
+        *written = number;
+        Ok(())
+    }
+}
 
 /// Folder places the backend chose (a picked folder, the proposed default, the proposed place
 /// of an account folder), each behind a random token (security review L2). The window only ever
@@ -125,6 +151,7 @@ pub struct Shell {
     pub tz_offset_minutes: i32,
     pub settings_path: Option<PathBuf>,
     pub settings: Mutex<Stored>,
+    settings_writes: Arc<SettingsWrites>,
     pub shown: Mutex<Option<ShownCode>>,
     offers: Mutex<Vec<(String, String)>>,
     /// The device name chosen before the device belongs to an account (pairing, recovery).
@@ -181,6 +208,7 @@ impl Shell {
             tz_offset_minutes,
             settings_path,
             settings: Mutex::new(settings),
+            settings_writes: Arc::default(),
             shown: Mutex::new(None),
             offers: Mutex::new(Vec::new()),
             device_name: Mutex::new(None),
@@ -297,11 +325,21 @@ impl Shell {
             .map(|(_, l)| l.clone())
     }
 
+    /// A copy of the settings to write, with its number in the order of the changes.
+    fn settings_copy(&self) -> (Stored, u64) {
+        let settings = lock(&self.settings);
+        let number = self.settings_writes.taken.fetch_add(1, Ordering::SeqCst) + 1;
+        (settings.clone(), number)
+    }
+
     pub fn save_settings(&self) -> Result<(), CommandError> {
         let Some(path) = &self.settings_path else {
             return Err(CommandError::unexpected("no config folder"));
         };
-        lock(&self.settings).save(path).map_err(CommandError::from)
+        let (stored, number) = self.settings_copy();
+        self.settings_writes
+            .write(path, &stored, number)
+            .map_err(CommandError::from)
     }
 
     /// [`Shell::save_settings`] for a command: the file is written on a blocking thread from a
@@ -310,8 +348,9 @@ impl Shell {
         let Some(path) = self.settings_path.clone() else {
             return Err(CommandError::unexpected("no config folder"));
         };
-        let stored = lock(&self.settings).clone();
-        tauri::async_runtime::spawn_blocking(move || stored.save(&path))
+        let (stored, number) = self.settings_copy();
+        let writes = Arc::clone(&self.settings_writes);
+        tauri::async_runtime::spawn_blocking(move || writes.write(&path, &stored, number))
             .await
             .map_err(|e| CommandError::unexpected(e.to_string()))?
             .map_err(CommandError::from)
@@ -362,6 +401,66 @@ mod tests {
 
     fn shell() -> Shell {
         Shell::new(Err("not started".into()), 0, None, Stored::default())
+    }
+
+    fn settings_file(name: &str) -> PathBuf {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join(".tmp")
+            .join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        dir.join(crate::settings::FILE_NAME)
+    }
+
+    // Security review 0.2.0, low: of two quick changes, the copy of the first may reach the disk
+    // after the copy of the second; the file still keeps the second.
+    #[test]
+    fn an_older_copy_of_the_settings_never_overwrites_a_newer_one() {
+        let path = settings_file("settings-order");
+        let shell = Shell::new(
+            Err("not started".into()),
+            0,
+            Some(path.clone()),
+            Stored::default(),
+        );
+        lock(&shell.settings).recovery_reminded_ms = Some(1);
+        let (older, first) = shell.settings_copy();
+        lock(&shell.settings).recovery_reminded_ms = Some(2);
+        let (newer, second) = shell.settings_copy();
+        shell.settings_writes.write(&path, &newer, second).unwrap();
+        shell.settings_writes.write(&path, &older, first).unwrap();
+        assert_eq!(Stored::load(&path).recovery_reminded_ms, Some(2));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    // Many saves at once, as from quick clicks: none fails on the shared temporary file, and the
+    // file ends with the last change.
+    #[test]
+    fn saves_at_once_end_with_the_last_change() {
+        let path = settings_file("settings-at-once");
+        let shell = Arc::new(Shell::new(
+            Err("not started".into()),
+            0,
+            Some(path.clone()),
+            Stored::default(),
+        ));
+        let threads: Vec<_> = (1..=16)
+            .map(|i| {
+                let shell = Arc::clone(&shell);
+                std::thread::spawn(move || {
+                    lock(&shell.settings).recovery_reminded_ms = Some(i);
+                    tauri::async_runtime::block_on(shell.save_settings_off_thread())
+                })
+            })
+            .collect();
+        for thread in threads {
+            thread.join().unwrap().unwrap();
+        }
+        assert_eq!(
+            Stored::load(&path).recovery_reminded_ms,
+            lock(&shell.settings).recovery_reminded_ms
+        );
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]

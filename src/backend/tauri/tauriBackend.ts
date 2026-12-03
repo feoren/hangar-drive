@@ -64,6 +64,8 @@ export class TauriBackend implements Backend {
   private readonly invokeFn: Invoke;
   private readonly listenFn: Listen;
   private readonly reported = new Set<string>();
+  /** The last settings change sent; the next one waits for its answer (`saveSetting`). */
+  private settingsTurn: Promise<unknown> = Promise.resolve();
 
   constructor(invokeFn: Invoke = defaultInvoke, listenFn: Listen = defaultListen) {
     this.invokeFn = invokeFn;
@@ -98,6 +100,17 @@ export class TauriBackend implements Backend {
 
   private run(method: string, args: Record<string, unknown> = {}): Promise<null> {
     return this.call(method, args, d.nothing);
+  }
+
+  /**
+   * A change of the settings file, sent once the one before has answered: the shell runs every
+   * command on a worker of its own, so two sent at once could take effect in either order and an
+   * older choice would stay. A failed change does not hold the next one back.
+   */
+  private saveSetting(method: string, args: Record<string, unknown>): Promise<null> {
+    const sent = this.settingsTurn.catch(() => undefined).then(() => this.run(method, args));
+    this.settingsTurn = sent;
+    return sent;
   }
 
   getSnapshot() {
@@ -501,20 +514,20 @@ export class TauriBackend implements Backend {
     return this.call("setAutostart", { on }, d.confirmation);
   }
   async setLanguage(language: Language | "system") {
-    await this.run("setLanguage", { language });
+    await this.saveSetting("setLanguage", { language });
   }
 
   async setFolderView(view: FolderView) {
-    await this.run("setFolderView", { view });
+    await this.saveSetting("setFolderView", { view });
   }
   async setShowTraffic(on: boolean) {
-    await this.run("setShowTraffic", { on });
+    await this.saveSetting("setShowTraffic", { on });
   }
   async setAutoUpdateCheck(on: boolean) {
-    await this.run("setAutoUpdateCheck", { on });
+    await this.saveSetting("setAutoUpdateCheck", { on });
   }
   async setFolderGroups(groups: readonly FolderGroup[]) {
-    await this.run("setFolderGroups", { groups });
+    await this.saveSetting("setFolderGroups", { groups });
   }
   getAbout() {
     return this.call("getAbout", {}, d.about);
