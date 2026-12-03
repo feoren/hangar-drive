@@ -3,9 +3,11 @@
 //! the environment a start from the file manager would get, and where the installer put Drive.
 //!
 //! - Windows: the program is opened without following a link and shared for reading only, so
-//!   nobody can replace or delete it between the check and the start. Its DACL and the DACL of
-//!   every folder above it must not allow Everyone, Authenticated Users, Users or Interactive to
-//!   write, delete or change the permissions ([`ace_lets_others_write`]).
+//!   nobody can replace or delete it between the check and the start. The program and every
+//!   folder above it must be owned by this user, SYSTEM, the administrators or TrustedInstaller
+//!   ([`owner_trusted`]: the owner may always change the permissions), and their DACLs must allow
+//!   nobody but these and CREATOR OWNER to write, delete or change the permissions or the owner
+//!   ([`ace_lets_others_write`]).
 //! - Unix: the program and every folder above it are no link, belong to this user or to root and
 //!   are writable by neither group nor others; the program is executable.
 
@@ -34,12 +36,13 @@ impl CheckedProgram {
 /// Opens and checks the program `exe` (an absolute path on a local drive, family.rs).
 pub fn checked_program(exe: &Path) -> Option<CheckedProgram> {
     let held = open_program(exe).ok()?;
+    let me = Me::current()?;
     let ancestors_safe = exe
         .ancestors()
         .skip(1)
         .filter(|dir| !dir.as_os_str().is_empty())
-        .all(safe_folder);
-    (ancestors_safe && safe_file(&held)).then(|| CheckedProgram {
+        .all(|dir| safe_folder(dir, &me));
+    (ancestors_safe && safe_file(&held, &me)).then(|| CheckedProgram {
         path: exe.to_path_buf(),
         _held: held,
     })
@@ -48,15 +51,60 @@ pub fn checked_program(exe: &Path) -> Option<CheckedProgram> {
 // ---------------------------------------------------------------------------------------------
 // Windows
 
-/// The well known groups that stand for other people on this computer: Everyone, Authenticated
-/// Users, the built-in Users and Interactive.
+/// The user this process runs as, read once per check: on Windows its SID.
+#[cfg(windows)]
+struct Me(String);
+
+#[cfg(windows)]
+impl Me {
+    /// `None` when the token cannot be read: then nothing passes.
+    fn current() -> Option<Self> {
+        current_user_sid().map(Self)
+    }
+}
+
+/// Who may own the program or a folder above it besides this user: SYSTEM, the built-in
+/// administrators and TrustedInstaller. The owner may always change the permissions, whatever
+/// the DACL says, so an object another user owns is open to that user.
+#[cfg(any(windows, test))]
+pub const TRUSTED_OWNERS: [&str; 3] = [
+    "S-1-5-18",
+    "S-1-5-32-544",
+    "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+];
+
+/// Whether `owner` (a SID) may own the program or a folder above it; `own` is this user's SID.
+/// CREATOR OWNER is a placeholder for a DACL entry, never a real owner.
+#[cfg(any(windows, test))]
+pub fn owner_trusted(owner: &str, own: &str) -> bool {
+    !owner.is_empty() && (owner == own || TRUSTED_OWNERS.contains(&owner))
+}
+
+/// Who besides this user may change the program or a folder above it: SYSTEM, the built-in
+/// administrators, TrustedInstaller (the owner of the system's own files) and CREATOR OWNER (a
+/// placeholder that only hands rights down to whoever creates a child). Everyone else counts as
+/// someone who could swap the program: a list of the risky groups would miss one it does not name
+/// (security review before 0.2.2).
 // The ACL rule is Windows' own; it is compiled elsewhere for its tests only.
 #[cfg(any(windows, test))]
-pub const OTHERS: [&str; 4] = ["S-1-1-0", "S-1-5-11", "S-1-5-32-545", "S-1-5-4"];
+pub const TRUSTED: [&str; 4] = [
+    "S-1-5-18",
+    "S-1-5-32-544",
+    "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+    "S-1-3-0",
+];
 
-/// `ACCESS_ALLOWED_ACE_TYPE` (winnt.h); the other kinds of ACE allow nothing or are no file ACEs.
+/// `ACCESS_ALLOWED_ACE_TYPE` (winnt.h).
 #[cfg(any(windows, test))]
 const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
+/// `ACCESS_ALLOWED_CALLBACK_ACE_TYPE` (winnt.h): laid out like an allowing ACE, with a condition
+/// after the SID that may well hold.
+#[cfg(any(windows, test))]
+const ACCESS_ALLOWED_CALLBACK_ACE_TYPE: u8 = 0x9;
+/// The denying types (winnt.h): `ACCESS_DENIED_ACE_TYPE`, `ACCESS_DENIED_OBJECT_ACE_TYPE`,
+/// `ACCESS_DENIED_CALLBACK_ACE_TYPE`, `ACCESS_DENIED_CALLBACK_OBJECT_ACE_TYPE`. They allow nothing.
+#[cfg(any(windows, test))]
+const DENYING_ACE_TYPES: [u8; 4] = [0x1, 0x6, 0xA, 0xC];
 /// `INHERIT_ONLY_ACE` (winnt.h): the entry is only handed down and does not apply to the object.
 #[cfg(any(windows, test))]
 const INHERIT_ONLY_ACE: u8 = 0x08;
@@ -73,22 +121,41 @@ const GENERIC_WRITE: u32 = 0x4000_0000;
 /// On a file: `FILE_WRITE_DATA`, `FILE_APPEND_DATA`, `FILE_WRITE_EA`, `FILE_WRITE_ATTRIBUTES`.
 #[cfg(any(windows, test))]
 const FILE_WRITES: u32 = 0x0002 | 0x0004 | 0x0010 | 0x0100;
-/// On a folder: `FILE_ADD_FILE` and `FILE_DELETE_CHILD`. Not `FILE_ADD_SUBDIRECTORY`: a new
-/// folder cannot take the place of one that exists, and `C:\` grants it to Authenticated Users.
+/// On a folder: `FILE_ADD_FILE`, `FILE_WRITE_EA`, `FILE_DELETE_CHILD` and
+/// `FILE_WRITE_ATTRIBUTES`. Not `FILE_ADD_SUBDIRECTORY`: a new folder cannot take the place of
+/// one that exists, and `C:\` grants it to Authenticated Users.
 #[cfg(any(windows, test))]
-const FOLDER_WRITES: u32 = 0x0002 | 0x0040;
+const FOLDER_WRITES: u32 = 0x0002 | 0x0010 | 0x0040 | 0x0100;
 
-/// Whether one ACE lets someone else on this computer change the object: an allowing entry that
-/// applies to the object itself, for one of [`OTHERS`], with a right to write, delete or change
-/// its permissions or owner.
+/// Whether one ACE lets someone else on this computer change the object. An entry only handed
+/// down and a denying entry do not. An allowing entry (plain or callback) does when it is for
+/// anyone but this user (`own`, its SID) and [`TRUSTED`] and grants a right to write, delete or
+/// change the permissions or the owner. Any other type is one the check cannot read, so it
+/// counts as unsafe; `sid` and `mask` are not read for it.
 #[cfg(any(windows, test))]
-pub fn ace_lets_others_write(sid: &str, ace_type: u8, flags: u8, mask: u32, folder: bool) -> bool {
+pub fn ace_lets_others_write(
+    sid: &str,
+    own: &str,
+    ace_type: u8,
+    flags: u8,
+    mask: u32,
+    folder: bool,
+) -> bool {
+    if flags & INHERIT_ONLY_ACE != 0 || DENYING_ACE_TYPES.contains(&ace_type) {
+        return false;
+    }
+    if !allows_like_a_plain_ace(ace_type) {
+        return true;
+    }
     let writes = if folder { FOLDER_WRITES } else { FILE_WRITES };
     let dangerous = writes | DELETE | WRITE_DAC | WRITE_OWNER | GENERIC_ALL | GENERIC_WRITE;
-    ace_type == ACCESS_ALLOWED_ACE_TYPE
-        && flags & INHERIT_ONLY_ACE == 0
-        && OTHERS.contains(&sid)
-        && mask & dangerous != 0
+    mask & dangerous != 0 && sid != own && !TRUSTED.contains(&sid)
+}
+
+/// The allowing types laid out as `ACCESS_ALLOWED_ACE`: header, mask, SID.
+#[cfg(any(windows, test))]
+fn allows_like_a_plain_ace(ace_type: u8) -> bool {
+    ace_type == ACCESS_ALLOWED_ACE_TYPE || ace_type == ACCESS_ALLOWED_CALLBACK_ACE_TYPE
 }
 
 #[cfg(windows)]
@@ -115,82 +182,102 @@ fn is_reparse(meta: &fs::Metadata) -> bool {
     meta.file_type().is_symlink() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
 }
 
-/// The held program's DACL, read from the handle.
+/// What the check reads of an object: its owner and its DACL.
 #[cfg(windows)]
-fn safe_file(file: &File) -> bool {
+const OWNER_AND_DACL: windows_sys::Win32::Security::OBJECT_SECURITY_INFORMATION =
+    windows_sys::Win32::Security::OWNER_SECURITY_INFORMATION
+        | windows_sys::Win32::Security::DACL_SECURITY_INFORMATION;
+
+/// The held program's owner and DACL, read from the handle.
+#[cfg(windows)]
+fn safe_file(file: &File, me: &Me) -> bool {
     use std::os::windows::io::AsRawHandle as _;
     use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT};
-    use windows_sys::Win32::Security::DACL_SECURITY_INFORMATION;
+    let mut owner = std::ptr::null_mut();
     let mut dacl = std::ptr::null_mut();
     let mut descriptor = std::ptr::null_mut();
-    // SAFETY: the handle is open for reading (which includes READ_CONTROL) for the call; the out
-    // pointers are valid; only the DACL is asked for, the other pointers may be null.
+    // SAFETY: the handle is open for reading (which includes READ_CONTROL, all that owner and
+    // DACL need) for the call; the out pointers are valid; the group and the SACL are not asked
+    // for, so their pointers may be null.
     let status = unsafe {
         GetSecurityInfo(
             file.as_raw_handle(),
             SE_FILE_OBJECT,
-            DACL_SECURITY_INFORMATION,
-            std::ptr::null_mut(),
+            OWNER_AND_DACL,
+            &mut owner,
             std::ptr::null_mut(),
             &mut dacl,
             std::ptr::null_mut(),
             &mut descriptor,
         )
     };
-    judge_dacl(status, dacl, descriptor, false)
+    judge_security(status, owner, dacl, descriptor, false, me)
 }
 
-/// A folder above the program: a folder, no link or junction, and a DACL that keeps others out.
+/// A folder above the program: a folder, no link or junction, a trusted owner and a DACL that
+/// keeps others out.
 #[cfg(windows)]
-fn safe_folder(dir: &Path) -> bool {
+fn safe_folder(dir: &Path, me: &Me) -> bool {
     use std::os::windows::ffi::OsStrExt as _;
     use windows_sys::Win32::Security::Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT};
-    use windows_sys::Win32::Security::DACL_SECURITY_INFORMATION;
     match fs::symlink_metadata(dir) {
         Ok(meta) if meta.is_dir() && !is_reparse(&meta) => {}
         _ => return false,
     }
     let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut owner = std::ptr::null_mut();
     let mut dacl = std::ptr::null_mut();
     let mut descriptor = std::ptr::null_mut();
-    // SAFETY: `wide` is NUL-terminated and outlives the call; the out pointers are valid; only
-    // the DACL is asked for.
+    // SAFETY: `wide` is NUL-terminated and outlives the call; the out pointers are valid; the
+    // group and the SACL are not asked for.
     let status = unsafe {
         GetNamedSecurityInfoW(
             wide.as_ptr(),
             SE_FILE_OBJECT,
-            DACL_SECURITY_INFORMATION,
-            std::ptr::null_mut(),
+            OWNER_AND_DACL,
+            &mut owner,
             std::ptr::null_mut(),
             &mut dacl,
             std::ptr::null_mut(),
             &mut descriptor,
         )
     };
-    judge_dacl(status, dacl, descriptor, true)
+    judge_security(status, owner, dacl, descriptor, true, me)
 }
 
-/// Whether a DACL the security API returned keeps others out; frees the descriptor. A failed
-/// call and a missing DACL (which allows everyone everything) both count as unsafe.
+/// Whether the owner and the DACL the security API returned keep others out; frees the
+/// descriptor. A failed call, a missing or unreadable owner and a missing DACL (which allows
+/// everyone everything) all count as unsafe.
 #[cfg(windows)]
-fn judge_dacl(
+fn judge_security(
     status: u32,
+    owner: windows_sys::Win32::Security::PSID,
     dacl: *mut windows_sys::Win32::Security::ACL,
     descriptor: windows_sys::Win32::Security::PSECURITY_DESCRIPTOR,
     folder: bool,
+    me: &Me,
 ) -> bool {
     use windows_sys::Win32::Foundation::LocalFree;
-    let safe = status == 0 && !dacl.is_null() && !dacl_lets_others_write(dacl, folder);
+    // The owner and the DACL point into the descriptor, which lives until it is freed below.
+    let safe = status == 0
+        && !owner.is_null()
+        && sid_text(owner).is_some_and(|owner| owner_trusted(&owner, &me.0))
+        && !dacl.is_null()
+        && !dacl_lets_others_write(dacl, folder, &me.0);
     if !descriptor.is_null() {
         // SAFETY: the descriptor was allocated by the security API for this caller and is not
-        // used after this; the DACL points into it and is not used either.
+        // used after this; the owner and the DACL point into it and are not used either.
         unsafe { LocalFree(descriptor) };
     }
     safe
 }
 
 #[cfg(windows)]
-fn dacl_lets_others_write(dacl: *mut windows_sys::Win32::Security::ACL, folder: bool) -> bool {
+fn dacl_lets_others_write(
+    dacl: *mut windows_sys::Win32::Security::ACL,
+    folder: bool,
+    own: &str,
+) -> bool {
     use windows_sys::Win32::Security::{GetAce, ACCESS_ALLOWED_ACE, ACE_HEADER};
     // SAFETY: `dacl` is a valid ACL inside a descriptor the security API returned.
     let count = unsafe { (*dacl).AceCount };
@@ -203,18 +290,56 @@ fn dacl_lets_others_write(dacl: *mut windows_sys::Win32::Security::ACL, folder: 
         }
         // SAFETY: every ACE starts with an ACE_HEADER.
         let header = unsafe { *ace.cast::<ACE_HEADER>() };
-        if header.AceType != ACCESS_ALLOWED_ACE_TYPE {
-            return false;
+        if !allows_like_a_plain_ace(header.AceType) {
+            // Denying, only handed down, or a layout this check does not read: the rule decides
+            // from type and flags alone.
+            return ace_lets_others_write("", own, header.AceType, header.AceFlags, 0, folder);
         }
         let allowed = ace.cast::<ACCESS_ALLOWED_ACE>();
-        // SAFETY: an ACE of this type is an ACCESS_ALLOWED_ACE; its SID starts at `SidStart`
-        // and lies within the ACE.
+        // SAFETY: an ACE of these types is laid out as an ACCESS_ALLOWED_ACE (a callback ACE
+        // only adds its condition after the SID); its SID starts at `SidStart` and lies within
+        // the ACE.
         let (mask, sid) = unsafe { ((*allowed).Mask, std::ptr::addr_of_mut!((*allowed).SidStart)) };
         let Some(sid) = sid_text(sid.cast()) else {
             return true;
         };
-        ace_lets_others_write(&sid, header.AceType, header.AceFlags, mask, folder)
+        ace_lets_others_write(&sid, own, header.AceType, header.AceFlags, mask, folder)
     })
+}
+
+/// The SID of the user this process runs as, from its token (`TokenUser`).
+#[cfg(windows)]
+fn current_user_sid() -> Option<String> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    let mut token = std::ptr::null_mut();
+    // SAFETY: the pseudo handle of this process needs no closing; `token` is a valid out pointer.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+        return None;
+    }
+    // TOKEN_USER and the SID behind it; u64 units keep the buffer aligned for the struct.
+    let mut buffer = [0u64; 64];
+    let mut needed = 0u32;
+    // SAFETY: `token` is open with TOKEN_QUERY; the buffer holds the size passed (512 bytes, more
+    // than a TOKEN_USER with the largest SID of 68 bytes needs).
+    let read = unsafe {
+        GetTokenInformation(
+            token,
+            TokenUser,
+            buffer.as_mut_ptr().cast(),
+            std::mem::size_of_val(&buffer) as u32,
+            &mut needed,
+        )
+    };
+    // SAFETY: `token` was opened above and is not used after this.
+    unsafe { CloseHandle(token) };
+    if read == 0 {
+        return None;
+    }
+    // SAFETY: on success the buffer starts with a TOKEN_USER whose SID points into the buffer.
+    let sid = unsafe { (*buffer.as_ptr().cast::<TOKEN_USER>()).User.Sid };
+    sid_text(sid)
 }
 
 /// A SID as text (`S-1-5-11`).
@@ -376,15 +501,27 @@ fn owned_and_closed(meta: &fs::Metadata) -> bool {
     (meta.uid() == uid || meta.uid() == 0) && meta.mode() & 0o022 == 0
 }
 
+/// The user this process runs as; on Unix the checks read it themselves.
+#[cfg(not(windows))]
+struct Me;
+
+#[cfg(not(windows))]
+impl Me {
+    #[allow(clippy::unnecessary_wraps)]
+    fn current() -> Option<Self> {
+        Some(Self)
+    }
+}
+
 #[cfg(unix)]
-fn safe_file(file: &File) -> bool {
+fn safe_file(file: &File, _me: &Me) -> bool {
     use std::os::unix::fs::MetadataExt as _;
     file.metadata()
         .is_ok_and(|meta| owned_and_closed(&meta) && meta.mode() & 0o111 != 0)
 }
 
 #[cfg(unix)]
-fn safe_folder(dir: &Path) -> bool {
+fn safe_folder(dir: &Path, _me: &Me) -> bool {
     fs::symlink_metadata(dir).is_ok_and(|meta| {
         meta.file_type().is_dir() && !meta.file_type().is_symlink() && owned_and_closed(&meta)
     })
@@ -396,12 +533,12 @@ fn open_program(exe: &Path) -> io::Result<File> {
 }
 
 #[cfg(not(any(windows, unix)))]
-fn safe_file(_file: &File) -> bool {
+fn safe_file(_file: &File, _me: &Me) -> bool {
     false
 }
 
 #[cfg(not(any(windows, unix)))]
-fn safe_folder(_dir: &Path) -> bool {
+fn safe_folder(_dir: &Path, _me: &Me) -> bool {
     false
 }
 
@@ -461,30 +598,36 @@ pub fn start_environment() -> Vec<(OsString, OsString)> {
 mod tests {
     use super::*;
 
+    #[cfg(any(windows, unix))]
+    fn me() -> Me {
+        Me::current().expect("this user")
+    }
+
     #[test]
     fn only_a_write_right_of_others_on_the_object_itself_counts() {
+        const OWN: &str = "S-1-5-21-1-2-3-1001";
+        let others = |sid: &str, flags: u8, mask: u32, folder: bool| {
+            ace_lets_others_write(sid, OWN, 0, flags, mask, folder)
+        };
         let modify = 0x0013_01BF;
         let read_execute = 0x0012_00A9;
         // Authenticated Users with Modify on the folder and the program.
-        assert!(ace_lets_others_write("S-1-5-11", 0, 0, modify, true));
-        assert!(ace_lets_others_write("S-1-5-11", 0, 0, modify, false));
+        assert!(others("S-1-5-11", 0, modify, true));
+        assert!(others("S-1-5-11", 0, modify, false));
         // Only handed down (C:\ grants Modify to its children this way): not on the object.
-        assert!(!ace_lets_others_write(
+        assert!(!others("S-1-5-11", INHERIT_ONLY_ACE, modify, true));
+        // Read and execute is fine for everyone, the app packages of System32 included.
+        for sid in [
+            "S-1-1-0",
             "S-1-5-11",
-            0,
-            INHERIT_ONLY_ACE,
-            modify,
-            true
-        ));
-        // Read and execute is fine for everyone.
-        for sid in OTHERS {
-            assert!(
-                !ace_lets_others_write(sid, 0, 0, read_execute, false),
-                "{sid}"
-            );
+            "S-1-5-32-545",
+            "S-1-5-4",
+            "S-1-15-2-1",
+        ] {
+            assert!(!others(sid, 0, read_execute, false), "{sid}");
         }
         // Creating folders (C:\ grants it to Authenticated Users) replaces nothing.
-        assert!(!ace_lets_others_write("S-1-5-11", 0, 0, 0x0004, true));
+        assert!(!others("S-1-5-11", 0, 0x0004, true));
         // Adding files, deleting children, deleting, the DACL, the owner, generic rights.
         for mask in [
             0x0002,
@@ -495,17 +638,175 @@ mod tests {
             GENERIC_ALL,
             GENERIC_WRITE,
         ] {
+            assert!(others("S-1-1-0", 0, mask, true), "{mask:x}");
+        }
+        assert!(others("S-1-5-4", 0, 0x0100, false));
+        // An allow list: any group or user not named, not just the four well known groups of
+        // other people (Backup Operators, Power Users, another user, an app package).
+        for sid in [
+            "S-1-5-32-551",
+            "S-1-5-32-547",
+            "S-1-5-21-1-2-3-1002",
+            "S-1-15-2-1",
+        ] {
+            assert!(others(sid, 0, modify, false), "{sid}");
+        }
+        // This user, SYSTEM, the administrators, TrustedInstaller and CREATOR OWNER may.
+        for sid in [OWN].into_iter().chain(TRUSTED) {
+            assert!(!others(sid, 0, modify, false), "{sid}");
+            assert!(!others(sid, 0, GENERIC_ALL, true), "{sid}");
+        }
+        // A deny entry allows nothing.
+        assert!(!ace_lets_others_write("S-1-1-0", OWN, 1, 0, modify, false));
+    }
+
+    // Security review of the allow list, L1: a callback ACE (type 9) allows like a plain one, and
+    // an allowing type the check cannot read counts as unsafe unless it is only handed down; the
+    // deny types allow nothing.
+    #[test]
+    fn every_allowing_ace_type_is_judged() {
+        const OWN: &str = "S-1-5-21-1-2-3-1001";
+        let modify = 0x0013_01BF;
+        let read_execute = 0x0012_00A9;
+        assert!(ace_lets_others_write("S-1-5-11", OWN, 9, 0, modify, false));
+        assert!(!ace_lets_others_write(
+            "S-1-5-11",
+            OWN,
+            9,
+            0,
+            read_execute,
+            false
+        ));
+        assert!(!ace_lets_others_write(OWN, OWN, 9, 0, modify, true));
+        assert!(!ace_lets_others_write("S-1-5-18", OWN, 9, 0, modify, true));
+        assert!(!ace_lets_others_write(
+            "S-1-5-11",
+            OWN,
+            9,
+            INHERIT_ONLY_ACE,
+            modify,
+            true
+        ));
+        // Type 5 (an object ACE) is laid out differently: unreadable here, so unsafe.
+        assert!(ace_lets_others_write("", OWN, 5, 0, 0, false));
+        assert!(ace_lets_others_write("", OWN, 5, 0, 0, true));
+        assert!(!ace_lets_others_write(
+            "",
+            OWN,
+            5,
+            INHERIT_ONLY_ACE,
+            0,
+            true
+        ));
+        for deny in [1, 6, 0xA, 0xC] {
             assert!(
-                ace_lets_others_write("S-1-1-0", 0, 0, mask, true),
+                !ace_lets_others_write("S-1-1-0", OWN, deny, 0, modify, true),
+                "{deny}"
+            );
+        }
+    }
+
+    // Security review of the allow list, L2: on a folder, changing its attributes or extended
+    // attributes is a write as well.
+    #[test]
+    fn writing_a_folders_attributes_counts_as_a_write() {
+        const OWN: &str = "S-1-5-21-1-2-3-1001";
+        for mask in [0x0010, 0x0100] {
+            assert!(
+                ace_lets_others_write("S-1-5-11", OWN, 0, 0, mask, true),
                 "{mask:x}"
             );
         }
-        assert!(ace_lets_others_write("S-1-5-4", 0, 0, 0x0100, false));
-        // The owner, SYSTEM and the administrators may; a deny entry allows nothing.
-        for sid in ["S-1-5-21-1-2-3-1001", "S-1-5-18", "S-1-5-32-544"] {
-            assert!(!ace_lets_others_write(sid, 0, 0, modify, false), "{sid}");
+    }
+
+    // Security review of the allow list, M1: the owner may always change the permissions, so
+    // only this user, SYSTEM, the administrators and TrustedInstaller may own the program and
+    // the folders above it. CREATOR OWNER is a placeholder, never a real owner.
+    #[test]
+    fn only_a_trusted_owner_passes() {
+        const OWN: &str = "S-1-5-21-1-2-3-1001";
+        for owner in [
+            OWN,
+            "S-1-5-18",
+            "S-1-5-32-544",
+            "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+        ] {
+            assert!(owner_trusted(owner, OWN), "{owner}");
         }
-        assert!(!ace_lets_others_write("S-1-1-0", 1, 0, modify, false));
+        for owner in [
+            "S-1-3-0",
+            "S-1-5-32-551",
+            "S-1-5-21-1-2-3-1002",
+            "S-1-1-0",
+            "",
+        ] {
+            assert!(!owner_trusted(owner, OWN), "{owner}");
+        }
+    }
+
+    /// The SID of this process's user is read from its token, so the own entries of a folder are
+    /// recognized.
+    #[cfg(windows)]
+    #[test]
+    fn this_users_sid_is_read_from_the_token() {
+        let sid = current_user_sid().expect("the token's user");
+        assert!(sid.starts_with("S-1-5-"), "{sid}");
+    }
+
+    /// Security review of the allow list, M1, without the restore privilege that setting another
+    /// owner on a real folder needs: a descriptor built from SDDL goes through the same judgement
+    /// as a folder's, and with the same DACL only a trusted owner passes.
+    #[cfg(windows)]
+    #[test]
+    fn the_owner_of_a_descriptor_decides_as_well_as_its_dacl() {
+        use windows_sys::Win32::Security::Authorization::{
+            ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+        };
+        use windows_sys::Win32::Security::{GetSecurityDescriptorDacl, GetSecurityDescriptorOwner};
+        let me = me();
+        let judge = |sddl: &str| {
+            let wide: Vec<u16> = sddl.encode_utf16().chain(Some(0)).collect();
+            let mut descriptor = std::ptr::null_mut();
+            // SAFETY: `wide` is NUL-terminated and outlives the call; the out pointer is valid
+            // and the size may be null. The descriptor comes from LocalAlloc, which
+            // `judge_security` frees with LocalFree.
+            let made = unsafe {
+                ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    wide.as_ptr(),
+                    SDDL_REVISION_1,
+                    &mut descriptor,
+                    std::ptr::null_mut(),
+                )
+            };
+            assert_ne!(made, 0, "{sddl}");
+            let (mut owner, mut dacl) = (std::ptr::null_mut(), std::ptr::null_mut());
+            let (mut present, mut defaulted) = (0, 0);
+            // SAFETY: `descriptor` is a valid self-relative descriptor until it is freed; the
+            // owner and the DACL point into it and are only read by `judge_security`, before it
+            // frees the descriptor.
+            let read = unsafe {
+                GetSecurityDescriptorOwner(descriptor, &mut owner, &mut defaulted) != 0
+                    && GetSecurityDescriptorDacl(
+                        descriptor,
+                        &mut present,
+                        &mut dacl,
+                        &mut defaulted,
+                    ) != 0
+            };
+            assert!(read && present != 0, "{sddl}");
+            judge_security(0, owner, dacl, descriptor, true, &me)
+        };
+        // Full control for this user, SYSTEM and the administrators only, nothing inherited.
+        let dacl = format!("D:P(A;OICI;FA;;;{})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)", me.0);
+        assert!(judge(&format!("O:{}{dacl}", me.0)), "owned by this user");
+        assert!(judge(&format!("O:BA{dacl}")), "owned by the administrators");
+        assert!(!judge(&format!("O:BO{dacl}")), "owned by Backup Operators");
+        assert!(
+            !judge(&format!("O:S-1-5-21-1-2-3-1002{dacl}")),
+            "owned by another user"
+        );
+        // And the DACL still decides with a trusted owner.
+        assert!(!judge(&format!("O:{}{dacl}(A;;FA;;;AU)", me.0)));
     }
 
     #[test]
@@ -601,13 +902,115 @@ mod tests {
             assert!(done.status.success(), "{done:?}");
         };
         icacls(&["/inheritance:r", "/grant:r", &format!("{user}:(OI)(CI)F")]);
-        assert!(safe_folder(&base));
+        assert!(safe_folder(&base, &me()));
         icacls(&["/grant", "*S-1-5-11:(M)"]);
-        assert!(!safe_folder(&base));
+        assert!(!safe_folder(&base, &me()));
         // The program below it is refused as a whole.
         let exe = base.join("hangar.exe");
         fs::write(&exe, b"marker-program-7d2").unwrap();
         assert!(checked_program(&exe).is_none());
+        icacls(&["/reset", "/T"]);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// Security review before 0.2.2: a group outside the four well known ones (here the
+    /// built-in Backup Operators, by SID) with Modify on a folder on the way refuses the program
+    /// too; only this user, SYSTEM, the administrators, TrustedInstaller and CREATOR OWNER may
+    /// change it.
+    #[cfg(windows)]
+    #[test]
+    fn modify_for_any_group_outside_the_trusted_ones_makes_a_folder_unsafe() {
+        let base = dir("family-acl-allow-list");
+        let user = std::env::var("USERNAME").unwrap();
+        let icacls = |args: &[&str]| {
+            let done = std::process::Command::new("icacls")
+                .arg(&base)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(done.status.success(), "{done:?}");
+        };
+        icacls(&[
+            "/inheritance:r",
+            "/grant:r",
+            &format!("{user}:(OI)(CI)F"),
+            "/grant:r",
+            "*S-1-5-18:(OI)(CI)F",
+            "/grant:r",
+            "*S-1-5-32-544:(OI)(CI)F",
+        ]);
+        assert!(
+            safe_folder(&base, &me()),
+            "the user, SYSTEM and the administrators"
+        );
+        icacls(&["/grant", "*S-1-5-32-551:(M)"]);
+        assert!(!safe_folder(&base, &me()), "Backup Operators with Modify");
+        icacls(&["/reset", "/T"]);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// Where a per-user install of the family lives (`%LOCALAPPDATA%`, the NSIS `currentUser`
+    /// mode) and every folder above it are owned by this user, SYSTEM, the administrators or
+    /// TrustedInstaller and pass the owner check as well as the DACL check.
+    ///
+    /// This reads the folders of the computer the test runs on. A hosted CI runner is no
+    /// person's computer and its image may set up the profile in its own way, so there the test
+    /// only reports what it found; the rule itself is checked on its own and on folders the tests
+    /// create.
+    #[cfg(windows)]
+    #[test]
+    fn the_folders_of_a_per_user_install_pass() {
+        let local = PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA"));
+        let me = me();
+        let refused: Vec<_> = local
+            .ancestors()
+            .filter(|dir| !safe_folder(dir, &me))
+            .map(|dir| dir.display().to_string())
+            .collect();
+        if std::env::var_os("GITHUB_ACTIONS").is_some() {
+            eprintln!("per-user install folders refused on this runner: {refused:?}");
+            return;
+        }
+        assert!(refused.is_empty(), "{refused:?}");
+    }
+
+    /// Security review of the allow list, M1: a folder another principal owns is refused even
+    /// with a DACL that keeps everyone else out, since its owner may change that DACL. Setting
+    /// another owner needs the restore privilege (an elevated run, as on CI); without it the test
+    /// says so and checks nothing.
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_another_principal_owns_is_unsafe() {
+        let base = dir("family-acl-owner");
+        let user = std::env::var("USERNAME").unwrap();
+        let icacls = |args: &[&str]| {
+            std::process::Command::new("icacls")
+                .arg(&base)
+                .args(args)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        };
+        assert!(icacls(&[
+            "/inheritance:r",
+            "/grant:r",
+            &format!("{user}:(OI)(CI)F"),
+            "/grant:r",
+            "*S-1-5-18:(OI)(CI)F",
+            "/grant:r",
+            "*S-1-5-32-544:(OI)(CI)F",
+        ]));
+        assert!(
+            safe_folder(&base, &me()),
+            "owned by this user or the administrators"
+        );
+        if icacls(&["/setowner", "*S-1-5-32-551"]) {
+            assert!(!safe_folder(&base, &me()), "owned by Backup Operators");
+            assert!(icacls(&["/setowner", &user]));
+        } else {
+            eprintln!("skipped: setting another owner needs the restore privilege");
+        }
         icacls(&["/reset", "/T"]);
         let _ = fs::remove_dir_all(&base);
     }
@@ -653,7 +1056,7 @@ mod tests {
         fs::set_permissions(&open, fs::Permissions::from_mode(0o755)).unwrap();
         // Above tests/.tmp the folders are the developer's own; where they are not (a shared
         // checkout), the check refuses for that reason, which this test cannot change.
-        if base.ancestors().skip(1).all(safe_folder) {
+        if base.ancestors().skip(1).all(|dir| safe_folder(dir, &me())) {
             assert!(passes);
         }
         // The program itself: executable, and writable by neither group nor others.
