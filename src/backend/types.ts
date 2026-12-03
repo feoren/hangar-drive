@@ -1041,10 +1041,30 @@ export type BackendEvent =
    */
   | { readonly type: "folderHandover"; readonly notice: HandoverNotice }
   /**
+   * A verb of the Explorer's context menu (Windows) asked for a synced item. The shell checked
+   * that it lies in the folder; the window only shows the folder or opens the file's history.
+   */
+  | { readonly type: "explorerRequest"; readonly request: ExplorerRequest }
+  /**
    * How far the download of the update `installUpdate` installs is: a whole percent, null while
    * the size is unknown. Sent once per new percent.
    */
   | { readonly type: "updateProgress"; readonly percent: number | null };
+
+/**
+ * What a verb of the Explorer's context menu asked for. `path` is relative to the folder, "/"
+ * separated, and null for the folder itself.
+ */
+export type ExplorerRequest =
+  /** "Show in Hangar Drive": the folder in the list; an item inside it named. */
+  | {
+      readonly kind: "show";
+      readonly folderId: FolderId;
+      readonly path: string | null;
+      readonly file: boolean;
+    }
+  /** "Earlier versions" of a file. */
+  | { readonly kind: "versions"; readonly folderId: FolderId; readonly path: string };
 
 /** Why a proposed folder ended without a question (ADR 0004). */
 export type HandoverNotice =

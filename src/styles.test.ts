@@ -145,4 +145,14 @@ describe("main window layout", () => {
     expect(block).toContain("overflow: auto hidden;");
     expect(block).toContain("padding-bottom: var(--hairline);");
   });
+
+  // A feedback line names files and groups ("explorer.shown"); a long name without spaces must
+  // wrap, since the window hides what runs past its edge (measured at 320 px: 364 px wide).
+  it("wraps a long name in a feedback line instead of cutting it off", () => {
+    const start = css.indexOf(".feedback > span {");
+    expect(start).toBeGreaterThan(-1);
+    const block = css.slice(start, css.indexOf("\n}", start));
+    expect(block).toContain("min-width: 0;");
+    expect(block).toContain("overflow-wrap: anywhere;");
+  });
 });

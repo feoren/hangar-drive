@@ -262,6 +262,8 @@ const TEXT_KEYS: &[&str] = &[
     "excluded.include",
     "devices.lookAlike.question",
     "devices.lookAlike.yes",
+    // The Explorer's context menu, written into the registry (src/explorer).
+    "explorer.menu.",
 ];
 
 fn main() {

@@ -16,6 +16,7 @@ mod deeplink;
 mod documents;
 mod error;
 mod events;
+mod explorer;
 mod family;
 mod family_os;
 mod folder_location;
@@ -274,6 +275,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(deeplink::Pending::default());
     app.manage(handover::Gate::default());
     app.manage(handover::WindowNotices::default());
+    app.manage(explorer::Requests::default());
+    app.manage(explorer::MenuSync::default());
     app.manage(public_folders::Publisher::new(
         public_folders::default_dir(),
         env!("CARGO_PKG_VERSION"),
@@ -306,11 +309,14 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             started_with_link |= open_link(&handle, url.as_str(), true);
         }
     }
+    // `args_os`: `args` panics on an argument that is not Unicode, which any program can pass.
+    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    started_with_link |= explorer::open_from_args(&handle, &args);
 
     // A start at sign-in stays in the tray once the device is set up; every other start, and
     // every start before the setup is done, shows the window (ux-concept 3). Only the start at
     // sign-in needs the engine for that, so every other start shows the window right away.
-    let autostarted = std::env::args().any(|a| a == AUTOSTART_ARG);
+    let autostarted = args.iter().any(|a| a == AUTOSTART_ARG);
     let shown = !autostarted || started_with_link;
     if shown {
         tray::show_main_window(&handle);
@@ -464,7 +470,7 @@ fn quote_autostart_entry(_app: &AppHandle) {}
 /// Starts the app and returns once it quits. With [`cleanup::ARG`] (the uninstaller) it only
 /// forgets the account on this device and exits.
 pub fn run() -> tauri::Result<()> {
-    let args: Vec<String> = std::env::args().collect();
+    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
     if cleanup::requested(&args) {
         std::process::exit(cleanup::run());
     }
@@ -475,7 +481,10 @@ pub fn run() -> tauri::Result<()> {
     // First: a second start hands its link to this one and exits before anything else of it
     // runs. With the `deep-link` feature the link arrives through `on_open_url`.
     let mut builder =
-        tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            // A context menu verb of the Explorer (explorer.rs); any other second start only
+            // shows the window.
+            explorer::open_from_args(app, &args);
             tray::show_main_window(app);
         }));
     // Registered only with a public key and an endpoint in tauri.conf.json: its configuration

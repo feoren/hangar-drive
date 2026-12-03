@@ -568,6 +568,35 @@ describe("the sync engine's shapes", () => {
     for (const notice of notices) box.handler?.({ type: "folderHandover", notice });
     expect(events).toEqual(notices.map((notice) => ({ type: "folderHandover", notice })));
   });
+
+  it("delivers the Explorer's requests and drops malformed ones", async () => {
+    const box: { handler: ((payload: unknown) => void) | null } = { handler: null };
+    const listen: Listen = (_channel, next) => {
+      box.handler = next;
+      return Promise.resolve(() => undefined);
+    };
+    const { backend } = backendWith({}, listen);
+    const events: BackendEvent[] = [];
+    backend.subscribe((event) => events.push(event));
+    await Promise.resolve();
+    const requests = [
+      { kind: "show", folderId: "f", path: "a/b.txt", file: true },
+      { kind: "show", folderId: "f", path: null, file: false },
+      { kind: "versions", folderId: "f", path: "a/b.txt" },
+    ];
+    for (const request of requests) box.handler?.({ type: "explorerRequest", request });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    for (const request of [
+      { kind: "run", folderId: "f", path: "a.exe" },
+      { kind: "versions", folderId: "f", path: null },
+      { kind: "show", folderId: "f", path: "a" },
+    ]) {
+      box.handler?.({ type: "explorerRequest", request });
+    }
+    expect(warn).toHaveBeenCalledTimes(3);
+    warn.mockRestore();
+    expect(events).toEqual(requests.map((request) => ({ type: "explorerRequest", request })));
+  });
 });
 
 describe("pairing", () => {

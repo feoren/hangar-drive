@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import type { FocusRequest, HeadsRequest, IncomingLink } from "../App";
+import type { ExplorerArrival, FocusRequest, HeadsRequest, IncomingLink } from "../App";
 import type { Folder, FolderGroup, FolderId } from "../backend/types";
 import { cleanLink, linkKind } from "../domain/links";
 import { shownWarnings, type ShownWarning } from "../domain/warnings";
@@ -36,6 +36,7 @@ import { GroupAddIcon, PlusIcon } from "../ui/icons";
 import { ActivityDialog } from "./ActivityList";
 import { BannerArea, focusBannerArea } from "./BannerArea";
 import { Brand } from "./Brand";
+import { explorerStep, folderRowButton, type ShownItem } from "./explorerRequest";
 import {
   AddFolderDialog,
   FolderNumberDialog,
@@ -119,10 +120,12 @@ export function MainWindow({
   focus,
   link = null,
   heads = null,
+  explorer = null,
 }: {
   readonly focus: FocusRequest;
   readonly link?: IncomingLink | null;
   readonly heads?: HeadsRequest | null;
+  readonly explorer?: ExplorerArrival | null;
 }) {
   const t = useT();
   const language = useLanguage();
@@ -152,10 +155,13 @@ export function MainWindow({
   // A dialog the window opened by itself gives the focus back to the banner, not to whatever had
   // it by chance (UX 8.1: Escape leaves the decision open, the banner stays).
   const focusBanner = useRef(false);
+  /** The item the Explorer asked to show, named under the folder head. */
+  const [shownItem, setShownItem] = useState<ShownItem | null>(null);
   const open = useCallback((next: OpenDialog) => {
     setDeleted(null);
     setDeletedGroup(null);
     setMoved(null);
+    setShownItem(null);
     setDialog(next);
   }, []);
   const close = () => {
@@ -263,6 +269,33 @@ export function MainWindow({
     dragged.length === 1
       ? (snapshot.folders.find((folder) => folder.id === dragged[0])?.name ?? "")
       : t("main.folderCount", { count: dragged.length });
+  // A verb of the Explorer's context menu, once per arrival: the file's history, or the folder
+  // in view and marked, with the focus on its row once it is drawn. While a dialog is open it
+  // waits: it neither replaces the dialog nor pulls the focus out from under it, and once the
+  // dialog is closed the newest request is handled.
+  const [handledExplorer, setHandledExplorer] = useState(0);
+  const [reveal, setReveal] = useState<{ readonly folderId: FolderId; readonly at: number } | null>(
+    null,
+  );
+  if (explorer && explorer.at !== handledExplorer && dialog === null) {
+    setHandledExplorer(explorer.at);
+    const step = explorerStep(explorer.request, snapshot.folders, groups.groups, groups.tab);
+    if (step?.kind === "dialog") open(step.dialog);
+    if (step?.kind === "reveal") {
+      if (step.tab !== null) groups.setTab(step.tab);
+      setQuery("");
+      setStateFilter("all");
+      marks.actions.select(step.folderId, "plain");
+      setDeleted(null);
+      setDeletedGroup(null);
+      setMoved(null);
+      setShownItem(step.item);
+      setReveal({ folderId: step.folderId, at: explorer.at });
+    }
+  }
+  useEffect(() => {
+    if (reveal) folderRowButton(reveal.folderId)?.focus();
+  }, [reveal]);
   const backend = useBackend();
   const updates = useUpdates();
   const shortcut = (id: ShortcutId) => {
@@ -508,6 +541,30 @@ export function MainWindow({
                 }
               >
                 {t("groups.deleted", { group: deletedGroup.group.name })}
+              </Feedback>
+            )}
+            {shownItem !== null && (
+              <Feedback
+                action={
+                  shownItem.file ? (
+                    <button
+                      type="button"
+                      className="link-button inline"
+                      onClick={() => {
+                        open({
+                          kind: "restore",
+                          folderId: shownItem.folderId,
+                          tab: "versions",
+                          path: shownItem.path,
+                        });
+                      }}
+                    >
+                      {t("explorer.menu.versions")}
+                    </button>
+                  ) : undefined
+                }
+              >
+                {t("explorer.shown", { item: shownItem.item, folder: shownItem.folder })}
               </Feedback>
             )}
             {moved !== null && (

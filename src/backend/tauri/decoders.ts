@@ -605,6 +605,12 @@ export const event = union("type", {
       failed: {},
     }),
   },
+  explorerRequest: {
+    request: union("kind", {
+      show: { folderId: str, path: nullable(str), file: bool },
+      versions: { folderId: str, path: str },
+    }),
+  },
   updateProgress: { percent: nullable(num) },
 }) satisfies Decoder<BackendEvent>;
 

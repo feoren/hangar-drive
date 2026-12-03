@@ -244,7 +244,7 @@ fn parts<'a>(rest: &'a str, separators: &[char]) -> Result<Vec<&'a str>, LinkErr
 /// `CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, `COM0` to `COM9` and `LPT0` to `LPT9`
 /// (with the superscript digits Windows also treats as devices), with or without an extension:
 /// Windows opens the device for such a name in any folder.
-fn reserved_device(name: &str) -> bool {
+pub(crate) fn reserved_device(name: &str) -> bool {
     let stem = name.split('.').next().unwrap_or(name).trim_end();
     let upper = stem.to_ascii_uppercase();
     if matches!(

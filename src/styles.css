@@ -568,6 +568,12 @@ code.command {
   animation: enter var(--enter) var(--ease-out);
 }
 
+/* A file or group name without spaces wraps instead of running past a narrow window. */
+.feedback > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .feedback-ok {
   color: var(--ok);
 }

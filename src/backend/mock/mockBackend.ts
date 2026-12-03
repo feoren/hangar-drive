@@ -29,6 +29,7 @@ import type {
   Device,
   DeviceId,
   DeviceList,
+  ExplorerRequest,
   HoldReason,
   FamilyApp,
   FamilyMember,
@@ -312,6 +313,11 @@ export class MockBackend implements Backend {
     this.emit({ type: "folderHandover", notice });
   }
 
+  /** Simulates a verb of the Explorer's context menu that the shell checked. */
+  explorerRequest(request: ExplorerRequest): void {
+    this.emit({ type: "explorerRequest", request });
+  }
+
   /**
    * Simulates the network and the energy saver: `files` large files wait for `reason`; null lets
    * them go (they count as work under way then).
@@ -471,7 +477,8 @@ export class MockBackend implements Backend {
       if (
         event.type === "openLink" ||
         event.type === "removedHeads" ||
-        event.type === "folderHandover"
+        event.type === "folderHandover" ||
+        event.type === "explorerRequest"
       ) {
         this.held.push(event);
       }

@@ -805,6 +805,8 @@ function FolderRowView({
           type="button"
           className="row-main"
           data-roving
+          // The window finds the row by it when the Explorer asks to show the folder.
+          data-folder-id={folder.id}
           tabIndex={tabIndex}
           aria-label={[
             folder.name,

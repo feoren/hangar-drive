@@ -16,8 +16,8 @@ pub const ARG: &str = "--uninstall-cleanup";
 /// Whether the process was started for the cleanup: the program and exactly this one argument,
 /// as the uninstaller passes it (security review M5). The argument anywhere else, for example
 /// behind a `hangar-drive://` link another program hands over, starts the app as usual.
-pub fn requested(args: &[String]) -> bool {
-    args.len() == 2 && args[1] == ARG
+pub fn requested<A: AsRef<std::ffi::OsStr>>(args: &[A]) -> bool {
+    args.len() == 2 && args[1].as_ref() == ARG
 }
 
 /// Forgets the account behind the index at `index` with `keychain`, then removes the index and
@@ -135,6 +135,20 @@ mod tests {
         ] {
             assert!(!requested(&args(&other)), "{other:?}");
         }
+        // Arguments that are not Unicode are no cleanup and no panic.
+        #[cfg(windows)]
+        let odd = {
+            use std::os::windows::ffi::OsStringExt as _;
+            std::ffi::OsString::from_wide(&[0xD800])
+        };
+        #[cfg(unix)]
+        let odd = {
+            use std::os::unix::ffi::OsStringExt as _;
+            std::ffi::OsString::from_vec(vec![0xFF])
+        };
+        let exe = std::ffi::OsString::from("hangar-drive.exe");
+        assert!(!requested(&[exe.clone(), odd.clone()]));
+        assert!(!requested(&[exe, std::ffi::OsString::from(ARG), odd]));
         // The app's start uses this check, not a search through the arguments.
         let lib = include_str!("lib.rs");
         assert!(lib.contains("cleanup::requested(&args)"));
@@ -205,6 +219,12 @@ mod tests {
                 let runs = open.iter().all(|(held, in_else)| held != in_else);
                 let update = vars.iter().any(|(n, v)| *n == "UpdateMode" && *v == "1");
                 assert_eq!(runs, !update, "install.json outside update mode only");
+            } else if line.starts_with("DeleteRegKey HKCU \"Software\\Classes\\") {
+                // The Explorer's context menu verbs (explorer/menu.rs): gone with every
+                // uninstall, ticked box or not, kept by an update.
+                let runs = open.iter().all(|(held, in_else)| held != in_else);
+                let update = vars.iter().any(|(n, v)| *n == "UpdateMode" && *v == "1");
+                assert_eq!(runs, !update, "the menu verbs outside update mode only");
             } else if line.starts_with("ExecWait ") && line.contains(ARG) {
                 reached |= open.iter().all(|(held, in_else)| held != in_else);
             } else {

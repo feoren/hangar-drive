@@ -877,6 +877,7 @@ pub async fn get_snapshot(
     shell: State<'_, Shell>,
     links: State<'_, crate::deeplink::Pending>,
     notices: State<'_, crate::handover::WindowNotices>,
+    explorer: State<'_, crate::explorer::Requests>,
 ) -> Answer<Snapshot> {
     if let Some(link) = links.take() {
         let app = app.clone();
@@ -891,6 +892,14 @@ pub async fn get_snapshot(
         std::thread::spawn(move || {
             std::thread::sleep(LINK_DELAY);
             crate::events::emit_held_folder_handover(&app, notice);
+        });
+    }
+    // And for a context menu verb of the Explorer that started the app.
+    if let Some(request) = explorer.window_listens() {
+        let app = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(LINK_DELAY);
+            crate::events::emit_held_explorer_request(&app, request);
         });
     }
     // The window asks for its first snapshot when it opens. While the engine works through a
@@ -2983,14 +2992,20 @@ pub async fn set_autostart(
     Ok(Confirmation::Confirmed)
 }
 
-/// The backend's texts (notifications, the recovery file) follow at once; the engine's
-/// conflict and restore words with the next start.
+/// The backend's texts (notifications, the recovery file, the Explorer's menu) follow at once;
+/// the engine's conflict and restore words with the next start.
 #[tauri::command]
-pub async fn set_language(shell: State<'_, Shell>, language: String) -> Answer<()> {
+pub async fn set_language(app: AppHandle, shell: State<'_, Shell>, language: String) -> Answer<()> {
     if !crate::settings::is_language_choice(&language) {
         return Err(CommandError::invalid("unknown language"));
     }
     lock(&shell.settings).language = language;
+    let snapshot = lock(&shell.snapshot).clone();
+    if let Some(snapshot) = snapshot {
+        // Hands the menu's worker the new language; it returns at once.
+        app.state::<crate::explorer::MenuSync>()
+            .sync(&snapshot, shell.language());
+    }
     shell.save_settings_off_thread().await
 }
 

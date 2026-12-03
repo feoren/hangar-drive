@@ -1,8 +1,9 @@
 //! The one event channel to the window, `hangar-drive://event` (src/backend/tauri/
 //! tauriBackend.ts). The engine's events go out as they are (`BackendEvent`); the shell adds
 //! its own: a chosen tray item (`trayAction`), an opened link (`openLink`), the notice of a
-//! proposed folder (`folderHandover`) and the download of an update (`updateProgress`). Every snapshot also feeds the notification policy and
-//! the public folder list (`public_folders`).
+//! proposed folder (`folderHandover`), a verb of the Explorer's context menu (`explorerRequest`)
+//! and the download of an update (`updateProgress`). Every snapshot also feeds the notification
+//! policy, the public folder list (`public_folders`) and the Explorer's menu (`explorer`).
 
 use std::sync::mpsc::Receiver;
 
@@ -48,6 +49,21 @@ pub fn emit_held_folder_handover(app: &AppHandle, notice: crate::handover::Notic
     emit(app, ShellEvent::FolderHandover { notice });
 }
 
+/// A context menu verb of the Explorer, checked by the backend ([`crate::explorer`]); it waits
+/// until the window listens ([`crate::explorer::Requests`]).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn emit_explorer_request(app: &AppHandle, request: crate::explorer::Target) {
+    let requests = app.state::<crate::explorer::Requests>();
+    if let Some(request) = requests.deliver(request) {
+        emit(app, ShellEvent::ExplorerRequest { request });
+    }
+}
+
+/// Sends the Explorer request that waited for the window to listen (`get_snapshot`).
+pub fn emit_held_explorer_request(app: &AppHandle, request: crate::explorer::Target) {
+    emit(app, ShellEvent::ExplorerRequest { request });
+}
+
 /// How far the download of an update is: a whole percent, `None` while the size is unknown.
 pub fn emit_update_progress(app: &AppHandle, percent: Option<u8>) {
     emit(app, ShellEvent::UpdateProgress { percent });
@@ -64,6 +80,8 @@ enum ShellEvent {
     /// What became of a folder another program proposed, when it is not a question. The path
     /// itself never goes to the window.
     FolderHandover { notice: crate::handover::Notice },
+    /// Show a synced folder or a file's history, asked for in the Explorer's context menu.
+    ExplorerRequest { request: crate::explorer::Target },
     /// The download of the update `install_update` is installing (updater.rs, `Progress`).
     UpdateProgress { percent: Option<u8> },
 }
@@ -104,6 +122,9 @@ pub fn forward(app: AppHandle, events: Receiver<BackendEvent>) {
                     *lock(&shell.snapshot) = Some((**snapshot).clone());
                     app.state::<crate::public_folders::Publisher>()
                         .publish(snapshot, now);
+                    if let Some(menu) = app.try_state::<crate::explorer::MenuSync>() {
+                        menu.sync(snapshot, language);
+                    }
                 }
                 if let Err(error) = app.emit(CHANNEL, &event) {
                     eprintln!("hangar-drive: event not sent: {error}");
@@ -146,6 +167,19 @@ mod tests {
             })
             .unwrap(),
             json!({ "type": "folderHandover", "notice": { "kind": "notSetUp" } })
+        );
+        assert_eq!(
+            serde_json::to_value(ShellEvent::ExplorerRequest {
+                request: crate::explorer::Target::Versions {
+                    folder_id: "f1".into(),
+                    path: "a/b.txt".into()
+                }
+            })
+            .unwrap(),
+            json!({
+                "type": "explorerRequest",
+                "request": { "kind": "versions", "folderId": "f1", "path": "a/b.txt" }
+            })
         );
         assert_eq!(
             serde_json::to_value(ShellEvent::UpdateProgress { percent: Some(42) }).unwrap(),

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MockBackend } from "../backend/mock/mockBackend";
 import type { ScenarioId } from "../backend/mock/scenarios";
+import type { ExplorerRequest } from "../backend/types";
 import {
   all,
   button,
@@ -1271,5 +1272,93 @@ describe("keyboard", () => {
     expect(lastContent).toBeGreaterThanOrEqual(0);
     expect(menu).toBeGreaterThan(lastContent);
     expect(order[menu + 1]?.classList.contains("status-button")).toBe(true);
+  });
+});
+
+// The Explorer's context menu (Windows): the shell checked the item; the window only shows the
+// folder or opens the file's history.
+describe("Explorer context menu", () => {
+  /** The shell's event, as it arrives while the window runs. */
+  async function ask(mock: MockBackend, request: ExplorerRequest): Promise<void> {
+    await act(async () => {
+      mock.explorerRequest(request);
+      await Promise.resolve();
+    });
+    await flush();
+  }
+
+  function focusedRow(): HTMLElement | null {
+    const active = document.activeElement;
+    return active instanceof HTMLElement && active.dataset.folderId !== undefined ? active : null;
+  }
+
+  it("shows the folder marked and focused, and names a file in it with its history", async () => {
+    const { mock } = await renderApp();
+    const search = document.querySelector<HTMLInputElement>('input[type="search"]');
+    if (!search) throw new Error("no search");
+    // A search that hides the folder is cleared, so the folder is in sight.
+    await type(search, "hangar");
+    await ask(mock, {
+      kind: "show",
+      folderId: "f-photos",
+      path: "Urlaub 2026/Strand Ü.jpg",
+      file: true,
+    });
+    expect(mock.calls).toContain("showWindow");
+    expect(search.value).toBe("");
+    const row = focusedRow();
+    expect(row?.dataset.folderId).toBe("f-photos");
+    expect(row?.closest(".folder-row")?.classList.contains("is-marked")).toBe(true);
+    expect(text()).toContain("„Strand Ü.jpg“ liegt im Ordner „Fotos“.");
+    await click("Frühere Versionen");
+    expect(dialogTitle()).toBe("Frühere Versionen von „Fotos“");
+    expect(mock.calls).toContain("getTimeline:f-photos:Urlaub 2026/Strand Ü.jpg");
+  });
+
+  it("shows a folder itself or a subfolder without a way to a history", async () => {
+    const { mock } = await renderApp();
+    await ask(mock, { kind: "show", folderId: "f-main", path: null, file: false });
+    expect(focusedRow()?.dataset.folderId).toBe("f-main");
+    expect(text()).not.toContain("liegt im Ordner");
+    await ask(mock, { kind: "show", folderId: "f-photos", path: "Urlaub", file: false });
+    expect(focusedRow()?.dataset.folderId).toBe("f-photos");
+    expect(text()).toContain("„Urlaub“ liegt im Ordner „Fotos“.");
+    expect(maybeButton("Frühere Versionen")).toBeUndefined();
+  });
+
+  it("opens the earlier versions of a file at once", async () => {
+    const { mock } = await renderApp();
+    await ask(mock, { kind: "versions", folderId: "f-main", path: "Notizen/Plan.txt" });
+    expect(dialogTitle()).toBe("Frühere Versionen von „Hangar Drive“");
+    expect(mock.calls).toContain("getTimeline:f-main:Notizen/Plan.txt");
+  });
+
+  it("waits while a dialog is open and is handled once it is closed", async () => {
+    const { mock } = await renderApp();
+    await ask(mock, { kind: "versions", folderId: "f-main", path: "Notizen/Plan.txt" });
+    expect(dialogTitle()).toBe("Frühere Versionen von „Hangar Drive“");
+    const open = dialog();
+    const inside = document.activeElement;
+    expect(open?.contains(inside)).toBe(true);
+    // Neither request replaces the dialog or takes the focus out of it; the newest one waits.
+    await ask(mock, { kind: "versions", folderId: "f-photos", path: "a.jpg" });
+    await ask(mock, { kind: "show", folderId: "f-photos", path: "Urlaub/b.jpg", file: true });
+    expect(dialogTitle()).toBe("Frühere Versionen von „Hangar Drive“");
+    expect(document.activeElement).toBe(inside);
+    expect(mock.calls).not.toContain("getTimeline:f-photos:a.jpg");
+    expect(text()).not.toContain("liegt im Ordner");
+    await click("Schließen");
+    expect(dialogTitle()).toBe("");
+    expect(focusedRow()?.dataset.folderId).toBe("f-photos");
+    expect(text()).toContain("„b.jpg“ liegt im Ordner „Fotos“.");
+    expect(mock.calls).not.toContain("getTimeline:f-photos:a.jpg");
+  });
+
+  it("does nothing for a folder the window does not know", async () => {
+    const { mock } = await renderApp();
+    await ask(mock, { kind: "versions", folderId: "gone", path: "a.txt" });
+    await ask(mock, { kind: "show", folderId: "gone", path: null, file: false });
+    expect(dialogTitle()).toBe("");
+    expect(focusedRow()).toBeNull();
   });
 });

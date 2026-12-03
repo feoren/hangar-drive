@@ -86,6 +86,20 @@
         "ru": "В настройках пункт «Место для новых папок» задаёт, где Hangar Drive создаёт папки из твоей учётной записи, а не всегда в «Hangar Drive» в папке пользователя. Существующие папки остаются на своих местах. Если место недоступно, например потому что диск не подключён, Hangar Drive до его возвращения использует место по умолчанию.",
         "tr": "Ayarlardaki “Yeni klasörlerin konumu”, Hangar Drive’ın hesabındaki klasörleri nerede oluşturacağını belirler; artık her zaman kullanıcı klasöründeki “Hangar Drive” olmak zorunda değil. Mevcut klasörler oldukları yerde kalır. Konuma erişilemezse, örneğin sürücü takılı değilse, Hangar Drive konum geri gelene kadar varsayılanı kullanır.",
         "zh": "在设置的“新文件夹的位置”中，你可以指定 Hangar Drive 在哪里创建账户中的文件夹，而不必总是放在用户文件夹中的“Hangar Drive”里。已有的文件夹保持原位。如果该位置无法访问（例如驱动器未连接），Hangar Drive 会暂时使用默认位置。"
+      },
+      {
+        "de": "Unter Windows findest du im Kontextmenü des Explorers jetzt „In Hangar Drive zeigen“ und bei Dateien „Frühere Versionen“, nur in deinen synchronisierten Ordnern. Unter Windows 11 stehen beide unter „Weitere Optionen anzeigen“.",
+        "en": "On Windows, the Explorer's context menu now offers “Show in Hangar Drive” and, for files, “Earlier versions”, only in your synced folders. On Windows 11 both are under “Show more options”.",
+        "el": "Στα Windows, το μενού περιβάλλοντος της Εξερεύνησης προσφέρει τώρα «Εμφάνιση στο Hangar Drive» και, για αρχεία, «Προηγούμενες εκδόσεις», μόνο στους συγχρονισμένους φακέλους σου. Στα Windows 11 βρίσκονται και τα δύο στο «Εμφάνιση περισσότερων επιλογών».",
+        "es": "En Windows, el menú contextual del Explorador ofrece ahora «Mostrar en Hangar Drive» y, para archivos, «Versiones anteriores», solo en tus carpetas sincronizadas. En Windows 11 ambas opciones están en «Mostrar más opciones».",
+        "fr": "Sous Windows, le menu contextuel de l’Explorateur propose désormais « Afficher dans Hangar Drive » et, pour les fichiers, « Versions précédentes », uniquement dans tes dossiers synchronisés. Sous Windows 11, les deux se trouvent sous « Afficher plus d’options ».",
+        "it": "Su Windows, il menu contestuale di Esplora file offre ora «Mostra in Hangar Drive» e, per i file, «Versioni precedenti», solo nelle tue cartelle sincronizzate. Su Windows 11 entrambe le voci sono in «Mostra altre opzioni».",
+        "ja": "Windows では、エクスプローラーのコンテキスト メニューに「Hangar Drive で表示」と、ファイルの場合は「以前の版」が表示されるようになりました。同期中のフォルダー内だけです。Windows 11 では「その他のオプションを確認」の中にあります。",
+        "pl": "W systemie Windows menu kontekstowe Eksploratora oferuje teraz „Pokaż w Hangar Drive” oraz dla plików „Wcześniejsze wersje”, tylko w twoich synchronizowanych folderach. W Windows 11 obie pozycje są w „Pokaż więcej opcji”.",
+        "pt": "No Windows, o menu de contexto do Explorador agora oferece “Mostrar no Hangar Drive” e, para arquivos, “Versões anteriores”, só nas suas pastas sincronizadas. No Windows 11, as duas opções ficam em “Mostrar mais opções”.",
+        "ru": "В Windows контекстное меню Проводника теперь предлагает «Показать в Hangar Drive», а для файлов ещё и «Предыдущие версии», только в твоих синхронизируемых папках. В Windows 11 оба пункта находятся в «Показать дополнительные параметры».",
+        "tr": "Windows’ta Dosya Gezgini’nin bağlam menüsü artık yalnızca eşitlenen klasörlerinde “Hangar Drive içinde göster” ve dosyalar için “Önceki sürümler” sunar. Windows 11’de ikisi de “Daha fazla seçenek göster” altındadır.",
+        "zh": "在 Windows 上，资源管理器的右键菜单现在提供“在 Hangar Drive 中显示”，对文件还提供“早期版本”，仅在你的同步文件夹中出现。在 Windows 11 上，这两项位于“显示更多选项”中。"
       }
     ]
   },

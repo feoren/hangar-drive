@@ -97,6 +97,10 @@ const de = {
     "Diese Anfrage kam von außerhalb von {app}, von einem anderen Programm oder einer Webseite. Hast du sie nicht selbst ausgelöst, füge den Ordner nicht hinzu.",
   "handover.confirm.yes": "Synchronisieren",
   "handover.confirm.no": "Nicht hinzufügen",
+  // The Explorer's context menu (Windows) and the line that names the item it showed
+  "explorer.menu.show": "In {app} zeigen",
+  "explorer.menu.versions": "Frühere Versionen",
+  "explorer.shown": "„{item}“ liegt im Ordner „{folder}“.",
   "handover.notSetUp.title": "Richte {app} zuerst ein",
   "handover.notSetUp.body":
     "Ein anderes Programm wollte einen Ordner zum Synchronisieren hinzufügen. Das geht, sobald {app} auf diesem Gerät eingerichtet ist.",
@@ -1226,6 +1230,9 @@ const en: Dictionary = {
     "This request came from outside {app}, from another program or a web page. If you did not start it yourself, do not add the folder.",
   "handover.confirm.yes": "Sync",
   "handover.confirm.no": "Do not add",
+  "explorer.menu.show": "Show in {app}",
+  "explorer.menu.versions": "Earlier versions",
+  "explorer.shown": "“{item}” is in the folder “{folder}”.",
   "handover.notSetUp.title": "Set up {app} first",
   "handover.notSetUp.body":
     "Another program wanted to add a folder to sync. That works once {app} is set up on this device.",
@@ -2294,6 +2301,9 @@ const el: Dictionary = {
     "Αυτό το αίτημα ήρθε από έξω από το {app}, από άλλο πρόγραμμα ή μια ιστοσελίδα. Αν δεν το ξεκίνησες εσύ, μην προσθέσεις τον φάκελο.",
   "handover.confirm.yes": "Συγχρονισμός",
   "handover.confirm.no": "Να μην προστεθεί",
+  "explorer.menu.show": "Εμφάνιση στο {app}",
+  "explorer.menu.versions": "Προηγούμενες εκδόσεις",
+  "explorer.shown": "Το «{item}» βρίσκεται στον φάκελο «{folder}».",
   "handover.notSetUp.title": "Ρύθμισε πρώτα το {app}",
   "handover.notSetUp.body":
     "Ένα άλλο πρόγραμμα ήθελε να προσθέσει έναν φάκελο για συγχρονισμό. Αυτό γίνεται μόλις ρυθμιστεί το {app} σε αυτή τη συσκευή.",
@@ -3384,6 +3394,9 @@ const es: Dictionary = {
     "Esta solicitud vino de fuera de {app}, de otro programa o de una página web. Si no la iniciaste tú, no añadas la carpeta.",
   "handover.confirm.yes": "Sincronizar",
   "handover.confirm.no": "No añadir",
+  "explorer.menu.show": "Mostrar en {app}",
+  "explorer.menu.versions": "Versiones anteriores",
+  "explorer.shown": "«{item}» está en la carpeta «{folder}».",
   "handover.notSetUp.title": "Configura {app} primero",
   "handover.notSetUp.body":
     "Otro programa quería añadir una carpeta para sincronizar. Eso funciona en cuanto {app} esté configurado en este dispositivo.",
@@ -4531,6 +4544,9 @@ const fr: Dictionary = {
     "Cette demande vient de l’extérieur de {app}, d’un autre programme ou d’une page web. Si tu ne l’as pas lancée toi-même, n’ajoute pas le dossier.",
   "handover.confirm.yes": "Synchroniser",
   "handover.confirm.no": "Ne pas ajouter",
+  "explorer.menu.show": "Afficher dans {app}",
+  "explorer.menu.versions": "Versions précédentes",
+  "explorer.shown": "« {item} » se trouve dans le dossier « {folder} ».",
   "handover.notSetUp.title": "Configure d’abord {app}",
   "handover.notSetUp.body":
     "Un autre programme voulait ajouter un dossier à synchroniser. Ce sera possible dès que {app} sera configuré sur cet appareil.",
@@ -5688,6 +5704,9 @@ const it: Dictionary = {
     "Questa richiesta è arrivata dall’esterno di {app}, da un altro programma o da una pagina web. Se non l’hai avviata tu, non aggiungere la cartella.",
   "handover.confirm.yes": "Sincronizza",
   "handover.confirm.no": "Non aggiungere",
+  "explorer.menu.show": "Mostra in {app}",
+  "explorer.menu.versions": "Versioni precedenti",
+  "explorer.shown": "«{item}» si trova nella cartella «{folder}».",
   "handover.notSetUp.title": "Configura prima {app}",
   "handover.notSetUp.body":
     "Un altro programma voleva aggiungere una cartella da sincronizzare. Si potrà fare non appena {app} sarà configurato su questo dispositivo.",
@@ -6853,6 +6872,9 @@ const ja: Dictionary = {
     "この要求は{app}の外部（別のプログラムまたはWebページ）から届きました。自分で行った操作でない場合は、フォルダーを追加しないでください。",
   "handover.confirm.yes": "同期する",
   "handover.confirm.no": "追加しない",
+  "explorer.menu.show": "{app} で表示",
+  "explorer.menu.versions": "以前の版",
+  "explorer.shown": "「{item}」はフォルダー「{folder}」にあります。",
   "handover.notSetUp.title": "先に{app}を設定してください",
   "handover.notSetUp.body":
     "別のプログラムが同期するフォルダーを追加しようとしました。このデバイスで{app}を設定すると追加できるようになります。",
@@ -7858,6 +7880,9 @@ const pl: Dictionary = {
     "To żądanie przyszło spoza {app}, z innego programu lub strony internetowej. Jeśli to nie była twoja decyzja, nie dodawaj folderu.",
   "handover.confirm.yes": "Synchronizuj",
   "handover.confirm.no": "Nie dodawaj",
+  "explorer.menu.show": "Pokaż w {app}",
+  "explorer.menu.versions": "Wcześniejsze wersje",
+  "explorer.shown": "„{item}” znajduje się w folderze „{folder}”.",
   "handover.notSetUp.title": "Najpierw skonfiguruj {app}",
   "handover.notSetUp.body":
     "Inny program chciał dodać folder do synchronizacji. Będzie to możliwe, gdy {app} zostanie skonfigurowany na tym urządzeniu.",
@@ -9096,6 +9121,9 @@ const pt: Dictionary = {
     "Este pedido veio de fora do {app}, de outro programa ou de uma página da web. Se não foi você que o iniciou, não adicione a pasta.",
   "handover.confirm.yes": "Sincronizar",
   "handover.confirm.no": "Não adicionar",
+  "explorer.menu.show": "Mostrar no {app}",
+  "explorer.menu.versions": "Versões anteriores",
+  "explorer.shown": "“{item}” está na pasta “{folder}”.",
   "handover.notSetUp.title": "Configure o {app} primeiro",
   "handover.notSetUp.body":
     "Outro programa queria adicionar uma pasta para sincronizar. Isso funciona assim que o {app} estiver configurado neste dispositivo.",
@@ -10261,6 +10289,9 @@ const ru: Dictionary = {
     "Этот запрос пришёл извне {app}: от другой программы или веб-страницы. Если это сделал не ты, не добавляй папку.",
   "handover.confirm.yes": "Синхронизировать",
   "handover.confirm.no": "Не добавлять",
+  "explorer.menu.show": "Показать в {app}",
+  "explorer.menu.versions": "Предыдущие версии",
+  "explorer.shown": "«{item}» находится в папке «{folder}».",
   "handover.notSetUp.title": "Сначала настрой {app}",
   "handover.notSetUp.body":
     "Другая программа хотела добавить папку для синхронизации. Это станет возможно, как только {app} будет настроен на этом устройстве.",
@@ -11492,6 +11523,9 @@ const tr: Dictionary = {
     "Bu istek {app} dışından, başka bir programdan ya da bir web sayfasından geldi. Bunu sen başlatmadıysan klasörü ekleme.",
   "handover.confirm.yes": "Eşitle",
   "handover.confirm.no": "Ekleme",
+  "explorer.menu.show": "{app} içinde göster",
+  "explorer.menu.versions": "Önceki sürümler",
+  "explorer.shown": "“{item}”, “{folder}” klasöründe.",
   "handover.notSetUp.title": "Önce {app} uygulamasını kur",
   "handover.notSetUp.body":
     "Başka bir program eşitlenecek bir klasör eklemek istedi. {app} bu cihazda kurulduğunda bu mümkün olur.",
@@ -12558,6 +12592,9 @@ const zh: Dictionary = {
     "此请求来自 {app} 之外，例如其他程序或网页。如果并非本人发起，请不要添加该文件夹。",
   "handover.confirm.yes": "同步",
   "handover.confirm.no": "不添加",
+  "explorer.menu.show": "在 {app} 中显示",
+  "explorer.menu.versions": "早期版本",
+  "explorer.shown": "“{item}”位于文件夹“{folder}”中。",
   "handover.notSetUp.title": "请先设置 {app}",
   "handover.notSetUp.body":
     "另一个程序想要添加一个要同步的文件夹。在此设备上设置 {app} 后即可添加。",

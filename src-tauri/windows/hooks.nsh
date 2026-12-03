@@ -27,11 +27,19 @@
 ; Note find it (src/family.rs). Every uninstall outside update mode removes it, ticked box or not,
 ; so the sisters stop offering "Open"; the folder goes too once it is empty. An update keeps it,
 ; and the updated app writes it again at its next start.
+;
+; Explorer context menu: the app writes its verbs below HKCU\Software\Classes (src/explorer,
+; menu.rs OWNED_VERBS, the same three keys). Every uninstall outside update mode removes them, so
+; no menu entry is left that starts a program that is gone; an update keeps them, and a manual
+; upgrade's uninstall removes them until the new app writes them again at its first snapshot.
 !macro NSIS_HOOK_PREUNINSTALL
   ${If} $UpdateMode <> 1
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "${PRODUCTNAME}"
     Delete "$LOCALAPPDATA\${BUNDLEID}\install.json"
     RMDir "$LOCALAPPDATA\${BUNDLEID}"
+    DeleteRegKey HKCU "Software\Classes\*\shell\HangarDrive.Show"
+    DeleteRegKey HKCU "Software\Classes\*\shell\HangarDrive.Versions"
+    DeleteRegKey HKCU "Software\Classes\Directory\shell\HangarDrive.Show"
   ${EndIf}
   ${If} $UpdateMode <> 1
   ${AndIf} $DeleteAppDataCheckboxState = 1

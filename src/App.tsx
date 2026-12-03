@@ -4,7 +4,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { loadMockPanel } from "./backend";
-import type { Backend, HandoverNotice, Snapshot } from "./backend/types";
+import type { Backend, ExplorerRequest, HandoverNotice, Snapshot } from "./backend/types";
 import { createI18n, detectLanguage, I18nContext, useT, type Language } from "./i18n";
 import { HandoverNoticeDialog } from "./main/HandoverNoticeDialog";
 import { MainWindow } from "./main/MainWindow";
@@ -43,6 +43,12 @@ export interface IncomingLink {
   readonly at: number;
 }
 
+/** A verb of the Explorer's context menu (`explorerRequest`); `at` counts up like a link's. */
+export interface ExplorerArrival {
+  readonly request: ExplorerRequest;
+  readonly at: number;
+}
+
 /** A folder whose removed-device question should come to the front (`removedHeads` event). */
 export interface HeadsRequest {
   readonly folderId: string;
@@ -61,6 +67,7 @@ export function App({ backend }: { readonly backend: Backend }) {
   const [showTraffic, setShowTraffic] = useState(true);
   const [link, setLink] = useState<IncomingLink | null>(null);
   const [heads, setHeads] = useState<HeadsRequest | null>(null);
+  const [explorer, setExplorer] = useState<ExplorerArrival | null>(null);
   // Shown over the setup as over the main window: a device without an account learns from it
   // that it has to be set up first.
   const [handover, setHandover] = useState<HandoverNotice | null>(null);
@@ -81,6 +88,10 @@ export function App({ backend }: { readonly backend: Backend }) {
       }
       if (event.type === "folderHandover") {
         setHandover(event.notice);
+        backend.showWindow().catch(() => undefined);
+      }
+      if (event.type === "explorerRequest") {
+        setExplorer((last) => ({ request: event.request, at: (last?.at ?? 0) + 1 }));
         backend.showWindow().catch(() => undefined);
       }
     });
@@ -145,7 +156,13 @@ export function App({ backend }: { readonly backend: Backend }) {
               <UpdatesProvider>
                 {snapshot ? (
                   <SnapshotContext.Provider value={snapshot}>
-                    <Shell snapshot={snapshot} language={language} link={link} heads={heads} />
+                    <Shell
+                      snapshot={snapshot}
+                      language={language}
+                      link={link}
+                      heads={heads}
+                      explorer={explorer}
+                    />
                     {handover && (
                       <HandoverNoticeDialog
                         notice={handover}
@@ -177,11 +194,13 @@ function Shell({
   language,
   link,
   heads,
+  explorer,
 }: {
   readonly snapshot: Snapshot;
   readonly language: Language;
   readonly link: IncomingLink | null;
   readonly heads: HeadsRequest | null;
+  readonly explorer: ExplorerArrival | null;
 }) {
   const backend = useBackend();
   const intents = useIntents();
@@ -272,6 +291,7 @@ function Shell({
             focus={focus}
             link={route && !route.setup ? route.link : null}
             heads={heads}
+            explorer={explorer}
           />
         </PreparationsContext.Provider>
       )}
