@@ -75,6 +75,9 @@ pub struct Options {
     pub hooks: hangar_drive_server::app::Hooks,
     /// `HANGAR_DRIVE_UPLOADS_PER_MINUTE`, if set.
     pub uploads_per_minute: Option<u32>,
+    /// Changes the parsed configuration last, for values its parser refuses (the upload
+    /// benchmark lifts the upload rate out of the way).
+    pub configure: Option<fn(&mut Config)>,
 }
 
 impl Default for Options {
@@ -92,6 +95,7 @@ impl Default for Options {
             store_layer: None,
             hooks: Default::default(),
             uploads_per_minute: None,
+            configure: None,
         }
     }
 }
@@ -139,6 +143,9 @@ impl TestServer {
         .unwrap();
         config.limits = options.limits;
         config.concurrency = options.concurrency;
+        if let Some(configure) = options.configure {
+            configure(&mut config);
+        }
         let clock = ManualClock::new(START_MS);
         let disk = Arc::new(FixedDiskSpace::new(u64::MAX / 2));
         let deps = Deps {
@@ -279,33 +286,81 @@ pub async fn raw(
     headers: &[(&str, String)],
     body: &[u8],
 ) -> Reply {
+    raw_slow(addr, method, path, headers, body, Duration::ZERO).await
+}
+
+/// [`raw`] from a slow client: it pauses `late` before each step after the head (reading the
+/// interim answer, sending the body, reading the reply), as a test task on a loaded machine may.
+///
+/// A body is announced with `Expect: 100-continue` and sent only once the server asks for it
+/// (RFC 9110, section 10.1.1). A server that refuses from the head alone (413 on a length above
+/// the limit, a rate limit, a missing session) answers and closes; a body sent unasked would
+/// arrive at its closed socket, which answers with a reset, and Windows drops received data
+/// that was not read before a reset arrives: the test lost the 413 that way on a loaded
+/// machine. Unasked, no byte arrives after the close, and the answer stays readable however
+/// late it is read. Once asked, the body goes out while the reply is read, as before: should
+/// the server stop reading part way, whatever answer arrived is the result.
+pub async fn raw_slow(
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    headers: &[(&str, String)],
+    body: &[u8],
+    late: Duration,
+) -> Reply {
     let mut stream = TcpStream::connect(addr).await.unwrap();
     let mut head = format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: {}\r\n", body.len());
+    if !body.is_empty() {
+        head.push_str("Expect: 100-continue\r\n");
+    }
     for (name, value) in headers {
         head.push_str(&format!("{name}: {value}\r\n"));
     }
     head.push_str("\r\n");
     stream.write_all(head.as_bytes()).await.unwrap();
-    // A server that refuses early (413 on a body above the limit) answers and closes before the
-    // whole body is sent. The body therefore goes out while the answer is read: a read that
-    // waited for the write would find the answer discarded by the reset that the rest of the
-    // body causes (Windows drops received data on a reset), and the write itself may be aborted
-    // (WSAECONNABORTED). Whatever answer arrived is the result.
     let (mut reader, mut writer) = stream.into_split();
-    let body = body.to_vec();
-    let sender = tokio::spawn(async move {
-        let _ = writer.write_all(&body).await;
-        writer
-    });
     let mut reply = Vec::new();
     let mut buf = [0u8; 8192];
+    let mut sender = None;
+    if !body.is_empty() {
+        tokio::time::sleep(late).await;
+        let first = loop {
+            if let Some(end) = reply.windows(4).position(|w| w == b"\r\n\r\n") {
+                break Some(end);
+            }
+            match reader.read(&mut buf).await {
+                Ok(0) | Err(_) => break None,
+                Ok(n) => reply.extend_from_slice(&buf[..n]),
+            }
+        };
+        let asked = first.is_some_and(|end| {
+            String::from_utf8_lossy(&reply[..end])
+                .split_whitespace()
+                .nth(1)
+                == Some("100")
+        });
+        if let (true, Some(end)) = (asked, first) {
+            reply.drain(..end + 4);
+            let body = body.to_vec();
+            sender = Some(tokio::spawn(async move {
+                tokio::time::sleep(late).await;
+                // Aborted (WSAECONNABORTED) when the server closes part way; its answer counts.
+                let _ = writer.write_all(&body).await;
+                writer
+            }));
+        }
+        // Otherwise the final answer came without the body asked for; it is never sent.
+    }
+    tokio::time::sleep(late).await;
     loop {
         match reader.read(&mut buf).await {
             Ok(0) | Err(_) => break,
             Ok(n) => reply.extend_from_slice(&buf[..n]),
         }
     }
-    let _ = sender.await;
+    if let Some(sender) = sender {
+        let _ = sender.await;
+    }
     let split = reply
         .windows(4)
         .position(|w| w == b"\r\n\r\n")

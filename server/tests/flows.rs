@@ -382,6 +382,31 @@ async fn malformed_requests_get_error_codes_only() {
 }
 
 #[tokio::test]
+async fn an_early_refusal_is_read_even_from_a_slow_client() {
+    // The test client lost the 413 above now and then on a loaded Windows machine: the server
+    // answers a body above the limit from its header and closes, the body arriving after that
+    // makes its socket send a reset, and Windows drops an answer not read before the reset
+    // arrives. A client that sends this 8 MiB body unasked and reads 200 ms late loses it every
+    // time on Windows (acceptance review 2026-12-03); with the 70 KiB body of the test above it
+    // did not, so a smaller body here would pass without the fix.
+    let mut server = TestServer::start("malformed-late").await;
+    let big = vec![b' '; 8 * 1024 * 1024];
+    for _ in 0..3 {
+        let reply = raw_slow(
+            server.addr,
+            "POST",
+            CHALLENGE_PATH,
+            &[],
+            &big,
+            Duration::from_millis(200),
+        )
+        .await;
+        assert_eq!((reply.status, reply.code()), (413, ErrorCode::TooLarge));
+    }
+    server.stop().await.unwrap();
+}
+
+#[tokio::test]
 async fn a_recovery_session_reads_the_log_and_its_keys_and_adds_one_regular_device() {
     let mut server = TestServer::start("recovery").await;
     let mut owner = Device::new();
