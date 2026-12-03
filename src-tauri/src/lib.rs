@@ -204,6 +204,13 @@ pub fn main_may_navigate(url: &Url, development: bool) -> bool {
     own || dev
 }
 
+/// The main window's size at start, in logical pixels: room for the folder list with its columns
+/// and a banner without scrolling (the owner's working size, 2026-12-02).
+const MAIN_WINDOW_SIZE: (f64, f64) = (1040.0, 850.0);
+
+/// The smallest main window the layout is made for (ux-concept 12).
+const MAIN_WINDOW_MIN_SIZE: (f64, f64) = (640.0, 420.0);
+
 /// The main window, built here rather than from tauri.conf.json so it gets its navigation
 /// guard; hidden until `show_main_window`.
 fn build_main_window(app: &tauri::App) -> tauri::Result<()> {
@@ -213,8 +220,14 @@ fn build_main_window(app: &tauri::App) -> tauri::Result<()> {
         tauri::WebviewUrl::App("index.html".into()),
     )
     .title("Hangar Drive")
-    .inner_size(720.0, 520.0)
-    .min_inner_size(640.0, 420.0)
+    .inner_size(MAIN_WINDOW_SIZE.0, MAIN_WINDOW_SIZE.1)
+    .min_inner_size(MAIN_WINDOW_MIN_SIZE.0, MAIN_WINDOW_MIN_SIZE.1)
+    // 850 px are more than a laptop screen holds at 125 % or 150 % scaling. Tauri does not limit
+    // a window to its monitor by itself: this shrinks it to the work area (without the taskbar)
+    // at creation, and centering keeps the shrunk window from running off its lower edge, which
+    // the system's cascading start position would do.
+    .prevent_overflow()
+    .center()
     .visible(false)
     // A file dropped on the window would reach the page as a drop event with its path; the
     // window has no use for it, and the backend takes places only through its own dialogs
@@ -693,6 +706,25 @@ mod tests {
             "{builder}"
         );
         assert!(builder.contains(".build()"));
+    }
+
+    // The window starts at the owner's working size, never below the minimum the layout is made
+    // for, and never larger than the monitor's work area (a laptop at 150 % scaling).
+    #[test]
+    fn the_main_window_starts_large_but_inside_the_screen() {
+        let (width, height) = super::MAIN_WINDOW_SIZE;
+        let (min_width, min_height) = super::MAIN_WINDOW_MIN_SIZE;
+        assert_eq!((width, height), (1040.0, 850.0));
+        assert!(width >= min_width && height >= min_height);
+        let builder = main_window_builder();
+        for call in [
+            ".inner_size(MAIN_WINDOW_SIZE.0, MAIN_WINDOW_SIZE.1)",
+            ".min_inner_size(MAIN_WINDOW_MIN_SIZE.0, MAIN_WINDOW_MIN_SIZE.1)",
+            ".prevent_overflow()",
+            ".center()",
+        ] {
+            assert!(builder.contains(call), "{call}");
+        }
     }
 
     // Hardening: neither window lets its page open another one, and the page's prototypes are
