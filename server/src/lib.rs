@@ -264,6 +264,7 @@ pub async fn open_app(
         shutdown: shutdown_rx,
         hooks: deps.hooks,
         seen_writes: Default::default(),
+        upload_batches: Default::default(),
     });
     Ok((app, shutdown))
 }

@@ -13,15 +13,17 @@ use hangar_drive_protocol::api::{
 use hangar_drive_protocol::ids::{AccountId, DeviceId, FolderId, ObjectId};
 use hangar_drive_protocol::object::{ObjectType, MAX_OBJECT_PLAINTEXT_LEN};
 
-use crate::app::{App, AppState, OwnedUploadSlot};
-use crate::db::{begin_write, i64_of, u64_of};
+use crate::app::{App, AppState, OwnedUploadSlot, RowFault};
+use crate::db::{i64_of, u64_of};
 use crate::error::{ApiError, ApiResult, RETRY_SOON_S};
 use crate::service::commits::push_hex;
 use crate::service::folders;
 use crate::service::notices::{self, WARN_DISK};
 use crate::service::sessions::Session;
-use crate::service::usage::{self, Bytes};
+use crate::service::usage::{self, BudgetHit, Bytes};
 use crate::store::ObjectKey;
+
+pub mod batch;
 
 /// The largest blob any object type may have: a file manifest or directory node with the
 /// largest plaintext (about 34 MiB).
@@ -193,13 +195,88 @@ enum Observed {
     Install(Seen),
 }
 
-/// What [`record`] did in the write transaction.
+/// An upload's row as step (3) of [`store`] writes it, in a batch ([`batch`]).
+#[derive(Debug, Clone, Copy)]
+struct NewRow {
+    account_pk: i64,
+    device: DeviceId,
+    folder: FolderId,
+    id: ObjectId,
+    kind: ObjectType,
+    size: u64,
+    seen: Seen,
+}
+
+/// What [`record_in`] did inside the row's savepoint.
+#[derive(Debug)]
 enum Recorded {
     Stored,
     /// A row appeared after [`observe`]. Only an upload of the same object inserts object rows,
     /// and it holds the same stripe, so this does not happen; should it, the file is the row's
     /// now and stays.
     Held,
+    /// Refused by a budget; the caller raises its notice after the batch.
+    Budget(BudgetHit),
+    /// Refused by the disk reserve; the caller raises its notice after the batch.
+    DiskReserve,
+}
+
+/// Why [`record_in`] wrote no row.
+#[derive(Debug)]
+enum RowError {
+    /// Refused on its merits (quota, folder limit, retired folder, raced removal, folder being
+    /// removed): the batch rolls back this row's savepoint and goes on.
+    Refused(ApiError),
+    /// A statement failed. SQLite may have rolled the whole transaction back with it (it may on
+    /// `SQLITE_FULL`, `SQLITE_IOERR` or `SQLITE_NOMEM`), so the batch ends with nothing
+    /// committed. Every `internal` error a helper returns lands here.
+    Failed(ApiError),
+}
+
+impl From<ApiError> for RowError {
+    fn from(error: ApiError) -> Self {
+        // Every failed statement becomes `internal` (`From<sqlx::Error> for ApiError`). Any other
+        // code a helper returns is a refusal on its merits without a failed statement, such as
+        // the folder limit or a folder being removed in `folders::find_or_create`: it must not
+        // end the batch, which holds rows of other accounts.
+        if error.code == ErrorCode::Internal {
+            Self::Failed(error)
+        } else {
+            Self::Refused(error)
+        }
+    }
+}
+
+impl From<sqlx::Error> for RowError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Failed(error.into())
+    }
+}
+
+/// What became of an upload's row once its batch ended ([`batch::UploadBatches::submit`]).
+#[derive(Debug)]
+enum RowOutcome {
+    /// Committed with the batch: durable.
+    Stored,
+    /// The object already had a row (see [`Recorded::Held`]).
+    Held,
+    /// No row was written (a refusal, a failed statement or a batch that never committed):
+    /// the file goes.
+    Refused(Refusal),
+    /// The batch's commit failed, or its leader ended without an answer: whether the row
+    /// reached the disk is unknown, so the file stays. Without a row, the orphan sweep removes
+    /// it once it is an hour old; that sweep runs an hour after the start and then once a day
+    /// (`retention::sweep_due`), so the file may stay about a day. A retried upload of the
+    /// object puts the same bytes in place again.
+    Unknown(ApiError),
+}
+
+/// Why a row was not written.
+#[derive(Debug)]
+enum Refusal {
+    Error(ApiError),
+    Budget(BudgetHit),
+    DiskReserve,
 }
 
 /// Stores a received object (module docs).
@@ -209,13 +286,17 @@ enum Recorded {
 /// the object has no row (mandatory: the file of an object with a row is never replaced) and
 /// the quota has room; (2) the file goes in place with its directory flushed, outside the
 /// database's write lock, which before was held across the rename and the directory flush and
-/// so queued every upload of the server behind one disk flush; (3) one write transaction
-/// repeats every check (removals, retired, held, quota, budget, disk reserve) and inserts the
-/// row. A refusal in (3) removes the file again, still under the stripe lock.
+/// so queued every upload of the server behind one disk flush; (3) the row goes into the next
+/// batch ([`batch`]): one write transaction for every upload waiting at that moment, each row in
+/// a savepoint that repeats every check (removals, retired, held, quota, budget, disk reserve)
+/// and inserts it, then one commit and one WAL flush for all. The upload is answered only after
+/// that commit. A refusal in (3) removes the file again, still under the stripe lock.
 ///
 /// **Invariant: a committed row always has its file.** The file is durable before the row
-/// commits. The garbage collection and the orphan sweep remove a single file only under the
-/// same stripe lock and only without a row, so they wait for this upload to commit or give up.
+/// joins a batch. The garbage collection and the orphan sweep remove a single file only under
+/// the same stripe lock and only without a row, so they wait for this upload to commit or give
+/// up. A batch whose commit fails leaves the files of its rows in place (its outcome on disk
+/// is unknown); the orphan sweep removes those without a row.
 ///
 /// A folder's directory is removed whole without stripe locks (garbage collection, `purge
 /// folder`) and may take this upload's file with it. Every transaction that deletes folders of
@@ -230,9 +311,10 @@ enum Recorded {
 /// **Cancellation:** the steps run in a task of their own that owns the stripe guard and the
 /// account's upload slot, so a request whose connection drops cannot release the stripe while a
 /// file is being put in place or removed, nor free its slot while the task still works (no more
-/// than `HANGAR_DRIVE_UPLOADS_PER_ACCOUNT` uploads of one account in this step). A crash
-/// between (2) and the commit leaves a file without a row, which the orphan sweep removes after
-/// an hour.
+/// than `HANGAR_DRIVE_UPLOADS_PER_ACCOUNT` uploads of one account in this step). The batch
+/// relies on this: a row whose upload task is gone has lost its stripe lock, so the batch skips
+/// it ([`batch`]). A crash between (2) and the commit leaves a file without a row, which the
+/// orphan sweep removes once it is an hour old (it runs an hour after the start, then daily).
 pub async fn store(
     app: &AppState,
     session: &Session,
@@ -304,12 +386,30 @@ async fn store_locked(
         hook().await;
     }
 
-    match record(app, session, &folder, &id, kind, size, seen).await {
-        Ok(Recorded::Stored) => Ok(UploadResponse { stored: true }),
-        Ok(Recorded::Held) => Ok(UploadResponse { stored: false }),
-        Err(error) => {
+    let row = NewRow {
+        account_pk: session.account_pk,
+        device: session.device,
+        folder,
+        id,
+        kind,
+        size,
+        seen,
+    };
+    // The answer comes only after the batch holding this row committed (or did not).
+    match app.upload_batches.submit(app, row).await {
+        RowOutcome::Stored => Ok(UploadResponse { stored: true }),
+        RowOutcome::Held => Ok(UploadResponse { stored: false }),
+        RowOutcome::Unknown(error) => Err(error),
+        RowOutcome::Refused(refusal) => {
             remove_unrecorded(app, key).await;
-            Err(error)
+            Err(match refusal {
+                Refusal::Error(error) => error,
+                Refusal::Budget(hit) => {
+                    notices::budget_hit(app, session.account_pk, &session.device, hit).await?;
+                    ErrorCode::BudgetExceeded.into()
+                }
+                Refusal::DiskReserve => disk_reserve_hit(app, session).await,
+            })
         }
     }
 }
@@ -394,7 +494,7 @@ async fn folder_identity(
 
 /// Step (1) of [`store`]: read-only, outside any write transaction. Only the held check is
 /// authoritative (no other call inserts object rows while the stripe is held); the others
-/// spare a refused upload the disk flush and are repeated in [`record`].
+/// spare a refused upload the disk flush and are repeated in [`record_in`].
 async fn observe(
     app: &App,
     session: &Session,
@@ -443,79 +543,88 @@ async fn observe(
     }))
 }
 
-/// Step (3) of [`store`]: every check again and the row, in one write transaction.
-async fn record(
+/// Step (3) of [`store`] for one row, inside its savepoint of a batch ([`batch`]): every check
+/// again and the row. `conn` is in the batch's write transaction, so the checks see the rows of
+/// the batch before this one (quota, budget). On a refusal (`Recorded::Budget`,
+/// `Recorded::DiskReserve`, [`RowError::Refused`]) the batch rolls the savepoint back, so a
+/// refusal after a write (the folder made, the budget charged) leaves nothing behind; on
+/// [`RowError::Failed`] it ends with nothing committed.
+async fn record_in(
     app: &App,
-    session: &Session,
-    folder: &FolderId,
-    id: &ObjectId,
-    kind: ObjectType,
-    size: u64,
-    seen: Seen,
-) -> ApiResult<Recorded> {
+    conn: &mut sqlx::SqliteConnection,
+    new: &NewRow,
+) -> Result<Recorded, RowError> {
     let now = app.now_ms();
-    let mut tx = begin_write(&app.db).await?;
+    let (account_pk, folder, id) = (new.account_pk, &new.folder, &new.id);
     // A folder removal since step (1) may have taken this upload's file with its directory.
-    let removals = usage::folder_removals(&mut tx, session.account_pk).await?;
-    if removals != seen.removals {
-        if let Some(refusal) =
-            removal_raced(&mut tx, session.account_pk, folder, seen, removals).await?
-        {
-            return Err(refusal);
+    let removals = usage::folder_removals(conn, account_pk).await?;
+    if removals != new.seen.removals {
+        if let Some(refusal) = removal_raced(conn, account_pk, folder, new.seen, removals).await? {
+            return Err(RowError::Refused(refusal));
         }
     }
-    let row = folders::find_or_create(&mut tx, session.account_pk, folder, now).await?;
+    let row = folders::find_or_create(conn, account_pk, folder, now).await?;
     if row.retired_ms.is_some() {
-        return Err(ErrorCode::FolderRetired.into());
+        return Err(RowError::Refused(ErrorCode::FolderRetired.into()));
     }
     let held: Option<i64> =
         sqlx::query_scalar("SELECT 1 FROM objects WHERE folder_pk = ? AND object_id = ?")
             .bind(row.pk)
             .bind(id.as_bytes().as_slice())
-            .fetch_optional(&mut *tx)
+            .fetch_optional(&mut *conn)
             .await?;
     if held.is_some() {
-        tx.commit().await?;
         return Ok(Recorded::Held);
     }
-    let live = usage::live(&mut tx, session.account_pk).await?;
-    let pending = usage::device_pending(&mut tx, session.account_pk, &session.device).await?;
-    if !usage::upload_fits(&app.limits, live, pending, Bytes::of(kind, size)) {
-        return Err(ErrorCode::QuotaExceeded.into());
+    let bytes = Bytes::of(new.kind, new.size);
+    let live = usage::live(conn, account_pk).await?;
+    let pending = usage::device_pending(conn, account_pk, &new.device).await?;
+    if !usage::upload_fits(&app.limits, live, pending, bytes) {
+        return Err(RowError::Refused(ErrorCode::QuotaExceeded.into()));
     }
-    if let Err(hit) = usage::charge_budget(
-        &mut tx,
-        &app.limits,
-        session.account_pk,
-        &session.device,
-        size,
-        now,
-    )
-    .await?
+    if let Err(hit) =
+        usage::charge_budget(conn, &app.limits, account_pk, &new.device, new.size, now).await?
     {
-        drop(tx);
-        notices::budget_hit(app, session.account_pk, &session.device, hit).await?;
-        return Err(ErrorCode::BudgetExceeded.into());
+        return Ok(Recorded::Budget(hit));
     }
     // Again with the body on disk: other uploads may have filled the disk while this one was
     // received (finding M5). The file itself is already part of the used space.
     if usage::below_disk_reserve(app) {
-        drop(tx);
-        return Err(disk_reserve_hit(app, session).await);
+        return Ok(Recorded::DiskReserve);
     }
     sqlx::query(
         "INSERT INTO objects (folder_pk, object_id, kind, size, uploaded_ms, uploader) VALUES (?, ?, ?, ?, ?, ?)",
     )
     .bind(row.pk)
     .bind(id.as_bytes().as_slice())
-    .bind(i64::from(kind.to_byte()))
-    .bind(i64_of(size))
+    .bind(i64::from(new.kind.to_byte()))
+    .bind(i64_of(new.size))
     .bind(i64_of(now))
-    .bind(session.device.as_bytes().as_slice())
-    .execute(&mut *tx)
+    .bind(new.device.as_bytes().as_slice())
+    .execute(&mut *conn)
     .await?;
-    usage::shift_pending(&mut tx, session.account_pk, Bytes::of(kind, size), 1).await?;
-    tx.commit().await?;
+    usage::shift_pending(conn, account_pk, bytes, 1).await?;
+    if let Some(hook) = &app.hooks.upload_row {
+        match hook(id) {
+            RowFault::Pass => {}
+            RowFault::Refuse => {
+                return Err(RowError::Refused(ApiError::internal(
+                    &"an upload row was refused (test hook)",
+                )))
+            }
+            RowFault::Fail => {
+                return Err(RowError::Failed(ApiError::internal(
+                    &"an upload row failed (test hook)",
+                )))
+            }
+            RowFault::LoseTransaction => {
+                sqlx::query("ROLLBACK").execute(&mut *conn).await?;
+                return Err(RowError::Failed(ApiError::internal(
+                    &"an upload row lost its transaction (test hook)",
+                )));
+            }
+        }
+    }
     Ok(Recorded::Stored)
 }
 

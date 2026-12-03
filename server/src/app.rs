@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use hangar_drive_crypto::devicelog::AccountState;
-use hangar_drive_protocol::ids::{AccountId, ServerId};
+use hangar_drive_protocol::ids::{AccountId, ObjectId, ServerId};
 use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 
@@ -60,6 +60,8 @@ pub struct App {
     pub hooks: Hooks,
     /// Last seen writes under way (`service::devices`).
     pub seen_writes: crate::service::devices::SeenWrites,
+    /// Upload rows waiting to be committed together (`service::objects::batch`).
+    pub upload_batches: crate::service::objects::batch::UploadBatches,
 }
 
 /// A test hook: awaited at a fixed point of a call.
@@ -74,7 +76,34 @@ pub struct Hooks {
     /// Awaited by an upload after its file went in place and before its write transaction,
     /// while it holds the object's stripe lock (`service::objects::store`).
     pub upload_installed: Option<Hook>,
+    /// Asked for each upload row of a batch right after its insert, and what it answers
+    /// happens to that row (`service::objects::batch`).
+    pub upload_row: Option<RowHook>,
+    /// Awaited by a batch of upload rows right before its commit, with the number of rows it
+    /// keeps; `false` fails the commit as a failed disk write would.
+    pub upload_batch: Option<BatchHook>,
 }
+
+/// [`Hooks::upload_row`]: the object ID of the row, and what happens to it.
+pub type RowHook = Arc<dyn Fn(&ObjectId) -> RowFault + Send + Sync>;
+
+/// What [`Hooks::upload_row`] makes of an upload row right after its insert.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowFault {
+    /// Nothing: the row goes on.
+    Pass,
+    /// Refused on its merits after its writes, as by the quota: only its savepoint rolls back.
+    Refuse,
+    /// A statement fails: the batch ends with nothing committed.
+    Fail,
+    /// A statement fails and SQLite rolls the whole transaction back with it, as it may on
+    /// `SQLITE_FULL`, `SQLITE_IOERR` or `SQLITE_NOMEM`.
+    LoseTransaction,
+}
+
+/// [`Hooks::upload_batch`]: the rows the batch commits; `false` fails the commit.
+pub type BatchHook =
+    Arc<dyn Fn(usize) -> futures_util::future::BoxFuture<'static, bool> + Send + Sync>;
 
 pub type AppState = Arc<App>;
 
@@ -212,10 +241,16 @@ impl Default for ObjectLocks {
 
 impl ObjectLocks {
     pub async fn lock(&self, key: &[u8]) -> tokio::sync::MutexGuard<'_, ()> {
+        self.stripes[self.stripe_of(key)].lock().await
+    }
+
+    /// The stripe `key` locks. Two keys on one stripe wait for each other; tests that hold an
+    /// upload at a hook pick objects on other stripes.
+    pub fn stripe_of(&self, key: &[u8]) -> usize {
         let index = key.iter().fold(0usize, |acc, b| {
             acc.wrapping_mul(31).wrapping_add(usize::from(*b))
         });
-        self.stripes[index % self.stripes.len()].lock().await
+        index % self.stripes.len()
     }
 }
 

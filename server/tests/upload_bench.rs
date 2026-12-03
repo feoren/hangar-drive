@@ -1,0 +1,203 @@
+//! Measurement of the server's upload path: how many small objects one account stores a second
+//! with 1, 4, 8 or more uploads in flight, over keep-alive connections on `127.0.0.1`. The real
+//! server with its real object store and SQLite as shipped (WAL, `synchronous = FULL`); the
+//! upload rate limit is lifted out of the way, so the disk path is what is measured.
+//!
+//! `#[ignore]`d: its output is numbers, not a verdict. Run it with
+//!
+//! ```text
+//! cargo test -p hangar-drive-server --release --test upload_bench -- --ignored --nocapture
+//! ```
+//!
+//! - `HANGAR_DRIVE_BENCH_OBJECTS`: objects per width (default 4000).
+//! - `HANGAR_DRIVE_BENCH_OBJECT_BYTES`: plaintext bytes per object (default 4096).
+//! - `HANGAR_DRIVE_BENCH_WIDTHS`: uploads in flight to compare (default `1,4,8,16`).
+
+mod common;
+
+use std::time::{Duration, Instant};
+
+use common::*;
+use hangar_drive_protocol::api::object_path;
+use hangar_drive_protocol::ids::{FolderId, ObjectId};
+use hangar_drive_protocol::object::ObjectType;
+use hangar_drive_server::config::{Concurrency, Config, Limits};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+
+fn env_usize(name: &str, default: usize) -> usize {
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(default)
+}
+
+fn widths() -> Vec<usize> {
+    std::env::var("HANGAR_DRIVE_BENCH_WIDTHS")
+        .ok()
+        .map(|v| {
+            v.split(',')
+                .filter_map(|w| w.trim().parse().ok())
+                .filter(|w| *w > 0)
+                .collect()
+        })
+        .unwrap_or_else(|| vec![1, 4, 8, 16])
+}
+
+/// One keep-alive HTTP/1.1 connection that sends uploads one after the other.
+struct Conn {
+    stream: TcpStream,
+    buf: Vec<u8>,
+    token: String,
+}
+
+impl Conn {
+    async fn open(addr: std::net::SocketAddr, token: String) -> Self {
+        let stream = TcpStream::connect(addr).await.unwrap();
+        stream.set_nodelay(true).unwrap();
+        Self {
+            stream,
+            buf: Vec::with_capacity(4096),
+            token,
+        }
+    }
+
+    /// Sends one upload and returns the reply's status.
+    async fn put(&mut self, path: &str, body: &[u8]) -> u16 {
+        let head = format!(
+            "PUT {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {}\r\n\
+             Content-Type: application/octet-stream\r\nContent-Length: {}\r\n\r\n",
+            self.token,
+            body.len()
+        );
+        self.stream.write_all(head.as_bytes()).await.unwrap();
+        self.stream.write_all(body).await.unwrap();
+        let mut chunk = [0u8; 4096];
+        loop {
+            if let Some(end) = self.buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                let head = String::from_utf8_lossy(&self.buf[..end]).to_ascii_lowercase();
+                let status: u16 = head.split_whitespace().nth(1).unwrap().parse().unwrap();
+                let len: usize = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:"))
+                    .map_or(0, |v| v.trim().parse().unwrap());
+                while self.buf.len() < end + 4 + len {
+                    let n = self.stream.read(&mut chunk).await.unwrap();
+                    assert!(n > 0, "the server closed the connection");
+                    self.buf.extend_from_slice(&chunk[..n]);
+                }
+                if status >= 400 {
+                    panic!(
+                        "upload refused: {status} {}",
+                        String::from_utf8_lossy(&self.buf[end + 4..end + 4 + len])
+                    );
+                }
+                self.buf.drain(..end + 4 + len);
+                return status;
+            }
+            let n = self.stream.read(&mut chunk).await.unwrap();
+            assert!(n > 0, "the server closed the connection");
+            self.buf.extend_from_slice(&chunk[..n]);
+        }
+    }
+}
+
+fn lift_upload_rate(config: &mut Config) {
+    // Above 12000 the configuration's parser refuses the value; set here it takes the rate
+    // limit out of the way, so the disk path is what is measured.
+    config.uploads_per_minute = 100_000_000;
+}
+
+fn quantile(sorted: &[Duration], q: f64) -> Duration {
+    if sorted.is_empty() {
+        return Duration::ZERO;
+    }
+    let i = ((sorted.len() - 1) as f64 * q).round() as usize;
+    sorted[i.min(sorted.len() - 1)]
+}
+
+async fn run(width: usize, objects: usize, bytes: usize) {
+    let name = format!("bench-upload-{width}");
+    let mut server = TestServer::with(
+        &name,
+        Options {
+            limits: Limits::for_quota(1 << 40),
+            concurrency: Concurrency {
+                uploads_per_account: u32::try_from(width.max(8)).unwrap(),
+                ..Concurrency::default()
+            },
+            configure: Some(lift_upload_rate),
+            ..Options::default()
+        },
+    )
+    .await;
+    let device = Device::new();
+    let account = Account::create(&server, &device, &[]).await;
+    let client = account.sign_in(&server, &device).await;
+    let token = client.token.clone().unwrap();
+    let folder = FolderId::from_bytes(random());
+    // Bodies made up front, so the clock only runs for the uploads.
+    let per_worker = objects.div_ceil(width);
+    let mut work: Vec<Vec<(String, Vec<u8>)>> = (0..width)
+        .map(|_| {
+            (0..per_worker)
+                .map(|_| {
+                    let id = ObjectId::from_bytes(random());
+                    (object_path(&folder, &id), blob(ObjectType::Chunk, bytes))
+                })
+                .collect()
+        })
+        .collect();
+    let mut conns = Vec::new();
+    for _ in 0..width {
+        conns.push(Conn::open(server.addr, token.clone()).await);
+    }
+    let started = Instant::now();
+    let mut tasks = Vec::new();
+    for (mut conn, items) in conns.into_iter().zip(work.drain(..)) {
+        tasks.push(tokio::spawn(async move {
+            let mut took = Vec::with_capacity(items.len());
+            for (path, body) in items {
+                let t = Instant::now();
+                assert_eq!(conn.put(&path, &body).await, 201);
+                took.push(t.elapsed());
+            }
+            took
+        }));
+    }
+    let mut took = Vec::new();
+    for task in tasks {
+        took.extend(task.await.unwrap());
+    }
+    let total = started.elapsed();
+    took.sort();
+    let stored: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM objects")
+        .fetch_one(&server.app.db)
+        .await
+        .unwrap();
+    assert_eq!(stored as usize, took.len(), "every upload has its row");
+    eprintln!(
+        "bench: uploads width {width:>2}: {} objects of {} B in {:.2} s, {:.0} objects/s; \
+         latency p50 {:.1} ms, p90 {:.1} ms, p99 {:.1} ms, max {:.1} ms",
+        took.len(),
+        blob(ObjectType::Chunk, bytes).len(),
+        total.as_secs_f64(),
+        took.len() as f64 / total.as_secs_f64(),
+        quantile(&took, 0.5).as_secs_f64() * 1000.0,
+        quantile(&took, 0.9).as_secs_f64() * 1000.0,
+        quantile(&took, 0.99).as_secs_f64() * 1000.0,
+        took.last().copied().unwrap_or_default().as_secs_f64() * 1000.0,
+    );
+    server.stop().await.unwrap();
+    let _ = std::fs::remove_dir_all(data_dir_of(&name));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "measurement: run with --release --ignored --nocapture"]
+async fn uploads_per_second() {
+    let objects = env_usize("HANGAR_DRIVE_BENCH_OBJECTS", 4000);
+    let bytes = env_usize("HANGAR_DRIVE_BENCH_OBJECT_BYTES", 4096);
+    for width in widths() {
+        run(width, objects, bytes).await;
+    }
+}

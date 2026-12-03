@@ -377,7 +377,9 @@ spent on it in milliseconds, for example
 small while a device uploads slowly, the time goes elsewhere: request buffering in the proxy,
 the network, or the device. If they are large, the server waits on its disk: every stored
 object is flushed to disk before it is confirmed (the file, its directory and the database
-entry), so each small upload costs three disk flushes. An SSD does that in a few
+entry), so a single small upload costs three disk flushes. Uploads that arrive while the
+database writes others are entered together in the next write, so they share its flush; the
+flushes of the file and its directory stay one per upload. An SSD does that in a few
 milliseconds; a spinning disk needs about 10 to 20 ms per flush, so there a single upload takes
 30 ms or more, and uploads in parallel help only partly. Writes to the database take turns in
 the order they arrive, so no upload waits longer than the ones before it.
