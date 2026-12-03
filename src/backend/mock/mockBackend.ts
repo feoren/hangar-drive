@@ -24,6 +24,7 @@ import type {
   Backend,
   BackendEvent,
   ChangePage,
+  ConflictComparison,
   ConflictGroup,
   DeleteOutcome,
   Device,
@@ -75,6 +76,7 @@ import type {
   Result,
   SaveResult,
   Settings,
+  ShownVersions,
   Snapshot,
   Timeline,
   TrafficHistory,
@@ -250,6 +252,8 @@ export class MockBackend implements Backend {
   private recoveryUnanswered = false;
   private offer: PairingOffer | null = null;
   private undoTokens = new Map<string, () => void>();
+  /** Conflict versions that changed on the disk since the list (`editConflictVersion`). */
+  private readonly editedVersions = new Set<string>();
   /** Places handed out with a token, as the shell keeps them (security review L2). */
   private places = new Map<string, { path: string; name: string }>();
   /** The place for new folders the person chose in the settings; null is the default. */
@@ -1625,8 +1629,41 @@ export class MockBackend implements Backend {
     await this.call(`openConflict:${groupId}`);
   }
 
-  async keepConflictVersion(groupId: string, versionId: string): Promise<{ undoToken: string }> {
+  /** A version changes on the disk after the window compared it (tests, developer mode). */
+  editConflictVersion(versionId: string): void {
+    this.editedVersions.add(versionId);
+  }
+
+  async keepConflictVersion(
+    groupId: string,
+    versionId: string,
+    expected?: ShownVersions,
+  ): Promise<Result<{ undoToken: string }, "changed">> {
     await this.call(`keepConflictVersion:${versionId}`);
+    if (expected) {
+      // As the engine: only a version the window showed, and from the comparison only the two
+      // versions shown, while they are what was shown.
+      const group = this.state.conflicts.find((candidate) => candidate.id === groupId);
+      const original = group?.versions.find((version) => version.original);
+      const { compared } = expected;
+      const offered = [original?.id, ...expected.copies].filter((id) => id !== undefined);
+      const allowed = compared
+        ? offered.filter((id) => id === original?.id || id === compared.other.id)
+        : offered;
+      if (!group || !original || !allowed.includes(versionId)) {
+        throw new BackendError("unexpected", "keepConflictVersion", "unknown version");
+      }
+      if (compared) {
+        const now = fx.comparison(groupId, compared.other.id, this.editedVersions);
+        if (
+          now.kind === "unavailable" ||
+          now.stamps.original !== compared.original ||
+          now.stamps.other !== compared.other.stamp
+        ) {
+          return { ok: false, error: "changed" };
+        }
+      }
+    }
     const before = [...this.state.conflicts];
     this.state.conflicts = this.state.conflicts.filter((group) => group.id !== groupId);
     this.syncConflictBanner();
@@ -1634,16 +1671,19 @@ export class MockBackend implements Backend {
     const hadBanner =
       this.state.warnings.some((warning) => warning.kind === "conflicts") || before.length > 0;
     return {
-      undoToken: this.undoable(() => {
-        this.state.conflicts = before;
-        if (hadBanner && !this.state.warnings.some((warning) => warning.kind === "conflicts")) {
-          this.state.warnings = [
-            ...this.state.warnings,
-            { kind: "conflicts", id: "w-conflicts", count: before.length },
-          ];
-        }
-        this.syncConflictBanner();
-      }),
+      ok: true,
+      value: {
+        undoToken: this.undoable(() => {
+          this.state.conflicts = before;
+          if (hadBanner && !this.state.warnings.some((warning) => warning.kind === "conflicts")) {
+            this.state.warnings = [
+              ...this.state.warnings,
+              { kind: "conflicts", id: "w-conflicts", count: before.length },
+            ];
+          }
+          this.syncConflictBanner();
+        }),
+      },
     };
   }
 
@@ -1652,6 +1692,16 @@ export class MockBackend implements Backend {
     this.state.conflicts = this.state.conflicts.filter((group) => group.id !== groupId);
     this.syncConflictBanner();
     this.emitSnapshot();
+  }
+
+  async compareConflict(groupId: string, versionId: string): Promise<ConflictComparison> {
+    await this.call(`compareConflict:${groupId}:${versionId}`);
+    // As the engine: only a listed group and one of its copies.
+    const group = this.state.conflicts.find((candidate) => candidate.id === groupId);
+    if (!group?.versions.some((version) => version.id === versionId && !version.original)) {
+      throw new BackendError("unexpected", "compareConflict", "unknown conflict");
+    }
+    return fx.comparison(groupId, versionId, this.editedVersions);
   }
 
   async undo(token: string): Promise<void> {

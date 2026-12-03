@@ -655,6 +655,61 @@ export interface ConflictGroup {
   readonly path: string;
   readonly kind: "content" | "caseOnly";
   readonly versions: readonly ConflictVersion[];
+  /**
+   * The side by side comparison every version allows by its first bytes and size (UX 7.1):
+   * text, images (PNG, JPEG, GIF, WebP), or none for other contents and versions over the limit.
+   */
+  readonly compare: "text" | "image" | null;
+}
+
+/**
+ * Both versions of a conflict for the side by side view (`compareConflict`), the original's
+ * first. Images come as data URLs; texts are shown as text, never as markup.
+ */
+export type ConflictComparison =
+  | {
+      readonly kind: "text";
+      /** Exactly as on the disk, a byte order mark included. */
+      readonly original: string;
+      readonly other: string;
+      readonly stamps: ShownStamps;
+    }
+  | {
+      readonly kind: "image";
+      readonly original: string;
+      readonly other: string;
+      readonly stamps: ShownStamps;
+    }
+  | {
+      readonly kind: "unavailable";
+      /** A version went away, grew past the limit, or is no longer text or an image. */
+      readonly reason: "gone" | "tooLarge" | "unsupported";
+    };
+
+/** The SHA-256 of both versions' bytes as read, in hex; equal stamps mean equal bytes. */
+export interface ShownStamps {
+  readonly original: string;
+  readonly other: string;
+}
+
+/**
+ * What the window showed when "Keep this one" was pressed: the backend deletes only the copies
+ * listed. From the comparison it also keeps only the bytes shown and answers `changed` when a
+ * version differs on the disk now.
+ */
+export interface ShownVersions {
+  /** Every copy the window listed; one added since is not deleted. */
+  readonly copies: readonly string[];
+  /** From the comparison only: the stamps it showed. */
+  readonly compared?: ComparedVersions;
+}
+
+/** The two versions a comparison showed, by their stamps. */
+export interface ComparedVersions {
+  /** The original's stamp. */
+  readonly original: string;
+  /** The copy shown next to it. */
+  readonly other: { readonly id: string; readonly stamp: string };
 }
 
 export type NameReason =
@@ -1316,8 +1371,15 @@ export interface Backend {
   // Conflicts and names (7)
   listConflicts(): Promise<readonly ConflictGroup[]>;
   openConflict(groupId: string): Promise<void>;
-  keepConflictVersion(groupId: string, versionId: string): Promise<{ readonly undoToken: string }>;
+  /** "Keep this one"; from the comparison with what it showed (`expected`). */
+  keepConflictVersion(
+    groupId: string,
+    versionId: string,
+    expected?: ShownVersions,
+  ): Promise<Result<{ readonly undoToken: string }, "changed">>;
   keepBothConflict(groupId: string): Promise<void>;
+  /** The original of `groupId` and its copy `versionId`, read by the backend (UX 7.1). */
+  compareConflict(groupId: string, versionId: string): Promise<ConflictComparison>;
   undo(token: string): Promise<void>;
   listNameIssues(): Promise<readonly NameIssue[]>;
   renameNameIssue(issueId: string, name: string): Promise<Result<null, RenameError>>;

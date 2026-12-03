@@ -4363,6 +4363,7 @@ impl EngineCore {
                 let mut versions: Vec<ConflictVersion> =
                     version(&original, true).into_iter().collect();
                 versions.extend(copies.iter().filter_map(|c| version(c, false)));
+                let compare = Self::comparable(f, std::iter::once(&original).chain(&copies));
                 out.push(ConflictGroup {
                     id: format!("{fid}:{original}"),
                     folder_id: hex_id(fid),
@@ -4374,10 +4375,111 @@ impl EngineCore {
                         ConflictKind::Content
                     },
                     versions,
+                    compare,
                 });
             }
         }
         out
+    }
+
+    /// The comparison every one of `items` allows by its first bytes on the disk
+    /// ([`crate::compare::sniff`]); `None` when one is of another kind, over its limit, or
+    /// cannot be read.
+    fn comparable<'a>(
+        f: &LocalFolder,
+        mut items: impl Iterator<Item = &'a ItemId>,
+    ) -> Option<crate::compare::CompareKind> {
+        let tree = f.sync.local();
+        items.try_fold(None, |kind, id| {
+            let path = tree.path(id)?;
+            let (head, size) = crate::compare::read_head(&*f.fs, &path).ok()??;
+            let this = crate::compare::sniff(&head, size)?;
+            match kind {
+                Some(seen) if seen != this => None,
+                _ => Some(Some(this)),
+            }
+        })?
+    }
+
+    /// Both versions' contents for the side by side view (`compareConflict`): the original of
+    /// `group_id` and its copy `version`. Only a group [`Self::list_conflicts`] shows and one of
+    /// its copies can be named, never a path, and nothing on or below an ignored or excluded
+    /// entry is read (the rule of [`Self::keep_conflict_version`]). Reads at most the limits of
+    /// [`crate::compare`]; a version that went away or changed past them since the list is an
+    /// [`crate::compare::Comparison::Unavailable`].
+    pub fn compare_conflict(
+        &self,
+        group_id: &str,
+        version: &str,
+    ) -> Result<crate::compare::Comparison, SyncError> {
+        use crate::compare::{read_version, Comparison, Content, Stamps, Unavailable};
+        let (fid, original) = Self::split_group(group_id)?;
+        let copy = ItemId::from_hex(version).map_err(|_| SyncError::Invalid("item id"))?;
+        let f = self
+            .folders
+            .get(&fid)
+            .ok_or(SyncError::Invalid("unknown folder"))?;
+        let copies = Self::conflict_groups(f)
+            .into_iter()
+            .find_map(|(o, copies)| (o == original).then_some(copies))
+            .ok_or(SyncError::Invalid("unknown conflict"))?;
+        if !copies.contains(&copy) {
+            return Err(SyncError::Invalid("version"));
+        }
+        let tree = f.sync.local();
+        let excluded = f.sync.excluded().paths_in(tree);
+        let path = |id: &ItemId| -> Result<Vec<String>, SyncError> {
+            let path = tree.path(id).ok_or(SyncError::Invalid("version"))?;
+            if hangar_drive_protocol::name::is_ignored_path(&path) || excluded.covers(&path) {
+                return Err(SyncError::Invalid("version"));
+            }
+            Ok(path)
+        };
+        let (original_path, copy_path) = (path(&original)?, path(&copy)?);
+        let first = match read_version(&*f.fs, &original_path)? {
+            Ok(version) => version,
+            Err(reason) => return Ok(Comparison::Unavailable(reason)),
+        };
+        let second = match read_version(&*f.fs, &copy_path)? {
+            Ok(version) => version,
+            Err(reason) => return Ok(Comparison::Unavailable(reason)),
+        };
+        let stamps = Stamps {
+            original: first.stamp,
+            other: second.stamp,
+        };
+        Ok(match (first.content, second.content) {
+            (Content::Text(original), Content::Text(other)) => Comparison::Text {
+                original,
+                other,
+                stamps,
+            },
+            (Content::Image(original), Content::Image(other)) => Comparison::Image {
+                original,
+                other,
+                stamps,
+            },
+            _ => Comparison::Unavailable(Unavailable::Unsupported),
+        })
+    }
+
+    /// The folder and the path of a listed conflict's original, for showing it in the file
+    /// manager (`openConflict`): no file is read, unlike [`Self::list_conflicts`].
+    pub fn conflict_location(&self, group_id: &str) -> Result<(String, String), SyncError> {
+        let (fid, original) = Self::split_group(group_id)?;
+        let f = self
+            .folders
+            .get(&fid)
+            .ok_or(SyncError::Invalid("unknown folder"))?;
+        if !Self::conflict_groups(f).iter().any(|(o, _)| *o == original) {
+            return Err(SyncError::Invalid("unknown conflict"));
+        }
+        let path = f
+            .sync
+            .local()
+            .path_string(&original)
+            .ok_or(SyncError::Invalid("unknown conflict"))?;
+        Ok((hex_id(&fid), path))
     }
 
     fn split_group(group_id: &str) -> Result<(FolderId, ItemId), SyncError> {
@@ -4413,13 +4515,47 @@ impl EngineCore {
     /// "Keep this" (`keepConflictVersion`): the original's file takes the chosen content and
     /// the copies are deleted; the other contents stay restorable through the history. Returns
     /// an undo token ([`Self::undo`]), empty when the server holds nothing of the group yet.
+    ///
+    /// `version` is the original or one of the group's copies, never any other item of the
+    /// folder. `shown` is what the window showed: only the copies it listed are deleted, never
+    /// one added since (security review of the comparison, H1). From the comparison it also
+    /// names the stamps of both versions (N1): they must still be the bytes on the disk, and the
+    /// original must not change after its stamp was read (R2); otherwise nothing is written or
+    /// deleted and the answer is [`KeepRefused::Changed`](crate::compare::KeepRefused::Changed).
+    ///
+    /// Once anything changed on the disk, a copy that cannot be deleted (open in another program)
+    /// stays in the group and the undo token still comes back: the list shows that copy again,
+    /// and failing here would withhold the undo of a change already made. Only when nothing
+    /// changed at all is the error returned.
     pub fn keep_conflict_version(
         &mut self,
         group_id: &str,
         version: &str,
-    ) -> Result<String, SyncError> {
+        shown: Option<&crate::compare::ShownVersions>,
+    ) -> Result<ApiResult<String, crate::compare::KeepRefused>, SyncError> {
+        use crate::compare::{read_stamp, KeepRefused, Stamp, Stamper};
         let (fid, original) = Self::split_group(group_id)?;
         let chosen = ItemId::from_hex(version).map_err(|_| SyncError::Invalid("item id"))?;
+        let id = |hex: &str| ItemId::from_hex(hex).map_err(|_| SyncError::Invalid("shown item id"));
+        let stamp = |hex: &str| Stamp::parse(hex).ok_or(SyncError::Invalid("shown stamp"));
+        let listed = shown
+            .map(|s| {
+                s.copies
+                    .iter()
+                    .map(|c| id(c))
+                    .collect::<Result<BTreeSet<_>, _>>()
+            })
+            .transpose()?;
+        let compared = shown
+            .and_then(|s| s.compared.as_ref())
+            .map(|c| -> Result<_, SyncError> {
+                Ok((
+                    stamp(&c.original)?,
+                    id(&c.other.id)?,
+                    stamp(&c.other.stamp)?,
+                ))
+            })
+            .transpose()?;
         let f = self
             .folders
             .get_mut(&fid)
@@ -4446,38 +4582,86 @@ impl EngineCore {
         if refused(&orig_path) {
             return Err(SyncError::Invalid("original"));
         }
-        let copies: Vec<(Vec<String>, FileVersion)> = tree
+        let mut copies: Vec<(ItemId, Vec<String>, FileVersion)> = tree
             .iter()
             .filter(|(_, n)| n.conflict_of == Some(original))
-            .filter_map(|(id, n)| Some((tree.path(id)?, *n.kind.file()?)))
+            .filter_map(|(id, n)| Some((*id, tree.path(id)?, *n.kind.file()?)))
             .collect();
-        if copies.iter().any(|(path, _)| refused(path)) {
+        if copies.iter().any(|(_, path, _)| refused(path)) {
             return Err(SyncError::Invalid("version"));
         }
+        // A stale or made-up ID would otherwise copy any file of the folder over the original,
+        // and a copy the window did not list was never offered.
+        let offered = |id: &ItemId| listed.as_ref().is_none_or(|l| l.contains(id));
+        if chosen != original
+            && !(copies.iter().any(|(id, _, _)| *id == chosen) && offered(&chosen))
+        {
+            return Err(SyncError::Invalid("version"));
+        }
+        // From the comparison: the original's metadata from the handle its stamp was read
+        // through, which the write expects, and the stamp of the copy written over it.
+        let mut orig_seen = None;
+        let mut chosen_stamp = None;
+        if let Some((original_stamp, other, other_stamp)) = compared {
+            if (chosen != original && chosen != other) || !offered(&other) {
+                return Err(SyncError::Invalid("version"));
+            }
+            let Some((_, other_path, _)) = copies.iter().find(|(id, _, _)| *id == other) else {
+                return Ok(ApiResult::Err(KeepRefused::Changed));
+            };
+            match read_stamp(&*f.fs, &orig_path)? {
+                Some((now, stat)) if now == original_stamp => orig_seen = Some(stat),
+                _ => return Ok(ApiResult::Err(KeepRefused::Changed)),
+            }
+            if read_stamp(&*f.fs, other_path)?.map(|(now, _)| now) != Some(other_stamp) {
+                return Ok(ApiResult::Err(KeepRefused::Changed));
+            }
+            if chosen == other {
+                chosen_stamp = Some(other_stamp);
+            }
+        }
+        copies.retain(|(id, _, _)| offered(id));
         if chosen != original {
             let chosen_path = tree.path(&chosen).ok_or(SyncError::Invalid("version"))?;
             if refused(&chosen_path) {
                 return Err(SyncError::Invalid("version"));
             }
-            let orig_stat =
-                f.fs.stat(&orig_path)?
-                    .ok_or(SyncError::Invalid("original"))?;
+            let orig_stat = match orig_seen {
+                Some(stat) => stat,
+                None => {
+                    f.fs.stat(&orig_path)?
+                        .ok_or(SyncError::Invalid("original"))?
+                }
+            };
             let size = f.fs.stat(&chosen_path)?.map_or(0, |s| s.size);
             let fs = &*f.fs;
-            let mut buf = vec![0u8; usize::try_from(size.min(64 * 1024 * 1024)).unwrap_or(0)];
+            let mut buf = vec![0u8; usize::try_from(size.clamp(1, 64 * 1024 * 1024)).unwrap_or(1)];
             let mut offset = 0u64;
+            // The stamp is taken of the very bytes written, so a copy changed after the check
+            // above is caught too; the failed fill leaves the original as it was.
+            let mut stamper = chosen_stamp.map(|_| Stamper::default());
+            let mut differs = false;
             let mut fill = |w: &mut dyn std::io::Write| -> Result<(), FsError> {
                 loop {
                     let n = fs.read_at(&chosen_path, offset, &mut buf)?;
                     if n == 0 {
+                        if let (Some(stamper), Some(want)) = (stamper.take(), chosen_stamp) {
+                            if stamper.finish() != want {
+                                differs = true;
+                                return Err(FsError::Changed);
+                            }
+                        }
                         return Ok(());
+                    }
+                    if let Some(stamper) = stamper.as_mut() {
+                        stamper.update(&buf[..n]);
                     }
                     w.write_all(&buf[..n])
                         .map_err(|e| FsError::Io(e.to_string()))?;
                     offset += n as u64;
                 }
             };
-            fs.write_atomic(
+            let written = fs.write_atomic(
                 &orig_path,
                 &mut fill,
                 orig_stat.mtime_ms.max(self.ports.clock.now_ms()),
@@ -4487,20 +4671,41 @@ impl EngineCore {
                     mtime_ms: orig_stat.mtime_ms,
                     file_id: orig_stat.file_id,
                 }),
-            )?;
+            );
+            match written {
+                Ok(_) => {}
+                // From the comparison, an original that changed since its stamp is a change too.
+                Err(FsError::Changed) if differs || compared.is_some() => {
+                    return Ok(ApiResult::Err(KeepRefused::Changed));
+                }
+                Err(e) => return Err(e.into()),
+            }
         }
-        for (path, v) in &copies {
-            f.fs.remove_file(
+        let mut changed_disk = chosen != original;
+        let mut first_error = None;
+        for (_, path, v) in &copies {
+            let removed = f.fs.remove_file(
                 path,
                 crate::ports::Expect {
                     size: v.size,
                     mtime_ms: v.mtime_ms,
                     file_id: None,
                 },
-            )?;
+            );
+            match removed {
+                Ok(()) => changed_disk = true,
+                Err(e) => {
+                    first_error.get_or_insert(e);
+                }
+            }
+        }
+        if let (false, Some(error)) = (changed_disk, first_error) {
+            return Err(error.into());
         }
         f.sync.request_full_scan();
-        Ok(self.remember_undo(fid, Some(before)).unwrap_or_default())
+        Ok(ApiResult::Ok(
+            self.remember_undo(fid, Some(before)).unwrap_or_default(),
+        ))
     }
 
     /// Items this device cannot hold (`listNameIssues`).

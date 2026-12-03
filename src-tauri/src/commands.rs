@@ -2347,30 +2347,35 @@ pub async fn list_conflicts(shell: State<'_, Shell>) -> Answer<Vec<ConflictGroup
 #[tauri::command]
 pub async fn open_conflict(shell: State<'_, Shell>, group_id: String) -> Answer<()> {
     let snapshot = window_snapshot(&shell).await?;
-    let groups = shell.engine(|core| Ok(core.list_conflicts())).await?;
-    let group = groups
-        .into_iter()
-        .find(|g| g.id == group_id)
-        .ok_or_else(|| CommandError::invalid("unknown conflict"))?;
-    let root = folder_path(&snapshot, Some(&group.folder_id))
+    // Only the path: the list would read the first bytes of every conflict's versions.
+    let (folder_id, path) = shell
+        .engine(move |core| core.conflict_location(&group_id))
+        .await?;
+    let root = folder_path(&snapshot, Some(&folder_id))
         .ok_or_else(|| CommandError::invalid("unknown folder"))?;
     blocking(move || {
-        let target = checked_inside(&root, &group.path)?;
+        let target = checked_inside(&root, &path)?;
         crate::platform::reveal(&target, true).map_err(CommandError::from)
     })
     .await
 }
 
+/// "Keep this one"; from the comparison with `expected`, what it showed (stamps and the copies it
+/// listed), so a version changed since is refused with `changed` instead of kept blind.
 #[tauri::command]
 pub async fn keep_conflict_version(
     shell: State<'_, Shell>,
     group_id: String,
     version_id: String,
-) -> Answer<UndoToken> {
-    let token = shell
-        .engine(move |core| core.keep_conflict_version(&group_id, &version_id))
+    expected: Option<hangar_drive_sync::compare::ShownVersions>,
+) -> Answer<ApiResult<UndoToken, hangar_drive_sync::compare::KeepRefused>> {
+    let kept = shell
+        .engine(move |core| core.keep_conflict_version(&group_id, &version_id, expected.as_ref()))
         .await?;
-    Ok(UndoToken { undo_token: token })
+    Ok(match kept {
+        ApiResult::Ok(token) => ApiResult::Ok(UndoToken { undo_token: token }),
+        ApiResult::Err(refused) => ApiResult::Err(refused),
+    })
 }
 
 #[tauri::command]
@@ -2378,6 +2383,29 @@ pub async fn keep_both_conflict(shell: State<'_, Shell>, group_id: String) -> An
     shell
         .engine(move |core| core.keep_both_conflict(&group_id))
         .await
+}
+
+/// Both versions of a conflict side by side: the original of `group_id` and its copy
+/// `version_id`, read by the engine within its limits; never a path the window names.
+#[tauri::command]
+pub async fn compare_conflict(
+    shell: State<'_, Shell>,
+    group_id: String,
+    version_id: String,
+) -> Answer<crate::compare::ComparedVersions> {
+    compare_conflict_with(&shell, group_id, version_id).await
+}
+
+async fn compare_conflict_with(
+    shell: &Shell,
+    group_id: String,
+    version_id: String,
+) -> Answer<crate::compare::ComparedVersions> {
+    let compared = shell
+        .engine(move |core| core.compare_conflict(&group_id, &version_id))
+        .await?;
+    // Up to two images of 20 MiB become base64: off the async workers, and off the engine.
+    blocking(move || Ok(compared.into())).await
 }
 
 /// Undoes a restore, a folder reset or a "keep this" by its token: a new commit with the state
@@ -3325,6 +3353,7 @@ macro_rules! command_handler {
             $crate::commands::open_conflict,
             $crate::commands::keep_conflict_version,
             $crate::commands::keep_both_conflict,
+            $crate::commands::compare_conflict,
             $crate::commands::list_name_issues,
             $crate::commands::rename_name_issue,
             $crate::commands::ignore_name_issue,
@@ -3444,6 +3473,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "open_conflict",
     "keep_conflict_version",
     "keep_both_conflict",
+    "compare_conflict",
     "list_name_issues",
     "rename_name_issue",
     "ignore_name_issue",
@@ -4117,6 +4147,42 @@ mod tests {
         assert!(checked_inside(&root, "../outside").is_err());
         assert!(checked_inside(&root, "missing.txt").is_err());
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    // The side by side view names a conflict, never a path: a group the engine does not list is
+    // refused before anything is read, through the shell as through the engine
+    // (crates/hangar-drive-sync/tests/conflict_compare.rs has the listed ones).
+    #[test]
+    fn a_comparison_reads_only_a_listed_conflict() {
+        let disk = std::sync::Arc::new(hangar_drive_sync::memory::MemFs::new(true));
+        let (shell, _events) = set_up_shell_on(Some(std::sync::Arc::clone(&disk)));
+        assert!(disk.user_write(&["plan.txt".to_owned()], b"secret"));
+        let folder = tauri::async_runtime::block_on(shell.engine(|core| {
+            let folder = core.add_folder("mem:/Docs", "Docs")?;
+            core.tick();
+            Ok(folder)
+        }))
+        .unwrap();
+        for (group, version) in [
+            (format!("{folder}:{}", "ab".repeat(16)), "cd".repeat(16)),
+            ("plan.txt".to_owned(), "plan.txt".to_owned()),
+            (
+                format!("{}:{}", "ef".repeat(16), "ab".repeat(16)),
+                "cd".repeat(16),
+            ),
+        ] {
+            let error = tauri::async_runtime::block_on(compare_conflict_with(
+                &shell,
+                group.clone(),
+                version,
+            ))
+            .unwrap_err();
+            assert_eq!(
+                error.kind,
+                hangar_drive_sync::error::ErrorKind::Invalid,
+                "{group}"
+            );
+        }
     }
 
     /// A shell whose device has an account, its recovery code confirmed.

@@ -344,3 +344,9 @@ Filed raw/2026-12-03-cfapi-explorer-research.md and raw/2026-12-03-shell-verb-ap
 with their source pages. Updated windows-explorer-integration (step 0 built, AQS rules backed,
 unverified points, checks by hand), overview (Explorer state) and ADR 0001 (amendment: context
 menu built, Cloud Files steps 1 to 3 as open planning, owner decisions).
+
+## [2026-12-03] update | Compare the two versions of a conflict
+The conflicts window compares text and image versions side by side before one is kept: a stamp
+per version refuses a keep after a change (N1), the list deletes only the copies it showed (H1),
+limits on size and pixels hold for every JPEG frame (M1, R1), and invisible characters are named
+(N2). Pages: [[ux-concept]] (7.1, 13.6).

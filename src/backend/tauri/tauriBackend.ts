@@ -30,6 +30,7 @@ import type {
   PickPurpose,
   RecoverySheetDocument,
   ServerConfirm,
+  ShownVersions,
   TrafficSample,
   Unsubscribe,
 } from "../types";
@@ -417,11 +418,18 @@ export class TauriBackend implements Backend {
   async openConflict(groupId: string) {
     await this.run("openConflict", { groupId });
   }
-  keepConflictVersion(groupId: string, versionId: string) {
-    return this.call("keepConflictVersion", { groupId, versionId }, d.undoToken);
+  keepConflictVersion(groupId: string, versionId: string, expected?: ShownVersions) {
+    return this.call(
+      "keepConflictVersion",
+      { groupId, versionId, expected: expected ?? null },
+      d.result(d.undoToken, "changed"),
+    );
   }
   async keepBothConflict(groupId: string) {
     await this.run("keepBothConflict", { groupId });
+  }
+  compareConflict(groupId: string, versionId: string) {
+    return this.call("compareConflict", { groupId, versionId }, d.conflictComparison);
   }
   async undo(token: string) {
     await this.run("undo", { token });

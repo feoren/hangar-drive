@@ -541,6 +541,27 @@ const de = {
   "conflict.keptThis.other":
     "Erledigt. Die andere Fassung findest du {days} Tage lang unter Frühere Versionen.",
   "conflict.keptBoth": "Erledigt. Beide Dateien bleiben, wie sie sind.",
+  "conflict.compare": "Vergleichen",
+  "conflict.compareTitle": "Fassungen vergleichen",
+  "conflict.compareWith": "Vergleichen mit",
+  "conflict.compareBack": "Zurück zur Liste",
+  "conflict.compareDiff.one": "{count} Zeile unterscheidet sich.",
+  "conflict.compareDiff.other": "{count} Zeilen unterscheiden sich.",
+  "conflict.compareSame": "Beide Fassungen haben denselben Text.",
+  "conflict.compareLineEnds": "Die Fassungen unterscheiden sich nur in den Zeilenenden.",
+  "conflict.compareBom":
+    "Die Fassungen unterscheiden sich nur in einer unsichtbaren Markierung am Dateianfang (BOM).",
+  "conflict.compareBomAndLineEnds":
+    "Die Fassungen unterscheiden sich nur in den Zeilenenden und in einer unsichtbaren Markierung am Dateianfang (BOM).",
+  "conflict.compareInvisible":
+    "Die Texte enthalten unsichtbare Zeichen. Hier stehen sie als Code, etwa U+202E.",
+  "conflict.compareChanged":
+    "Eine Fassung hat sich geändert, seit sie hier angezeigt wurde. Nichts wurde behalten oder gelöscht. Der Vergleich zeigt jetzt den neuen Stand.",
+  "conflict.compareGone": "Eine der beiden Fassungen gibt es nicht mehr.",
+  "conflict.compareTooLarge":
+    "Eine der Fassungen ist zu groß, um sie hier zu zeigen. Öffne beide, um sie zu vergleichen.",
+  "conflict.compareUnsupported":
+    "Diese Fassungen lassen sich hier nicht zeigen. Öffne beide, um sie zu vergleichen.",
   "conflict.allDone": "Alles aufgeräumt.",
   "conflict.fileWord": "Konflikt",
   "conflict.caseOnly":
@@ -1657,6 +1678,26 @@ const en: Dictionary = {
   "conflict.keptThis.other":
     "Done. You can find the other version under Earlier versions for {days} days.",
   "conflict.keptBoth": "Done. Both files stay as they are.",
+  "conflict.compare": "Compare",
+  "conflict.compareTitle": "Compare the versions",
+  "conflict.compareWith": "Compare with",
+  "conflict.compareBack": "Back to the list",
+  "conflict.compareDiff.one": "{count} line differs.",
+  "conflict.compareDiff.other": "{count} lines differ.",
+  "conflict.compareSame": "Both versions have the same text.",
+  "conflict.compareLineEnds": "The versions differ only in their line endings.",
+  "conflict.compareBom":
+    "The versions differ only in an invisible mark at the start of the file (BOM).",
+  "conflict.compareBomAndLineEnds":
+    "The versions differ only in their line endings and in an invisible mark at the start of the file (BOM).",
+  "conflict.compareInvisible":
+    "The texts contain invisible characters. They are shown here as codes, such as U+202E.",
+  "conflict.compareChanged":
+    "A version changed after it was shown here. Nothing was kept or deleted. The comparison now shows the new state.",
+  "conflict.compareGone": "One of the two versions is no longer there.",
+  "conflict.compareTooLarge":
+    "One of the versions is too large to show here. Open both to compare them.",
+  "conflict.compareUnsupported": "These versions cannot be shown here. Open both to compare them.",
   "conflict.allDone": "All tidied up.",
   "conflict.fileWord": "conflict",
   "conflict.caseOnly":
@@ -2729,6 +2770,27 @@ const el: Dictionary = {
   "conflict.keptThis.other":
     "Έγινε. Θα βρεις την άλλη εκδοχή στις Προηγούμενες εκδόσεις για {days} ημέρες.",
   "conflict.keptBoth": "Έγινε. Και τα δύο αρχεία μένουν όπως είναι.",
+  "conflict.compare": "Σύγκριση",
+  "conflict.compareTitle": "Σύγκριση των εκδοχών",
+  "conflict.compareWith": "Σύγκριση με",
+  "conflict.compareBack": "Πίσω στη λίστα",
+  "conflict.compareDiff.one": "{count} γραμμή διαφέρει.",
+  "conflict.compareDiff.other": "{count} γραμμές διαφέρουν.",
+  "conflict.compareSame": "Και οι δύο εκδοχές έχουν το ίδιο κείμενο.",
+  "conflict.compareLineEnds": "Οι εκδοχές διαφέρουν μόνο στα τέλη γραμμών.",
+  "conflict.compareBom":
+    "Οι εκδοχές διαφέρουν μόνο σε ένα αόρατο σημάδι στην αρχή του αρχείου (BOM).",
+  "conflict.compareBomAndLineEnds":
+    "Οι εκδοχές διαφέρουν μόνο στα τέλη γραμμών και σε ένα αόρατο σημάδι στην αρχή του αρχείου (BOM).",
+  "conflict.compareInvisible":
+    "Τα κείμενα περιέχουν αόρατους χαρακτήρες. Εμφανίζονται εδώ ως κωδικοί, για παράδειγμα U+202E.",
+  "conflict.compareChanged":
+    "Μια εκδοχή άλλαξε αφού εμφανίστηκε εδώ. Τίποτα δεν κρατήθηκε ούτε διαγράφηκε. Η σύγκριση δείχνει τώρα τη νέα κατάσταση.",
+  "conflict.compareGone": "Μία από τις δύο εκδοχές δεν υπάρχει πια.",
+  "conflict.compareTooLarge":
+    "Μία από τις εκδοχές είναι πολύ μεγάλη για να εμφανιστεί εδώ. Άνοιξε και τις δύο για να τις συγκρίνεις.",
+  "conflict.compareUnsupported":
+    "Αυτές οι εκδοχές δεν μπορούν να εμφανιστούν εδώ. Άνοιξε και τις δύο για να τις συγκρίνεις.",
   "conflict.allDone": "Όλα τακτοποιήθηκαν.",
   "conflict.fileWord": "σύγκρουση",
   "conflict.caseOnly":
@@ -3848,6 +3910,28 @@ const es: Dictionary = {
   "conflict.keptThis.other":
     "Listo. Encontrarás la otra versión en Versiones anteriores durante {days} días.",
   "conflict.keptBoth": "Listo. Los dos archivos se quedan como están.",
+  "conflict.compare": "Comparar",
+  "conflict.compareTitle": "Comparar las versiones",
+  "conflict.compareWith": "Comparar con",
+  "conflict.compareBack": "Volver a la lista",
+  "conflict.compareDiff.one": "{count} línea es distinta.",
+  "conflict.compareDiff.many": "{count} de líneas son distintas.",
+  "conflict.compareDiff.other": "{count} líneas son distintas.",
+  "conflict.compareSame": "Las dos versiones tienen el mismo texto.",
+  "conflict.compareLineEnds": "Las versiones solo se diferencian en los finales de línea.",
+  "conflict.compareBom":
+    "Las versiones solo se diferencian en una marca invisible al principio del archivo (BOM).",
+  "conflict.compareBomAndLineEnds":
+    "Las versiones solo se diferencian en los finales de línea y en una marca invisible al principio del archivo (BOM).",
+  "conflict.compareInvisible":
+    "Los textos contienen caracteres invisibles. Aquí se muestran como códigos, por ejemplo U+202E.",
+  "conflict.compareChanged":
+    "Una versión cambió después de mostrarse aquí. No se conservó ni se eliminó nada. La comparación muestra ahora el estado nuevo.",
+  "conflict.compareGone": "Una de las dos versiones ya no está.",
+  "conflict.compareTooLarge":
+    "Una de las versiones es demasiado grande para mostrarla aquí. Abre las dos para compararlas.",
+  "conflict.compareUnsupported":
+    "Estas versiones no se pueden mostrar aquí. Abre las dos para compararlas.",
   "conflict.allDone": "Todo en orden.",
   "conflict.fileWord": "conflicto",
   "conflict.caseOnly":
@@ -4999,6 +5083,28 @@ const fr: Dictionary = {
   "conflict.keptThis.other":
     "C’est fait. Tu trouveras l’autre version sous Versions précédentes pendant {days} jours.",
   "conflict.keptBoth": "C’est fait. Les deux fichiers restent tels quels.",
+  "conflict.compare": "Comparer",
+  "conflict.compareTitle": "Comparer les versions",
+  "conflict.compareWith": "Comparer avec",
+  "conflict.compareBack": "Retour à la liste",
+  "conflict.compareDiff.one": "{count} ligne diffère.",
+  "conflict.compareDiff.many": "{count} de lignes diffèrent.",
+  "conflict.compareDiff.other": "{count} lignes diffèrent.",
+  "conflict.compareSame": "Les deux versions ont le même texte.",
+  "conflict.compareLineEnds": "Les versions ne diffèrent que par les fins de ligne.",
+  "conflict.compareBom":
+    "Les versions ne diffèrent que par une marque invisible au début du fichier (BOM).",
+  "conflict.compareBomAndLineEnds":
+    "Les versions ne diffèrent que par les fins de ligne et par une marque invisible au début du fichier (BOM).",
+  "conflict.compareInvisible":
+    "Les textes contiennent des caractères invisibles. Ils sont affichés ici sous forme de codes, par exemple U+202E.",
+  "conflict.compareChanged":
+    "Une version a changé depuis son affichage ici. Rien n’a été conservé ni supprimé. La comparaison montre maintenant le nouvel état.",
+  "conflict.compareGone": "L’une des deux versions n’existe plus.",
+  "conflict.compareTooLarge":
+    "L’une des versions est trop grande pour être affichée ici. Ouvre les deux pour les comparer.",
+  "conflict.compareUnsupported":
+    "Ces versions ne peuvent pas être affichées ici. Ouvre les deux pour les comparer.",
   "conflict.allDone": "Tout est en ordre.",
   "conflict.fileWord": "conflit",
   "conflict.caseOnly":
@@ -6163,6 +6269,28 @@ const it: Dictionary = {
   "conflict.keptThis.other":
     "Fatto. Trovi l’altra versione in Versioni precedenti per {days} giorni.",
   "conflict.keptBoth": "Fatto. Entrambi i file restano come sono.",
+  "conflict.compare": "Confronta",
+  "conflict.compareTitle": "Confronta le versioni",
+  "conflict.compareWith": "Confronta con",
+  "conflict.compareBack": "Torna all’elenco",
+  "conflict.compareDiff.one": "{count} riga è diversa.",
+  "conflict.compareDiff.many": "{count} di righe sono diverse.",
+  "conflict.compareDiff.other": "{count} righe sono diverse.",
+  "conflict.compareSame": "Le due versioni hanno lo stesso testo.",
+  "conflict.compareLineEnds": "Le versioni differiscono solo nei fine riga.",
+  "conflict.compareBom":
+    "Le versioni differiscono solo per un segno invisibile all’inizio del file (BOM).",
+  "conflict.compareBomAndLineEnds":
+    "Le versioni differiscono solo nei fine riga e per un segno invisibile all’inizio del file (BOM).",
+  "conflict.compareInvisible":
+    "I testi contengono caratteri invisibili. Qui sono mostrati come codici, ad esempio U+202E.",
+  "conflict.compareChanged":
+    "Una versione è cambiata dopo essere stata mostrata qui. Non è stato tenuto né eliminato nulla. Il confronto ora mostra lo stato nuovo.",
+  "conflict.compareGone": "Una delle due versioni non c’è più.",
+  "conflict.compareTooLarge":
+    "Una delle versioni è troppo grande per mostrarla qui. Apri entrambe per confrontarle.",
+  "conflict.compareUnsupported":
+    "Queste versioni non si possono mostrare qui. Apri entrambe per confrontarle.",
   "conflict.allDone": "Tutto sistemato.",
   "conflict.fileWord": "conflitto",
   "conflict.caseOnly":
@@ -7276,6 +7404,25 @@ const ja: Dictionary = {
   "conflict.keepBoth": "両方を残す",
   "conflict.keptThis.other": "完了しました。もう一方の版は {days} 日間「以前の版」にあります。",
   "conflict.keptBoth": "完了しました。両方のファイルはそのまま残ります。",
+  "conflict.compare": "比較",
+  "conflict.compareTitle": "版を比較",
+  "conflict.compareWith": "比較する版",
+  "conflict.compareBack": "一覧に戻る",
+  "conflict.compareDiff.other": "{count} 行が異なります。",
+  "conflict.compareSame": "両方の版は同じテキストです。",
+  "conflict.compareLineEnds": "両方の版は改行コードだけが異なります。",
+  "conflict.compareBom": "両方の版はファイル先頭の見えない印（BOM）だけが異なります。",
+  "conflict.compareBomAndLineEnds":
+    "両方の版は改行コードとファイル先頭の見えない印（BOM）だけが異なります。",
+  "conflict.compareInvisible":
+    "テキストに見えない文字が含まれています。ここでは U+202E のようなコードで表示しています。",
+  "conflict.compareChanged":
+    "ここに表示した後で版が変更されました。何も保持・削除していません。比較には新しい状態が表示されています。",
+  "conflict.compareGone": "2つの版のうち1つが見つかりません。",
+  "conflict.compareTooLarge":
+    "版の1つが大きすぎるため、ここには表示できません。両方を開いて比較してください。",
+  "conflict.compareUnsupported":
+    "これらの版はここには表示できません。両方を開いて比較してください。",
   "conflict.allDone": "すべて整理しました。",
   "conflict.fileWord": "競合",
   "conflict.caseOnly":
@@ -8368,6 +8515,28 @@ const pl: Dictionary = {
   "conflict.keptThis.other":
     "Gotowe. Drugą wersję znajdziesz w sekcji Wcześniejsze wersje jeszcze przez {days} dnia.",
   "conflict.keptBoth": "Gotowe. Oba pliki zostają bez zmian.",
+  "conflict.compare": "Porównaj",
+  "conflict.compareTitle": "Porównaj wersje",
+  "conflict.compareWith": "Porównaj z",
+  "conflict.compareBack": "Wróć do listy",
+  "conflict.compareDiff.one": "{count} wiersz się różni.",
+  "conflict.compareDiff.few": "{count} wiersze się różnią.",
+  "conflict.compareDiff.many": "{count} wierszy się różni.",
+  "conflict.compareDiff.other": "{count} wiersza się różni.",
+  "conflict.compareSame": "Obie wersje mają ten sam tekst.",
+  "conflict.compareLineEnds": "Wersje różnią się tylko znakami końca wiersza.",
+  "conflict.compareBom":
+    "Wersje różnią się tylko niewidocznym znacznikiem na początku pliku (BOM).",
+  "conflict.compareBomAndLineEnds":
+    "Wersje różnią się tylko znakami końca wiersza i niewidocznym znacznikiem na początku pliku (BOM).",
+  "conflict.compareInvisible":
+    "Teksty zawierają niewidoczne znaki. Są tu pokazane jako kody, na przykład U+202E.",
+  "conflict.compareChanged":
+    "Wersja zmieniła się po wyświetleniu tutaj. Niczego nie zachowano ani nie usunięto. Porównanie pokazuje teraz nowy stan.",
+  "conflict.compareGone": "Jednej z dwóch wersji już nie ma.",
+  "conflict.compareTooLarge":
+    "Jedna z wersji jest za duża, żeby ją tu pokazać. Otwórz obie, aby je porównać.",
+  "conflict.compareUnsupported": "Tych wersji nie da się tu pokazać. Otwórz obie, aby je porównać.",
   "conflict.allDone": "Wszystko uporządkowane.",
   "conflict.fileWord": "konflikt",
   "conflict.caseOnly":
@@ -9582,6 +9751,28 @@ const pt: Dictionary = {
   "conflict.keptThis.other":
     "Pronto. Você encontra a outra versão em Versões anteriores durante {days} dias.",
   "conflict.keptBoth": "Pronto. Os dois arquivos ficam como estão.",
+  "conflict.compare": "Comparar",
+  "conflict.compareTitle": "Comparar as versões",
+  "conflict.compareWith": "Comparar com",
+  "conflict.compareBack": "Voltar para a lista",
+  "conflict.compareDiff.one": "{count} linha é diferente.",
+  "conflict.compareDiff.many": "{count} de linhas são diferentes.",
+  "conflict.compareDiff.other": "{count} linhas são diferentes.",
+  "conflict.compareSame": "As duas versões têm o mesmo texto.",
+  "conflict.compareLineEnds": "As versões diferem apenas nas quebras de linha.",
+  "conflict.compareBom":
+    "As versões diferem apenas em uma marca invisível no início do arquivo (BOM).",
+  "conflict.compareBomAndLineEnds":
+    "As versões diferem apenas nas quebras de linha e em uma marca invisível no início do arquivo (BOM).",
+  "conflict.compareInvisible":
+    "Os textos contêm caracteres invisíveis. Aqui eles aparecem como códigos, por exemplo U+202E.",
+  "conflict.compareChanged":
+    "Uma versão mudou depois de ser mostrada aqui. Nada foi mantido nem excluído. A comparação agora mostra o novo estado.",
+  "conflict.compareGone": "Uma das duas versões não existe mais.",
+  "conflict.compareTooLarge":
+    "Uma das versões é grande demais para ser mostrada aqui. Abra as duas para compará-las.",
+  "conflict.compareUnsupported":
+    "Essas versões não podem ser mostradas aqui. Abra as duas para compará-las.",
   "conflict.allDone": "Tudo resolvido.",
   "conflict.fileWord": "conflito",
   "conflict.caseOnly":
@@ -10774,6 +10965,27 @@ const ru: Dictionary = {
   "conflict.keptThis.other":
     "Готово. Другая версия будет в разделе Предыдущие версии ещё {days} дня.",
   "conflict.keptBoth": "Готово. Оба файла остаются как есть.",
+  "conflict.compare": "Сравнить",
+  "conflict.compareTitle": "Сравнение версий",
+  "conflict.compareWith": "Сравнить с",
+  "conflict.compareBack": "Назад к списку",
+  "conflict.compareDiff.one": "{count} строка отличается.",
+  "conflict.compareDiff.few": "{count} строки отличаются.",
+  "conflict.compareDiff.many": "{count} строк отличаются.",
+  "conflict.compareDiff.other": "{count} строки отличаются.",
+  "conflict.compareSame": "В обеих версиях одинаковый текст.",
+  "conflict.compareLineEnds": "Версии отличаются только символами конца строки.",
+  "conflict.compareBom": "Версии отличаются только невидимой меткой в начале файла (BOM).",
+  "conflict.compareBomAndLineEnds":
+    "Версии отличаются только символами конца строки и невидимой меткой в начале файла (BOM).",
+  "conflict.compareInvisible":
+    "В текстах есть невидимые символы. Здесь они показаны как коды, например U+202E.",
+  "conflict.compareChanged":
+    "Версия изменилась после того, как была показана здесь. Ничего не сохранено и не удалено. Сравнение теперь показывает новое состояние.",
+  "conflict.compareGone": "Одной из двух версий больше нет.",
+  "conflict.compareTooLarge":
+    "Одна из версий слишком большая, чтобы показать её здесь. Открой обе, чтобы сравнить их.",
+  "conflict.compareUnsupported": "Эти версии нельзя показать здесь. Открой обе, чтобы сравнить их.",
   "conflict.allDone": "Всё разобрано.",
   "conflict.fileWord": "конфликт",
   "conflict.caseOnly":
@@ -11952,6 +12164,26 @@ const tr: Dictionary = {
   "conflict.keptThis.other":
     "Tamam. Diğer sürümü {days} gün boyunca Önceki sürümler altında bulabilirsin.",
   "conflict.keptBoth": "Tamam. İki dosya da olduğu gibi kalıyor.",
+  "conflict.compare": "Karşılaştır",
+  "conflict.compareTitle": "Sürümleri karşılaştır",
+  "conflict.compareWith": "Şununla karşılaştır",
+  "conflict.compareBack": "Listeye dön",
+  "conflict.compareDiff.one": "{count} satır farklı.",
+  "conflict.compareDiff.other": "{count} satır farklı.",
+  "conflict.compareSame": "İki sürümün metni aynı.",
+  "conflict.compareLineEnds": "Sürümler yalnızca satır sonlarında farklı.",
+  "conflict.compareBom": "Sürümler yalnızca dosyanın başındaki görünmez bir işarette (BOM) farklı.",
+  "conflict.compareBomAndLineEnds":
+    "Sürümler yalnızca satır sonlarında ve dosyanın başındaki görünmez bir işarette (BOM) farklı.",
+  "conflict.compareInvisible":
+    "Metinlerde görünmez karakterler var. Burada U+202E gibi kodlar olarak gösteriliyor.",
+  "conflict.compareChanged":
+    "Bir sürüm burada gösterildikten sonra değişti. Hiçbir şey tutulmadı veya silinmedi. Karşılaştırma artık yeni durumu gösteriyor.",
+  "conflict.compareGone": "İki sürümden biri artık yok.",
+  "conflict.compareTooLarge":
+    "Sürümlerden biri burada gösterilemeyecek kadar büyük. Karşılaştırmak için ikisini de aç.",
+  "conflict.compareUnsupported":
+    "Bu sürümler burada gösterilemiyor. Karşılaştırmak için ikisini de aç.",
   "conflict.allDone": "Hepsi düzenlendi.",
   "conflict.fileWord": "çakışma",
   "conflict.caseOnly":
@@ -12969,6 +13201,21 @@ const zh: Dictionary = {
   "conflict.keepBoth": "两个都保留",
   "conflict.keptThis.other": "完成。另一个版本可在“早期版本”中找到，保留 {days} 天。",
   "conflict.keptBoth": "完成。两个文件保持不变。",
+  "conflict.compare": "比较",
+  "conflict.compareTitle": "比较版本",
+  "conflict.compareWith": "比较对象",
+  "conflict.compareBack": "返回列表",
+  "conflict.compareDiff.other": "{count} 行不同。",
+  "conflict.compareSame": "两个版本的文本相同。",
+  "conflict.compareLineEnds": "两个版本仅在换行符上不同。",
+  "conflict.compareBom": "两个版本仅在文件开头的一个不可见标记（BOM）上不同。",
+  "conflict.compareBomAndLineEnds": "两个版本仅在换行符和文件开头的一个不可见标记（BOM）上不同。",
+  "conflict.compareInvisible": "文本中含有不可见字符。此处以代码形式显示，例如 U+202E。",
+  "conflict.compareChanged":
+    "某个版本在此显示后已更改。未保留或删除任何内容。比较现在显示的是新状态。",
+  "conflict.compareGone": "两个版本中有一个已不存在。",
+  "conflict.compareTooLarge": "其中一个版本太大，无法在此显示。请打开两个版本进行比较。",
+  "conflict.compareUnsupported": "无法在此显示这些版本。请打开两个版本进行比较。",
   "conflict.allDone": "全部整理完毕。",
   "conflict.fileWord": "冲突",
   "conflict.caseOnly": "两个文件的名称仅大小写不同。Windows 无法将它们并存。",

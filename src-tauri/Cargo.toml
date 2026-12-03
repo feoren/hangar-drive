@@ -93,6 +93,12 @@ qrcode = { version = "0.15", default-features = false, features = ["std", "svg"]
 # the macOS `.app.tar.gz` bundles. Alternative: an own download and signature check, which is
 # the update path's most security-critical code written a second time.
 tauri-plugin-updater = { version = "2.14", default-features = false, features = ["rustls-tls", "zip"] }
+# The images of a conflict comparison reach the window as data URLs (src/compare.rs), which the
+# CSP already allows (`img-src 'self' data:`). MIT/Apache-2.0, marshallpierce, maintained; already
+# shipped at this version through tauri-plugin-updater, so no code is added and the notices list
+# it for the app already. Alternative: an own encoder of some twenty lines, a second
+# implementation of what the binary already holds.
+base64 = "0.23"
 
 [target.'cfg(windows)'.dependencies]
 # Rewrites the autostart Run value with the program path quoted (CWE-428): auto-launch 0.6.0
@@ -150,12 +156,12 @@ serde_json.workspace = true
 # a simulated server. This repository, MIT; tests only.
 hangar-drive-sync = { path = "../crates/hangar-drive-sync", features = ["test-support"] }
 # examples/verify_update_sig.rs: tools/update_manifest.py builds it and verifies every updater
-# signature with the same crate and call tauri-plugin-updater uses, before latest.json is written. Both are
-# already in the tree at these versions through the plugin, so they add no code: minisign-verify
-# (MIT, jedisct1, no dependencies) and base64 (MIT/Apache-2.0, marshallpierce). The alternative,
-# an Ed25519 check in Python, needs a third-party package and could drift from the plugin.
+# signature with the same crate and call tauri-plugin-updater uses, before latest.json is written.
+# Already in the tree at this version through the plugin, so it adds no code: minisign-verify
+# (MIT, jedisct1, no dependencies); the example decodes with the base64 of the dependencies
+# above. The alternative, an Ed25519 check in Python, needs a third-party package and could
+# drift from the plugin.
 minisign-verify = "0.3"
-base64 = "0.23"
 
 # Its unit tests (the throwaway test vectors) run with `cargo test`.
 [[example]]

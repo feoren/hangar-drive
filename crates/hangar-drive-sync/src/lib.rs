@@ -10,7 +10,7 @@
 //! | Pure core | [`tree`] (the three trees), [`merge`] (ADR 3 merge and the join), [`names`] (conflict and restore labels, N6), [`planner`] (one round), [`apply`] (the disk in a working order), [`changes`] (a folder's recent changes, file by file, in pages) |
 //! | Folder loop | [`folder`] (scan, pull and verify, merge, publish with compare-and-swap and side commit, apply, re-anchor, restore, barrier) |
 //! | Account | [`account`] (log, epochs, rings, records, counter), [`removal`] (removal as a resumable job, N1, N2 and H1), [`recovery`] (the recovery device's one append) |
-//! | Rules | [`exclusions`] (generated directories one device leaves out), [`paging`] (every paged list, M1), [`roots`] (which folders may be sync roots, M4), [`links`] (invite, pairing and recovery links), [`reminder`] (when to remind of the recovery sheet), [`shape`] (whether a changed file looks encrypted) |
+//! | Rules | [`exclusions`] (generated directories one device leaves out), [`paging`] (every paged list, M1), [`roots`] (which folders may be sync roots, M4), [`links`] (invite, pairing and recovery links), [`reminder`] (when to remind of the recovery sheet), [`shape`] (whether a changed file looks encrypted), [`compare`] (which conflict versions the window may show side by side) |
 //! | Objects | [`codec`] (trees to objects and back), [`chunker`] (4 MiB chunks, parallel hashing with backpressure), [`upload`] (parallel object uploads) |
 //! | Ports | [`ports`] (file system, server API, store, clock, randomness, keychain) |
 //! | Real ports | [`localfs`] (`\\?\` paths, name checks, directories on the way, atomic writes without replacing, locked files, 8.3), [`trash`] (recycle bin and quarantine for incoming deletes), [`watch`] (`notify` 9), [`index`] (SQLite), [`http`] (reqwest, rustls, SPKI pin, SSE), [`traffic`] (byte counts of the connection) |
@@ -50,7 +50,10 @@
 //! | `findMissingFolder` | the app's folder picker, then `check_folder` and `relocate_folder` |
 //! | `checkOlderState`, `reanchor` | same names |
 //! | `dismissSuspect` | `dismiss_warning` |
-//! | `listConflicts`, `keepConflictVersion`, `keepBothConflict` | same names |
+//! | `listConflicts`, `keepBothConflict` | same names |
+//! | `keepConflictVersion` | `keep_conflict_version`; `expected` ([`compare::ShownVersions`]) names the copies shown, which alone are deleted, and from the comparison the stamps, answering `changed` when a shown version differs on the disk |
+//! | `compareConflict` | `compare_conflict`: both versions' contents within the limits of [`compare`], with their stamps |
+//! | `openConflict` | `conflict_location`: the original's place only, no contents read |
 //! | `listNameIssues`, `renameNameIssue`, `ignoreNameIssue` | same names |
 //! | `getTimeline`, `getTreeAt`, `restoreFile`, `resetFolder`, `findBeforeDevice`, `getTrash`, `restoreTrash` | same names |
 //! | `getChanges` | `get_changes` with [`changes::PAGE`]; a deleted row's `trashId` goes to `restoreTrash` |
@@ -71,6 +74,7 @@ pub mod apply;
 pub mod changes;
 pub mod chunker;
 pub mod codec;
+pub mod compare;
 pub mod download;
 pub mod engine;
 pub mod error;

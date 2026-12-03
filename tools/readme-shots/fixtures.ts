@@ -233,6 +233,7 @@ export function conflicts(now: Millis): ConflictGroup[] {
           original: false,
         },
       ],
+      compare: null,
     },
     {
       id: "c2",
@@ -258,6 +259,7 @@ export function conflicts(now: Millis): ConflictGroup[] {
           original: false,
         },
       ],
+      compare: null,
     },
   ];
 }

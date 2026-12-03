@@ -306,7 +306,12 @@ fn keep_this_can_be_undone() {
         .unwrap();
     assert_ne!(original.id, copy.id);
 
-    let token = b.keep_conflict_version(&groups[0].id, &copy.id).unwrap();
+    let ApiResult::Ok(token) = b
+        .keep_conflict_version(&groups[0].id, &copy.id, None)
+        .unwrap()
+    else {
+        panic!("kept");
+    };
     assert!(!token.is_empty());
     world.settle(&mut [&mut a, &mut b]);
     assert!(a.list_conflicts().is_empty() && b.list_conflicts().is_empty());

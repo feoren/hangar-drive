@@ -255,6 +255,12 @@
           "markdownDescription": "Enables the choose_folder_location command without any pre-configured scope."
         },
         {
+          "description": "Enables the compare_conflict command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-compare-conflict",
+          "markdownDescription": "Enables the compare_conflict command without any pre-configured scope."
+        },
+        {
           "description": "Enables the confirm_device_removed command without any pre-configured scope.",
           "type": "string",
           "const": "allow-confirm-device-removed",
@@ -937,6 +943,12 @@
           "type": "string",
           "const": "deny-choose-folder-location",
           "markdownDescription": "Denies the choose_folder_location command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the compare_conflict command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-compare-conflict",
+          "markdownDescription": "Denies the compare_conflict command without any pre-configured scope."
         },
         {
           "description": "Denies the confirm_device_removed command without any pre-configured scope.",

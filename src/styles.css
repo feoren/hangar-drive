@@ -2850,6 +2850,169 @@ code.command {
   color: var(--muted);
 }
 
+/* Both versions of a conflict side by side (UX 7.1). A changed line carries a bar besides its
+   tint, so the difference does not rest on color alone; a line only one side has faces a hatched
+   gap. Below 700 px the versions stand one under the other (ConflictCompare). */
+.compare-pick {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+/* Wide enough for a conflict copy's full name (the original's name, device and date). */
+.compare-pick .select {
+  min-width: 0;
+  max-width: 30em;
+}
+
+.compare-summary {
+  margin-bottom: 10px;
+  font-size: var(--text-s);
+  color: var(--muted);
+}
+
+.compare-hint {
+  margin: -4px 0 10px;
+  font-size: var(--text-s);
+  line-height: 1.5;
+}
+
+.compare-unavailable {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  line-height: 1.55;
+}
+
+.compare-heads {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: var(--space-2);
+  padding-bottom: 8px;
+  background: var(--panel-raised);
+}
+
+.compare-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px 12px;
+  min-width: 0;
+}
+
+.compare-side + .compare-side {
+  margin-top: var(--space-3);
+}
+
+.compare-side > .compare-head {
+  margin-bottom: 8px;
+}
+
+.diff {
+  font-family: var(--mono);
+  font-size: var(--text-s);
+  line-height: 1.5;
+}
+
+/* A row per line pair; rows out of view are skipped until scrolled to (10,000 lines at most). */
+.diff-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: var(--space-2);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 1.5em;
+}
+
+.diff-cell {
+  display: flex;
+  gap: 10px;
+  min-width: 0;
+  min-height: 1.5em;
+  padding-right: 8px;
+  border-left: 3px solid transparent;
+}
+
+.diff-number {
+  flex: none;
+  min-width: 4ch;
+  text-align: right;
+  color: var(--muted);
+  user-select: none;
+}
+
+.diff-text {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+}
+
+.diff-changed {
+  background: var(--selected);
+  border-left-color: var(--accent);
+}
+
+/* An invisible character, shown as its code in a frame so it never reads as part of the text;
+   isolated, so the text around it keeps its direction. */
+.diff-invisible {
+  margin: 0 1px;
+  padding: 0 3px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  font-size: 0.85em;
+  unicode-bidi: isolate;
+  white-space: nowrap;
+}
+
+.diff-gap {
+  background: repeating-linear-gradient(
+    -45deg,
+    transparent 0 5px,
+    color-mix(in srgb, var(--border) 70%, transparent) 5px 6px
+  );
+}
+
+.compare-images {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3) var(--space-2);
+}
+
+.compare-images .compare-side + .compare-side {
+  margin-top: 0;
+}
+
+.compare-image {
+  display: flex;
+  justify-content: center;
+  padding: 10px;
+  background: var(--panel);
+  border-radius: var(--radius-m);
+}
+
+.compare-canvas {
+  max-width: 100%;
+}
+
+.compare-canvas img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+@media (max-width: 700px) {
+  .compare-images {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .rename-form {
   display: flex;
   flex-direction: column;
@@ -3980,6 +4143,15 @@ label.setting-text {
 
   .drag-ghost {
     border: 1px solid CanvasText;
+  }
+
+  /* A changed line of a comparison keeps its bar in Highlight; the tint is gone. */
+  .diff-cell {
+    border-left-color: Canvas;
+  }
+
+  .diff-changed {
+    border-left-color: Highlight;
   }
 
   /* The filter's dots are backgrounds, which forced colors drop: one mark in the text color (the

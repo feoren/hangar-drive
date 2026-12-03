@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 
 import { act } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MOCK_INPUTS } from "../backend/mock/mockBackend";
 import { createTranslator, LANGUAGES } from "../i18n";
@@ -49,9 +49,12 @@ describe("two versions (UX 7.1)", () => {
 
   it("keeps one version with undo, and both without a question", async () => {
     const { mock } = await renderApp("conflicts");
+    const keep = vi.spyOn(mock, "keepConflictVersion");
     await click("Ansehen");
     await click(all(".version-row button")[0] ?? document.body);
     expect(mock.calls).toContain("keepConflictVersion:c1-a");
+    // Security review H1: the list names the copies it showed, so none added since is deleted.
+    expect(keep).toHaveBeenCalledWith("c1", "c1-a", { copies: ["c1-b"] });
     expect(text()).toContain(
       "Erledigt. Die andere Fassung findest du 30 Tage lang unter Frühere Versionen.",
     );

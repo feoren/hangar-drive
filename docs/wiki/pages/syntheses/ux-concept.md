@@ -1056,6 +1056,71 @@ with the matching banner focused.
   {days} days through "Frühere Versionen" of the folder: as an earlier state of the original, or
   as the removed copy, which the trash (9.3) also lists like any file that is gone. The feedback
   line says so (`conflict.keptThis`) and offers "Rückgängig".
+- **"Vergleichen"** [Design] Texts and images can be looked at before deciding, inside the same
+  dialog: both versions side by side (one under the other below 700 px), each with name, device,
+  time and size and its own "Diese behalten", which is the action above with its feedback and
+  undo. Texts are compared line by line; a line that differs is tinted and carries a bar, so the
+  difference never rests on color alone, a line only one side has faces a hatched gap, and one
+  sentence counts the differing lines ("4 Zeilen unterscheiden sich."). Images stand at one
+  scale: each takes its share of the wider one's width, never enlarged, the taller one fitting
+  60 % of the window's height. A group with several copies picks the copy in "Vergleichen mit".
+  The focus enters on the view's title; Escape and "Zurück zur Liste" return to the list with the
+  focus on the same "Vergleichen". Other files keep the list as it was, without the button.
+  Where the engine does not know the writing device, the line of a version names time and size
+  only (`conflict.versionSize` with the time), in the list as in the comparison, instead of
+  "Fassung von , …".
+- **"Diese behalten" in the comparison keeps what was shown** [Backend] (security review of the
+  comparison, N1). `compareConflict` sends the SHA-256 of each version's bytes as read
+  (`stamps`); "Diese behalten" sends them back with the copy shown and the copies the window
+  listed (`keepConflictVersion`'s `expected.compared` and `expected.copies`). The engine checks
+  both versions on the disk before it writes, takes the stamp again of the very bytes it copies
+  over the original, and writes the original only while it is the very file whose stamp was read:
+  the write expects the size, time and file ID of the handle the stamp came from (review R2). A
+  version that differs answers `changed`: nothing is written or deleted, the view compares again
+  and says so ("Eine Fassung hat sich geändert, seit sie hier angezeigt wurde. …"). In the list as
+  in the comparison, the chosen version must be the original or one of the group's own copies.
+- **Only the copies the window showed are deleted** [Backend] (review H1). The list sends the copy
+  IDs it shows (`expected.copies`, without stamps), the comparison the same with its stamps; a
+  copy added to the group since (another round of edits) stays and is listed next time, and one
+  not shown cannot be chosen. Once the original holds the kept content, a copy that cannot be
+  deleted (open in another program) stays in the group, and the answer is still success with the
+  undo token: failing then would hide a change already made and withhold its undo, while the
+  copy simply shows up in the list again. Only when nothing changed at all is the error returned.
+- **What can be compared** [Backend] is decided by the engine from each file's first bytes, never
+  its extension (`crates/hangar-drive-sync/src/compare.rs`): text is valid UTF-8 without a NUL
+  byte, up to 1 MiB and 10,000 lines per version; images are PNG, JPEG, GIF or WebP by their
+  signature, up to 20 MiB and 50 million pixels as their header declares them (security review
+  M1: a few KiB can declare a canvas the window would decode to gigabytes). The size is read the
+  way a decoder reads it: PNG's `IHDR`, JPEG's first frame header after the markers before it
+  and, on top, every frame header (SOF0 to SOF15 but DHT, JPG and DAC) anywhere in the file, so
+  an MPF second picture or a gain map after the first end counts too (review R1), GIF's screen
+  and every frame, WebP's `VP8 `, `VP8L` or `VP8X` chunk; a header without a readable size or
+  with a side of 0 is not shown. The list carries the kind
+  (`ConflictGroup.compare`) from the first 8 KiB of every version and the size it reads there;
+  a JPEG frame header past them is decided when the version is read whole.
+  `openConflict` ("Beide öffnen") reads no contents, only the original's place.
+  `compareConflict` names a listed group and one of its copies, never a path, reads both through the folder's file system with the
+  exclusion rule of "Diese behalten", and stops one byte past a limit. A version deleted or grown
+  past its limit since the list says so instead ("Eine der beiden Fassungen gibt es nicht mehr.",
+  "… zu groß …, Öffne beide …"). Images reach the window as data URLs (`img-src 'self' data:`
+  in the CSP, unchanged); texts are text nodes only, never markup.
+- **The comparison itself** [Design] runs in the window (`src/domain/lineDiff.ts`): a Myers
+  diff on line numbers after the common start and end are taken off, bounded at 2,000 single
+  line differences, past which the rest counts as changed as a whole. Two unrelated texts of
+  10,000 lines thus cost at most 20,000 x 2,000 steps instead of the square of the lines. CRLF
+  and LF count alike, and a leading byte order mark is set aside by the window; the engine sends
+  the text exactly as on the disk. "Beide Fassungen haben denselben Text." stands only for the
+  same bytes; texts whose lines are all the same say instead that they differ only in their line
+  ends, in the mark at the start, or in both, always in one sentence (`conflict.compareLineEnds`,
+  `conflict.compareBom`, `conflict.compareBomAndLineEnds`; `difference` in
+  `src/domain/textCompare.ts`).
+- **Invisible characters** [Design] (security review N2) never reach the page as themselves: C0
+  controls but the tab, DEL and C1 controls, U+00AD, U+034F, U+061C, U+180E, U+200B to U+200F,
+  U+2028 to U+202E, U+2060 to U+2069, U+FFF9 to U+FFFB, a byte order mark inside the text and the
+  tag characters U+E0000 to U+E007F (one code point, two UTF-16 units) are shown as a framed code
+  ("U+202E", `src/domain/invisible.ts`), and a sentence above the lines says so
+  (`conflict.compareInvisible`). A right-to-left override can thus never make two different lines
+  look the same.
 - **"Beide behalten"** [ADR 3] ends the pairing for all devices: the copy stays as a normal file
   under its name and the entry leaves the list everywhere.
 - **Renaming or moving the copy** [ADR 3] also ends the pairing. The person has decided what the
@@ -2381,6 +2446,21 @@ is the kind of small mistake that makes an app feel careless. [Design]
 | `conflict.title` | Dateien in zwei Fassungen | Files in two versions |
 | `conflict.keptBoth` | Erledigt. Beide Dateien bleiben, wie sie sind. | Done. Both files stay as they are. |
 | `conflict.allDone` | Alles aufgeräumt. | All tidied up. |
+| `conflict.compare` | Vergleichen | Compare |
+| `conflict.compareTitle` | Fassungen vergleichen | Compare the versions |
+| `conflict.compareWith` | Vergleichen mit | Compare with |
+| `conflict.compareBack` | Zurück zur Liste | Back to the list |
+| `conflict.compareDiff.one` | {count} Zeile unterscheidet sich. | {count} line differs. |
+| `conflict.compareDiff.other` | {count} Zeilen unterscheiden sich. | {count} lines differ. |
+| `conflict.compareSame` | Beide Fassungen haben denselben Text. | Both versions have the same text. |
+| `conflict.compareLineEnds` | Die Fassungen unterscheiden sich nur in den Zeilenenden. | The versions differ only in their line endings. |
+| `conflict.compareBom` | Die Fassungen unterscheiden sich nur in einer unsichtbaren Markierung am Dateianfang (BOM). | The versions differ only in an invisible mark at the start of the file (BOM). |
+| `conflict.compareBomAndLineEnds` | Die Fassungen unterscheiden sich nur in den Zeilenenden und in einer unsichtbaren Markierung am Dateianfang (BOM). | The versions differ only in their line endings and in an invisible mark at the start of the file (BOM). |
+| `conflict.compareInvisible` | Die Texte enthalten unsichtbare Zeichen. Hier stehen sie als Code, etwa U+202E. | The texts contain invisible characters. They are shown here as codes, such as U+202E. |
+| `conflict.compareChanged` | Eine Fassung hat sich geändert, seit sie hier angezeigt wurde. Nichts wurde behalten oder gelöscht. Der Vergleich zeigt jetzt den neuen Stand. | A version changed after it was shown here. Nothing was kept or deleted. The comparison now shows the new state. |
+| `conflict.compareGone` | Eine der beiden Fassungen gibt es nicht mehr. | One of the two versions is no longer there. |
+| `conflict.compareTooLarge` | Eine der Fassungen ist zu groß, um sie hier zu zeigen. Öffne beide, um sie zu vergleichen. | One of the versions is too large to show here. Open both to compare them. |
+| `conflict.compareUnsupported` | Diese Fassungen lassen sich hier nicht zeigen. Öffne beide, um sie zu vergleichen. | These versions cannot be shown here. Open both to compare them. |
 | `names.title` | Dateien, die hier nicht gespeichert werden können | Files that cannot be stored here |
 | `names.newName` | Neuer Name | New name |
 | `names.renamed` | Umbenannt in „{name}“. | Renamed to “{name}”. |

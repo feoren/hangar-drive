@@ -13,6 +13,7 @@ import type {
   Confirmation,
   ReanchorOutcome,
   ResetOutcome,
+  ConflictComparison,
   ConflictGroup,
   DeleteOutcome,
   Device,
@@ -371,8 +372,32 @@ export const conflictGroups = array(
     versions: array(
       object({ id: str, name: str, device: str, modified: num, size: num, original: bool }),
     ),
+    compare: nullable(literal("text", "image")),
   }) satisfies Decoder<ConflictGroup>,
 );
+
+/** An image of a comparison: a data URL of one of the formats the backend recognizes. */
+const imageDataUrl: Decoder<string> = (value, path) => {
+  const text = str(value, path);
+  if (!/^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/]*={0,2}$/.test(text)) {
+    throw new DecodeError(path, "an image data URL");
+  }
+  return text;
+};
+
+const stamp: Decoder<string> = (value, path) => {
+  const text = str(value, path);
+  if (!/^[0-9a-f]{64}$/.test(text)) throw new DecodeError(path, "a SHA-256 in hex");
+  return text;
+};
+
+const shownStamps = object({ original: stamp, other: stamp });
+
+export const conflictComparison = union("kind", {
+  text: { original: str, other: str, stamps: shownStamps },
+  image: { original: imageDataUrl, other: imageDataUrl, stamps: shownStamps },
+  unavailable: { reason: literal("gone", "tooLarge", "unsupported") },
+}) satisfies Decoder<ConflictComparison>;
 
 const nameReason = union("kind", {
   char: { char: str },

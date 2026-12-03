@@ -4,6 +4,7 @@
 import type {
   ActivityEntry,
   ChangeEntry,
+  ConflictComparison,
   ConflictGroup,
   Device,
   Folder,
@@ -215,6 +216,7 @@ export function conflicts(now: Millis): ConflictGroup[] {
           original: false,
         },
       ],
+      compare: null,
     },
     {
       id: "c2",
@@ -222,6 +224,7 @@ export function conflicts(now: Millis): ConflictGroup[] {
       folderName: "Fotos",
       path: "Urlaub",
       kind: "caseOnly",
+      compare: "image",
       versions: [
         {
           id: "c2-a",
@@ -242,6 +245,265 @@ export function conflicts(now: Millis): ConflictGroup[] {
       ],
     },
   ];
+}
+
+const TRIP = `Reiseplan Lissabon
+==================
+
+Freitag
+- 07:40 Flug ab Frankfurt
+- Hotel am Rossio, Check-in ab 14 Uhr
+- Abends: Fado in der Alfama
+
+Samstag
+- Tram 28 früh nehmen
+- Mittag im Time Out Market
+- Sonnenuntergang am Miradouro da Graça
+
+Sonntag
+- Belém: Kloster und Pastéis
+- 18:15 Rückflug
+`;
+
+const TRIP_CHANGED = `Reiseplan Lissabon
+==================
+
+Freitag
+- 07:40 Flug ab Frankfurt
+- Hotel am Rossio, Check-in ab 15 Uhr
+- Abends: Fado in der Alfama
+
+Samstag
+- Tram 28 früh nehmen
+- Sonnenuntergang am Miradouro da Graça
+- Abendessen im Bairro Alto, Tisch für vier um 20 Uhr reserviert, Bestätigung kam per Mail
+
+Sonntag
+- Belém: Kloster und Pastéis
+- LX Factory, falls Zeit bleibt
+- 18:15 Rückflug
+`;
+
+const MINUTES = `# Protokoll Elternabend
+
+- Ausflug am 12. Juni
+- Kosten: 18 € pro Kind
+`;
+
+const MINUTES_A = `# Protokoll Elternabend
+
+- Ausflug am 12. Juni
+- Kosten: 20 € pro Kind
+- Rückmeldung bis Freitag
+`;
+
+const MINUTES_B = `# Protokoll Elternabend
+
+- Ausflug am 19. Juni
+- Kosten: 18 € pro Kind
+`;
+
+/** Two beaches with the sun in another place: PNG, 360 x 240 and 360 x 225 pixels. */
+const BEACH =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAWgAAADwCAIAAACixWkYAAAEyklEQVR42u3UV5IWVBCG4V6OK3MNIIhizlkUQRRBFMzKMMQhDAw5I4igwABXvQi1am64pAnnp3+fqmcBp79T9cay7QlQEiYAyuFYvj0BSmL5TAKUxDMzCVASK2YSoCRW7EiAkli5IwFKYuVsApTEs7MJUBKrZhOgJFbtTICSeG5nApQIB1APx/O7EqAkVu9KgJJYvTsBSuKF3QlQIhxAPRwv7kmAknhpTwKUCAdQD8fLexOgRDiAejhe2ZcAJfHqvgQoEQ6gHo7X5hKgRDiAejhen0uAknhjfwKUCAdQD8ebBxKgJN46kAAlwgHUw/H2wQQoEQ6gHo53DiVASbx7KAFKhAOoh+O9+Zxu/1x+eupvhMFi+jJxP3w8PFQ43p/P6XCfybjX1NwOg8UHh7O7B0jGvaZgARgs/s/JkA94wHB8eCSbeoTVWNJ3ChgsVEM7oByOj45kO4+pGks6DgKDxccL2ctjrcaSdpvAYMIhHFAPx5qFbGRANZb0mgUGizVHs5Fx4Wg1CwwWnxzNLoZVY0mjZWCw+PRYdjE4HI2WgcFCNbQDyuFYeyxbmEg4uowDg8Xa49nCZMLRZBwYLD47ni1MJBxdxoHBYt3xbGEi4egyDgwW605kC5MJR5NxYLBYfyKffBOpxpIW+8Bgsf5ktjCZajQZBwaLz09mCxMJR5dxYLDYcDJbmEg4uowDg8WGU9nCZMLRZBwYLL44lS1MJBxdxoHB4svT2cJEwtFlHBgsGr1VNeBJCcfG09nF4HA0WgYGi41nspFx1Wg1CwwWX53JRoaFo9csMFhsOpO9DKhGu01gsNh0NnsZEY5um8BgsflstvNYq9FxEBgsNp/Ljh5XNXquAYPF1+eyqUdejb5TwGCx5Vz29Qir0XoHGCy2nM/uHjYZ/ReAweKb8zkdHiAZU3M7DBZTdo9kwIhwfHshp9t/mZj6G2Gw2HohAUpi68UEKIltFxOgRDiAeji+u5QAJfH9pQQoEQ6gHo4ffk+AEuEA6uH48XIClMRPlxOgRDiAejh+vpIAJcIB1MPxy5UEKIlf/0iAEuEA6uH47WoClMT2qwlQIhxAPRwzfyZAiXAA9XDsuJYAJTF7LQFKhAOoh2Pn9QQoEQ6gHo5d1xOgJHb/lQAlwgHUw7Hn7wQoEQ6gHo69fydASey7kQAlwgHUwzF3IwFKYu5mApTE/psJUBIHbiVAiXAA9XAcvJUAJXFwMQFK4tBiApTE/GIClMT87QQoicO3E6AkDt9JgJI4cicBSmLhTgKUxMLdBCiJo3cToCSeWrYNoEQ4AOEAhAMQDkA4AOEAEA5AOADhAIQDEA4A4QCEAxAOQDgA4QAQDkA4AOEAhAMQDkA4rAAIByAcgHAAwgEIB4BwAMIBCAcgHIBwAAgHIByAcADCAQgHgHAAwgGMC8fisTUAJcIBCAcgHIBwAMIBCAeAcADCAQgHIByAcAAIByAcgHAAwgEIB4BwAMIBCAcgHIBwAMJhBUA4AOEAhAMQDkA4AIQDEA5AOADhAIQDQDgA4QCEAxAOQDgAhAMQDkA4AOEAhAMQDgDhAIQDEA5AOADhABAOQDgA4QCEAxAOAOEAhAMQDkA4AOEAEA5AOADhAIQDEA5AOACEAxAOQDiAxv4F7hFmWa7BDW4AAAAASUVORK5CYII=";
+const BEACH_CHANGED =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAWgAAADhCAIAAABqT7gmAAAEaklEQVR42u3UaW6WZRSA4bMcV+YawBlRnBAnRBFnKyqOSFs6UTrQCRQKYikylPHXWYSa1DRoTOih7fcl73Ml1wruH3fsGkyAkpAAKI9j92AClMTuoQQoiSeGEqAknhxOgBLjAOrjeGo4AUri6ZMJUGIcQH0cz4wkQEk8O5IAJcYB1Mfx3GgClMSe0QQoiT1jCVASz48lQEnsHUuAktg7ngAl8cJ4ApTEixMJUGIcQH0c+yYSoCT2nUqAknjpVAKUxMuTCVBiHEB9HK9MJkBJvHo6AUqMA6iP47WpBCiJ/VMJUBL7pxOgJF6fToCSODCdACVxYCYBSuKNmQQoiTdnE6DEOID6ON6aTYCSePtMApQYB1AfxztzCVBiHEB9HAfnEqAk3p1PgBLjAOrjOLSQACXx3kIClBgHUB/H+4sJUBKHFxOgJA4vJUBJfLCUACVxZCkBSuLI2QQoiQ/PJkBJfHQuAUqMA6iP4+NzCVASn/ySACXGAdTH8emvCVBiHEB9HJ+dT4CS+Px8Ag/158rjImwwDvj/TWxGu+P44kICGza5jAc1WCkGLiQw8EjLeFBTrWJgOaFxW1zGv/bRRrH4cjmhZdt4jXUtRIujywnN2vZrrOt8tzh6MaFNO3SNf97R6XTx1cWEBu3oNdZ1uF58fSmhQT0YR4frGQeu4R31cXxzKaE1PRtHVwPGsd8SmtKza6zrZEPjwDiMoz6Oby8ntKPH11jXvYzx3eWEdvRlHN3LaBwYh3HUx/H97wnt6Ms4upfRODAO46iP44eVhHb0ZRzdyxg/riQ0oi/XWNexksaBd7hGfRw/XUloR1/G0b2McfxKQjv6Mo7uZYzjqwnt6M84Opcxfl5NaEdfxtG9jHFiNaEdfRlH9zLGiasJTen1NbrYMAavJjSlx+PoZMMY+iOhNT27RlcDGgfGYRz1cQxfS2hQD67R4Xpx8lpCg3owjg7XMw68wzXq4xi5ntCsHbpG57vF6PWElm37NVqIFqM3Ehq3nddoo1iM3UhgbMv7aKqVccBW99FgpRi/mcB/bHIZzfaJiZsJPNTfmxBhQ0ysJUBJnFpLgJKYXEuAkpi8lQAlcfpWApTE1O0EKDEOoD6O6dsJUBIzdxKgxDiA+jhm7yZASZy5mwAlxgHUxzF3LwFKYv5eApTE/P0EKImF+wlQEo/tOgZQYhyAcQDGARgHYByAcQAYB2AcgHEAxgEYB4BxAMYBGAdgHIBxABgHYByAcQDGARgHYBwqAMYBGAdgHIBxAMYBYByAcQDGARgHYBwAxgEYB2AcgHEAxgFgHMAjj+PO4iGAEuMAjAMwDsA4AOMAjAPAOADjAIwDMA7AOACMAzAOwDgA4wCMA8A4AOMAjAMwDsA4AONQATAOwDgA4wCMAzAOAOMAjAMwDsA4AOMAMA7AOADjAIwDMA4A4wCMAzAOwDgA4wCMA8A4AOMAjAMwDsA4AIwDMA7AOADjAIwDwDgA4wCMAzAOwDgAjAMwDsA4AOMAuuIvm7iKxA917nEAAAAASUVORK5CYII=";
+
+/** A list saved once with Windows line ends and once with a byte order mark and Unix ones. */
+const SHOPPING = "Milch\r\nBrot\r\nÄpfel\r\n";
+const SHOPPING_UNIX = "\u{feff}Milch\nBrot\nÄpfel\n";
+
+/** An amount turned around by an invisible right-to-left override, next to a zero-width space. */
+const INVOICE = "Rechnung 2026-117\nBetrag: 120 €\nZahlbar bis 15.12.\n";
+const INVOICE_CHANGED = "Rechnung 2026-117\nBetrag: \u202E021\u202C €\nZahlbar\u200B bis 15.12.\n";
+
+function bytes(text: string): number {
+  return new TextEncoder().encode(text).length;
+}
+
+/**
+ * A stand-in for the SHA-256 the engine sends: 64 hex digits that differ for different contents
+ * (FNV-1a, repeated); the mock only compares them.
+ */
+function stampOf(content: string): string {
+  let hash = 0x811c9dc5;
+  for (const char of content) {
+    hash = Math.imul(hash ^ (char.codePointAt(0) ?? 0), 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, "0").repeat(8);
+}
+
+/**
+ * The scenario "compare": texts (one with two copies, one copy from a device the engine does not
+ * name, one that differs only in line ends and a byte order mark, one with invisible characters)
+ * next to the image and the document of every scenario.
+ */
+export function compareConflicts(now: Millis): ConflictGroup[] {
+  return [
+    {
+      id: "c3",
+      folderId: "f-main",
+      folderName: "Hangar Drive",
+      path: "Reisen",
+      kind: "content",
+      compare: "text",
+      versions: [
+        {
+          id: "c3-a",
+          name: "Reiseplan.txt",
+          device: OTHER_DEVICE,
+          modified: now - 25 * MINUTE,
+          size: bytes(TRIP),
+          original: true,
+        },
+        {
+          id: "c3-b",
+          name: `Reiseplan (Konflikt ${THIS_DEVICE} 2026-12-03).txt`,
+          device: THIS_DEVICE,
+          modified: now - 22 * MINUTE,
+          size: bytes(TRIP_CHANGED),
+          original: false,
+        },
+      ],
+    },
+    {
+      id: "c4",
+      folderId: "f-main",
+      folderName: "Hangar Drive",
+      path: "Schule",
+      kind: "content",
+      compare: "text",
+      versions: [
+        {
+          id: "c4-a",
+          name: "Protokoll.md",
+          device: OTHER_DEVICE,
+          modified: now - 3 * HOUR,
+          size: bytes(MINUTES),
+          original: true,
+        },
+        {
+          id: "c4-b",
+          name: `Protokoll (Konflikt ${THIS_DEVICE} 2026-12-03).md`,
+          device: THIS_DEVICE,
+          modified: now - 3 * HOUR + 4 * MINUTE,
+          size: bytes(MINUTES_A),
+          original: false,
+        },
+        {
+          id: "c4-c",
+          name: "Protokoll (Konflikt Tablet 2026-12-03).md",
+          device: "",
+          modified: now - 3 * HOUR + 9 * MINUTE,
+          size: bytes(MINUTES_B),
+          original: false,
+        },
+      ],
+    },
+    {
+      id: "c5",
+      folderId: "f-main",
+      folderName: "Hangar Drive",
+      path: "",
+      kind: "content",
+      compare: "text",
+      versions: [
+        {
+          id: "c5-a",
+          name: "Einkauf.txt",
+          device: OTHER_DEVICE,
+          modified: now - 2 * HOUR,
+          size: bytes(SHOPPING),
+          original: true,
+        },
+        {
+          id: "c5-b",
+          name: `Einkauf (Konflikt ${THIS_DEVICE} 2026-12-03).txt`,
+          device: THIS_DEVICE,
+          modified: now - 2 * HOUR + MINUTE,
+          size: bytes(SHOPPING_UNIX),
+          original: false,
+        },
+      ],
+    },
+    {
+      id: "c6",
+      folderId: "f-main",
+      folderName: "Hangar Drive",
+      path: "Belege",
+      kind: "content",
+      compare: "text",
+      versions: [
+        {
+          id: "c6-a",
+          name: "Rechnung.txt",
+          device: OTHER_DEVICE,
+          modified: now - 5 * HOUR,
+          size: bytes(INVOICE),
+          original: true,
+        },
+        {
+          id: "c6-b",
+          name: `Rechnung (Konflikt ${THIS_DEVICE} 2026-12-03).txt`,
+          device: THIS_DEVICE,
+          modified: now - 5 * HOUR + 2 * MINUTE,
+          size: bytes(INVOICE_CHANGED),
+          original: false,
+        },
+      ],
+    },
+    ...conflicts(now),
+  ];
+}
+
+/** What a version becomes once it changes on the disk after it was compared. */
+const EDITED = "\nNachträglich geändert.\n";
+
+/**
+ * What `compareConflict` answers for the original of `groupId` and its copy `versionId`;
+ * `edited` names the versions that changed on the disk since the list.
+ */
+export function comparison(
+  groupId: string,
+  versionId: string,
+  edited: ReadonlySet<string> = new Set(),
+): ConflictComparison {
+  const texts = (originalId: string, original: string, other: string): ConflictComparison => {
+    const [left, right] = [
+      edited.has(originalId) ? original + EDITED : original,
+      edited.has(versionId) ? other + EDITED : other,
+    ];
+    return {
+      kind: "text",
+      original: left,
+      other: right,
+      stamps: { original: stampOf(left), other: stampOf(right) },
+    };
+  };
+  switch (`${groupId}:${versionId}`) {
+    case "c2:c2-b":
+      return {
+        kind: "image",
+        original: BEACH,
+        other: BEACH_CHANGED,
+        stamps: {
+          original: stampOf(BEACH + String(edited.has("c2-a"))),
+          other: stampOf(BEACH_CHANGED + String(edited.has("c2-b"))),
+        },
+      };
+    case "c3:c3-b":
+      return texts("c3-a", TRIP, TRIP_CHANGED);
+    case "c4:c4-b":
+      return texts("c4-a", MINUTES, MINUTES_A);
+    case "c4:c4-c":
+      return texts("c4-a", MINUTES, MINUTES_B);
+    case "c5:c5-b":
+      return texts("c5-a", SHOPPING, SHOPPING_UNIX);
+    case "c6:c6-b":
+      return texts("c6-a", INVOICE, INVOICE_CHANGED);
+    default:
+      return { kind: "unavailable", reason: "unsupported" };
+  }
 }
 
 export function nameIssues(): NameIssue[] {

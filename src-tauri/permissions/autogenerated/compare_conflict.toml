@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-compare-conflict"
+description = "Enables the compare_conflict command without any pre-configured scope."
+commands.allow = ["compare_conflict"]
+
+[[permission]]
+identifier = "deny-compare-conflict"
+description = "Denies the compare_conflict command without any pre-configured scope."
+commands.deny = ["compare_conflict"]

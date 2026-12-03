@@ -867,6 +867,10 @@ pub struct ConflictGroup {
     pub kind: ConflictKind,
     /// Original first.
     pub versions: Vec<ConflictVersion>,
+    /// The side by side comparison every version allows by its first bytes and size, `None`
+    /// when one of them is neither text nor an image or over its limit
+    /// ([`crate::compare::sniff`]).
+    pub compare: Option<crate::compare::CompareKind>,
 }
 
 /// Why a name cannot be held here.

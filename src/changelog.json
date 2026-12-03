@@ -100,6 +100,20 @@
         "ru": "В Windows контекстное меню Проводника теперь предлагает «Показать в Hangar Drive», а для файлов ещё и «Предыдущие версии», только в твоих синхронизируемых папках. В Windows 11 оба пункта находятся в «Показать дополнительные параметры».",
         "tr": "Windows’ta Dosya Gezgini’nin bağlam menüsü artık yalnızca eşitlenen klasörlerinde “Hangar Drive içinde göster” ve dosyalar için “Önceki sürümler” sunar. Windows 11’de ikisi de “Daha fazla seçenek göster” altındadır.",
         "zh": "在 Windows 上，资源管理器的右键菜单现在提供“在 Hangar Drive 中显示”，对文件还提供“早期版本”，仅在你的同步文件夹中出现。在 Windows 11 上，这两项位于“显示更多选项”中。"
+      },
+      {
+        "de": "Gibt es eine Datei in zwei Fassungen, zeigt „Vergleichen“ Texte und Bilder nebeneinander: Texte Zeile für Zeile mit hervorgehobenen Unterschieden, Bilder im gleichen Maßstab. Mit „Diese behalten“ entscheidest du gleich dort, welche Fassung bleibt.",
+        "en": "When a file exists in two versions, “Compare” shows texts and images side by side: texts line by line with the differences highlighted, images at the same scale. “Keep this one” decides right there which version stays.",
+        "el": "Όταν ένα αρχείο υπάρχει σε δύο εκδοχές, η «Σύγκριση» δείχνει κείμενα και εικόνες δίπλα δίπλα: τα κείμενα γραμμή προς γραμμή με τις διαφορές επισημασμένες, τις εικόνες στην ίδια κλίμακα. Με το «Κράτα αυτή» αποφασίζεις εκεί αμέσως ποια εκδοχή μένει.",
+        "es": "Cuando un archivo existe en dos versiones, «Comparar» muestra textos e imágenes uno al lado del otro: los textos línea por línea con las diferencias resaltadas, las imágenes a la misma escala. Con «Quedarme con esta» decides ahí mismo qué versión se queda.",
+        "fr": "Quand un fichier existe en deux versions, « Comparer » affiche textes et images côte à côte : les textes ligne par ligne avec les différences mises en évidence, les images à la même échelle. « Garder celle-ci » te permet de choisir sur place la version qui reste.",
+        "it": "Quando un file esiste in due versioni, «Confronta» mostra testi e immagini affiancati: i testi riga per riga con le differenze evidenziate, le immagini alla stessa scala. Con «Tieni questa» scegli lì stesso quale versione resta.",
+        "ja": "ファイルに2つの版がある場合、「比較」でテキストと画像を並べて表示できます。テキストは行ごとに違いが強調され、画像は同じ縮尺で表示されます。「こちらを残す」で、その場で残す版を選べます。",
+        "pl": "Gdy plik ma dwie wersje, „Porównaj” pokazuje teksty i obrazy obok siebie: teksty wiersz po wierszu z wyróżnionymi różnicami, obrazy w tej samej skali. Przyciskiem „Zachowaj tę” od razu wybierasz, która wersja zostaje.",
+        "pt": "Quando um arquivo está em duas versões, “Comparar” mostra textos e imagens lado a lado: os textos linha por linha com as diferenças destacadas, as imagens na mesma escala. Com “Ficar com esta” você decide ali mesmo qual versão fica.",
+        "ru": "Если файл существует в двух версиях, кнопка «Сравнить» показывает тексты и изображения рядом: тексты построчно с выделенными различиями, изображения в одном масштабе. Кнопкой «Оставить эту» ты сразу выбираешь, какая версия останется.",
+        "tr": "Bir dosyanın iki sürümü olduğunda “Karşılaştır”, metinleri ve görselleri yan yana gösterir: metinleri satır satır ve farkları vurgulanmış olarak, görselleri aynı ölçekte. “Bunu sakla” ile hangi sürümün kalacağına orada karar verirsin.",
+        "zh": "当一个文件有两个版本时，“比较”会将文本和图片并排显示：文本逐行显示并突出差异，图片按相同比例显示。用“保留此版本”即可当场决定保留哪个版本。"
       }
     ]
   },

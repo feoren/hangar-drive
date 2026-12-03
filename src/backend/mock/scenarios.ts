@@ -77,6 +77,7 @@ export const SCENARIOS = [
   { id: "budget", label: "Upload budget reached" },
   { id: "storage", label: "Storage above 80 % and notices" },
   { id: "conflicts", label: "Two versions" },
+  { id: "compare", label: "Two versions of texts and images to compare" },
   { id: "names", label: "Names Windows refuses" },
   { id: "generated", label: "Generated directories found" },
   { id: "generatedMany", label: "Many generated directories found" },
@@ -569,6 +570,10 @@ export function scenarioState(id: ScenarioId, now: Millis): MockState {
       break;
     case "conflicts":
       state.warnings = [conflictsBanner];
+      break;
+    case "compare":
+      state.conflicts = fx.compareConflicts(now);
+      state.warnings = [{ ...conflictsBanner, count: state.conflicts.length }];
       break;
     case "names":
       state.warnings = [namesBanner];
