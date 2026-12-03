@@ -10,11 +10,13 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use hangar_drive_protocol::api::Notice;
 use hangar_drive_protocol::ids::{base64url, DeviceId, FolderId};
 use hangar_drive_sync::api::{
     ApiResult, BackendEvent, FolderStatus, PairResult, StopReasonApi, Warning,
 };
 use hangar_drive_sync::engine::{EngineCore, EnginePorts, EngineSettings};
+use hangar_drive_sync::error::SyncError;
 use hangar_drive_sync::memory::{
     ManualClock, MemFs, MemServer, MemStore, SeededRandom, ServerState, SharedKeychain,
 };
@@ -379,4 +381,64 @@ fn damaged_metadata_shows_as_unreadable_and_is_kept() {
     world.settle(&mut [&mut a]);
     assert_eq!(stored_meta(&keep.store, &one), b"not json");
     assert_eq!(status(&a, &two), Some(FolderStatus::UpToDate));
+}
+
+/// The server pins the state before a burst of changes in a folder that did not open here. The
+/// "suspect" warning still names it, so the person learns of the burst, but it names no device:
+/// this device cannot read the folder's history, which is also why the folder's history takes no
+/// command. The window lists the folder (stopped), so it must not offer "view the state before
+/// the changes" for it; it shows where else to bring the state back instead.
+#[test]
+fn a_suspect_warning_for_a_folder_that_did_not_open_names_no_device_and_offers_no_history() {
+    let world = World::new();
+    let mut keep = kept();
+    let (a, one, _two) = two_folders(&world, &keep);
+    drop(a);
+    stop_as_newer_version(&mut keep.store, &one);
+    let mut a = world.start(1, &keep);
+    let id = FolderId::from_hex(&one).unwrap();
+    let head = world.shared.borrow().head(&id).unwrap();
+    world.shared.borrow_mut().push_notice(Notice::AnomalyPin {
+        folder: id,
+        commit: head,
+        until_ms: 1_795_651_200_000 + 90 * 24 * 60 * 60 * 1000,
+    });
+    world.settle(&mut [&mut a]);
+    let snapshot = a.snapshot();
+    let warning = snapshot
+        .warnings
+        .iter()
+        .find(|w| matches!(w, Warning::Suspect { folder_id, .. } if *folder_id == one))
+        .cloned();
+    let Some(Warning::Suspect {
+        id: warning_id,
+        device_id,
+        device_name,
+        folder_name,
+        ..
+    }) = warning
+    else {
+        panic!("no suspect warning for the folder: {:?}", snapshot.warnings);
+    };
+    assert_eq!(folder_name, "One");
+    assert!(device_id.is_empty() && device_name.is_empty());
+    // The folder is listed, stopped for a reason a newer version knows.
+    assert_eq!(
+        status(&a, &one),
+        Some(FolderStatus::Stopped {
+            reason: StopReasonApi::Unknown
+        })
+    );
+    // Its history is not there on this device.
+    assert!(matches!(
+        a.get_timeline(&one, 20),
+        Err(SyncError::Invalid("unknown folder"))
+    ));
+    // "That was me" works without the folder.
+    a.dismiss_warning(&warning_id).unwrap();
+    assert!(!a
+        .snapshot()
+        .warnings
+        .iter()
+        .any(|w| matches!(w, Warning::Suspect { .. })));
 }

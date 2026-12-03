@@ -109,6 +109,7 @@ export const SCENARIOS = [
   { id: "folderListUnreadable", label: "Folder list started anew after a recovery" },
   { id: "suspect", label: "Suspected ransomware" },
   { id: "suspectElsewhere", label: "Suspected ransomware, folder not here" },
+  { id: "suspectUnopened", label: "Suspected ransomware, folder did not open" },
   { id: "suspicious", label: "Files on this disk look encrypted" },
   { id: "suspiciousHeld", label: "Two files held back for looking encrypted" },
   { id: "removedHeads", label: "Changes from a removed device" },
@@ -715,6 +716,20 @@ export function scenarioState(id: ScenarioId, now: Millis): MockState {
           folderId: "f-elsewhere",
           folderName: "Fotos",
           lapsed: true,
+        },
+      ];
+      break;
+    case "suspectUnopened":
+      // The folder is listed but did not open here (stopped by a newer version): its history
+      // is not on this device, so the steps point to another device instead.
+      setFolderStatus(state, "f-photos", { kind: "stopped", reason: "unknown" });
+      state.warnings = [
+        {
+          ...warn.suspect(now),
+          deviceId: "",
+          deviceName: "",
+          folderId: "f-photos",
+          folderName: "Fotos",
         },
       ];
       break;

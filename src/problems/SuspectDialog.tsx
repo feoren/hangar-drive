@@ -5,6 +5,7 @@ import { useId, useState } from "react";
 
 import type { Warning } from "../backend/types";
 import { useT, type Translate } from "../i18n";
+import { unopened } from "../main/FolderList";
 import type { Open } from "../main/openDialog";
 import { useBackend, useSnapshot } from "../ui/backendContext";
 import { Dialog } from "../ui/Dialog";
@@ -36,8 +37,11 @@ export function SuspectDialog({
   const t = useT();
   const backend = useBackend();
   const snapshot = useSnapshot();
-  // The timeline needs the folder on this device; elsewhere the step names where to do it.
-  const local = snapshot.folders.some((folder) => folder.id === warning.folderId);
+  // The timeline needs the folder open on this device; elsewhere the step names where to do
+  // it. A listed folder that did not open (a newer version stopped it) has no history here.
+  const local = snapshot.folders.some(
+    (folder) => folder.id === warning.folderId && !unopened(folder),
+  );
   const known = warning.deviceId !== "";
   const titleId = useId();
   const action = useAction();

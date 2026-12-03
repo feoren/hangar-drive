@@ -188,6 +188,22 @@ describe("older state (UX 8.6)", () => {
     expect(text()).toContain("bestätige es dort genauso");
   });
 
+  // Security review S1 of the re-anchor: a re-anchor that stopped for files that look encrypted
+  // never says the folder runs again; it points to those files, whose warning is shown.
+  it("says the folder is still paused when the re-anchor stopped for encrypted files", async () => {
+    const { mock } = await renderApp("olderState");
+    mock.controls.reanchorHeld = true;
+    await click("Fortsetzen …");
+    await wait(ARM_DELAY_MS + 50);
+    await click("Ja, gleiche Zahlen");
+    expect(mock.calls).toContain("reanchor:compared");
+    expect(dialogTitle()).toBe("„Hangar Drive“ ist weiter angehalten");
+    expect(text()).toContain("Viele Dateien auf diesem Gerät wirken plötzlich verschlüsselt");
+    expect(text()).not.toContain("läuft wieder");
+    await click("Schließen");
+    expect(text()).toContain("wirken 20 Dateien plötzlich verschlüsselt");
+  });
+
   it("continues without comparing only after saying what that costs", async () => {
     const { mock } = await renderApp("olderState");
     await click("Fortsetzen …");
@@ -253,6 +269,17 @@ describe("suspected ransomware (UX 9.4)", () => {
     expect(maybeButton("Entfernen")).toBeUndefined();
     await click("Geräte ansehen");
     expect(dialogTitle()).toBe("Deine Geräte");
+  });
+
+  // A folder that is listed but did not open here (a newer version stopped it) has no history
+  // on this device: "view the state before the changes" would end in "unknown folder".
+  it("offers no history for a folder that did not open here", async () => {
+    await renderApp("suspectUnopened");
+    await click("Was jetzt?");
+    expect(all(".steps .step")[2]?.querySelector("p")?.textContent).toBe(
+      "Hol den Stand von davor auf einem Gerät zurück, auf dem „Fotos“ synchronisiert wird.",
+    );
+    expect(maybeButton("Stand vor den Änderungen ansehen")).toBeUndefined();
   });
 });
 
