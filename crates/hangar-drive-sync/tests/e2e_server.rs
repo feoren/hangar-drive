@@ -62,6 +62,7 @@ use hangar_drive_sync::ports::{
     Clock, Expect, FileSystem, FsError, Keychain, KeychainError, ListEntry, NetError, ServerApi,
     Stat,
 };
+use hangar_drive_sync::scratch::ScratchDir;
 use hangar_drive_sync::trash::Trashed;
 use hangar_drive_sync::watch::{ChangeSource, FolderWatcher};
 use zeroize::Zeroizing;
@@ -75,35 +76,11 @@ const WAIT: Duration = Duration::from_secs(90);
 // Test directory
 // ------------------------------------------------------------------------------------------
 
-/// The test's directory below the repository's `tests/.tmp/`: removed when the test passes,
-/// kept when it fails, so the folders, indexes and the server's data can be looked at.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new(test: &str) -> Self {
-        let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .and_then(Path::parent)
-            .expect("repository root")
-            .to_path_buf();
-        let dir = repo
-            .join("tests")
-            .join(".tmp")
-            .join(format!("e2e-{test}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("test directory");
-        Self(dir)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        if std::thread::panicking() {
-            eprintln!("e2e: test data kept for diagnosis in {}", self.0.display());
-        } else {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
+/// The test's directory below the repository's `tests/.tmp/`, removed when the test ends, also
+/// when it fails ([`ScratchDir`]); `HANGAR_DRIVE_KEEP_TEST_DIRS=1` keeps a failed test's folders,
+/// indexes and server data to look at.
+fn scratch_dir(test: &str) -> ScratchDir {
+    ScratchDir::new(&format!("e2e-{test}"))
 }
 
 // ------------------------------------------------------------------------------------------
@@ -993,11 +970,11 @@ impl Steps {
 /// account is left with entry 1 only and the invite is used up.
 #[test]
 fn a_new_account_is_created_against_the_real_server() {
-    let scratch = Scratch::new("account");
+    let scratch = scratch_dir("account");
     let clock = TestClock::default();
-    let server = TestServer::start(scratch.0.join("server"));
+    let server = TestServer::start(scratch.join("server"));
     let invite = server.invite();
-    let mut a = Peer::open(&scratch.0, "a", &clock);
+    let mut a = Peer::open(&scratch, "a", &clock);
     let ApiResult::Ok(code) = a.core.begin_account(&invite, "Laptop A").expect("begin") else {
         panic!("the invite was refused");
     };
@@ -1021,11 +998,11 @@ fn a_new_account_is_created_against_the_real_server() {
 /// published and the folder stayed at "uploading" for good.
 #[test]
 fn a_new_folder_publishes_its_first_files_against_the_real_server() {
-    let scratch = Scratch::new("folder");
+    let scratch = scratch_dir("folder");
     let clock = TestClock::default();
-    let server = TestServer::start(scratch.0.join("server"));
+    let server = TestServer::start(scratch.join("server"));
     let invite = server.invite();
-    let mut a = Peer::open(&scratch.0, "a", &clock);
+    let mut a = Peer::open(&scratch, "a", &clock);
     let ApiResult::Ok(code) = a.core.begin_account(&invite, "Laptop A").expect("begin") else {
         panic!("the invite was refused");
     };
@@ -1097,12 +1074,12 @@ fn pair(inviter: &mut Peer, joiner: &mut Peer, name: &str, clock: &TestClock) {
 /// removal of itself and forgets the account at once (security review L1), with A's name.
 #[test]
 fn a_removed_device_learns_that_it_was_removed() {
-    let scratch = Scratch::new("removed");
+    let scratch = scratch_dir("removed");
     let clock = TestClock::default();
-    let server = TestServer::start(scratch.0.join("server"));
-    let mut a = Peer::open(&scratch.0, "a", &clock);
+    let server = TestServer::start(scratch.join("server"));
+    let mut a = Peer::open(&scratch, "a", &clock);
     create_account(&mut a, &server, "Laptop A");
-    let mut b = Peer::open(&scratch.0, "b", &clock);
+    let mut b = Peer::open(&scratch, "b", &clock);
     pair(&mut a, &mut b, "Desktop B", &clock);
     let b_id = a.device_id("Desktop B");
     a.core.remove_device(&b_id).expect("remove B");
@@ -1137,12 +1114,12 @@ fn a_removed_device_learns_that_it_was_removed() {
 /// this device and on every other. Not specific to the real server.
 #[test]
 fn a_recovered_device_shows_its_own_name() {
-    let scratch = Scratch::new("recovered");
+    let scratch = scratch_dir("recovered");
     let clock = TestClock::default();
-    let server = TestServer::start(scratch.0.join("server"));
-    let mut a = Peer::open(&scratch.0, "a", &clock);
+    let server = TestServer::start(scratch.join("server"));
+    let mut a = Peer::open(&scratch, "a", &clock);
     let code = create_account(&mut a, &server, "Laptop A");
-    let mut c = Peer::open(&scratch.0, "c", &clock);
+    let mut c = Peer::open(&scratch, "c", &clock);
     assert_eq!(
         c.core
             .recover_account(&code.sheet.link, &code.groups.join("-"), "Rescue C")
@@ -1166,17 +1143,17 @@ fn a_recovered_device_shows_its_own_name() {
 /// person sees it before anything is removed.
 #[test]
 fn a_recovery_built_on_a_stale_log_is_refused_by_the_real_server() {
-    let scratch = Scratch::new("stale");
+    let scratch = scratch_dir("stale");
     let clock = TestClock::default();
-    let server = TestServer::start(scratch.0.join("server"));
-    let mut a = Peer::open(&scratch.0, "a", &clock);
+    let server = TestServer::start(scratch.join("server"));
+    let mut a = Peer::open(&scratch, "a", &clock);
     let code = create_account(&mut a, &server, "Laptop A");
-    let mut b = Peer::open(&scratch.0, "b", &clock);
+    let mut b = Peer::open(&scratch, "b", &clock);
     pair(&mut a, &mut b, "Desktop B", &clock);
     let a_id = a.device_id("Laptop A");
     let b_id = a.device_id("Desktop B");
     let hide = Rc::new(Cell::new(true));
-    let mut c = Peer::open_with(&scratch.0, "c", &clock, Some(Rc::clone(&hide)));
+    let mut c = Peer::open_with(&scratch, "c", &clock, Some(Rc::clone(&hide)));
     assert_eq!(
         c.core
             .recover_account(&code.sheet.link, &code.groups.join("-"), "Rescue C")
@@ -1230,13 +1207,13 @@ fn a_recovery_built_on_a_stale_log_is_refused_by_the_real_server() {
 /// now answers the code's own proof with `DeviceRemoved`.
 #[test]
 fn a_used_recovery_code_is_reported_as_used() {
-    let scratch = Scratch::new("used");
+    let scratch = scratch_dir("used");
     let clock = TestClock::default();
-    let server = TestServer::start(scratch.0.join("server"));
-    let mut a = Peer::open(&scratch.0, "a", &clock);
+    let server = TestServer::start(scratch.join("server"));
+    let mut a = Peer::open(&scratch, "a", &clock);
     let code = create_account(&mut a, &server, "Laptop A");
     let text = code.groups.join("-");
-    let mut c = Peer::open(&scratch.0, "c", &clock);
+    let mut c = Peer::open(&scratch, "c", &clock);
     assert_eq!(
         c.core
             .recover_account(&code.sheet.link, &text, "Rescue C")
@@ -1244,7 +1221,7 @@ fn a_used_recovery_code_is_reported_as_used() {
         ApiResult::Ok(())
     );
     c.core.finish_recovery_cleanup(&[]).expect("cleanup");
-    let mut again = Peer::open(&scratch.0, "again", &clock);
+    let mut again = Peer::open(&scratch, "again", &clock);
     assert_eq!(
         again
             .core
@@ -1262,12 +1239,12 @@ fn a_used_recovery_code_is_reported_as_used() {
 /// derived from the pairing secret, and the inviting device closes the slot once answered.
 #[test]
 fn a_pairing_leaves_no_device_name_on_the_server() {
-    let scratch = Scratch::new("pairing");
+    let scratch = scratch_dir("pairing");
     let clock = TestClock::default();
-    let mut server = TestServer::start(scratch.0.join("server"));
-    let mut a = Peer::open(&scratch.0, "a", &clock);
+    let mut server = TestServer::start(scratch.join("server"));
+    let mut a = Peer::open(&scratch, "a", &clock);
     create_account(&mut a, &server, "Laptop A");
-    let mut b = Peer::open(&scratch.0, "b", &clock);
+    let mut b = Peer::open(&scratch, "b", &clock);
     let name = "Desktop e2e-name-7b2d";
     pair(&mut a, &mut b, name, &clock);
     run_rounds(&mut [&mut a, &mut b], &clock, 2);
@@ -1289,15 +1266,15 @@ fn a_pairing_leaves_no_device_name_on_the_server() {
 #[test]
 fn the_core_flow_works_against_the_real_server() {
     // Declared first, dropped last: engines and server close their files before it is removed.
-    let scratch = Scratch::new("flow");
+    let scratch = scratch_dir("flow");
     let mut steps = Steps::new();
     let clock = TestClock::default();
-    let mut server = TestServer::start(scratch.0.join("server"));
+    let mut server = TestServer::start(scratch.join("server"));
     let host = format!("localhost:{}", server.port());
 
     // -- 1. The operator's invite; A creates the account with the recovery group check. -----
     let invite = server.invite();
-    let mut a = Peer::open(&scratch.0, "a", &clock);
+    let mut a = Peer::open(&scratch, "a", &clock);
     assert_eq!(a.core.snapshot().setup, SetupState::Needed);
     assert!(matches!(
         a.core.check_invite(&invite),
@@ -1328,7 +1305,7 @@ fn the_core_flow_works_against_the_real_server() {
     // The invite is single-use: a second installation gets as far as the code, then the
     // server refuses the account.
     {
-        let mut late = Peer::open(&scratch.0, "late", &clock);
+        let mut late = Peer::open(&scratch, "late", &clock);
         let ApiResult::Ok(late_code) = late.core.begin_account(&invite, "Late").expect("begin")
         else {
             panic!("begin");
@@ -1385,7 +1362,7 @@ fn the_core_flow_works_against_the_real_server() {
     let offer = a.core.create_pairing_offer().expect("offer");
     assert_eq!(offer.code.len(), 8);
     assert_eq!(offer.host, host);
-    let mut b = Peer::open(&scratch.0, "b", &clock);
+    let mut b = Peer::open(&scratch, "b", &clock);
     let ApiResult::Ok(InspectedLink::Pair {
         host: offer_host,
         account: offer_account,
@@ -1797,7 +1774,7 @@ fn the_core_flow_works_against_the_real_server() {
     // -- 9. Recovery: C uses the sheet (version 3) and the code, gets the files, removes the
     //       lost devices. -------------------------------------------------------------------
     let expected_c = a.files();
-    let mut c = Peer::open(&scratch.0, "c", &clock);
+    let mut c = Peer::open(&scratch, "c", &clock);
     assert!(matches!(
         c.core.inspect_link(&code.sheet.link),
         ApiResult::Ok(InspectedLink::Recover { ref account, ref host, .. })
@@ -1868,7 +1845,7 @@ fn the_core_flow_works_against_the_real_server() {
     assert_eq!(c.files().get("large/archive.bin"), Some(&big));
     // The used code is spent, and the window says so (E2E-5).
     {
-        let mut again = Peer::open(&scratch.0, "again", &clock);
+        let mut again = Peer::open(&scratch, "again", &clock);
         let answer = again
             .core
             .recover_account(&code.sheet.link, &code_text, "Again")
@@ -1896,7 +1873,7 @@ fn the_core_flow_works_against_the_real_server() {
 
     // -- 10. A second device D pairs with C; the server restarts; both keep syncing. --------
     let offer = c.core.create_pairing_offer().expect("offer");
-    let mut d = Peer::open(&scratch.0, "d", &clock);
+    let mut d = Peer::open(&scratch, "d", &clock);
     let ApiResult::Ok(_) = d
         .core
         .start_pairing(&offer.link, "Tablet D")
@@ -2009,12 +1986,12 @@ fn the_core_flow_works_against_the_real_server() {
 /// a whole hour not later than now; A itself shows its own clock.
 #[test]
 fn the_device_list_shows_when_the_real_server_last_saw_the_other_device() {
-    let scratch = Scratch::new("seen");
+    let scratch = scratch_dir("seen");
     let clock = TestClock::default();
-    let server = TestServer::start(scratch.0.join("server"));
-    let mut a = Peer::open(&scratch.0, "a", &clock);
+    let server = TestServer::start(scratch.join("server"));
+    let mut a = Peer::open(&scratch, "a", &clock);
     create_account(&mut a, &server, "Laptop A");
-    let mut b = Peer::open(&scratch.0, "b", &clock);
+    let mut b = Peer::open(&scratch, "b", &clock);
     pair(&mut a, &mut b, "Desktop B", &clock);
     let b_id = a.device_id("Desktop B");
     let hour = i64::try_from(api::LAST_SEEN_PRECISION_MS).expect("an hour fits");

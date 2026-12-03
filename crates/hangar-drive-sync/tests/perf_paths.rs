@@ -8,7 +8,6 @@
 //! `cargo test --release -p hangar-drive-sync --test perf_paths -- --ignored --nocapture`
 //! (`HANGAR_DRIVE_PERF_FILES` sets the number of files, 20000 by default).
 
-use std::path::PathBuf;
 use std::time::Instant;
 
 use hangar_drive_crypto::devicelog::LogDevice;
@@ -23,27 +22,12 @@ use hangar_drive_sync::memory::{ManualClock, MemKeychain, MemServer, SeededRando
 use hangar_drive_sync::merge::{ItemIds, MergeLabels};
 use hangar_drive_sync::names::LabelWords;
 use hangar_drive_sync::planner::{plan, PlanInput};
+use hangar_drive_sync::scratch::ScratchDir;
 use hangar_drive_sync::tree::{ContentKey, FileVersion, Node, Tree, ROOT};
 
-/// A directory under `tests/.tmp/`, removed afterwards.
-struct TmpDir(PathBuf);
-
-impl Drop for TmpDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-fn tmp(name: &str) -> TmpDir {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
-        .join("tests")
-        .join(".tmp")
-        .join(format!("perf-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("test dir");
-    TmpDir(dir)
+/// A directory under `tests/.tmp/`, removed afterwards, also when the measurement fails.
+fn tmp(name: &str) -> ScratchDir {
+    ScratchDir::new(&format!("perf-{name}"))
 }
 
 fn files() -> usize {
@@ -62,7 +46,7 @@ fn ms(start: Instant) -> f64 {
 fn measure_scan_upload_and_download_of_many_small_files() {
     let n = files();
     let base = tmp("roots");
-    let (a_dir, b_dir) = (base.0.join("a"), base.0.join("b"));
+    let (a_dir, b_dir) = (base.join("a"), base.join("b"));
     std::fs::create_dir_all(&a_dir).unwrap();
     std::fs::create_dir_all(&b_dir).unwrap();
     let a_fs = LocalFs::new(&a_dir).unwrap();
@@ -73,8 +57,8 @@ fn measure_scan_upload_and_download_of_many_small_files() {
     let shared = MemServer::new_shared();
     let mut a_server = MemServer::connect(&shared, a_id);
     let mut b_server = MemServer::connect(&shared, b_id);
-    let mut a_store = SqliteStore::open(&base.0.join("index-a").join("index.db")).unwrap();
-    let mut b_store = SqliteStore::open(&base.0.join("index-b").join("index.db")).unwrap();
+    let mut a_store = SqliteStore::open(&base.join("index-a").join("index.db")).unwrap();
+    let mut b_store = SqliteStore::open(&base.join("index-b").join("index.db")).unwrap();
     let (mut a_keys, mut b_keys) = (MemKeychain::default(), MemKeychain::default());
     let (mut a_rng, mut b_rng) = (SeededRandom::new(1), SeededRandom::new(2));
     let mut a = Account::create(
@@ -318,7 +302,7 @@ fn measure_rounds_as_the_history_grows() {
         .and_then(|v| v.parse().ok())
         .unwrap_or(5000);
     let base = tmp("history");
-    let root = base.0.join("root");
+    let root = base.join("root");
     std::fs::create_dir_all(&root).unwrap();
     let fs = LocalFs::new(&root).unwrap();
     let account_id = AccountId::from_bytes([0xac; 16]);
@@ -326,7 +310,7 @@ fn measure_rounds_as_the_history_grows() {
     let device = DeviceId::from_bytes([1; 16]);
     let shared = MemServer::new_shared();
     let mut server = MemServer::connect(&shared, device);
-    let mut store = SqliteStore::open(&base.0.join("index").join("index.db")).unwrap();
+    let mut store = SqliteStore::open(&base.join("index").join("index.db")).unwrap();
     let mut keys = MemKeychain::default();
     let mut rng = SeededRandom::new(1);
     let mut account = Account::create(
@@ -394,7 +378,7 @@ fn measure_atomic_writes_of_small_files() {
     use hangar_drive_sync::ports::FileSystem;
     let n = files().min(5000);
     let base = tmp("writes");
-    let root = base.0.join("root");
+    let root = base.join("root");
     std::fs::create_dir_all(&root).unwrap();
     let fs = LocalFs::new(&root).unwrap();
     for d in 0..20 {
@@ -417,7 +401,7 @@ fn measure_atomic_writes_of_small_files() {
         .unwrap();
     }
     let atomic = ms(start);
-    let plain_dir = base.0.join("plain");
+    let plain_dir = base.join("plain");
     std::fs::create_dir_all(&plain_dir).unwrap();
     let start = Instant::now();
     for i in 0..n {

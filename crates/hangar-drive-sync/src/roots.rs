@@ -485,16 +485,13 @@ pub fn count_files(path: &Path, limit: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scratch::ScratchDir;
 
     // Security review L4: a place that does not exist yet is checked before anything is
     // created; nothing is created by the check.
     #[test]
     fn a_planned_root_is_checked_without_creating_it() {
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("tests")
-            .join(".tmp")
-            .join("planned-root");
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = ScratchDir::new("roots-planned-root");
         std::fs::create_dir_all(dir.join("taken")).unwrap();
         let planned = dir.join("new").join("Docs");
         let resolved = check_planned_root(&planned, &[]).unwrap();
@@ -514,18 +511,13 @@ mod tests {
         ));
         // An existing folder is checked as before.
         assert!(check_planned_root(&dir.join("taken"), &[]).is_ok());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // Security review MEDIUM 1: a shell junction name anywhere on the way is refused, planned
     // or existing; a bundle ending or a reserved-looking name the person chose is not.
     #[test]
     fn a_shell_junction_name_never_becomes_a_root() {
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("tests")
-            .join(".tmp")
-            .join("junction-root");
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = ScratchDir::new("roots-junction-root");
         let junction = dir.join("Photos.{0AFACED1-E828-11D1-9187-B532F1E9575D}");
         std::fs::create_dir_all(&junction).unwrap();
         std::fs::create_dir_all(dir.join("Photos.app")).unwrap();
@@ -540,16 +532,11 @@ mod tests {
         );
         assert!(check_root(&dir.join("Photos.app"), &[]).is_ok());
         assert!(check_planned_root(&dir.join("Photos_{0AFACED1}"), &[]).is_ok());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn files_are_counted_without_the_ignore_list_and_up_to_a_limit() {
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("tests")
-            .join(".tmp")
-            .join("count-files");
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = ScratchDir::new("roots-count-files");
         std::fs::create_dir_all(dir.join("sub").join(".hangar-drive")).unwrap();
         std::fs::create_dir_all(dir.join(".hangar-drive")).unwrap();
         for name in [
@@ -567,7 +554,6 @@ mod tests {
         assert_eq!(count_files(&dir, 100), 4);
         assert_eq!(count_files(&dir, 2), 2);
         assert_eq!(count_files(&dir.join("missing"), 100), 0);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn k(s: &str) -> String {
@@ -664,12 +650,7 @@ mod tests {
 
     #[test]
     fn a_real_folder_inside_another_root_is_refused_in_both_directions() {
-        let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("..")
-            .join("tests")
-            .join(".tmp")
-            .join("roots-nesting");
+        let base = ScratchDir::new("roots-nesting");
         let inner = base.join("Outer").join("Inner");
         std::fs::create_dir_all(&inner).unwrap();
         let outer = base.join("Outer");
@@ -691,6 +672,5 @@ mod tests {
                 Err(RootError::Overlaps)
             );
         }
-        let _ = std::fs::remove_dir_all(&base);
     }
 }

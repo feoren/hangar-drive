@@ -2,7 +2,6 @@
 //! writes and their preconditions, Unicode names, names Windows cannot hold, long paths, locked
 //! files (Windows), the watcher, and two engines syncing through real sync roots.
 
-use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use hangar_drive_crypto::devicelog::LogDevice;
@@ -14,49 +13,13 @@ use hangar_drive_sync::folder::{Ctx, FolderSettings, FolderSync};
 use hangar_drive_sync::localfs::LocalFs;
 use hangar_drive_sync::memory::{ManualClock, MemKeychain, MemServer, MemStore, SeededRandom};
 use hangar_drive_sync::ports::{EntryType, Expect, FileSystem, FsError};
+use hangar_drive_sync::scratch::ScratchDir;
 use hangar_drive_sync::watch::FolderWatcher;
 
-/// A test's directory below `tests/.tmp/`. It is removed when the test passes and kept when it
-/// fails, so the files can be looked at.
-struct TmpDir(PathBuf);
-
-impl std::ops::Deref for TmpDir {
-    type Target = PathBuf;
-    fn deref(&self) -> &PathBuf {
-        &self.0
-    }
-}
-
-impl AsRef<std::path::Path> for TmpDir {
-    fn as_ref(&self) -> &std::path::Path {
-        &self.0
-    }
-}
-
-impl AsRef<std::ffi::OsStr> for TmpDir {
-    fn as_ref(&self) -> &std::ffi::OsStr {
-        self.0.as_os_str()
-    }
-}
-
-impl Drop for TmpDir {
-    fn drop(&mut self) {
-        if !std::thread::panicking() {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-}
-
-fn tmp(name: &str) -> TmpDir {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
-        .join("tests")
-        .join(".tmp")
-        .join(format!("sync-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("test dir");
-    TmpDir(dir)
+/// A test's directory below `tests/.tmp/`, removed when it drops, also when the test fails
+/// ([`ScratchDir`]; `HANGAR_DRIVE_KEEP_TEST_DIRS=1` keeps a failed test's files to look at).
+fn tmp(name: &str) -> ScratchDir {
+    ScratchDir::new(name)
 }
 
 fn p(names: &[&str]) -> Vec<String> {
@@ -677,7 +640,7 @@ fn a_replace_checks_the_file_id_and_takes_the_new_one() {
         .unwrap();
     assert_eq!(std::fs::read(dir.join("a.txt")).unwrap(), b"three");
     assert_eq!(after.mtime_ms, 1_700_000_000_500);
-    let names: Vec<String> = std::fs::read_dir(&dir)
+    let names: Vec<String> = std::fs::read_dir(dir.path())
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
@@ -836,7 +799,7 @@ fn a_junction_in_place_of_a_directory_is_never_followed() {
     let made = std::process::Command::new("cmd")
         .args(["/C", "mklink", "/J"])
         .arg(dir.join("sub"))
-        .arg(&outside)
+        .arg(outside.path())
         .output()
         .unwrap();
     assert!(made.status.success(), "{made:?}");
@@ -1053,7 +1016,7 @@ fn names_windows_refuses_stay_in_the_folder_for_the_other_device() {
     run_b(&mut b_folder);
     run_a(&mut a_folder);
     assert_eq!(std::fs::read(a_dir.join("ok.txt")).unwrap(), b"ok");
-    let names: Vec<String> = std::fs::read_dir(&a_dir)
+    let names: Vec<String> = std::fs::read_dir(a_dir.path())
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();

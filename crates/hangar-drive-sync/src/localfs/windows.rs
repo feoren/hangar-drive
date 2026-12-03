@@ -1466,18 +1466,15 @@ mod nt {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scratch::ScratchDir;
     use std::os::windows::fs::MetadataExt;
 
-    fn scratch(tag: &str) -> PathBuf {
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("..")
-            .join("tests")
-            .join(".tmp")
-            .join(format!("sync-win-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::canonicalize(dir).unwrap()
+    /// A test's directory below `tests/.tmp/`, removed when the guard drops (also when the
+    /// test fails), and its canonical path.
+    fn scratch(tag: &str) -> (ScratchDir, PathBuf) {
+        let guard = ScratchDir::new(&format!("win-{tag}"));
+        let dir = std::fs::canonicalize(guard.path()).unwrap();
+        (guard, dir)
     }
 
     fn junction(link: &Path, target: &Path) {
@@ -1494,7 +1491,7 @@ mod tests {
     /// and the handle opened by path did before, so the IDs the index stored stay valid.
     #[test]
     fn handle_stats_match_std_metadata() {
-        let dir = scratch("ids");
+        let (_guard, dir) = scratch("ids");
         std::fs::write(dir.join("f.txt"), b"hello").unwrap();
         std::fs::create_dir(dir.join("d")).unwrap();
         std::fs::create_dir(dir.join("target")).unwrap();
@@ -1529,12 +1526,11 @@ mod tests {
                 assert_eq!(stat.file_id, Some(want), "{name}");
             }
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn names_that_are_not_single_names_are_refused_by_the_open() {
-        let dir = scratch("names");
+        let (_guard, dir) = scratch("names");
         std::fs::write(dir.join("f.txt"), b"hello").unwrap();
         let root = Dir::open_root(&dir, Share::All).unwrap();
         for name in ["", ".", "..", "f.txt:stream", "a\\f.txt", "a/f.txt", "f\0"] {
@@ -1546,7 +1542,6 @@ mod tests {
         std::fs::write(dir.join(odd), b"x").unwrap();
         assert!(root.stat_of(OsStr::new(odd), false).unwrap().is_some());
         assert_eq!(nt::wide(OsStr::new(odd)).len(), 12);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1653,7 +1648,7 @@ mod tests {
     /// by its path instead of losing the directory.
     #[test]
     fn an_entry_without_a_stat_does_not_fail_the_listing() {
-        let dir = scratch("nostat");
+        let (_guard, dir) = scratch("nostat");
         std::fs::write(dir.join("open.txt"), b"hello").unwrap();
         std::fs::write(dir.join("closed.txt"), b"locked out").unwrap();
         let closed = crate::trash::plain_path(&dir.join("closed.txt"));
@@ -1678,14 +1673,13 @@ mod tests {
         assert_eq!(entry.stat.kind, EntryType::File);
         assert_eq!(entry.stat.size, 10);
         assert_eq!(entry.stat.file_id, None);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// While a [`Pin`] lives, the directories on the way cannot be renamed, so the path the
     /// platform trash gets keeps its meaning; afterwards they can.
     #[test]
     fn a_pinned_directory_cannot_be_renamed() {
-        let dir = scratch("pin");
+        let (_guard, dir) = scratch("pin");
         std::fs::create_dir_all(dir.join("a").join("b")).unwrap();
         std::fs::write(dir.join("a").join("b").join("f"), b"inside").unwrap();
         let path: Vec<String> = ["a", "b", "f"].iter().map(|s| (*s).to_owned()).collect();
@@ -1708,6 +1702,5 @@ mod tests {
         // the walk goes first.
         drop(spot);
         std::fs::rename(dir.join("a"), dir.join("a.moved")).unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

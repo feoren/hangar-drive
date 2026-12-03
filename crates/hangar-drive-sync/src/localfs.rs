@@ -1138,6 +1138,7 @@ impl OpenFile for OpenLocal {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scratch::ScratchDir;
 
     #[test]
     fn coarse_file_systems_get_a_tolerance() {
@@ -1181,14 +1182,7 @@ mod tests {
 
     #[test]
     fn a_file_changed_at_the_last_moment_is_kept_as_a_conflict_copy() {
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("..")
-            .join("tests")
-            .join(".tmp")
-            .join(format!("sync-settle-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let dir = ScratchDir::new("settle");
         let local = LocalFs::new(&dir).unwrap();
         fs::write(local.root().join("plan.txt"), b"from the server").unwrap();
         // What a swap pushed out: the person saved it after the check (L3).
@@ -1213,19 +1207,6 @@ mod tests {
             fs::read(local.root().join(&copies[0])).unwrap(),
             b"the edit of a moment ago"
         );
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    fn scratch_root(tag: &str) -> PathBuf {
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("..")
-            .join("tests")
-            .join(".tmp")
-            .join(format!("sync-{tag}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
     }
 
     /// A download in parts on the real file system: appended only at its exact end of the file
@@ -1234,7 +1215,7 @@ mod tests {
     /// with a name that is not hex, and removed when the root is opened again.
     #[test]
     fn a_download_in_parts_is_checked_before_it_lands() {
-        let dir = scratch_root("partial");
+        let dir = ScratchDir::new("partial");
         let local = LocalFs::new(&dir).unwrap();
         let part_path = dir
             .join(hangar_drive_protocol::name::RESERVED_ROOT_DIR)
@@ -1313,14 +1294,13 @@ mod tests {
         );
         local.partial_remove("abcd").unwrap();
         local.partial_remove("abcd").unwrap();
-        let _ = fs::remove_dir_all(&dir);
     }
 
     /// A part file that got a second name (a hard link from elsewhere, which could change it
     /// behind the check) is neither appended to nor put in place, on every platform.
     #[test]
     fn a_part_file_with_another_name_is_refused() {
-        let dir = scratch_root("partial-link");
+        let dir = ScratchDir::new("partial-link");
         let local = LocalFs::new(&dir).unwrap();
         let part_path = dir
             .join(hangar_drive_protocol::name::RESERVED_ROOT_DIR)
@@ -1341,7 +1321,6 @@ mod tests {
             .partial_finish(&part, &["file.bin".to_owned()], 0, false, None, &mut check)
             .is_err());
         assert!(!dir.join("file.bin").exists(), "a linked part file landed");
-        let _ = fs::remove_dir_all(&dir);
     }
 
     /// What the check before a download in parts lands costs on a real disk: writing 64 MiB in
@@ -1351,7 +1330,7 @@ mod tests {
     #[test]
     fn the_check_before_landing_costs_about_one_read_of_the_file() {
         use sha2::Digest as _;
-        let dir = scratch_root("partial-measure");
+        let dir = ScratchDir::new("partial-measure");
         let local = LocalFs::new(&dir).unwrap();
         let chunk = vec![7u8; 4 * 1024 * 1024];
         let mut part = PartialFile {
@@ -1385,7 +1364,6 @@ mod tests {
             .unwrap();
         eprintln!("64 MiB in parts: written in {written:?}, checked in {checked:?}");
         assert!(checked < written * 4 + std::time::Duration::from_secs(1));
-        let _ = fs::remove_dir_all(&dir);
     }
 
     /// The files in `.hangar-drive/trash/recovered` with their content.
@@ -1410,7 +1388,7 @@ mod tests {
     /// the next start instead of being deleted; a half written download is still removed.
     #[test]
     fn a_backup_left_in_tmp_is_recovered_at_start() {
-        let dir = scratch_root("recover");
+        let dir = ScratchDir::new("recover");
         let local = LocalFs::new(&dir).unwrap();
         let temp = local
             .root()
@@ -1426,14 +1404,13 @@ mod tests {
         let local = LocalFs::new(&dir).unwrap();
         assert_eq!(fs::read_dir(&temp).unwrap().count(), 0);
         assert_eq!(recovered(&local), [b"the person's edit".to_vec()]);
-        let _ = fs::remove_dir_all(&dir);
     }
 
     /// The same for a crash right after the swap of a replace, before the old file was
     /// settled: the old content survives the next start.
     #[test]
     fn a_crash_after_the_swap_of_a_replace_loses_no_old_file() {
-        let dir = scratch_root("crash");
+        let dir = ScratchDir::new("crash");
         let local = LocalFs::new(&dir).unwrap();
         fs::write(local.root().join("plan.txt"), b"old").unwrap();
         let stat = local.stat(&["plan.txt".to_owned()]).unwrap().unwrap();
@@ -1454,7 +1431,6 @@ mod tests {
         assert!(crashed.is_err(), "the hook ran");
         let local = LocalFs::new(&dir).unwrap();
         assert_eq!(recovered(&local), [b"old".to_vec()]);
-        let _ = fs::remove_dir_all(&dir);
     }
 
     /// The DACL of `path` as `icacls` lists it, without the path.
@@ -1481,7 +1457,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn a_file_swapped_in_after_the_check_gives_the_new_one_no_rights() {
-        let dir = scratch_root("dacl-swap");
+        let dir = ScratchDir::new("dacl-swap");
         let local = LocalFs::new(&dir).unwrap();
         let target = local.root().join("plan.txt");
         fs::write(&target, b"old").unwrap();
@@ -1534,7 +1510,6 @@ mod tests {
             0,
             "the swapped file's attributes"
         );
-        let _ = fs::remove_dir_all(&dir);
     }
 
     /// The mode of `path` without the file type bits.
@@ -1562,7 +1537,7 @@ mod tests {
     #[test]
     fn a_file_swapped_in_after_the_check_widens_no_bits() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = scratch_root("mode-swap");
+        let dir = ScratchDir::new("mode-swap");
         let local = LocalFs::new(&dir).unwrap();
         let default = default_mode(&dir);
         let target = local.root().join("plan.txt");
@@ -1630,7 +1605,6 @@ mod tests {
             "swapped: {:o}",
             mode_of(&target)
         );
-        let _ = fs::remove_dir_all(&dir);
     }
 
     /// A DACL of the person's that cannot be read (the owner was given no right to read it):
@@ -1639,7 +1613,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn a_dacl_that_cannot_be_kept_is_counted() {
-        let dir = scratch_root("dacl-count");
+        let dir = ScratchDir::new("dacl-count");
         let local = LocalFs::new(&dir).unwrap();
         let target = local.root().join("plan.txt");
         fs::write(&target, b"old").unwrap();
@@ -1664,7 +1638,6 @@ mod tests {
             .unwrap();
         assert_eq!(fs::read(&target).unwrap(), b"new");
         assert!(permissions_not_kept() > before);
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1737,6 +1710,7 @@ mod race {
 #[cfg(test)]
 mod link_swap_tests {
     use super::*;
+    use crate::scratch::ScratchDir;
     use hangar_drive_protocol::name::RESERVED_ROOT_DIR;
 
     /// The kinds of directory link an attacker can put in place of a directory.
@@ -1783,20 +1757,18 @@ mod link_swap_tests {
 
     /// The link kinds this machine can make; a kind that cannot be made is skipped with a note.
     fn kinds() -> Vec<Link> {
+        probe_kinds().0
+    }
+
+    /// [`kinds`], with the place of the probe's directory, gone by then.
+    fn probe_kinds() -> (Vec<Link>, PathBuf) {
         #[cfg(unix)]
         let all = vec![Link::Symlink];
         #[cfg(windows)]
         let all = vec![Link::Junction, Link::Symlink];
-        let probe = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("..")
-            .join("tests")
-            .join(".tmp")
-            .join(format!("sync-l1-probe-{:?}", std::thread::current().id()))
-            .join(std::process::id().to_string());
-        let _ = fs::remove_dir_all(&probe);
-        fs::create_dir_all(probe.join("target")).unwrap();
-        let probe = fs::canonicalize(probe).unwrap();
+        let scratch = ScratchDir::new("l1-probe");
+        fs::create_dir(scratch.join("target")).unwrap();
+        let probe = fs::canonicalize(scratch.path()).unwrap();
         let mut out = Vec::new();
         for (n, kind) in all.into_iter().enumerate() {
             if make_link(kind, &probe.join("target"), &probe.join(format!("link{n}"))) {
@@ -1805,31 +1777,42 @@ mod link_swap_tests {
                 eprintln!("skipped: {kind:?} links cannot be made here (no developer mode)");
             }
         }
-        let _ = fs::remove_dir_all(&probe);
-        out
+        let place = scratch.path().to_owned();
+        drop(scratch);
+        (out, place)
+    }
+
+    /// The probe for the link kinds leaves nothing in `tests/.tmp/`, which the owner's Hangar
+    /// Drive syncs: every test of this module runs it. It once left an empty directory per test
+    /// thread and run there.
+    #[test]
+    fn the_link_probe_leaves_nothing_behind() {
+        let (_, place) = probe_kinds();
+        let name = place.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(place.starts_with(crate::scratch::tmp_root()));
+        let left: Vec<String> = fs::read_dir(crate::scratch::tmp_root())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| *n == name || *n == format!("{name}.lock"))
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
     }
 
     /// A sync root with `a/f`, `a/sub/` and `b0` next to a directory `outside` with the same
     /// names, all below `tests/.tmp/`.
     struct Scene {
-        base: PathBuf,
         root: PathBuf,
         outside: PathBuf,
         kind: Link,
         fs: LocalFs,
+        // Last, so the root's handles close before the directory goes.
+        _scratch: ScratchDir,
     }
 
     impl Scene {
         fn new(tag: &str, kind: Link) -> Scene {
-            let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("..")
-                .join("..")
-                .join("tests")
-                .join(".tmp")
-                .join(format!("sync-l1-{tag}-{kind:?}-{}", std::process::id()));
-            let _ = fs::remove_dir_all(&base);
-            fs::create_dir_all(&base).unwrap();
-            let base = fs::canonicalize(base).unwrap();
+            let scratch = ScratchDir::new(&format!("l1-{tag}-{kind:?}"));
+            let base = fs::canonicalize(scratch.path()).unwrap();
             let (root, outside) = (base.join("root"), base.join("outside"));
             for dir in [&root, &outside] {
                 fs::create_dir_all(dir.join("a").join("sub")).unwrap();
@@ -1843,11 +1826,11 @@ mod link_swap_tests {
             fs::write(outside.join("f"), b"outside").unwrap();
             let fs = LocalFs::new(&root).unwrap();
             Scene {
-                base,
                 root,
                 outside,
                 kind,
                 fs,
+                _scratch: scratch,
             }
         }
 
@@ -1909,12 +1892,6 @@ mod link_swap_tests {
 
         fn moved(&self, name: &str) -> PathBuf {
             self.root.join("a.moved").join(name)
-        }
-    }
-
-    impl Drop for Scene {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.base);
         }
     }
 

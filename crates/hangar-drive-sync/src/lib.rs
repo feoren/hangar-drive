@@ -95,6 +95,9 @@ pub mod recovery;
 pub mod reminder;
 pub mod removal;
 pub mod roots;
+// Test directories below the repository's `tests/.tmp/`, removed also when a test fails.
+#[cfg(any(test, feature = "test-support"))]
+pub mod scratch;
 pub mod shape;
 pub mod space;
 pub mod traffic;

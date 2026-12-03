@@ -802,25 +802,22 @@ fn mix(mut x: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scratch::ScratchDir;
     use std::os::unix::fs::MetadataExt;
 
-    fn scratch(tag: &str) -> PathBuf {
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("..")
-            .join("tests")
-            .join(".tmp")
-            .join(format!("sync-unix-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::canonicalize(dir).unwrap()
+    /// A test's directory below `tests/.tmp/`, removed when the guard drops (also when the
+    /// test fails), and its canonical path.
+    fn scratch(tag: &str) -> (ScratchDir, PathBuf) {
+        let guard = ScratchDir::new(&format!("unix-{tag}"));
+        let dir = std::fs::canonicalize(guard.path()).unwrap();
+        (guard, dir)
     }
 
     /// The handle-relative stat gives the same file ID, size, time and kind as std's metadata
     /// did, so the IDs the index stored stay valid.
     #[test]
     fn handle_stats_match_std_metadata() {
-        let dir = scratch("ids");
+        let (_guard, dir) = scratch("ids");
         std::fs::write(dir.join("f.txt"), b"hello").unwrap();
         std::fs::create_dir(dir.join("d")).unwrap();
         std::os::unix::fs::symlink("f.txt", dir.join("link")).unwrap();
@@ -851,7 +848,6 @@ mod tests {
             stat_of(&raw_at(root.fd(), OsStr::new("link")).unwrap()).kind,
             EntryType::Symlink
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

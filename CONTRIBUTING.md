@@ -56,7 +56,9 @@ A change to the server should also pass an image build:
   (`feat:`, `fix:`, `refactor:`, `test:`, `docs:`, `chore:`), one logical change per commit.
 - **Tests:** new behavior comes with a test. A bug gets a failing test first, then the fix. Tests are
   never weakened to make them pass. Test files go under the git-ignored `tests/.tmp/`, never into the
-  system temp folder.
+  system temp folder, and are removed also when a test fails; the sync engine's tests take their
+  directories from `hangar_drive_sync::scratch::ScratchDir`, and `HANGAR_DRIVE_KEEP_TEST_DIRS=1`
+  keeps a failed test's files to look at.
 - **Rust:** no `unwrap`/`expect` outside tests unless an invariant is documented; `thiserror` in
   modules; `unsafe` only with a `// SAFETY:` comment.
 - **TypeScript:** `strict`, no `any`, no unchecked casts.

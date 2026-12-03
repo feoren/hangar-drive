@@ -800,13 +800,7 @@ mod tests {
     /// cache entry of its content and with its folder, at the current schema version.
     #[test]
     fn committed_contents_are_noted_kept_and_pruned() {
-        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("..")
-            .join("tests")
-            .join(".tmp")
-            .join(format!("index-committed-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::scratch::ScratchDir::new("index-committed");
         let path = dir.join("index.sqlite3");
         let folder = FolderId::from_bytes([1; 16]);
         let (a, b) = (ContentKey([1; 32]), ContentKey([2; 32]));
@@ -835,8 +829,6 @@ mod tests {
         assert!(!store.is_committed(&folder, &b).unwrap());
         store.delete_folder(&folder).unwrap();
         assert!(!store.is_committed(&folder, &a).unwrap());
-        drop(store);
-        let _ = std::fs::remove_dir_all(&dir);
     }
     use crate::tree::tests::{file, id};
     use crate::tree::ROOT;
@@ -845,14 +837,8 @@ mod tests {
     #[test]
     fn the_index_is_private_to_its_owner() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("..")
-            .join("tests")
-            .join(".tmp")
-            .join(format!("index-mode-{}", std::process::id()))
-            .join("hangar-drive");
-        let _ = std::fs::remove_dir_all(&dir);
+        let scratch = crate::scratch::ScratchDir::new("index-mode");
+        let dir = scratch.join("hangar-drive");
         let path = dir.join("index.sqlite");
         let mut store = SqliteStore::open(&path).unwrap();
         store.put_account_value("k", b"v").unwrap();
@@ -866,8 +852,6 @@ mod tests {
                 assert_eq!(mode(&p), 0o600, "{}", p.display());
             }
         }
-        drop(store);
-        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 
     #[test]
