@@ -5494,6 +5494,86 @@ there new against the server's version at its place, so the scan judges each ane
 looks encrypted is held like any other, and never goes out as a conflict copy
 (`tests/suspicious_excluded.rs`).
 
+**The re-anchor** (follow-up 2026-12-02, found in the security review of the resumable scan).
+`FolderSync::reanchor` merged and published the disk without the guard: a person who confirmed
+"go on with the server's older state" while ransomware ran put every encrypted file on the
+server, at any number. It now runs the guard after its own scan, like every round: from the
+threshold the folder stops for the decision instead (`StopReason::Suspicious`, the re-anchor
+returns without a commit), and once the person decided, the next round finds the older state
+again and asks again. Below the threshold the records and the originals their copies were made
+from are taken as the re-anchor's base has them (`planner::hold_back`), so the server's
+version stays, and the local tree after the re-anchor keeps them as the disk holds them
+(`planner::keep_held_on_disk`, shared with the plan), so later rounds hold them on and let them
+go after their window. Limit: a held file whose synced version is newer than the re-anchor's
+base keeps the base's version on the server; the synced one is lost with the older state either
+way. Tests: `tests/suspicious_changes.rs` `a_reanchor_stops_for_many_files_that_look_encrypted`,
+`a_reanchor_holds_a_few_files_that_look_encrypted_back` (both failed before the change).
+
+Follow-up of the acceptance and security review (2026-12-03):
+
+- **Everything the plan holds back** (acceptance review N1, data loss). "Get the server's state
+  back" puts the encrypted files in the recycle bin and records their items in `meta.restore`;
+  the next round stops at the older state before it plans, and the re-anchor merged the disk
+  without them, so their deletes went out (the server kept 11 of 31 files, the 20 were gone from
+  server and disk). The re-anchor now takes the items to restore, the held deletes
+  (`meta.held`), the deletes still within their delay (`meta.deleted_seen`) and the originals of
+  the copies that look encrypted as present from its base, as `planner::plan` does, and leaves
+  them out of the local tree that follows, so no delete goes out and the next rounds bring the
+  items to restore back.
+- **The mass delete guard** runs on the re-anchor's deletes as well
+  (`FolderSync::mass_delete_holds`, shared with `plan_round`): deletes past their delay that
+  reach the threshold together with this device's windows are held for the person's decision
+  (`meta.held`, the usual question) and the merge is made again with them present; the deletes
+  that went out are counted (`note_deletes`). A re-anchor is no approval of a mass delete.
+- **The outcome reaches the window** (security review S1). `FolderSync::reanchor` and
+  `EngineCore::reanchor` return `ReanchorOutcome { Reanchored, StoppedSuspicious }`; the
+  `reanchor` command answers `confirmed`, `declined` or `held` (`ReanchorAnswer`), and the dialog
+  says the folder is still paused and points to the files instead of "running again".
+- **Originals kept by ID** (security review S2). The original a copy that looks encrypted was
+  made from was found by its name in the synced tree in every round. After a re-anchor the synced
+  tree is the older base, where a file renamed since has its old name, so the original's delete
+  went out in the next round. The originals found by name are kept in `meta.suspicious_sources`,
+  keyed by the copy (copy to its originals), for as long as the copy's record lives, so two
+  copies of one original each keep it (security re-review N2); an index of an older version
+  loads it empty and finds originals by name alone, as before.
+- **State and scan checked** (security review S3, S4). Only a folder stopped for
+  `StopReason::OlderState` re-anchors (`Invalid("the folder does not wait for a re-anchor")`).
+  A scan that does not end (`ScanEnd::Suspended`, which needs a round's budget) or that stops the
+  folder (too large) ends the re-anchor with an error before anything goes out; a stop the scan
+  made stays, otherwise the folder waits for the person again.
+- **Failures after the scan** (security re-review N1). Everything after the scan and the guard
+  runs in `FolderSync::publish_reanchor`; when it fails (merge, sealing, upload, "the disk
+  changed", the commit), the folder goes back to `StopReason::OlderState` and is stored, as
+  after a failed scan, instead of staying active against the older state. The deletes the mass
+  delete guard holds go into `meta.held` only once the re-anchor commit landed.
+- **Known limit, kept on purpose:** the window of a suspicious record
+  (`SUSPICIOUS_WINDOW_MS`) runs on while the folder is stopped (for the older state or
+  otherwise); a record older than the window when the person re-anchors is no longer held.
+
+Tests (each failed before its change): `tests/suspicious_changes.rs`
+`files_got_back_before_a_reanchor_come_back_instead_of_being_deleted`,
+`a_reanchor_holds_a_mass_delete_seen_before_the_older_state`,
+`the_delete_of_a_renamed_original_stays_held_after_a_reanchor`,
+`a_reanchor_of_a_folder_that_does_not_wait_for_one_is_refused`,
+`a_reanchor_of_a_folder_grown_too_large_publishes_nothing`,
+`a_reanchor_that_fails_after_its_scan_waits_for_the_person_again`,
+`a_reanchor_whose_scan_fails_waits_for_the_person_again` (covered by the S4 change),
+`two_copies_of_one_original_each_keep_its_delete_held`, the outcome in
+`a_reanchor_stops_for_many_files_that_look_encrypted`; `src-tauri/src/commands.rs`
+`a_reanchor_that_stopped_answers_held`; `src/problems/problems.test.tsx` "says the folder is still
+paused when the re-anchor stopped for encrypted files".
+
+Each part of what the re-anchor holds back has a test that fails without that part alone
+(acceptance re-check 2026-12-03, by mutation):
+`files_got_back_long_before_a_reanchor_come_back_too` (the items to restore),
+`the_original_of_an_older_encrypted_copy_stays_in_a_reanchor` (the originals),
+`a_delete_seen_just_before_a_reanchor_waits_for_its_delay` (the delay),
+`the_deletes_of_a_reanchor_count_for_the_mass_delete_guard` (`note_deletes`), and
+`a_reanchor_whose_answer_was_lost_goes_out_when_confirmed_again` shows that a re-anchor whose
+commit the server took without the answer reaching the device ends in the older-state question
+again, and the next confirmation goes out on top of it. The held deletes need no test of their own:
+while `meta.held` is not empty, the mass delete guard holds every unapproved delete anyway.
+
 ## Amendment 2026-11-30: preparation progress and folder status icon
 
 **Context.** The first sync of a large folder reads and hashes every file before anything goes

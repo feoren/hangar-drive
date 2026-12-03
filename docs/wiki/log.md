@@ -329,3 +329,6 @@ ux-concept: "Total size" (sum beside the count, part of whole while narrowed, "m
 
 ## [2026-12-03] update | File history, native question, settings writes, sister app check, limits of sheet version 3
 ADR 0001 (history of one file: only entries with a new version of it, the file test before the change counts, expired entries counted per folder; both answers to suspicious changes ask natively; numbered copies of the settings file; the limits of the entropy check and of sheet version 3), the overview and the UX concept (settings group 4: the Windows rule for a sister app's program and the folders above it: trusted owners, folder write mask, callback and unknown ACE types). Changed: [[0001-foundation]], [[overview]], [[ux-concept]].
+
+## [2026-12-03] update | ADR 0001: the re-anchor holds what every round holds
+The re-anchor takes items to restore, held and delayed deletes and the originals of copies that look encrypted as present, runs the mass delete guard, checks the folder state and its scan, returns to the stop when it fails after its scan, and reports a stop for suspicious files to the window (`ReanchorOutcome`); originals are kept by the ID of their copy (`suspicious_sources`). Known limit: the suspicion window keeps running while a folder is stopped. Changed: [[0001-foundation]].
