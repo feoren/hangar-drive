@@ -14,13 +14,15 @@ Catalog of all wiki pages. Updated on every ingest.
 - [[ux-concept]]: UX concept of the desktop app: setup in three steps, pairing, tray states, main window, problems, restore, devices, settings, accessibility and the full UI copy in German and English (sources: 3, updated: 2026-12-03)
 
 ## Platforms
-- [[windows-explorer-integration]]: Explorer context menu (classic verbs with `AppliesTo`, the modern menu with a sparse package and signing) and status icons (overlay slots, Cloud Files) (sources: 1, updated: 2026-11-29)
+- [[windows-explorer-integration]]: Explorer context menu (classic verbs with `AppliesTo`, the modern menu with a sparse package and signing) and status icons (overlay slots, Cloud Files); step 0 built (sources: 3, updated: 2026-12-03)
 - [[windows-metered-and-power]]: detecting metered networks, battery and energy saver in an unpackaged app, with the chosen APIs and features (sources: 1, updated: 2026-11-29)
 
 ## Components
 _None yet._
 
 ## Sources
+- [[cfapi-explorer-research]]: Cloud Files API, Rust support, Explorer integration and engine impact; recommended order 0 to 3 (sources: 0, updated: 2026-12-03)
+- [[shell-verb-appliesto-docs]]: static shell verbs, AppliesTo and AQS operators from learn.microsoft.com (sources: 0, updated: 2026-12-03)
 - [[command-latency-measurement]]: own measurement of command waits on the engine thread while 184,000 files are prepared, before and after the resumable scan, on Windows 11 (sources: 0, updated: 2026-12-01)
 - [[llm-wiki-pattern]]: Karpathy's LLM Wiki idea file, the pattern this wiki follows (sources: 0, updated: 2026-11-26)
 - [[merge-collision-benchmark]]: own measurement of the merge's and the executor's collision handling before and after the linear time fix (unchanged folders, case variants, joins, new files, up to 262,144 entries) on Windows 11 (sources: 0, updated: 2026-11-26)

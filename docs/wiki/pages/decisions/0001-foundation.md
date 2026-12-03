@@ -2,7 +2,7 @@
 title: "ADR 0001: Foundation: scope, sync model, server and encryption"
 type: decision
 tags: [scope, sync, server, backup, e2e, crypto, architecture, merge, restore, quota, performance]
-sources: ["[[sync-prior-art-research]]", "[[threat-model-and-crypto-design]]", "[[unix-inode-reuse-measurement]]", "[[tauri-nsis-uninstall-code-reading]]", "[[merge-collision-benchmark]]", "[[transfer-responsiveness-measurement]]", "[[sync-throughput-measurement]]", "[[sync-throughput-follow-up-measurement]]", "[[command-latency-measurement]]", "[[upload-group-commit-measurement]]"]
+sources: ["[[sync-prior-art-research]]", "[[threat-model-and-crypto-design]]", "[[unix-inode-reuse-measurement]]", "[[tauri-nsis-uninstall-code-reading]]", "[[merge-collision-benchmark]]", "[[transfer-responsiveness-measurement]]", "[[sync-throughput-measurement]]", "[[sync-throughput-follow-up-measurement]]", "[[command-latency-measurement]]", "[[upload-group-commit-measurement]]", "[[cfapi-explorer-research]]", "[[shell-verb-appliesto-docs]]"]
 status: accepted
 superseded_by:
 created: 2026-11-26
@@ -6074,3 +6074,63 @@ the whole first sync (`crates/hangar-drive-sync/tests/throughput_bench.rs`). The
 directory flush of each upload remain one each per object.
 
 **Evidence.** [[upload-group-commit-measurement]].
+
+## Amendment 2026-12-03: Explorer context menu (step 0) and the plan for files on demand
+
+**Context.** The Explorer integration should show synced items in the app and reach their
+history from Explorer, and in the long run show a status per file. The research
+([[cfapi-explorer-research]]) sets out what each step costs: status icons exist only for Cloud
+Files placeholders in a registered sync root, overlay handlers need HKLM, and the Windows 11
+menu needs a signed package. The item "Files on demand, stage 1 only" above and the reparse rule
+of section 7 keep real placeholders out until a spike and an ADR of their own.
+
+**Options.**
+
+1. Classic static verbs under `HKCU\Software\Classes` with `AppliesTo` per synced folder: no
+   admin, no signing, no DLL; on Windows 11 under "Show more options".
+2. The modern Windows 11 menu (`IExplorerCommand` in a COM DLL, sparse package): needs real code
+   signing ([[windows-explorer-integration]]).
+3. A classic `IContextMenu` handler DLL (Nextcloud's way): code in every process with a file
+   dialog, the crash risk of an in-process extension.
+4. Status icons through overlay handlers: HKLM only, out of reach for the per-user installer,
+   and not run below a Cloud Files sync root.
+
+**Decision (step 0 done).** Option 1, in `src-tauri/src/explorer/`: "Show in Hangar Drive" for
+files and folders, "Earlier versions" for files, both only below a synced folder. The app writes
+the verbs at start, on every change of the folder list and of the language, and removes them
+when no folder is left; the uninstaller removes them too (not on an update). Debug builds never
+write them. The arguments Explorer passes are untrusted (any program of the same user can send
+them to the running app): one known switch and one checked path inside a synced folder, before
+and after it is made canonical; the window gets only the folder's id and the relative path, and
+shows the folder or opens the existing history dialog. Details and the checks that only work by
+hand: [[windows-explorer-integration]].
+
+**Open planning, not decided.** The research recommends, smallest useful step first:
+
+1. **cfapi spike (one to two weeks):** one test folder registered as a sync root unpackaged and
+   without admin rights (`StorageProviderSyncRootManager.Register` against `CfRegisterSyncRoot`),
+   existing files converted in place and kept hydrated; check status icons, the verbs Windows
+   adds, the engine's scan and watcher, virus scanners, Explorer deletes, uninstall cleanup
+   (`Unregister`) and a crash of the app. Ends in an ADR that replaces the reparse rule for such
+   folders, or drops the plan.
+2. **"Status symbols" mode per folder (four to six weeks):** no dehydration; the engine accepts
+   placeholders as files, keeps a local state per item and never hashes a dehydrated file; in
+   sync and custom states (conflict and error need a COM DLL of their own, a separate sub-step).
+3. **Real files on demand (three to four months):** dehydration, `FETCH_DATA` served from the
+   transfer lanes, the pin menu; only after step 2 has proven stable. macOS (File Provider) and
+   Linux are separate projects.
+
+**Owner decisions before step 1.**
+
+- Accept that status icons mean converting synced folders into a Cloud Files sync root
+  (reparse points, the minifilter, other programs behaving differently there), and that the app
+  then has to run for dehydrated files to open; replace the "no placeholders" non-goal with an
+  ADR after the spike.
+- Code signing and an MSIX or sparse package: not needed for steps 0 to 2 except for the modern
+  Windows 11 menu and a manifest-declared custom state handler; signing the installer is
+  advisable anyway (SmartScreen), separately.
+- Per-user installer (today) or per machine: overlays and HKLM registration need admin rights.
+- A test matrix of machines or VMs (Windows 10 1809 and 22H2, Windows 11 24H2 and 25H2) with
+  common virus scanners.
+
+**Evidence.** [[cfapi-explorer-research]], [[shell-verb-appliesto-docs]].

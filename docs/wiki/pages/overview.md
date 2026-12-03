@@ -2,7 +2,7 @@
 title: Overview
 type: overview
 tags: []
-sources: ["[[llm-wiki-pattern]]", "[[sync-prior-art-research]]", "[[threat-model-and-crypto-design]]", "[[version-number-wikipedia]]", "[[tauri-version-handling-code-reading]]", "[[tauri-nsis-uninstall-code-reading]]", "[[transfer-responsiveness-measurement]]", "[[sync-throughput-measurement]]", "[[sync-throughput-follow-up-measurement]]", "[[upload-group-commit-measurement]]"]
+sources: ["[[llm-wiki-pattern]]", "[[sync-prior-art-research]]", "[[threat-model-and-crypto-design]]", "[[version-number-wikipedia]]", "[[tauri-version-handling-code-reading]]", "[[tauri-nsis-uninstall-code-reading]]", "[[transfer-responsiveness-measurement]]", "[[sync-throughput-measurement]]", "[[sync-throughput-follow-up-measurement]]", "[[upload-group-commit-measurement]]", "[[shell-verb-appliesto-docs]]", "[[cfapi-explorer-research]]"]
 created: 2026-11-25
 updated: 2026-12-03
 ---
@@ -37,6 +37,12 @@ that only the operator sets, and an account quota that counts only live data.
   (1.4 to 1.5 times the uploads a second at 8 and 16 at once on Windows, a quarter more at 16
   on WSL2, a single upload unchanged): amendment "uploads committed together", measured in
   [[upload-group-commit-measurement]].
+- Explorer integration on Windows: step 0 is built, classic per-user context menu verbs ("Show
+  in Hangar Drive", "Earlier versions") limited to the synced folders by `AppliesTo`, with
+  the arguments Explorer passes treated as untrusted ([[windows-explorer-integration]],
+  [[shell-verb-appliesto-docs]]). Status icons and files on demand need a Cloud Files sync root;
+  a spike and the owner's decisions come first (amendment of 2026-12-03 in [[0001-foundation]],
+  [[cfapi-explorer-research]]). Whether the verbs show at all is checked only by hand in Explorer.
 
 ## Open risks
 - The protocol is built by hand and not reviewed externally; the review blocks the first release.

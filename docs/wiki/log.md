@@ -338,3 +338,9 @@ The settings got the place for new folders (owner 2026-12-03): where the shell p
 
 ## [2026-12-03] ingest | Upload rows committed together
 Own measurement of the server's uploads per second with 1, 4, 8 and 16 at once before and after committing the rows of uploads that arrive together in one transaction: 1.4 to 1.5 times on Windows at 8 and 16 at once (means 1.38 and 1.42, medians 1.54 and 1.42), on WSL2 only at 16. A failed statement ends the whole batch, since SQLite may roll the transaction back by itself and sqlx 0.9.1 then hides it; refusals on their merits roll back only their own row. Pages: [[upload-group-commit-measurement]], [[0001-foundation]], [[overview]].
+
+## [2026-12-03] ingest | Cloud Files API and Explorer integration research
+Filed raw/2026-12-03-cfapi-explorer-research.md and raw/2026-12-03-shell-verb-appliesto-docs.md
+with their source pages. Updated windows-explorer-integration (step 0 built, AQS rules backed,
+unverified points, checks by hand), overview (Explorer state) and ADR 0001 (amendment: context
+menu built, Cloud Files steps 1 to 3 as open planning, owner decisions).
