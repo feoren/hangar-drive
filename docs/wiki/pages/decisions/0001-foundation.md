@@ -2,7 +2,7 @@
 title: "ADR 0001: Foundation: scope, sync model, server and encryption"
 type: decision
 tags: [scope, sync, server, backup, e2e, crypto, architecture, merge, restore, quota, performance]
-sources: ["[[sync-prior-art-research]]", "[[threat-model-and-crypto-design]]", "[[unix-inode-reuse-measurement]]", "[[tauri-nsis-uninstall-code-reading]]", "[[merge-collision-benchmark]]", "[[transfer-responsiveness-measurement]]", "[[sync-throughput-measurement]]", "[[sync-throughput-follow-up-measurement]]", "[[command-latency-measurement]]"]
+sources: ["[[sync-prior-art-research]]", "[[threat-model-and-crypto-design]]", "[[unix-inode-reuse-measurement]]", "[[tauri-nsis-uninstall-code-reading]]", "[[merge-collision-benchmark]]", "[[transfer-responsiveness-measurement]]", "[[sync-throughput-measurement]]", "[[sync-throughput-follow-up-measurement]]", "[[command-latency-measurement]]", "[[upload-group-commit-measurement]]"]
 status: accepted
 superseded_by:
 created: 2026-11-26
@@ -5784,6 +5784,7 @@ order that pays off:
    single step (4 to 5 hours down to the pace of the disk and the line).
 2. Server: store several uploads in one SQLite commit (group commit), so the flush per object
    becomes a flush per batch, with the same guarantee ("a committed row has its file").
+   *Done 2026-12-02* (amendment "uploads committed together").
 3. Engine: incremental planning, so a pass of a large folder no longer plans and encodes the
    whole tree (finding 7); this bounds large folders now, not the hashing.
 4. Engine: a worker per folder for scan and hash only, the planning and publishing staying on
@@ -5940,3 +5941,136 @@ pass, the scan stopping at its first clean point: the folder still ends up to da
 `src/ui/intents.test.tsx`.
 
 **Evidence.** [[command-latency-measurement]].
+
+## Amendment 2026-12-02: uploads committed together
+
+**Context.** Step 2 of the order in the amendment "sync throughput and several engines": every
+upload wrote its row in a write transaction of its own (step (3) of `objects::store`, amendment
+"upload throughput of the server"), so one SQLite commit and, with `synchronous = FULL`, one WAL
+flush per stored object. The files of uploads are flushed in parallel outside the write lock;
+the commits went one after the other through the writer queue (`db::begin_write`). The promise
+stays: an upload is confirmed only once its row and its file are durable, and a committed row
+always has its file.
+
+**Options.**
+
+1. `synchronous = NORMAL` for the upload rows: refused before (amendment "upload throughput of
+   the server"); a confirmed upload could be lost on power failure.
+2. Answer first and commit in the background: breaks the promise outright.
+3. Collect rows for a fixed time, then commit: adds that wait to every upload, also to one
+   alone, and the right time depends on the disk.
+4. A writer task fed by a channel: the same batches, but a background task that must live and
+   end with the server and holds the app; a panic there would stall every upload.
+5. **Group commit led by an upload (chosen):** the upload that finds no batch running writes
+   every row waiting at that moment in one transaction and commits once; rows that arrive
+   meanwhile form the next batch. No timer, no extra task, no new dependency.
+6. One flush for the files of many uploads too (`syncfs`): Linux only, flushes unrelated files
+   of the file system; not pursued.
+
+**Decision (done).** `server/src/service/objects/batch.rs`, `UploadBatches` in
+`App::upload_batches`.
+
+- An upload whose file is in place queues its row (`NewRow`) and waits for its outcome. Whoever
+  holds no answer and gets the leader lock (`tokio::sync::Mutex`, first come first served)
+  takes up to `MAX_BATCH` (64) queued rows, opens one write transaction through the writer
+  queue and writes each row in a savepoint (`record_in`: every check of step (3) as before,
+  then the insert), commits once and hands each upload its outcome. The answer to the device
+  comes only after that commit returned. An upload alone is committed at once, as before.
+- A row refused on its merits (quota, folder limit, budget, disk reserve, retired folder, raced
+  removal, folder being removed) rolls back its savepoint only, with whatever it wrote (a new
+  folder, the budget charge); the others stay. The checks of a row see the rows before it in
+  the batch, so the quota and the budgets hold across the batch, also with rows of several
+  accounts in it. Budget and disk reserve notices are raised after the batch, outside its
+  transaction.
+- **A failed statement ends the batch** with nothing committed (`RowError::Failed` against
+  `RowError::Refused` in `record_in`). An error a helper returns is told by its code: every
+  failed statement becomes `internal` (`From<sqlx::Error> for ApiError`), so `internal` counts
+  as failed and any other code as a refusal on its merits. Before (acceptance review
+  2026-12-03), every helper error counted as failed: an account at its folder limit
+  (`folders::find_or_create`) ended the whole batch, and the rows of other accounts in it were
+  answered with that account's `quota_exceeded` and lost their files
+  (`an_account_at_its_folder_limit_is_refused_without_ending_the_batch_of_another`). SQLite may
+  roll the whole transaction back with an error such as `SQLITE_FULL`, `SQLITE_IOERR` or
+  `SQLITE_NOMEM`, and sqlx 0.9.1 (`sqlx-sqlite`, `connection/worker.rs`) then hides it: a
+  rollback without an open transaction returns `Ok` and sets its depth to 0, the next
+  `Connection::begin` sends a plain `BEGIN` whose "savepoint release" is a `COMMIT`, and the
+  final commit at depth 0 reports success without any SQL. With savepoints taken through
+  `begin`, earlier rows of the batch were answered 201 without a row and later rows were
+  committed one by one (security review 2026-12-03, reproduced by
+  `a_row_whose_transaction_sqlite_rolled_back_ends_the_batch_with_nothing_stored`). Now:
+  - the savepoints are plain SQL (`SAVEPOINT upload_row`, `ROLLBACK TO`, `RELEASE`), which
+    fail with `no such savepoint` once the transaction is gone, instead of `begin`;
+  - one more savepoint wraps the whole batch, and releasing it right before the commit checks
+    that the batch is still in its transaction;
+  - on a failed statement or savepoint, or a transaction that does not begin, every row gets
+    `internal` and its file is removed, except a row held before the batch, which stays held.
+    The batch stops at the first failed statement, so no statement of it runs outside its
+    transaction and nothing of it is on disk;
+  - should the release of the batch's savepoint fail all the same (a row error swallowed
+    somewhere), rows written after the loss may have committed on their own (a savepoint
+    outside a transaction begins one, and its release commits it): their outcome is unknown,
+    so stored rows get `internal` and keep their files, as after a failed commit.
+- A failed commit leaves the outcome on disk unknown: every row that would have been stored gets
+  `internal` and **keeps its file**; without a row the orphan sweep removes it once it is an
+  hour old. That sweep runs an hour after the start and then once a day
+  (`retention::sweep_due`), so such a file stays up to about 25 hours. The device's retry puts
+  the same bytes in place again. Before, an upload removed its file after any failed commit,
+  which could have left a committed row without its file had the WAL frame reached the disk
+  despite the error.
+- The stripe lock of each object is held until its upload has its answer, so the garbage
+  collection and the orphan sweep still wait for it. The leader runs inside its own upload's
+  task, which a dropped connection does not cancel; should it end without answering (a
+  panic), the waiting uploads treat the outcome as unknown and keep their files, and the
+  leader lock is free again. A row nobody waits for any more is skipped: its upload task, and
+  with it the stripe lock, is gone, so committing it could leave a row without its file. Store
+  tasks are never cancelled, so only a panic or a shutting down runtime gets there.
+- Rate limits, upload slots per account, the staging claim and the disk reserve check are
+  unchanged; they act before the row is queued.
+- Test hooks: `Hooks::upload_row` (answers a `RowFault` for each row after its insert: pass,
+  refuse, fail, or roll the whole transaction back and fail) and `Hooks::upload_batch` (holds a
+  batch before its commit, or fails the commit); `ObjectLocks::stripe_of` lets tests pick
+  objects on separate stripes, since an upload whose stripe is held waits for that upload's
+  whole batch.
+
+**Tests** (`server/tests/upload_batches.rs`): `no_upload_is_answered_before_its_batch_commits`
+(no answer and no visible row while a batch waits before its commit; three uploads that queued
+meanwhile share one commit), `a_refused_row_takes_nothing_of_the_others_with_it` (its file,
+budget charge, pending bytes and new folder go, the other rows commit),
+`a_row_whose_transaction_sqlite_rolled_back_ends_the_batch_with_nothing_stored` and
+`a_failed_statement_ends_the_batch_with_nothing_stored` (the failing row second of three: no
+201 without a row, all three 500 without rows or files, the next upload stored),
+`a_leader_whose_client_left_still_commits_its_batch`,
+`a_leader_that_panics_leaves_its_batch_unknown_and_blocks_nothing`,
+`a_refusal_for_one_account_keeps_the_row_of_another_in_the_same_batch`,
+`an_account_at_its_folder_limit_is_refused_without_ending_the_batch_of_another`,
+`a_failed_commit_answers_every_upload_with_an_error_and_keeps_the_files` (and a retry stores the
+object), `the_quota_holds_inside_a_batch`,
+`the_device_budget_holds_inside_a_batch_and_raises_its_notice`,
+`the_upload_rate_holds_for_uploads_committed_together`, and the unit tests
+`an_abandoned_batch_keeps_held_rows_and_refuses_the_others` and
+`a_lost_transaction_leaves_stored_rows_unknown_and_keeps_the_others`. Checked by mutation,
+each making tests fail: every helper error counted as failed, answering before the commit,
+keeping a failed row's savepoint, removing files after a failed commit, savepoints through
+`begin` with a failed statement treated as a refusal, a held row refused when the batch is
+abandoned, stored rows refused after a lost transaction, a lost leader answered as refused,
+the upload without its own task, `MAX_BATCH` of 1, no budget charge in the batch, no quota
+check in the batch. The existing tests of `server/tests/upload_throughput.rs` pass unchanged.
+
+**Measured** ([[upload-group-commit-measurement]], `server/tests/upload_bench.rs`, objects a
+second, three runs each on Windows):
+
+| Uploads at once | Windows before | Windows after | WSL2 median before | WSL2 median after |
+| --- | --- | --- | --- | --- |
+| 1 | 105 to 186 | 173 to 200 | 50 | 70 |
+| 8 | 456 to 656 | 705 to 751 | 283 | 296 |
+| 16 | 521 to 623 | 773 to 858 | 273 | 352 |
+
+A single upload is unchanged; at 8 and 16 uploads at once Windows stores 1.4 to 1.5 times as
+many (means 1.38 and 1.42, medians 1.54 and 1.42), and the p99 latency at 16 falls from 145 to
+56 ms; on WSL2 only width 16 stands out of the spread. Nothing measured got slower.
+
+**Open.** A native Linux host and the NAS, a real network and reverse proxy, and a new run of
+the whole first sync (`crates/hangar-drive-sync/tests/throughput_bench.rs`). The file and
+directory flush of each upload remain one each per object.
+
+**Evidence.** [[upload-group-commit-measurement]].

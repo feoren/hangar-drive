@@ -2,9 +2,9 @@
 title: Overview
 type: overview
 tags: []
-sources: ["[[llm-wiki-pattern]]", "[[sync-prior-art-research]]", "[[threat-model-and-crypto-design]]", "[[version-number-wikipedia]]", "[[tauri-version-handling-code-reading]]", "[[tauri-nsis-uninstall-code-reading]]", "[[transfer-responsiveness-measurement]]", "[[sync-throughput-measurement]]", "[[sync-throughput-follow-up-measurement]]"]
+sources: ["[[llm-wiki-pattern]]", "[[sync-prior-art-research]]", "[[threat-model-and-crypto-design]]", "[[version-number-wikipedia]]", "[[tauri-version-handling-code-reading]]", "[[tauri-nsis-uninstall-code-reading]]", "[[transfer-responsiveness-measurement]]", "[[sync-throughput-measurement]]", "[[sync-throughput-follow-up-measurement]]", "[[upload-group-commit-measurement]]"]
 created: 2026-11-25
-updated: 2026-12-02
+updated: 2026-12-03
 ---
 
 # Overview
@@ -33,6 +33,10 @@ that only the operator sets, and an account quota that counts only live data.
   upload rate limit and its flush per stored object decide a whole first sync, not the number
   of client engines: amendment "sync throughput and several engines" in [[0001-foundation]],
   measured in [[sync-throughput-measurement]] and [[sync-throughput-follow-up-measurement]].
+  Since then the server commits the rows of uploads that arrive together in one transaction
+  (1.4 to 1.5 times the uploads a second at 8 and 16 at once on Windows, a quarter more at 16
+  on WSL2, a single upload unchanged): amendment "uploads committed together", measured in
+  [[upload-group-commit-measurement]].
 
 ## Open risks
 - The protocol is built by hand and not reviewed externally; the review blocks the first release.

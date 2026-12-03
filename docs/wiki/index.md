@@ -3,10 +3,10 @@
 Catalog of all wiki pages. Updated on every ingest.
 
 ## Overview
-- [[overview]]: state of knowledge, open risks and questions (sources: 9, updated: 2026-11-30)
+- [[overview]]: state of knowledge, open risks and questions (sources: 10, updated: 2026-12-03)
 
 ## Decisions
-- [[0001-foundation]]: scope, non-goals, sync model (one head per folder, merge commits, conflict rules, change feed), server, end-to-end encryption, backup, restore and quota rules, name policy and synced file types of version 1, performance under load (sources: 9, updated: 2026-12-03)
+- [[0001-foundation]]: scope, non-goals, sync model (one head per folder, merge commits, conflict rules, change feed), server, end-to-end encryption, backup, restore and quota rules, name policy and synced file types of version 1, performance under load (sources: 10, updated: 2026-12-03)
 - [[0002-version-scheme]]: version scheme X.Y.Z-B of the Hangar family, internal X.Y.Z+B, build number from the commit count, the code carries the upcoming version, changelog and version tests, signed updates and their delivery through the public GitHub release, the manual release checklist (sources: 3, updated: 2026-11-29)
 - [[0004-hangar-folder-handover]]: folder handover from Hangar: the `hangar-drive://add-folder` link (strict parsing, same checks as the picker, always a native question, one open proposal and a pause), the public folder list `public/folders.json` (contract `drive-folders 1`, written atomically and only on change, readable by the same user by the owner's decision); Hangar's side read against it, two mismatches (place of the list on Linux, invisible characters) (sources: 0, updated: 2026-11-29)
 
@@ -30,6 +30,7 @@ _None yet._
 - [[sync-throughput-measurement]]: own measurement of a first sync against the real server on localhost: hashing, walk, uploads, several folders, 20,000 and 184,000 files, on Windows 11 (sources: 0, updated: 2026-11-30)
 - [[tauri-nsis-uninstall-code-reading]]: code reading of the Tauri NSIS template (tauri-cli 2.12.6) on upgrade and uninstall, `/UPDATE`, the "delete app data" box, custom language files, and a makensis harness run of the hook (sources: 0, updated: 2026-11-26)
 - [[tauri-version-handling-code-reading]]: code reading of Tauri's NSIS file version and the updater's version comparison with build metadata (sources: 0, updated: 2026-11-26)
+- [[upload-group-commit-measurement]]: own measurement of the server's uploads per second with 1, 4, 8 and 16 at once before and after the group commit, on Windows 11 and WSL2 (sources: 1, updated: 2026-12-03)
 - [[threat-model-and-crypto-design]]: threat model per attacker, key hierarchy, object and commit formats, rollback protection, retention, pairing, recovery, reuse options, risks (sources: 0, updated: 2026-11-26)
 - [[transfer-responsiveness-measurement]]: own measurement of command latency during hanging uploads, live progress snapshots, parallel against serial downloads and the check of part files on Windows 11, and the Linux run of the sync crate in Docker (sources: 0, updated: 2026-11-28)
 - [[unix-inode-reuse-measurement]]: own measurement of inode reuse, birth time and ctime on overlayfs, tmpfs and a 9p bind mount in Docker, and of the replace test with and without the birth time (sources: 0, updated: 2026-11-26)
