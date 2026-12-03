@@ -486,17 +486,21 @@ describe("banners", () => {
     );
   });
 
-  // ADR 0001, amendment "suspicious local changes": the versions from before come back in one
-  // click from the red banner, and nothing is asked, since the encrypted versions go to the
-  // recycle bin.
-  it("takes the server's state back from the banner in one click", async () => {
+  // ADR 0001, amendment "suspicious local changes": the versions from before come back from the
+  // red banner after the native question; "no" there leaves the banner as it is.
+  it("takes the server's state back from the banner after the native question", async () => {
     const { mock } = await renderApp("suspicious");
     expect(banner()?.className).toContain("banner-danger");
     expect(banner()?.textContent).toContain(
       "Auf dem Server und deinen anderen Geräten sind sie noch wie vorher.",
     );
+    mock.controls.nativeConfirm = "no";
     await click("Stand vom Server zurückholen");
     expect(mock.calls).toContain("resolveSuspicious:revert");
+    expect(text()).not.toContain("214 Dateien kommen vom Server zurück.");
+    expect(banner()?.className).toContain("banner-danger");
+    mock.controls.nativeConfirm = "yes";
+    await click("Stand vom Server zurückholen");
     expect(text()).toContain("214 Dateien kommen vom Server zurück.");
   });
 

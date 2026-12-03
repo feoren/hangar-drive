@@ -1347,7 +1347,7 @@ export class MockBackend implements Backend {
     decision: "revert" | "continue",
   ): Promise<MassDeleteOutcome> {
     await this.call(`resolveSuspicious:${decision}`);
-    if (decision === "continue" && this.controls.nativeConfirm === "no") {
+    if (this.controls.nativeConfirm === "no") {
       return { kind: "declined" };
     }
     const warning = this.state.warnings.find((item) => item.id === warningId);

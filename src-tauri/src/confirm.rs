@@ -3,7 +3,8 @@
 //! of the account, deleting a folder everywhere, trusting a new server key after the server
 //! number comparison (ADR 0001, section 6, "Pin rotation"), removing a device, resetting or
 //! disconnecting this device, taking a renewed recovery code, continuing a folder with an older
-//! state, taking in the changes of a removed device, deleting many files, turning autostart off,
+//! state, taking in the changes of a removed device, deleting many files, sending or taking back
+//! files that look encrypted, turning autostart off,
 //! installing an update, joining a place that already holds files, syncing a folder another
 //! program proposed (ADR 0004), resetting a folder to an
 //! earlier state, removing old devices after a recovery and naming a device like another one
@@ -360,6 +361,24 @@ pub fn suspicious_continue(language: &str, folder_name: &str, count: u64) -> Con
             filled(language, "suspicious.askBody", &params),
         ],
         "suspicious.confirm",
+        "common.cancel",
+    )
+}
+
+/// "Bring these files back from the server?" after a folder stopped for changes that look
+/// encrypted, with the folder and the number: the changed files go to the recycle bin.
+pub fn suspicious_revert(language: &str, folder_name: &str, count: u64) -> Confirm {
+    let params = Params::from([
+        ("folder", folder_name.to_owned()),
+        ("count", count.to_string()),
+    ]);
+    question(
+        language,
+        &[
+            counted(language, "suspicious.revertAsk", count, &params),
+            filled(language, "suspicious.revertAskBody", &params),
+        ],
+        "suspicious.revertConfirm",
         "common.cancel",
     )
 }
@@ -1180,6 +1199,18 @@ mod tests {
         );
         assert_eq!(c.yes, "Ja, senden");
         assert_eq!(c.no, "Abbrechen");
+        let c = suspicious_revert("de", "Fotos", 25);
+        assert!(
+            c.message
+                .starts_with("25 Dateien in „Fotos“ vom Server zurückholen?"),
+            "{}",
+            c.message
+        );
+        assert!(c.message.contains("Papierkorb"), "{}", c.message);
+        assert_eq!(c.yes, "Ja, zurückholen");
+        assert_eq!(c.no, "Abbrechen");
+        let c = suspicious_revert("pl", "F", 3);
+        assert!(c.message.contains("3 pliki"), "{}", c.message);
 
         let c = autostart_off("de");
         assert!(c.message.contains("Hangar Drive"), "{}", c.message);
@@ -1212,6 +1243,8 @@ mod tests {
                 incoming_delete(lang, "F", 120),
                 suspicious_continue(lang, "F", 1),
                 suspicious_continue(lang, "F", 25),
+                suspicious_revert(lang, "F", 1),
+                suspicious_revert(lang, "F", 25),
                 autostart_off(lang),
                 install_update(lang, "1.0.0"),
                 removal_reported(lang),

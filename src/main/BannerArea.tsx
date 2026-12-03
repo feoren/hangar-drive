@@ -79,9 +79,9 @@ function content(
     },
   };
   switch (warning.kind) {
-    // Files on this disk look encrypted (UX 9.6): taking the server's state back is one click,
-    // since it loses nothing (the changed files go to the recycle bin); "That was me" is in the
-    // dialog, behind the steps.
+    // Files on this disk look encrypted (UX 9.6): taking the server's state back is the primary
+    // button, since it loses nothing (the changed files go to the recycle bin), and the shell
+    // asks once more natively; "That was me" is in the dialog, behind the steps.
     case "suspiciousChanges":
       return {
         title: suspiciousTitle(warning, t),

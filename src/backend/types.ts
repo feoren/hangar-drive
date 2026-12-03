@@ -1218,9 +1218,9 @@ export interface Backend {
     decision: "restore" | "delete",
   ): Promise<MassDeleteOutcome>;
   /**
-   * After the `suspiciousChanges` warning: "revert" puts the changed files in the recycle bin and
-   * brings the server's versions back at once; "continue" asks once more natively with the folder
-   * and the number of files, then lets exactly those changes go out.
+   * After the `suspiciousChanges` warning, each answer asks once more natively with the folder and
+   * the number of files: "revert" then puts the changed files in the recycle bin and brings the
+   * server's versions back, "continue" lets exactly those changes go out.
    */
   resolveSuspicious(warningId: string, decision: "revert" | "continue"): Promise<MassDeleteOutcome>;
   findMissingFolder(folderId: FolderId): Promise<PickResult>;

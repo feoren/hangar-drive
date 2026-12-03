@@ -2,8 +2,9 @@
 // changes"). The folder stopped before anything went out, so the server holds the state from
 // before. Two numbered steps, because the order matters: cut the device off first, then take the
 // server's state back. "Get the state from the server" has the focus because it loses nothing (the
-// changed files go to the recycle bin); "That was me" sends the files to every device and asks
-// once more natively. Escape closes without deciding; the folder stays stopped.
+// changed files go to the recycle bin); "That was me" sends the files to every device. Both ask
+// once more natively, with the folder and the number; "no" there leaves the dialog as it is.
+// Escape closes without deciding; the folder stays stopped.
 
 import { useId, useState } from "react";
 

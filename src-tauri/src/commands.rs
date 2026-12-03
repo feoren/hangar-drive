@@ -1939,10 +1939,10 @@ async fn resolve_incoming(
 }
 
 /// The decision after a folder stopped for changes that look encrypted (ADR 0001, amendment
-/// "suspicious local changes"). "Get the server's state back" runs at once: the changed files
-/// go to the recycle bin. "That was me" sends files that may be encrypted to every device, so
-/// it asks once more in a native dialog with the folder and the number of files, and lets go
-/// exactly the stop that number was read from.
+/// "suspicious local changes"). Either answer asks once more in a native dialog with the folder
+/// and the number of files, and lets go exactly the stop that number was read from: "That was
+/// me" sends files that may be encrypted to every device, and "get the server's state back"
+/// puts the changed files on this disk in the recycle bin (security review before 0.2.2).
 #[tauri::command]
 pub async fn resolve_suspicious(
     app: AppHandle,
@@ -1981,11 +1981,13 @@ async fn decide_suspicious(
         })
         .await?;
     let revert = decision == SuspiciousDecision::Revert;
-    if !revert {
-        let confirm = crate::confirm::suspicious_continue(shell.language(), &folder_name, count);
-        if !asker.ask(shell, confirm).await? {
-            return Ok(MassDeleteOutcome::Declined);
-        }
+    let confirm = if revert {
+        crate::confirm::suspicious_revert(shell.language(), &folder_name, count)
+    } else {
+        crate::confirm::suspicious_continue(shell.language(), &folder_name, count)
+    };
+    if !asker.ask(shell, confirm).await? {
+        return Ok(MassDeleteOutcome::Declined);
     }
     let count = shell
         .engine(move |core| core.resolve_suspicious(&folder, revert, revision))
@@ -4152,6 +4154,115 @@ mod tests {
             "{outcome:?}"
         );
         assert_eq!(lock(&asked).len(), 2);
+    }
+
+    // Security review before 0.2.2: "get the state from the server" after changes that look
+    // encrypted asks natively too, with the folder and the number of files; "no" leaves the
+    // files and the stop as they are.
+    #[test]
+    fn getting_the_server_state_back_runs_only_after_a_yes() {
+        // Bytes that look random: harmless "encrypted" content.
+        fn noise(seed: u64, len: usize) -> Vec<u8> {
+            let mut x = 0x9E37_79B9_7F4A_7C15u64 ^ seed.wrapping_mul(0x2545_F491_4F6C_DD1D);
+            (0..len)
+                .map(|_| {
+                    x ^= x << 13;
+                    x ^= x >> 7;
+                    x ^= x << 17;
+                    (x >> 24) as u8
+                })
+                .collect()
+        }
+        let doc = |i: u64| {
+            let mut bytes = b"PK\x03\x04".to_vec();
+            bytes.extend(format!("document {i} ").repeat(300).bytes());
+            bytes
+        };
+        let name = |i: u64| vec![format!("d{i:02}.docx")];
+        let disk = std::sync::Arc::new(hangar_drive_sync::memory::MemFs::new(true));
+        let (shell, _events) = set_up_shell_on(Some(std::sync::Arc::clone(&disk)));
+        for i in 0..30 {
+            disk.user_write(&name(i), &doc(i));
+        }
+        let folder = tauri::async_runtime::block_on(
+            shell.engine(|core| core.add_folder("mem:/Docs", "Docs")),
+        )
+        .unwrap();
+        tauri::async_runtime::block_on(shell.engine(|core| {
+            core.tick();
+            Ok(())
+        }))
+        .unwrap();
+        for i in 0..25 {
+            disk.user_write(&name(i), &noise(i, 8192));
+        }
+        // The clock of the test engine stands still: the same place again asks for the full
+        // scan that finds the changes.
+        let probe = folder.clone();
+        let warning = tauri::async_runtime::block_on(shell.engine(move |core| {
+            assert!(core.relocate_folder(&probe, "mem:/Docs")?);
+            core.tick();
+            Ok(core.snapshot().warnings.into_iter().find_map(|w| match w {
+                Warning::SuspiciousChanges { id, count, .. } => Some((id, count)),
+                _ => None,
+            }))
+        }))
+        .unwrap();
+        let (warning, count) = warning.expect("the question after suspicious changes");
+        assert_eq!(count, 25);
+
+        let asked = std::sync::Mutex::new(Vec::new());
+        let outcome = tauri::async_runtime::block_on(decide_suspicious(
+            &shell,
+            &Fixed(false, &asked),
+            warning.clone(),
+            SuspiciousDecision::Revert,
+        ))
+        .unwrap();
+        assert_eq!(outcome, MassDeleteOutcome::Declined);
+        assert_eq!(
+            *lock(&asked),
+            vec![crate::confirm::suspicious_revert(
+                shell.language(),
+                "Docs",
+                25
+            )]
+        );
+        let probe = warning.clone();
+        let still_asked = tauri::async_runtime::block_on(shell.engine(move |core| {
+            core.tick();
+            Ok(core
+                .snapshot()
+                .warnings
+                .iter()
+                .any(|w| matches!(w, Warning::SuspiciousChanges { id, .. } if *id == probe)))
+        }))
+        .unwrap();
+        assert!(still_asked, "the folder stays stopped");
+        assert!(
+            disk.read_all(&name(0)) == Some(noise(0, 8192)),
+            "nothing was taken back"
+        );
+
+        let outcome = tauri::async_runtime::block_on(decide_suspicious(
+            &shell,
+            &Fixed(true, &asked),
+            warning,
+            SuspiciousDecision::Revert,
+        ))
+        .unwrap();
+        assert_eq!(outcome, MassDeleteOutcome::Resolved { count: 25 });
+        assert_eq!(lock(&asked).len(), 2);
+        // The folder's next round writes the server's versions back.
+        tauri::async_runtime::block_on(shell.engine(|core| {
+            core.tick();
+            Ok(())
+        }))
+        .unwrap();
+        assert!(
+            disk.read_all(&name(0)) == Some(doc(0)),
+            "the server's state is back"
+        );
     }
 
     // Follow-up check N-2: without a regular device to remove nothing is asked, and a device ID

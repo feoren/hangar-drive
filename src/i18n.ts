@@ -970,6 +970,11 @@ const de = {
   "suspicious.askBody":
     "Die Dateien wirken verschlüsselt. Sende sie nur, wenn du sie selbst so verändert hast. Der Stand davor bleibt auf dem Server erhalten.",
   "suspicious.confirm": "Ja, senden",
+  "suspicious.revertAsk.one": "{count} Datei in „{folder}“ vom Server zurückholen?",
+  "suspicious.revertAsk.other": "{count} Dateien in „{folder}“ vom Server zurückholen?",
+  "suspicious.revertAskBody":
+    "Die verschlüsselt wirkenden Fassungen kommen in den Papierkorb, der Stand vom Server tritt an ihre Stelle.",
+  "suspicious.revertConfirm": "Ja, zurückholen",
   "folder.reason.suspicious": "Dateien wirken verschlüsselt",
   "folder.short.stopped.suspicious": "Verdächtige Änderungen",
   "folder.reason.unknown": "Grund unbekannt, aktualisiere Hangar Drive",
@@ -2053,6 +2058,11 @@ const en: Dictionary = {
   "suspicious.askBody":
     "The files look encrypted. Send them only if you changed them like this yourself. The state from before stays on the server.",
   "suspicious.confirm": "Yes, send",
+  "suspicious.revertAsk.one": "Bring back {count} file in “{folder}” from the server?",
+  "suspicious.revertAsk.other": "Bring back {count} files in “{folder}” from the server?",
+  "suspicious.revertAskBody":
+    "The versions that look encrypted go to the trash, and the state from the server takes their place.",
+  "suspicious.revertConfirm": "Yes, bring back",
   "folder.reason.suspicious": "files look encrypted",
   "folder.short.stopped.suspicious": "Suspicious changes",
   "folder.reason.unknown": "unknown reason, update Hangar Drive",
@@ -3114,6 +3124,13 @@ const el: Dictionary = {
   "suspicious.askBody":
     "Τα αρχεία φαίνονται κρυπτογραφημένα. Στείλε τα μόνο αν τα άλλαξες εσύ έτσι. Η προηγούμενη κατάσταση μένει στον διακομιστή.",
   "suspicious.confirm": "Ναι, αποστολή",
+  "suspicious.revertAsk.one":
+    "Επαναφορά {count} αρχείου στον φάκελο «{folder}» από τον διακομιστή;",
+  "suspicious.revertAsk.other":
+    "Επαναφορά {count} αρχείων στον φάκελο «{folder}» από τον διακομιστή;",
+  "suspicious.revertAskBody":
+    "Οι εκδοχές που φαίνονται κρυπτογραφημένες πηγαίνουν στον κάδο και τη θέση τους παίρνει η κατάσταση από τον διακομιστή.",
+  "suspicious.revertConfirm": "Ναι, επαναφορά",
   "folder.reason.suspicious": "τα αρχεία φαίνονται κρυπτογραφημένα",
   "folder.short.stopped.suspicious": "Ύποπτες αλλαγές",
   "folder.reason.unknown": "άγνωστη αιτία, ενημέρωσε το Hangar Drive",
@@ -4250,6 +4267,12 @@ const es: Dictionary = {
   "suspicious.askBody":
     "Los archivos parecen cifrados. Envíalos solo si los has cambiado así tú mismo. El estado anterior se queda en el servidor.",
   "suspicious.confirm": "Sí, enviar",
+  "suspicious.revertAsk.one": "¿Recuperar {count} archivo de «{folder}» del servidor?",
+  "suspicious.revertAsk.many": "¿Recuperar {count} de archivos de «{folder}» del servidor?",
+  "suspicious.revertAsk.other": "¿Recuperar {count} archivos de «{folder}» del servidor?",
+  "suspicious.revertAskBody":
+    "Las versiones que parecen cifradas van a la papelera y el estado del servidor ocupa su lugar.",
+  "suspicious.revertConfirm": "Sí, recuperar",
   "folder.reason.suspicious": "los archivos parecen cifrados",
   "folder.short.stopped.suspicious": "Cambios sospechosos",
   "folder.reason.unknown": "motivo desconocido, actualiza Hangar Drive",
@@ -5383,6 +5406,12 @@ const fr: Dictionary = {
   "suspicious.askBody":
     "Les fichiers semblent chiffrés. Envoie-les seulement si tu les as modifiés ainsi toi-même. L’état d’avant reste sur le serveur.",
   "suspicious.confirm": "Oui, envoyer",
+  "suspicious.revertAsk.one": "Récupérer {count} fichier de « {folder} » depuis le serveur ?",
+  "suspicious.revertAsk.many": "Récupérer {count} de fichiers de « {folder} » depuis le serveur ?",
+  "suspicious.revertAsk.other": "Récupérer {count} fichiers de « {folder} » depuis le serveur ?",
+  "suspicious.revertAskBody":
+    "Les versions qui semblent chiffrées vont dans la corbeille, et l’état du serveur prend leur place.",
+  "suspicious.revertConfirm": "Oui, récupérer",
   "folder.reason.suspicious": "les fichiers semblent chiffrés",
   "folder.short.stopped.suspicious": "Changements suspects",
   "folder.reason.unknown": "raison inconnue, mets à jour Hangar Drive",
@@ -6526,6 +6555,12 @@ const it: Dictionary = {
   "suspicious.askBody":
     "I file sembrano cifrati. Inviali solo se li hai modificati tu così. Lo stato precedente resta sul server.",
   "suspicious.confirm": "Sì, invia",
+  "suspicious.revertAsk.one": "Recuperare {count} file in «{folder}» dal server?",
+  "suspicious.revertAsk.many": "Recuperare {count} di file in «{folder}» dal server?",
+  "suspicious.revertAsk.other": "Recuperare {count} file in «{folder}» dal server?",
+  "suspicious.revertAskBody":
+    "Le versioni che sembrano cifrate finiscono nel cestino e al loro posto torna lo stato del server.",
+  "suspicious.revertConfirm": "Sì, recupera",
   "folder.reason.suspicious": "i file sembrano cifrati",
   "folder.short.stopped.suspicious": "Modifiche sospette",
   "folder.reason.unknown": "motivo sconosciuto, aggiorna Hangar Drive",
@@ -7513,6 +7548,10 @@ const ja: Dictionary = {
   "suspicious.askBody":
     "これらのファイルは暗号化されたように見えます。自分でこのように変更した場合にだけ送信してください。変更前の状態はサーバーに残ります。",
   "suspicious.confirm": "はい、送信します",
+  "suspicious.revertAsk.other": "「{folder}」の {count} 個のファイルをサーバーから戻しますか？",
+  "suspicious.revertAskBody":
+    "暗号化されたように見えるファイルはごみ箱に移り、サーバーの状態に置き換わります。",
+  "suspicious.revertConfirm": "はい、戻します",
   "folder.reason.suspicious": "ファイルが暗号化されたように見えます",
   "folder.short.stopped.suspicious": "不審な変更",
   "folder.reason.unknown": "理由が不明です。Hangar Drive を更新してください",
@@ -8731,6 +8770,13 @@ const pl: Dictionary = {
   "suspicious.askBody":
     "Pliki wyglądają na zaszyfrowane. Wyślij je tylko wtedy, gdy sam je tak zmieniłeś. Wcześniejszy stan zostaje na serwerze.",
   "suspicious.confirm": "Tak, wyślij",
+  "suspicious.revertAsk.one": "Przywrócić {count} plik w „{folder}” z serwera?",
+  "suspicious.revertAsk.few": "Przywrócić {count} pliki w „{folder}” z serwera?",
+  "suspicious.revertAsk.many": "Przywrócić {count} plików w „{folder}” z serwera?",
+  "suspicious.revertAsk.other": "Przywrócić {count} pliku w „{folder}” z serwera?",
+  "suspicious.revertAskBody":
+    "Wersje wyglądające na zaszyfrowane trafią do kosza, a ich miejsce zajmie stan z serwera.",
+  "suspicious.revertConfirm": "Tak, przywróć",
   "folder.reason.suspicious": "pliki wyglądają na zaszyfrowane",
   "folder.short.stopped.suspicious": "Podejrzane zmiany",
   "folder.reason.unknown": "nieznany powód, zaktualizuj Hangar Drive",
@@ -9876,6 +9922,12 @@ const pt: Dictionary = {
   "suspicious.askBody":
     "Os arquivos parecem criptografados. Envie-os só se você mesmo os alterou assim. O estado anterior fica no servidor.",
   "suspicious.confirm": "Sim, enviar",
+  "suspicious.revertAsk.one": "Trazer de volta {count} arquivo de “{folder}” do servidor?",
+  "suspicious.revertAsk.many": "Trazer de volta {count} de arquivos de “{folder}” do servidor?",
+  "suspicious.revertAsk.other": "Trazer de volta {count} arquivos de “{folder}” do servidor?",
+  "suspicious.revertAskBody":
+    "As versões que parecem criptografadas vão para a lixeira, e o estado do servidor toma o lugar delas.",
+  "suspicious.revertConfirm": "Sim, trazer de volta",
   "folder.reason.suspicious": "os arquivos parecem criptografados",
   "folder.short.stopped.suspicious": "Alterações suspeitas",
   "folder.reason.unknown": "motivo desconhecido, atualize o Hangar Drive",
@@ -11088,6 +11140,13 @@ const ru: Dictionary = {
   "suspicious.askBody":
     "Файлы выглядят зашифрованными. Отправляй их, только если ты сам изменил их так. Прежнее состояние остаётся на сервере.",
   "suspicious.confirm": "Да, отправить",
+  "suspicious.revertAsk.one": "Вернуть {count} файл в «{folder}» с сервера?",
+  "suspicious.revertAsk.few": "Вернуть {count} файла в «{folder}» с сервера?",
+  "suspicious.revertAsk.many": "Вернуть {count} файлов в «{folder}» с сервера?",
+  "suspicious.revertAsk.other": "Вернуть {count} файла в «{folder}» с сервера?",
+  "suspicious.revertAskBody":
+    "Версии, которые выглядят зашифрованными, попадут в корзину, а их место займёт состояние с сервера.",
+  "suspicious.revertConfirm": "Да, вернуть",
   "folder.reason.suspicious": "файлы выглядят зашифрованными",
   "folder.short.stopped.suspicious": "Подозрение на вирус",
   "folder.reason.unknown": "неизвестная причина, обнови Hangar Drive",
@@ -12141,6 +12200,12 @@ const tr: Dictionary = {
   "suspicious.askBody":
     "Dosyalar şifrelenmiş görünüyor. Onları yalnızca kendin böyle değiştirdiysen gönder. Önceki durum sunucuda kalır.",
   "suspicious.confirm": "Evet, gönder",
+  "suspicious.revertAsk.one": "“{folder}” klasöründeki {count} dosya sunucudan geri getirilsin mi?",
+  "suspicious.revertAsk.other":
+    "“{folder}” klasöründeki {count} dosya sunucudan geri getirilsin mi?",
+  "suspicious.revertAskBody":
+    "Şifrelenmiş görünen sürümler çöp kutusuna gider, yerlerini sunucudaki durum alır.",
+  "suspicious.revertConfirm": "Evet, geri getir",
   "folder.reason.suspicious": "dosyalar şifrelenmiş görünüyor",
   "folder.short.stopped.suspicious": "Şüpheli değişiklikler",
   "folder.reason.unknown": "bilinmeyen neden, uygulamayı güncelle",
@@ -13052,6 +13117,9 @@ const zh: Dictionary = {
   "suspicious.askBody":
     "这些文件看起来被加密了。只有在你自己这样更改了它们时才发送。之前的状态会保留在服务器上。",
   "suspicious.confirm": "是，发送",
+  "suspicious.revertAsk.other": "要从服务器恢复“{folder}”中的 {count} 个文件吗？",
+  "suspicious.revertAskBody": "看起来被加密的版本会移到回收站，由服务器上的状态取代。",
+  "suspicious.revertConfirm": "是，恢复",
   "folder.reason.suspicious": "文件看起来被加密了",
   "folder.short.stopped.suspicious": "可疑更改",
   "folder.reason.unknown": "原因未知，请更新 Hangar Drive",
