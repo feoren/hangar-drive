@@ -1,5 +1,5 @@
-# The check suite (see CONTRIBUTING.md) on Windows, macOS and Linux, the server image and the
-# dependency audit.
+# The check suite (see CONTRIBUTING.md) on Windows and Linux, on macOS too in the weekly and the
+# manual run (see the matrix), the server image and the dependency audit.
 name: CI
 
 on:
@@ -16,6 +16,8 @@ on:
   # pnpm audit) shows up even in a week without a push.
   schedule:
     - cron: "17 5 * * 1"
+  # By hand, for example before a release, to run the macOS check on the current state.
+  workflow_dispatch:
 
 # The check suite only reads, so a pull request from a fork gets no write access.
 permissions:
@@ -31,8 +33,12 @@ jobs:
   check:
     strategy:
       fail-fast: false
+      # macOS only in the weekly and the manual run. GitHub's hosted macOS runners are short of
+      # capacity: 6 of 23 macOS jobs between 2026-11-29 and 2026-12-03 were never picked up
+      # ("not acquired by Runner ... even after multiple attempts") and turned a green push red.
+      # macOS is not shipped yet, so the weekly run catches a platform fault early enough.
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["windows-latest","macos-latest","ubuntu-latest"]' || '["windows-latest","ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     # A hung test or install must not hold a runner for the default six hours.
     timeout-minutes: 60

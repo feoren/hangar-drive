@@ -306,7 +306,8 @@ second.
 These parts are not built yet. Design decisions and their reasons are recorded in
 [`docs/wiki`](docs/wiki/index.md).
 
-- **macOS 13 or later and Linux x64.** CI already builds and tests the code on both.
+- **macOS 13 or later and Linux x64.** CI already builds and tests the code on Linux with every
+  change and on macOS once a week.
 - **A code-signed installer.** Updates are already signed and checked before they install; the
   installer itself is not code-signed for Windows yet.
 - **An external review of the cryptography.**
@@ -389,7 +390,7 @@ cargo test
 ```
 
 [CONTRIBUTING.md](CONTRIBUTING.md) lists the full suite with its Python checks. CI runs it on
-Windows, macOS and Linux, builds and starts the server image, and audits the dependencies and
+Windows and Linux with every change and on macOS once a week, builds and starts the server image, and audits the dependencies and
 their licenses.
 
 **Screenshots.** `pnpm readme:shots` renders the images in `docs/images/` from the real interface
