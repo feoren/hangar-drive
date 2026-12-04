@@ -258,6 +258,15 @@ struct Persisted {
     /// ([`crate::reminder::SheetKnown::Old`]).
     #[serde(default)]
     sheet_v4: Option<SheetIssued>,
+    /// This device made its account through the setup (`confirm_recovery_group`) and has not
+    /// added a folder since: the setup ends with the first folder, so the window keeps showing
+    /// its last step, across restarts too ([`SetupState::Folder`]). Pairing and a recovery have
+    /// steps of their own and never set it; a device of an earlier version reads `false`, so
+    /// an older account without a folder stays set up instead of landing in the setup again.
+    /// Cleared by the first folder this device adds ([`EngineCore::attach`]) and with the
+    /// account.
+    #[serde(default)]
+    first_folder_pending: bool,
 }
 
 /// The account and the recovery device of a code whose sheet was issued in version 4.
@@ -2054,10 +2063,14 @@ impl EngineCore {
             .unwrap_or_default();
         let (waiting_metered, waiting_reason) = self.held_transfers();
         Snapshot {
-            setup: if self.account.is_some() {
-                SetupState::Done
-            } else {
-                SetupState::Needed
+            setup: match &self.account {
+                None => SetupState::Needed,
+                Some(_)
+                    if self.persisted.first_folder_pending && self.persisted.folders.is_empty() =>
+                {
+                    SetupState::Folder
+                }
+                Some(_) => SetupState::Done,
             },
             sync: SyncSummary {
                 connection: self.connection,
@@ -2274,6 +2287,8 @@ impl EngineCore {
         self.account = Some(account);
         self.persisted.server_url = Some(pending.url);
         self.persisted.pin = pending.pin;
+        // The setup goes on with its last step, the first folder (ux-concept 4.2 step 3).
+        self.persisted.first_folder_pending = self.persisted.folders.is_empty();
         self.save()?;
         self.connect()?;
         self.finish_account_setup()?;
@@ -3609,6 +3624,9 @@ impl EngineCore {
         }
         self.persisted.folders.retain(|(f, _)| *f != id);
         self.persisted.folders.push((id, path.to_owned()));
+        // Whichever way the first folder came (the setup, "Ordner hinzufügen", an account
+        // folder), the setup is finished.
+        self.persisted.first_folder_pending = false;
         self.save()
     }
 

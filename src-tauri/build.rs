@@ -241,6 +241,8 @@ const TEXT_KEYS: &[&str] = &[
     "merge.body.",
     "merge.host",
     "merge.confirm",
+    // The first folder of a new account holds files already.
+    "setup.folderAsk.",
     // A folder another program proposed (ADR 0004).
     "handover.confirm.",
     "merge.chooseOther",

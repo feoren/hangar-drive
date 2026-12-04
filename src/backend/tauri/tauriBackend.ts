@@ -219,8 +219,8 @@ export class TauriBackend implements Backend {
   countLocalFiles(token: string) {
     return this.call("countLocalFiles", { token }, d.num);
   }
-  async finishSetup(token: string) {
-    await this.run("finishSetup", { token });
+  finishSetup(token: string) {
+    return this.call("finishSetup", { token }, d.confirmation);
   }
   scanWithCamera() {
     return this.call("scanWithCamera", {}, d.nullableStr);

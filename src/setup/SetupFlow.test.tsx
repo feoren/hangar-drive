@@ -188,6 +188,78 @@ describe("folder step", () => {
     await click("Fertig");
     expect(mock.calls).toContain("finishSetup");
   });
+
+  // Security review 2026-12-03: a first folder that holds files (the default place after a
+  // reset) is uploaded only after the shell's native question; "no" keeps the step.
+  it("stays in the step when the native question about existing files gets a no", async () => {
+    const { mock } = await reachFolderStep();
+    mock.controls.localFiles = 12;
+    mock.controls.nativeConfirm = "no";
+    await click("Fertig");
+    expect(mock.calls).toContain("finishSetup");
+    expect(heading()).toBe("Wo sollen deine Dateien liegen?");
+    expect(text()).not.toContain("Alles bereit");
+    mock.controls.nativeConfirm = "yes";
+    await click("Fertig");
+    expect(heading()).toBe("Alles bereit");
+  });
+
+  // The engine creates the account with the confirmed group, so the snapshot says the account
+  // exists before the folder is chosen ("folder"); the window stays in the setup for step 3.
+  it("stays in step 3 after the group check made the account", async () => {
+    const { mock } = await reachFolderStep();
+    expect((await mock.getSnapshot()).setup).toBe("folder");
+    await flush();
+    expect(heading()).toBe("Wo sollen deine Dateien liegen?");
+    expect(text()).toContain("Schritt 3 von 3");
+  });
+
+  // After a reload or a restart in step 3 the account exists and no folder is there yet: the
+  // window opens right at the folder step, and its native question still guards the upload.
+  it("opens a fresh window right at the folder step while the first folder is open", async () => {
+    const { mock } = await reachFolderStep();
+    cleanup();
+    await renderWith(mock);
+    expect(heading()).toBe("Wo sollen deine Dateien liegen?");
+    expect(text()).toContain("Schritt 3 von 3");
+    expect(maybeButton("Zurück")).toBeUndefined();
+    mock.controls.localFiles = 12;
+    mock.controls.nativeConfirm = "no";
+    await click("Fertig");
+    expect(heading()).toBe("Wo sollen deine Dateien liegen?");
+    mock.controls.nativeConfirm = "yes";
+    await click("Fertig");
+    expect(heading()).toBe("Alles bereit");
+    expect((await mock.getSnapshot()).setup).toBe("done");
+  });
+
+  // The engine ends the step with the first folder this device adds, whichever way: a folder
+  // another program handed over (ADR 0004) while step 3 is open takes the window to the main
+  // view, instead of a step 3 that would add a second folder; also after a "no" to "Fertig".
+  it("leaves step 3 when the first folder came another way", async () => {
+    const { mock } = await reachFolderStep();
+    mock.controls.localFiles = 12;
+    mock.controls.nativeConfirm = "no";
+    await click("Fertig");
+    expect(text()).toContain("Schritt 3 von 3");
+    const picked = await mock.pickFolder({ kind: "new" });
+    if (picked.kind !== "picked") throw new Error("expected a place");
+    await act(async () => {
+      await mock.addFolder(picked.token);
+    });
+    await flush();
+    expect((await mock.getSnapshot()).setup).toBe("done");
+    expect(text()).not.toContain("Schritt 3 von 3");
+    expect(text()).toContain("Projekte 2027");
+  });
+
+  // The dev server's scenario for that state (a reload of the mock starts from its scenario).
+  it("opens the scenario of a restarted setup at the folder step", async () => {
+    await renderApp("setupFolder");
+    expect(heading()).toBe("Wo sollen deine Dateien liegen?");
+    expect(text()).toContain("Schritt 3 von 3");
+    expect(maybeButton("Zurück")).toBeUndefined();
+  });
 });
 
 describe("additional device", () => {

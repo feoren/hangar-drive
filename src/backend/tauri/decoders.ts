@@ -206,7 +206,7 @@ const noticeVariants = {
 const notices = knownArray("kind", Object.keys(noticeVariants), union("kind", noticeVariants));
 
 export const snapshot = object({
-  setup: literal("needed", "done"),
+  setup: literal("needed", "folder", "done"),
   sync: object({
     connection,
     pause: nullable(object({ until: nullable(num) })),

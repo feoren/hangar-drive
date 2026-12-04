@@ -53,7 +53,10 @@ export function SetupFlow({
       root.querySelector<HTMLElement>("[data-autofocus]") ??
       root.querySelector<HTMLElement>("h1[tabindex]"),
   });
-  const [door, setDoor] = useState<Door>("welcome");
+  // The account exists and only the first folder is open (after a reload or a restart in step
+  // 3): the new account's last step, with no way back to a door that would make another one.
+  const folderOpen = snapshot.setup === "folder";
+  const [door, setDoor] = useState<Door>(folderOpen ? "new" : "welcome");
   // The link a door starts with, and a counter so a new link opens the door afresh.
   const [start, setStart] = useState<{ link: string; round: number }>({ link: "", round: 0 });
   const [handled, setHandled] = useState(0);
@@ -65,7 +68,10 @@ export function SetupFlow({
     setHandled(link.at);
     const kind = linkKind(link.link);
     // While a recovery is pending, only the sheet's link opens a door (it finishes the recovery).
-    if (kind && door !== "ready" && (!pending || kind === "recover")) go(kind, link.link);
+    // Once the account exists, no link opens another door.
+    if (kind && door !== "ready" && !folderOpen && (!pending || kind === "recover")) {
+      go(kind, link.link);
+    }
   }
   const welcome = () => {
     setDoor("welcome");
@@ -88,16 +94,21 @@ export function SetupFlow({
         {door === "new" && (
           <NewAccountFlow
             initialLink={start.link}
+            initialStep={folderOpen ? 3 : 1}
             onSwitch={go}
             onBack={welcome}
             onFinish={async (token) => {
+              // Held for "All set": the folder ends the setup state before that page is seen.
               onHold(true);
+              let added = false;
               try {
-                await backend.finishSetup(token);
-                setDoor("ready");
-              } catch (error) {
-                onHold(false);
-                throw error;
+                // A folder that holds files is asked about natively; after a "no" the setup state
+                // (`setup: "folder"`) keeps the step on screen, not the hold, so a first folder
+                // that comes another way afterwards still ends the setup.
+                added = (await backend.finishSetup(token)) === "confirmed";
+                if (added) setDoor("ready");
+              } finally {
+                if (!added) onHold(false);
               }
             }}
           />

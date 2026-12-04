@@ -172,6 +172,9 @@ const de = {
   "merge.confirm": "Zusammenführen",
   "merge.chooseOther": "Anderen Ordner wählen",
   "merge.host": "Die Dateien werden auf {host} hochgeladen.",
+  "setup.folderAsk.body":
+    "Alles darin wird verschlüsselt auf {host} hochgeladen und ist dann auch auf deinen anderen Geräten.",
+  "setup.folderAsk.confirm": "Hochladen",
   "setup.ready.title": "Alles bereit",
   "setup.ready.body": "Leg Dateien in deinen Ordner, den Rest erledigt {app}.",
   "setup.ready.open": "Ordner öffnen",
@@ -1323,6 +1326,9 @@ const en: Dictionary = {
   "merge.confirm": "Merge",
   "merge.chooseOther": "Choose another folder",
   "merge.host": "They are uploaded to {host}.",
+  "setup.folderAsk.body":
+    "Everything in it is uploaded, encrypted, to {host} and then appears on your other devices too.",
+  "setup.folderAsk.confirm": "Upload",
   "setup.ready.title": "All set",
   "setup.ready.body": "Put files in your folder, {app} does the rest.",
   "setup.ready.open": "Open folder",
@@ -2415,6 +2421,9 @@ const el: Dictionary = {
   "merge.confirm": "Συγχώνευση",
   "merge.chooseOther": "Επιλογή άλλου φακέλου",
   "merge.host": "Ανεβαίνουν στο {host}.",
+  "setup.folderAsk.body":
+    "Όλο το περιεχόμενό του ανεβαίνει κρυπτογραφημένο στο {host} και εμφανίζεται και στις άλλες συσκευές σου.",
+  "setup.folderAsk.confirm": "Ανέβασμα",
   "setup.ready.title": "Όλα έτοιμα",
   "setup.ready.body": "Βάλε αρχεία στον φάκελό σου, το {app} κάνει τα υπόλοιπα.",
   "setup.ready.open": "Άνοιγμα φακέλου",
@@ -3531,6 +3540,9 @@ const es: Dictionary = {
   "merge.confirm": "Combinar",
   "merge.chooseOther": "Elegir otra carpeta",
   "merge.host": "Se suben a {host}.",
+  "setup.folderAsk.body":
+    "Todo lo que contiene se sube cifrado a {host} y aparece también en tus otros dispositivos.",
+  "setup.folderAsk.confirm": "Subir",
   "setup.ready.title": "Todo listo",
   "setup.ready.body": "Pon archivos en tu carpeta, {app} se encarga del resto.",
   "setup.ready.open": "Abrir carpeta",
@@ -4703,6 +4715,9 @@ const fr: Dictionary = {
   "merge.confirm": "Fusionner",
   "merge.chooseOther": "Choisir un autre dossier",
   "merge.host": "Ils sont envoyés sur {host}.",
+  "setup.folderAsk.body":
+    "Tout son contenu est envoyé, chiffré, sur {host} et apparaît aussi sur tes autres appareils.",
+  "setup.folderAsk.confirm": "Envoyer",
   "setup.ready.title": "Tout est prêt",
   "setup.ready.body": "Mets tes fichiers dans ton dossier, {app} s’occupe du reste.",
   "setup.ready.open": "Ouvrir le dossier",
@@ -5885,6 +5900,9 @@ const it: Dictionary = {
   "merge.confirm": "Unisci",
   "merge.chooseOther": "Scegli un’altra cartella",
   "merge.host": "Vengono caricati su {host}.",
+  "setup.folderAsk.body":
+    "Tutto il suo contenuto viene caricato cifrato su {host} e compare anche sugli altri tuoi dispositivi.",
+  "setup.folderAsk.confirm": "Carica",
   "setup.ready.title": "Tutto pronto",
   "setup.ready.body": "Metti i file nella tua cartella, al resto pensa {app}.",
   "setup.ready.open": "Apri cartella",
@@ -7068,6 +7086,9 @@ const ja: Dictionary = {
   "merge.confirm": "統合する",
   "merge.chooseOther": "別のフォルダーを選ぶ",
   "merge.host": "これらは {host} にアップロードされます。",
+  "setup.folderAsk.body":
+    "中身はすべて暗号化されて {host} にアップロードされ、ほかのデバイスにも表示されます。",
+  "setup.folderAsk.confirm": "アップロード",
   "setup.ready.title": "準備ができました",
   "setup.ready.body": "フォルダーにファイルを入れるだけで、あとは {app} が行います。",
   "setup.ready.open": "フォルダーを開く",
@@ -8106,6 +8127,9 @@ const pl: Dictionary = {
   "merge.confirm": "Połącz",
   "merge.chooseOther": "Wybierz inny folder",
   "merge.host": "Zostaną przesłane na {host}.",
+  "setup.folderAsk.body":
+    "Cała jego zawartość zostanie przesłana w postaci zaszyfrowanej na {host} i pojawi się też na twoich innych urządzeniach.",
+  "setup.folderAsk.confirm": "Prześlij",
   "setup.ready.title": "Wszystko gotowe",
   "setup.ready.body": "Wrzucaj pliki do swojego folderu, resztą zajmie się {app}.",
   "setup.ready.open": "Otwórz folder",
@@ -9366,6 +9390,9 @@ const pt: Dictionary = {
   "merge.confirm": "Juntar",
   "merge.chooseOther": "Escolher outra pasta",
   "merge.host": "Eles são enviados para {host}.",
+  "setup.folderAsk.body":
+    "Todo o conteúdo dela será enviado, criptografado, para {host} e aparecerá também nos seus outros dispositivos.",
+  "setup.folderAsk.confirm": "Enviar",
   "setup.ready.title": "Tudo pronto",
   "setup.ready.body": "Coloque arquivos na sua pasta, o {app} cuida do resto.",
   "setup.ready.open": "Abrir pasta",
@@ -10558,6 +10585,9 @@ const ru: Dictionary = {
   "merge.confirm": "Объединить",
   "merge.chooseOther": "Выбрать другую папку",
   "merge.host": "Они будут загружены на {host}.",
+  "setup.folderAsk.body":
+    "Всё его содержимое будет загружено в зашифрованном виде на {host} и появится на других твоих устройствах.",
+  "setup.folderAsk.confirm": "Загрузить",
   "setup.ready.title": "Всё готово",
   "setup.ready.body": "Клади файлы в свою папку, остальное сделает {app}.",
   "setup.ready.open": "Открыть папку",
@@ -11806,6 +11836,9 @@ const tr: Dictionary = {
   "merge.confirm": "Birleştir",
   "merge.chooseOther": "Başka bir klasör seç",
   "merge.host": "Bunlar {host} sunucusuna yüklenir.",
+  "setup.folderAsk.body":
+    "İçindeki her şey şifrelenerek {host} sunucusuna yüklenir ve diğer cihazlarında da görünür.",
+  "setup.folderAsk.confirm": "Yükle",
   "setup.ready.title": "Her şey hazır",
   "setup.ready.body": "Dosyaları klasörüne koy, gerisini {app} halleder.",
   "setup.ready.open": "Klasörü aç",
@@ -12886,6 +12919,8 @@ const zh: Dictionary = {
   "merge.confirm": "合并",
   "merge.chooseOther": "选择其他文件夹",
   "merge.host": "它们会上传到 {host}。",
+  "setup.folderAsk.body": "其中的所有内容都会加密上传到 {host}，并出现在其他设备上。",
+  "setup.folderAsk.confirm": "上传",
   "setup.ready.title": "一切就绪",
   "setup.ready.body": "把文件放进文件夹，其余的交给 {app}。",
   "setup.ready.open": "打开文件夹",

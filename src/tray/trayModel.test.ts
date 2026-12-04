@@ -58,6 +58,8 @@ function subLabels(menu: readonly TrayMenuItem[], label: string): string[] {
 describe("tray state", () => {
   it("shows one state for the whole app, the most urgent", () => {
     expect(trayState(snap("setup"), NOW, false).kind).toBe("setup");
+    // The account exists, the setup's folder step is still open.
+    expect(trayState({ ...snap("setup"), setup: "folder" }, NOW, false).kind).toBe("setup");
     expect(trayState(snap("massDelete"), NOW, false).kind).toBe("attention");
     expect(trayState(snap("incomingDelete"), NOW, false).kind).toBe("attention");
     expect(trayState(snap("paused"), NOW, false).kind).toBe("paused");

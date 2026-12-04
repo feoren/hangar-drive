@@ -255,7 +255,11 @@ export class MockBackend implements Backend {
   /** Conflict versions that changed on the disk since the list (`editConflictVersion`). */
   private readonly editedVersions = new Set<string>();
   /** Places handed out with a token, as the shell keeps them (security review L2). */
-  private places = new Map<string, { path: string; name: string }>();
+  /** `kind`: what a picked folder is for, or "proposed" for a place the backend proposed. */
+  private places = new Map<
+    string,
+    { path: string; name: string; kind: PickPurpose["kind"] | "proposed" }
+  >();
   /** The place for new folders the person chose in the settings; null is the default. */
   private chosenLocation: string | null = null;
   private hiddenTrash = new Set<string>();
@@ -614,14 +618,21 @@ export class MockBackend implements Backend {
   }
 
   /** Hands out a place under a fresh token. */
-  private place(path: string, name: string): FolderPlace {
+  private place(
+    path: string,
+    name: string,
+    kind: PickPurpose["kind"] | "proposed" = "proposed",
+  ): FolderPlace {
     const token = this.id("place");
-    this.places.set(token, { path, name });
+    this.places.set(token, { path, name, kind });
     return { path, name, token };
   }
 
   /** The place a token names; an unknown token is refused like the shell does. */
-  private placeOf(token: string, command: string): { path: string; name: string } {
+  private placeOf(
+    token: string,
+    command: string,
+  ): { path: string; name: string; kind: PickPurpose["kind"] | "proposed" } {
     const found = this.places.get(token);
     if (!found) throw new BackendError("unexpected", command, "unknown place token");
     return found;
@@ -790,6 +801,12 @@ export class MockBackend implements Backend {
     if (this.state.setup === "done" && this.controls.nativeConfirm === "no") return "declined";
     this.state.recoveryCreated = this.now();
     this.state.recoveryReminder = { due: false, reason: null };
+    // As the engine: the confirmed group of a new setup creates the account, and the setup goes
+    // on with its last step, the first folder (`setup: "folder"`).
+    if (this.state.setup === "needed") {
+      this.state.setup = "folder";
+      this.emitSnapshot();
+    }
     // As the engine: a confirmed code ends "no valid recovery code".
     if (this.state.warnings.some((warning) => warning.kind === "noRecoveryCode")) {
       this.state.warnings = this.state.warnings.filter(
@@ -822,11 +839,17 @@ export class MockBackend implements Backend {
       case "cancel":
         return { kind: "cancelled" };
       case "ok":
-        return purpose.kind === "new"
-          ? { kind: "picked", ...this.place(`${fx.HOME}\\Projekte 2027`, "Projekte 2027") }
-          : { kind: "picked", ...this.place(`${fx.HOME}\\Neu`, "Neu") };
+        return purpose.kind === "new" || purpose.kind === "setup"
+          ? {
+              kind: "picked",
+              ...this.place(`${fx.HOME}\\Projekte 2027`, "Projekte 2027", purpose.kind),
+            }
+          : { kind: "picked", ...this.place(`${fx.HOME}\\Neu`, "Neu", purpose.kind) };
       case "existing":
-        return { kind: "picked", ...this.place(`${fx.HOME}\\Bilder`, "Bilder") };
+        return {
+          kind: "picked",
+          ...this.place(`${fx.HOME}\\Bilder`, "Bilder", purpose.kind),
+        };
       default:
         return {
           kind: "refused",
@@ -845,8 +868,10 @@ export class MockBackend implements Backend {
     return this.controls.localFiles;
   }
 
-  async finishSetup(token: string): Promise<void> {
+  async finishSetup(token: string): Promise<Confirmation> {
     await this.call("finishSetup");
+    // As the shell: a first folder that holds files is added only after a native yes.
+    if (this.declinesJoin(token)) return "declined";
     const { path, name } = this.placeOf(token, "finishSetup");
     this.places.delete(token);
     const fresh = baseState(this.now());
@@ -880,6 +905,7 @@ export class MockBackend implements Backend {
     };
     this.state.sync.lastFile = null;
     this.emitSnapshot();
+    return "confirmed";
   }
 
   async scanWithCamera(): Promise<string | null> {
@@ -1149,7 +1175,10 @@ export class MockBackend implements Backend {
 
   async addFolder(token: string): Promise<void> {
     await this.call("addFolder");
-    const { path, name } = this.placeOf(token, "addFolder");
+    const { path, name, kind } = this.placeOf(token, "addFolder");
+    // As the shell: only a folder picked as another folder of this device (security review L2).
+    if (kind !== "new")
+      throw new BackendError("unexpected", "addFolder", "place of another purpose");
     this.places.delete(token);
     this.state.folders = [
       ...this.state.folders,
@@ -1167,7 +1196,13 @@ export class MockBackend implements Backend {
         excludedCount: 0,
       },
     ];
+    this.firstFolderAdded();
     this.emitSnapshot();
+  }
+
+  /** As the engine: the first folder this device adds, whichever way, ends the setup. */
+  private firstFolderAdded(): void {
+    if (this.state.setup === "folder") this.state.setup = "done";
   }
 
   async addAccountFolder(folderId: FolderId, token: string): Promise<JoinOutcome> {
@@ -1195,6 +1230,7 @@ export class MockBackend implements Backend {
         excludedCount: 0,
       },
     ];
+    this.firstFolderAdded();
     this.emitSnapshot();
     return "joined";
   }

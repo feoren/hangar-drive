@@ -1155,11 +1155,18 @@ and atime. Everything in this subsection is a conclusion of this ADR.
 | Junctions, mount points and other reparse points on Windows | not synced and never followed. This includes other providers' cloud placeholders, so a scan never starts their download |
 | Hardlinks | every name is synced as an independent file; the link is not kept, and equal content dedups to the same objects. The local index groups names that share a file ID, so a change through one name rehashes all of them, and a second name is never taken for a move |
 | FIFOs, sockets, device nodes | not synced |
-| Built-in ignore list | never added to a tree: `desktop.ini`, `Thumbs.db`, `ehthumbs.db`, `.DS_Store`, names starting with `._`, `Icon\r`, `$RECYCLE.BIN`, `System Volume Information`, `.Trashes`, `.Spotlight-V100`, `.fseventsd`, Office owner files `~$*`, Office temporary files `~*.tmp`, LibreOffice lock files `.~lock.*#`, `.hangar-drive` at the sync root, and `.git` at every depth (amendment 2026-11-28 "Git repositories are never synced") |
+| Built-in ignore list | never added to a tree: `desktop.ini`, `Thumbs.db`, `ehthumbs.db`, `.DS_Store`, names starting with `._`, `Icon\r`, `$RECYCLE.BIN`, `System Volume Information`, `.Trashes`, `.Spotlight-V100`, `.fseventsd`, Office owner files `~$*`, Office temporary files `~*.tmp`, LibreOffice lock files `.~lock.*#`, `.hangar-drive` at every depth (security review 2026-12-03, before that only at the sync root), and `.git` at every depth (amendment 2026-11-28 "Git repositories are never synced") |
 
 - **Reserved directory:** `.hangar-drive` at the sync root holds the root marker and the
   temporary download files. It lies on the same volume as the files, so the final rename is
-  atomic. It is never synced.
+  atomic. It is never synced. Since the security review of 2026-12-03 the name is ignored at
+  every depth, including its case variants (`is_reserved_dir` in
+  `crates/hangar-drive-protocol/src/name.rs`): below the root it is the data of an earlier sync
+  root (marker, quarantine) that became part of a folder, for example the account folders of a
+  device that was reset and set up again below `~/Hangar Drive`. A pure name rule keeps the scan,
+  the trees of other devices and every view deciding the same. What devices before 0.2.3
+  uploaded of such a directory stays on the server, carried over like an old `.git`
+  (`crates/hangar-drive-sync/src/ignored.rs`), so the rule never reads as a delete.
 - **Part of the protocol:** the ignore list and the exclusion rules live in
   `hangar-drive-protocol` and change only with the protocol version, so every device decides
   the same and no device uploads what another ignores.
@@ -6134,3 +6141,29 @@ hand: [[windows-explorer-integration]].
   common virus scanners.
 
 **Evidence.** [[cfapi-explorer-research]], [[shell-verb-appliesto-docs]].
+
+## Amendment 2026-12-03: the setup's folder step survives the account
+
+**Context.** The confirmed check group creates the account (ux-concept 4.2.1). The snapshot said
+`setup: "done"` from then on, so the window left the setup right after step 2, and step 3 (the
+first folder, with its native question before files already in it are uploaded) never showed.
+
+**Decision.** The snapshot's `setup` has three values: `needed` (no account), `folder` (this
+device created a new account through the setup and has added no folder yet) and `done`
+(`SetupState` in `crates/hangar-drive-sync/src/api.rs`). The engine stores
+`first_folder_pending` with its state: set when `confirm_recovery_group` creates the account,
+cleared by the first folder this device attaches, by any command (`EngineCore::attach`), and
+gone with the account. The window shows step 3 for `folder`, also after a reload or a restart.
+
+**Consequences.**
+- Pairing and the recovery have their own folder steps and never set the note: they are `done`
+  once they joined, with or without a folder.
+- State written by an earlier version reads `false` (`#[serde(default)]`): a device that made
+  its account under the old rule and has no folder stays `done` instead of landing in the setup
+  after an update.
+- A folder another program hands over (ADR 0004) is taken in the `folder` state as on a set-up
+  device, after its own native question; as the first folder it ends the setup.
+
+**Evidence.** `crates/hangar-drive-sync/tests/setup_state.rs` (needed, folder, done across a
+restart; an account folder ends the step; a paired device; state of an earlier version),
+`src/setup/SetupFlow.test.tsx` ("folder step").

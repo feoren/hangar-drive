@@ -18,9 +18,20 @@
 //! The default place is itself the first folder of a new account, as it always was. A chosen
 //! place is a container: the first folder is a new folder in it, so a place that holds files
 //! already is never uploaded as a whole.
+//!
+//! A proposal ([`Proposal`]) is only a name until the person takes it, and on a computer with
+//! several accounts another account with write access to the place could put a folder, a
+//! symbolic link or a junction there first, which would lead the new folder into a folder of
+//! its own (security review 2026-12-03). So [`create`] makes the folder itself, with one
+//! `create_dir` that fails on anything already there, and refuses what is a link or reparse
+//! point afterwards. A new folder whose name was taken meanwhile gets the next free number
+//! instead, as a fresh proposal would. Only the default place may exist already (after "Reset
+//! this device" it still holds the files): it lies in the home folder, where no other account
+//! may create anything, and it is taken as it is, if it is a plain folder.
 
 use std::path::{Path, PathBuf};
 
+use hangar_drive_sync::api::FolderRefusalView;
 use hangar_drive_sync::roots::{self, RootError};
 use serde::Serialize;
 
@@ -67,14 +78,186 @@ impl FolderLocation {
     /// The place of the first folder of a new account (module docs): the default place itself,
     /// or a new folder `Hangar Drive` in a chosen place, numbered past the names in use. Reads
     /// the disk: call it off the async workers. `None` only when every numbered name is taken.
-    pub fn first_folder(&self) -> Option<PathBuf> {
+    pub fn first_folder(&self) -> Option<Proposal> {
         match self {
             Self::Chosen(place) => {
-                crate::commands::proposed_place(place, crate::platform::APP_FOLDER, Path::exists)
+                let name = crate::platform::APP_FOLDER;
+                crate::commands::proposed_place(place, name, occupied).map(|path| Proposal::New {
+                    base: place.clone(),
+                    name: name.to_owned(),
+                    path,
+                })
             }
-            other => Some(other.base().to_path_buf()),
+            other => Some(Proposal::Default(other.base().to_path_buf())),
         }
     }
+}
+
+/// A place the app proposes for a folder that does not sync yet (module docs), as opposed to a
+/// folder the person picked in the folder dialog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Proposal {
+    /// The default place itself, the first folder of a new account without a usable chosen
+    /// place. It may exist already and is then taken as it is, if it is a plain folder.
+    Default(PathBuf),
+    /// A new folder in `base`, named after `name` ([`crate::commands::proposed_place`]); `path`
+    /// is the free name when it was proposed.
+    New {
+        base: PathBuf,
+        name: String,
+        path: PathBuf,
+    },
+}
+
+impl Proposal {
+    /// The place as proposed and shown.
+    pub fn path(&self) -> &Path {
+        match self {
+            Self::Default(path) | Self::New { path, .. } => path,
+        }
+    }
+}
+
+/// Whether anything at all stands at `path`, a link whose target is gone included
+/// ([`Path::exists`] follows links and misses that one).
+pub fn occupied(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok()
+}
+
+/// A proposed folder [`create`] made ready to sync.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Created {
+    /// The folder to sync: the proposed place, or the next free name if that was taken.
+    pub path: PathBuf,
+    /// `create` made the folder just now (it is empty); `false` for a default place that was
+    /// there already.
+    pub fresh: bool,
+}
+
+/// Takes a folder [`create`] made just now away again unless [`FreshFolder::keep`] is called:
+/// a setup or join that fails or ends on a "no" at any later step (counting, asking, a token
+/// used up meanwhile, the engine) leaves no empty folder behind, and the next try finds the
+/// proposed name free again (security review 2026-12-03, L3). It works in `Drop`, so every early
+/// return is covered, a cancelled command too. `remove_dir` takes only an empty folder, so
+/// anything put in it meanwhile stays; a place that was there already is never touched.
+#[must_use = "dropping it removes the fresh folder"]
+#[derive(Debug)]
+pub struct FreshFolder(Option<PathBuf>);
+
+impl FreshFolder {
+    pub fn of(created: &Created) -> Self {
+        Self(created.fresh.then(|| created.path.clone()))
+    }
+
+    /// The folder syncs now: it stays.
+    pub fn keep(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for FreshFolder {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            // One call on an empty folder; `Drop` cannot wait for a blocking task.
+            let _ = std::fs::remove_dir(path);
+        }
+    }
+}
+
+/// Why a proposed folder was not created.
+#[derive(Debug, thiserror::Error)]
+pub enum NotCreated {
+    /// The engine refuses the place as a sync root.
+    #[error("the place is refused: {0:?}")]
+    Refused(FolderRefusalView),
+    /// A symbolic link, a junction or another reparse point, or something other than a folder,
+    /// stands at the place.
+    #[error("the place is not a plain folder")]
+    NotAFolder,
+    /// Every numbered name is taken.
+    #[error("no free name for the folder")]
+    NoFreeName,
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+}
+
+/// Creates the folder of `proposal` (module docs): checks every place with `refusal` (the
+/// engine's root check, [`hangar_drive_sync::engine::EngineCore::check_folder`]) before
+/// anything is created there, creates the folder above it as before if it is missing, then the
+/// folder itself with `create_dir`, and refuses it unless it is a plain folder. A new folder
+/// whose name was taken meanwhile moves on to the next free number; a default place that exists
+/// already is taken if it is a plain folder. Reads and writes the disk: call it off the async
+/// workers.
+pub fn create(
+    proposal: &Proposal,
+    mut refusal: impl FnMut(&Path) -> Option<FolderRefusalView>,
+) -> Result<Created, NotCreated> {
+    match proposal {
+        Proposal::Default(path) => {
+            let fresh = make_dir(path, &mut refusal)?;
+            plain_folder(path)?;
+            Ok(Created {
+                path: path.clone(),
+                fresh,
+            })
+        }
+        Proposal::New { base, name, path } => {
+            let mut candidate = path.clone();
+            for _ in 0..crate::commands::PROPOSAL_TRIES {
+                if make_dir(&candidate, &mut refusal)? {
+                    plain_folder(&candidate)?;
+                    return Ok(Created {
+                        path: candidate,
+                        fresh: true,
+                    });
+                }
+                candidate = crate::commands::proposed_place(base, name, occupied)
+                    .ok_or(NotCreated::NoFreeName)?;
+            }
+            Err(NotCreated::NoFreeName)
+        }
+    }
+}
+
+/// Checks `path` as a sync root and creates it: `true` when this call made it, `false` when
+/// something stood there already.
+fn make_dir(
+    path: &Path,
+    refusal: &mut impl FnMut(&Path) -> Option<FolderRefusalView>,
+) -> Result<bool, NotCreated> {
+    if let Some(view) = refusal(path) {
+        return Err(NotCreated::Refused(view));
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    match std::fs::create_dir(path) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Refuses `path` unless it is a plain folder: no symbolic link, no junction or other reparse
+/// point, which the engine would follow to wherever it leads.
+fn plain_folder(path: &Path) -> Result<(), NotCreated> {
+    let meta = std::fs::symlink_metadata(path)?;
+    if meta.file_type().is_symlink() || reparse_point(&meta) || !meta.is_dir() {
+        return Err(NotCreated::NotAFolder);
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn reparse_point(meta: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt as _;
+    meta.file_attributes() & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT
+        != 0
+}
+
+#[cfg(not(windows))]
+fn reparse_point(_meta: &std::fs::Metadata) -> bool {
+    false
 }
 
 /// Why a place cannot take new folders; the window words it like a refused picked folder.
@@ -156,13 +339,16 @@ pub fn check_place(place: &Path, synced: &[(String, PathBuf)]) -> Result<PathBuf
 }
 
 /// Whether a name on the way is a folder's reserved `.hangar-drive`, also one of a folder that
-/// no longer syncs. Compared without regard to ASCII case on every platform: refusing a
-/// `.Hangar-Drive` on a case-sensitive disk costs nothing.
+/// no longer syncs. The sync's own rule decides ([`is_reserved_dir`], with the case variants a
+/// case-insensitive disk folds onto the name), on every platform: refusing a `.Hangar-Drive` on
+/// a case-sensitive disk costs nothing.
+///
+/// [`is_reserved_dir`]: hangar_drive_protocol::name::is_reserved_dir
 fn in_reserved_dir(path: &Path) -> bool {
     path.components().any(|component| match component {
-        std::path::Component::Normal(name) => name
-            .to_string_lossy()
-            .eq_ignore_ascii_case(hangar_drive_protocol::name::RESERVED_ROOT_DIR),
+        std::path::Component::Normal(name) => {
+            hangar_drive_protocol::name::is_reserved_dir(&name.to_string_lossy())
+        }
         _ => false,
     })
 }
@@ -188,9 +374,43 @@ fn takes_new_folders(dir: &Path) -> bool {
     }
 }
 
+/// Links to folders for the tests, made the way another local account could make them.
+#[cfg(test)]
+pub mod test_links {
+    use std::path::Path;
+
+    /// Puts a link at `link` that leads to the folder `target`: a symbolic link on Unix, a
+    /// junction on Windows, which any account may create without a privilege.
+    pub fn link_to(target: &Path, link: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+        #[cfg(windows)]
+        {
+            // `mklink` is a built-in of cmd; the paths go as separate arguments.
+            let made = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(link)
+                .arg(target)
+                .output()
+                .unwrap();
+            assert!(made.status.success(), "{made:?}");
+        }
+    }
+
+    /// Removes the link itself, never what it leads to.
+    pub fn unlink(link: &Path) {
+        // A junction is removed as a directory, a symbolic link on Unix as a file.
+        if std::fs::remove_dir(link).is_err() {
+            std::fs::remove_file(link).unwrap();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::test_links::{link_to, unlink};
     use super::*;
+    use hangar_drive_sync::api::FolderRefusal;
 
     fn dir(name: &str) -> PathBuf {
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -209,7 +429,7 @@ mod tests {
         assert_eq!(location, FolderLocation::Standard(standard.clone()));
         assert_eq!(location.base(), standard);
         // The default place is the first folder itself, as it always was.
-        assert_eq!(location.first_folder(), Some(standard));
+        assert_eq!(location.first_folder(), Some(Proposal::Default(standard)));
     }
 
     // Security review 0.2.3: a chosen place is a container. The first folder of a new account
@@ -224,12 +444,19 @@ mod tests {
         let location = FolderLocation::resolve(Some(&chosen), standard.clone(), &[]);
         assert_eq!(location, FolderLocation::Chosen(chosen.clone()));
         let first = location.first_folder().unwrap();
-        assert_eq!(first, chosen.join("Hangar Drive (2)"));
-        assert!(!first.exists());
+        assert_eq!(
+            first,
+            Proposal::New {
+                base: chosen.clone(),
+                name: "Hangar Drive".into(),
+                path: chosen.join("Hangar Drive (2)")
+            }
+        );
+        assert!(!first.path().exists());
         // A place that is gone gives the default back, like no choice.
         std::fs::remove_dir_all(&chosen).unwrap();
         let location = FolderLocation::resolve(Some(&chosen), standard.clone(), &[]);
-        assert_eq!(location.first_folder(), Some(standard));
+        assert_eq!(location.first_folder(), Some(Proposal::Default(standard)));
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -258,7 +485,10 @@ mod tests {
                 place.display()
             );
             assert_eq!(location.base(), standard);
-            assert_eq!(location.first_folder(), Some(standard.clone()));
+            assert_eq!(
+                location.first_folder(),
+                Some(Proposal::Default(standard.clone()))
+            );
         }
         // The same place is fine while its folder does not sync.
         assert_eq!(
@@ -341,6 +571,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    // The place check and the sync decide alike which name is the reserved directory, the
+    // variants beyond ASCII case included (security review 2026-12-03, I3).
+    #[test]
+    fn the_reserved_directory_is_the_one_the_sync_ignores() {
+        for name in [".hangar-drive", ".HANGAR-DRIVE", ".hangar-dr\u{131}ve"] {
+            let path = Path::new("Old").join(name).join("trash");
+            assert!(in_reserved_dir(&path), "{name:?}");
+        }
+        for name in [".hangar-drives", "hangar-drive", ".hangar-drive-check-00"] {
+            assert!(!in_reserved_dir(&Path::new("Old").join(name)), "{name:?}");
+        }
+    }
+
     #[test]
     fn the_rules_of_a_picked_folder_apply() {
         let base = dir("location-rules");
@@ -368,6 +611,208 @@ mod tests {
             .map(Path::to_path_buf)
             .unwrap_or_default();
         assert_eq!(check(&root, &[]), Err(Refusal::Root.into()));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    fn no_refusal(_: &Path) -> Option<FolderRefusalView> {
+        None
+    }
+
+    fn entries(dir: &Path) -> Vec<std::ffi::OsString> {
+        let mut names: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        names.sort();
+        names
+    }
+
+    // Security review 2026-12-03: a proposed new folder is made by this call. A folder or a link
+    // that another account put under the proposed name meanwhile is never taken: the folder gets
+    // the next free number, as a fresh proposal would, and nothing is written where a link leads.
+    #[test]
+    fn a_proposed_new_folder_is_made_here_and_never_taken_over() {
+        let base = dir("create-new");
+        let place = base.join("Sync");
+        let theirs = base.join("Theirs");
+        std::fs::create_dir_all(&place).unwrap();
+        std::fs::create_dir_all(&theirs).unwrap();
+        let proposal = |name: &str| Proposal::New {
+            base: place.clone(),
+            name: name.to_owned(),
+            path: place.join(name),
+        };
+        // Nothing there: made just now.
+        assert_eq!(
+            create(&proposal("Docs"), no_refusal).unwrap(),
+            Created {
+                path: place.join("Docs"),
+                fresh: true
+            }
+        );
+        // A plain folder under the name, with a file in it: the next number, the folder stays.
+        std::fs::create_dir(place.join("Notes")).unwrap();
+        std::fs::write(place.join("Notes").join("planted.txt"), b"marker").unwrap();
+        let made = create(&proposal("Notes"), no_refusal).unwrap();
+        assert_eq!(made.path, place.join("Notes (2)"));
+        assert!(made.fresh);
+        assert_eq!(entries(&place.join("Notes")), ["planted.txt"]);
+        // A link to another account's folder: never followed, also once its target is gone.
+        link_to(&theirs, &place.join("Photos"));
+        let made = create(&proposal("Photos"), no_refusal).unwrap();
+        assert_eq!(made.path, place.join("Photos (2)"));
+        assert!(
+            entries(&theirs).is_empty(),
+            "nothing written where the link leads"
+        );
+        let gone = base.join("Gone");
+        std::fs::create_dir(&gone).unwrap();
+        link_to(&gone, &place.join("Music"));
+        std::fs::remove_dir(&gone).unwrap();
+        assert!(!place.join("Music").exists() && occupied(&place.join("Music")));
+        let made = create(&proposal("Music"), no_refusal).unwrap();
+        assert_eq!(made.path, place.join("Music (2)"));
+        for made in ["Docs", "Notes (2)", "Photos (2)", "Music (2)"] {
+            let meta = std::fs::symlink_metadata(place.join(made)).unwrap();
+            assert!(meta.is_dir() && !meta.file_type().is_symlink(), "{made}");
+            assert!(entries(&place.join(made)).is_empty(), "{made}");
+        }
+        unlink(&place.join("Photos"));
+        unlink(&place.join("Music"));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    // The default place may exist already (after "Reset this device" it holds the files) and is
+    // then taken as it is; a link or a file in its place is refused, and nothing is created.
+    #[test]
+    fn the_default_place_is_made_or_taken_only_as_a_plain_folder() {
+        let base = dir("create-default");
+        let default = base.join("Default");
+        let proposal = Proposal::Default(default.clone());
+        assert_eq!(
+            create(&proposal, no_refusal).unwrap(),
+            Created {
+                path: default.clone(),
+                fresh: true
+            }
+        );
+        std::fs::write(default.join("notes.txt"), b"marker").unwrap();
+        assert_eq!(
+            create(&proposal, no_refusal).unwrap(),
+            Created {
+                path: default.clone(),
+                fresh: false
+            }
+        );
+        std::fs::remove_dir_all(&default).unwrap();
+        let theirs = base.join("Theirs");
+        std::fs::create_dir(&theirs).unwrap();
+        link_to(&theirs, &default);
+        assert!(matches!(
+            create(&proposal, no_refusal),
+            Err(NotCreated::NotAFolder)
+        ));
+        assert!(entries(&theirs).is_empty());
+        unlink(&default);
+        std::fs::write(&default, b"marker").unwrap();
+        assert!(matches!(
+            create(&proposal, no_refusal),
+            Err(NotCreated::NotAFolder)
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    // Security review L4 still holds: every place is checked before anything is created there,
+    // the next free number of a taken name too.
+    #[test]
+    fn a_refused_place_is_never_created() {
+        let base = dir("create-refused");
+        let view = FolderRefusalView {
+            reason: FolderRefusal::System,
+            folder: None,
+        };
+        let missing = base.join("Missing");
+        for proposal in [
+            Proposal::Default(missing.join("A")),
+            Proposal::New {
+                base: missing.clone(),
+                name: "B".into(),
+                path: missing.join("B"),
+            },
+        ] {
+            let result = create(&proposal, |_| Some(view.clone()));
+            assert!(
+                matches!(&result, Err(NotCreated::Refused(v)) if *v == view),
+                "{result:?}"
+            );
+            assert!(
+                !missing.exists(),
+                "nothing created, not even the folder above"
+            );
+        }
+        std::fs::create_dir(base.join("C")).unwrap();
+        let mut checked = Vec::new();
+        let proposal = Proposal::New {
+            base: base.clone(),
+            name: "C".into(),
+            path: base.join("C"),
+        };
+        create(&proposal, |p| {
+            checked.push(p.to_path_buf());
+            None
+        })
+        .unwrap();
+        assert_eq!(checked, [base.join("C"), base.join("C (2)")]);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A step after `create` the way the setup and the join go: kept only when nothing failed.
+    fn later_steps(created: &Created, fails: bool) -> Result<(), &'static str> {
+        let fresh = FreshFolder::of(created);
+        if fails {
+            Err("asking failed")?;
+        }
+        fresh.keep();
+        Ok(())
+    }
+
+    // Security review 2026-12-03, L3: a folder made just now is taken away again on every way
+    // out but success, and nothing else ever is.
+    #[test]
+    fn a_fresh_folder_goes_again_unless_it_is_kept() {
+        let base = dir("create-fresh");
+        let new = |name: &str| Proposal::New {
+            base: base.clone(),
+            name: name.into(),
+            path: base.join(name),
+        };
+        let failed = create(&new("Failed"), no_refusal).unwrap();
+        assert!(failed.fresh);
+        assert!(later_steps(&failed, true).is_err());
+        assert!(!failed.path.exists(), "an error leaves no empty folder");
+        drop(FreshFolder::of(
+            &create(&new("Dropped"), no_refusal).unwrap(),
+        ));
+        assert!(
+            !base.join("Dropped").exists(),
+            "neither does a cancelled step"
+        );
+
+        let kept = create(&new("Kept"), no_refusal).unwrap();
+        later_steps(&kept, false).unwrap();
+        assert!(kept.path.is_dir(), "a folder that syncs stays");
+        // Something put in the new folder meanwhile stays with it.
+        let filled = create(&new("Filled"), no_refusal).unwrap();
+        std::fs::write(filled.path.join("note.txt"), b"marker").unwrap();
+        assert!(later_steps(&filled, true).is_err());
+        assert!(filled.path.join("note.txt").exists());
+        // A default place that was there already is never taken away.
+        let existing = base.join("Existing");
+        std::fs::create_dir(&existing).unwrap();
+        let taken = create(&Proposal::Default(existing.clone()), no_refusal).unwrap();
+        assert!(!taken.fresh);
+        assert!(later_steps(&taken, true).is_err());
+        assert!(existing.is_dir());
         let _ = std::fs::remove_dir_all(&base);
     }
 

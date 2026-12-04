@@ -14,6 +14,7 @@ import type {
   RecoveryReminder,
   RemovedHead,
   ServerNotice,
+  Snapshot,
   Settings,
   Storage,
   SyncSummary,
@@ -25,7 +26,7 @@ import * as fx from "./fixtures";
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 
 export interface MockState {
-  setup: "needed" | "done";
+  setup: Snapshot["setup"];
   sync: Mutable<SyncSummary>;
   folders: Folder[];
   activity: ActivityEntry[];
@@ -63,6 +64,7 @@ export const START_LINKS = {
 export const SCENARIOS = [
   { id: "upToDate", label: "Up to date" },
   { id: "setup", label: "First start (setup)" },
+  { id: "setupFolder", label: "Setup restarted at the folder step" },
   { id: "empty", label: "No folder yet" },
   { id: "syncing", label: "Syncing 120 files" },
   { id: "preparing", label: "Large folders being prepared (38 %)" },
@@ -508,6 +510,14 @@ export function scenarioState(id: ScenarioId, now: Millis): MockState {
       break;
     case "setup":
       setupState(state);
+      break;
+    case "setupFolder":
+      // As after a restart in the setup's last step: the account exists, no folder yet.
+      state.setup = "folder";
+      state.folders = [];
+      state.activity = [];
+      state.sync.lastSync = null;
+      state.sync.lastFile = null;
       break;
     case "empty":
       state.folders = [];

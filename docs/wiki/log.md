@@ -350,3 +350,9 @@ The conflicts window compares text and image versions side by side before one is
 per version refuses a keep after a change (N1), the list deletes only the copies it showed (H1),
 limits on size and pixels hold for every JPEG frame (M1, R1), and invisible characters are named
 (N2). Pages: [[ux-concept]] (7.1, 13.6).
+
+## [2026-12-03] update | Setup asks before uploading a first folder and keeps its folder step
+The first folder of the setup asks natively before files already in it are uploaded, proposed
+places are created new only, and the reserved .hangar-drive directory is ignored at every depth.
+SetupState gains `folder` (engine note first_folder_pending, kept across restarts); the window
+shows step 3 for it. Pages: [[ux-concept]] (4.2.1), [[0001-foundation]] (amendment 2026-12-03).

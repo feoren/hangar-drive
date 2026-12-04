@@ -207,10 +207,13 @@ function Shell({
   const state = useComputedTrayState(snapshot);
   const preparations = useComputedPreparations(snapshot);
   const [focus, setFocus] = useState<FocusRequest>({ warningId: null, at: 0 });
-  // Keeps the setup on screen for "All set" after the account came into being.
+  // Keeps the setup on screen for "All set" after the first folder came. Up to then the setup
+  // state itself does (`setup: "folder"`), so a first folder that comes another way, handed over
+  // by another program, ends the setup as the engine says.
   const [holdSetup, setHoldSetup] = useState(false);
   const t = useT();
-  const inSetup = snapshot.setup === "needed" || holdSetup;
+  // "folder": the account exists, the setup's last step is still open (UX 4.2 step 3).
+  const inSetup = snapshot.setup !== "done" || holdSetup;
   // A link belongs to the view that was on screen when it came: the setup reads it, a set-up
   // window says it is not needed here. Decided once, so finishing the setup does not replay it.
   const [route, setRoute] = useState<{ link: IncomingLink; setup: boolean } | null>(null);

@@ -5,7 +5,8 @@
 //! disconnecting this device, taking a renewed recovery code, continuing a folder with an older
 //! state, taking in the changes of a removed device, deleting many files, sending or taking back
 //! files that look encrypted, turning autostart off,
-//! installing an update, joining a place that already holds files, syncing a folder another
+//! installing an update, joining a place that already holds files, uploading what the first
+//! folder of a new account holds already, syncing a folder another
 //! program proposed (ADR 0004), resetting a folder to an
 //! earlier state, removing old devices after a recovery and naming a device like another one
 //! of the account (follow-up check N-1, N-2, skeleton check). The backend asks in a
@@ -447,6 +448,23 @@ pub fn join_folder(
         ],
         "merge.confirm",
         "merge.chooseOther",
+    )
+}
+
+/// "This folder already holds files" for the first folder of a new account (the default place
+/// after "Reset this device", or a folder from the dialog), with the place, the number of files
+/// and the server they are uploaded to. "No" keeps the setup in its step.
+pub fn first_folder(language: &str, path: &str, count: u64, host: &str) -> Confirm {
+    let params = Params::from([("count", count.to_string()), ("host", host.to_owned())]);
+    question(
+        language,
+        &[
+            counted(language, "merge.title", count, &params),
+            texts::isolate_name(path),
+            filled(language, "setup.folderAsk.body", &params),
+        ],
+        "setup.folderAsk.confirm",
+        "common.cancel",
     )
 }
 
@@ -1225,6 +1243,17 @@ mod tests {
         assert_eq!(c.yes, "Zusammenführen");
         assert_eq!(c.no, "Anderen Ordner wählen");
 
+        // The first folder of a new account: the place, the number in its plural form and the
+        // server; "no" only cancels.
+        let c = first_folder("de", "C:\\Users\\x\\Hangar Drive", 1, "drive.example");
+        assert!(c.message.contains("1 Datei"), "{}", c.message);
+        assert!(c.message.contains("C:\\Users\\x\\Hangar Drive"));
+        assert!(c.message.contains("drive.example"));
+        assert_eq!(c.yes, "Hochladen");
+        assert_eq!(c.no, "Abbrechen");
+        let c = first_folder("ru", "/home/x/Hangar Drive", 5, "h");
+        assert!(c.message.contains("5 файлов"), "{}", c.message);
+
         for lang in texts::LANGUAGES {
             for c in [
                 remove_device(lang, "X"),
@@ -1249,6 +1278,8 @@ mod tests {
                 install_update(lang, "1.0.0"),
                 removal_reported(lang),
                 join_folder(lang, "/home/x/F", "F", 2, "h"),
+                first_folder(lang, "/home/x/F", 1, "h"),
+                first_folder(lang, "/home/x/F", 2, "h"),
             ] {
                 assert!(complete(&c), "{lang}: {c:?}");
             }

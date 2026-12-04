@@ -302,6 +302,17 @@ describe("places by token (security review L2)", () => {
     await expect(mock.addFolder(picked.token)).rejects.toBeInstanceOf(BackendError);
   });
 
+  it("adds only a folder picked as a new folder", async () => {
+    const mock = new MockBackend();
+    const setup = await mock.pickFolder({ kind: "setup" });
+    const account = await mock.pickFolder({ kind: "account", folderId: "f-photos" });
+    const proposed = await mock.defaultFolderPlace();
+    if (setup.kind !== "picked" || account.kind !== "picked") throw new Error("expected places");
+    for (const token of [setup.token, account.token, proposed.token]) {
+      await expect(mock.addFolder(token)).rejects.toBeInstanceOf(BackendError);
+    }
+  });
+
   it("proposes account folders with a token each and joins by token", async () => {
     const mock = new MockBackend({ scenario: "setup" });
     const { folders } = await mock.listAccountFolders();

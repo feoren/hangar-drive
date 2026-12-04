@@ -72,7 +72,7 @@ export class SyncHysteresis {
  * output of the hysteresis for `pendingFiles > 0`.
  */
 export function trayState(snapshot: Snapshot, now: Millis, syncingShown: boolean): TrayState {
-  if (snapshot.setup === "needed") return { kind: "setup" };
+  if (snapshot.setup !== "done") return { kind: "setup" };
   if (anyAttention(snapshot, now)) return { kind: "attention" };
   const state = workState(snapshot, syncingShown);
   const { changing } = snapshot.sync;

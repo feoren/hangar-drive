@@ -433,7 +433,12 @@ export interface Environment {
 }
 
 export interface Snapshot {
-  readonly setup: "needed" | "done";
+  /**
+   * "needed": no account yet. "folder": this device made a new account through the setup and has
+   * no folder yet, so the setup goes on with its last step (UX 4.2 step 3), also after a restart.
+   * "done": set up.
+   */
+  readonly setup: "needed" | "folder" | "done";
   readonly sync: SyncSummary;
   readonly folders: readonly Folder[];
   /** Newest first, at most 50. */
@@ -566,8 +571,16 @@ export type PickResult =
       readonly folder: string | null;
     };
 
+/**
+ * What a folder from `pickFolder` is for. Its token keeps it, and the backend uses the folder for
+ * nothing else: "new" only in `addFolder`, "setup" only in `finishSetup`, "account" only in
+ * `addAccountFolder` and `joinFolders` for that very folder.
+ */
 export type PickPurpose =
+  /** Another folder of this device. */
   | { readonly kind: "new" }
+  /** The first folder of a new account (setup step 3). */
+  | { readonly kind: "setup" }
   /** A place for an account folder that comes to this device. */
   | { readonly kind: "account"; readonly folderId: FolderId }
   /** The new place of a missing folder; the marker must match. */
@@ -577,6 +590,9 @@ export type PickPurpose =
  * A place on disk the backend handed out. `token` names it in `countLocalFiles`, `finishSetup`,
  * `addFolder`, `addAccountFolder` and `joinFolders`; `path` and `name` are only shown. The token
  * from `findMissingFolder` is empty: the folder has moved already, there is nothing to name.
+ * `addFolder` takes only a folder from `pickFolder` picked as "new"; a proposed place
+ * (`defaultFolderPlace`, `listAccountFolders`) is created as a new folder by `finishSetup` or
+ * `addAccountFolder`.
  */
 export interface FolderPlace {
   readonly path: string;
@@ -1214,7 +1230,11 @@ export interface Backend {
   pickFolder(purpose: PickPurpose): Promise<PickResult>;
   /** Number of local files at a place (its token), ignoring the built-in ignore list (6.5). */
   countLocalFiles(token: string): Promise<number>;
-  finishSetup(token: string): Promise<void>;
+  /**
+   * Adds the first folder of a new account. A place that holds files already is added only after
+   * the shell's native question; "declined" means the person said no and nothing changed.
+   */
+  finishSetup(token: string): Promise<Confirmation>;
 
   // Setup, additional device (4.3) and recovery (4.4)
   scanWithCamera(): Promise<string | null>;

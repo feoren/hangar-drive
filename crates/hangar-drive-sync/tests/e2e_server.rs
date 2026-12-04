@@ -984,8 +984,9 @@ fn a_new_account_is_created_against_the_real_server() {
         matches!(confirmed, Ok(true)),
         "the group check must create the account, got {confirmed:?}"
     );
-    assert_eq!(a.core.snapshot().setup, SetupState::Done);
+    assert_eq!(a.core.snapshot().setup, SetupState::Folder);
     let folder = a.core.add_folder(&a.root_text(), "Docs").expect("a folder");
+    assert_eq!(a.core.snapshot().setup, SetupState::Done);
     a.write("plan.txt", MARKER.as_bytes());
     wait_for(&mut [&mut a], &clock, "the first file on the server", |p| {
         p[0].head_paths(&folder)?.contains("plan.txt").then_some(())
@@ -1299,7 +1300,7 @@ fn the_core_flow_works_against_the_real_server() {
         .core
         .confirm_recovery_group(&group.to_ascii_lowercase())
         .expect("group check"));
-    assert_eq!(a.core.snapshot().setup, SetupState::Done);
+    assert_eq!(a.core.snapshot().setup, SetupState::Folder);
     let account = a.core.snapshot().account.expect("account info");
     assert_eq!(account.host, host);
     // The invite is single-use: a second installation gets as far as the code, then the

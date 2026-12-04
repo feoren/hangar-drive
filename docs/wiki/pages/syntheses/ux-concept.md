@@ -283,6 +283,20 @@ then, after "Ich habe ihn gesichert":
   schon {count} Dateien, die hochgeladen werden." (`folder.setup.existing`, plural forms per
   section 13). Nothing is on the server yet, so nothing can clash. [Design] A non-empty folder
   for a folder that already has files on the server is a different case: section 6.5.
+- **Asked once more, natively (security review 2026-12-03).** A first folder that holds files
+  when "Fertig" is pressed (the default place after "Dieses Gerät zurücksetzen", or a folder from
+  the picker) is added only after the shell's native question, which names the number of files,
+  the place and the server: title `merge.title` ("In diesem Ordner liegen schon {count}
+  Dateien"), the path, `setup.folderAsk.body` ("Alles darin wird verschlüsselt auf {host}
+  hochgeladen und ist dann auch auf deinen anderen Geräten."), buttons
+  `setup.folderAsk.confirm` ("Hochladen") and "Abbrechen". "Abbrechen" changes nothing: no
+  folder is added, the window stays in step 3, and "Fertig" or "Ändern" work as before. An
+  empty folder asks nothing. (`finish_setup` in `src-tauri/src/commands.rs`, which now answers
+  `confirmed` or `declined`.) The folder "Ändern" picks here is bound to the setup (`pickFolder`
+  with `{ kind: "setup" }`): its token works only in `finishSetup`, never in `addFolder`, so the
+  first folder never reaches the server past this question. Likewise a folder picked for an
+  account folder only joins that folder, and `addFolder` takes only a folder picked as
+  `{ kind: "new" }`.
 - **"Fertig"** creates the folder, writes the root marker [ADR 5], shows a short done screen
   ("Alles bereit") with "Ordner öffnen" (primary) and the tray pin hint, then closes into the tray
   after the person clicks or after leaving the window. [Design]
@@ -293,6 +307,28 @@ Steps 1 and 2 must not leave a half account if the person closes the window in s
 Proposal: the invite is checked in step 1 but redeemed only when the group in step 2 is
 confirmed, together with the first device entry and the recovery device. Until then nothing
 exists on the server, and closing the window means starting step 1 again with the same link.
+
+**Step 3 after the account exists (fix 2026-12-03).** The confirmed group creates the account,
+so the setup is not over with it: its last step, the first folder, is still open. The engine
+keeps a note of that (`first_folder_pending` in its stored state, so it holds across a restart)
+and the snapshot says `setup: "folder"` (`SetupState::Folder` in
+`crates/hangar-drive-sync/src/api.rs`) until this device adds its first folder, whichever way
+(`finishSetup`, "Hierher holen", a folder another program hands over). [Backend]
+- The window stays in the setup for `"needed"` and `"folder"`; a window that opens with
+  `"folder"` (reload, restart) shows step 3 at once, without "Zurück" and without opening
+  another door for a link. The setup state alone keeps step 3 on screen, not a hold of the
+  window: a first folder that comes another way while step 3 is open (handed over by another
+  program, ADR 0004) ends the setup, and the window shows the main view instead of a step 3
+  that would add a second folder. The window holds the setup only for "Alles bereit" after
+  "Fertig". [Design]
+- Before this fix the snapshot said `"done"` as soon as the account existed, the window left the
+  setup right after step 2, and step 3 with its question about existing files was never shown;
+  the mock set `"done"` only in `finishSetup`, so no test saw it.
+- Only the new account's setup sets the note. Pairing (4.3) and the recovery (4.4) have their
+  own folder steps and are `"done"` once they joined. A device of an earlier version with an
+  account and no folder never wrote the note and stays `"done"`: it was set up under the old
+  rule, and pulling it back into the setup after an update would be a surprise.
+- The tray shows "Einrichtung noch nicht fertig" for `"folder"` as for `"needed"`.
 
 ### 4.3 Additional device: two steps
 
@@ -382,8 +418,9 @@ strangers here, before anything of this device reaches it.
   server are close enough for a space check). [Backend]
 - If the checked folders do not fit, the free space line turns into a warning and "Fertig" stays
   available: downloads simply stop when the disk is full (section 8.5). [Design]
-- If a proposed or chosen place already holds files, "Fertig" first shows the merge question of
-  section 6.5 for that folder. [Design]
+- If a chosen place already holds files, "Fertig" first shows the merge question of section 6.5
+  for that folder. [Design] A proposed place is always made as a new folder when "Fertig" is
+  pressed, so it holds nothing to ask about (see "Proposed places are made new" in section 11).
 
 ### 4.4 Recovery with the sheet
 
@@ -1895,6 +1932,17 @@ title, so a screen reader hears what they change.
   (security review 0.2.3). Only the default stays the first folder itself, as
   `%USERPROFILE%\Hangar Drive` always was. Folders that already sync never move; the help line
   says so.
+- **Proposed places are made new (security review 2026-12-03).** The shell creates a proposed
+  folder only when it is used ("Fertig", "Hierher holen"), with one atomic create that fails
+  when the name exists (`std::fs::create_dir`, `create` in `src-tauri/src/folder_location.rs`).
+  A name that is taken by then, by a folder, a file or a link another account on the computer put
+  there, is never taken over: the next free number is used (`Docs (2)`), checked like the first,
+  and nothing is asked. The folder made is checked once more and refused if it is a link or a
+  junction. Only the default first folder `%USERPROFILE%\Hangar Drive` may exist already (only
+  the person can write in their home folder); it is taken only as a plain folder, never as a
+  link or junction, and its files lead to the native question of 4.2 step 3. A folder made this
+  way that does not sync after all (any error after it was made, or a "no") is removed again
+  while it is empty (`FreshFolder` in `src-tauri/src/folder_location.rs`).
 - **Only through the native dialog.** "Ändern …" opens the shell's folder dialog
   (`chooseFolderLocation`); the window never sends a path, so a compromised page cannot point new
   folders anywhere (as security review L2 for picked folders).
@@ -2164,6 +2212,8 @@ is the kind of small mistake that makes an app feel careless. [Design]
 | `merge.counting` | Dateien werden gezählt … | Counting files … |
 | `merge.confirm` | Zusammenführen | Merge |
 | `merge.chooseOther` | Anderen Ordner wählen | Choose another folder |
+| `setup.folderAsk.body` (backend) | Alles darin wird verschlüsselt auf {host} hochgeladen und ist dann auch auf deinen anderen Geräten. | Everything in it is uploaded, encrypted, to {host} and then appears on your other devices too. |
+| `setup.folderAsk.confirm` (backend) | Hochladen | Upload |
 | `setup.ready.title` | Alles bereit | All set |
 | `setup.ready.body` | Leg Dateien in deinen Ordner, den Rest erledigt {app}. | Put files in your folder, {app} does the rest. |
 | `setup.ready.open` | Ordner öffnen | Open folder |

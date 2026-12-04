@@ -9,8 +9,10 @@ use hangar_drive_sync::api::Snapshot;
 use hangar_drive_sync::engine::{EngineCore, EngineHandle};
 use hangar_drive_sync::error::SyncError;
 
+use crate::commands::PickPurpose;
 use crate::documents::ShownCode;
 use crate::error::CommandError;
+use crate::folder_location::Proposal;
 use crate::notifications::Policy;
 use crate::settings::Stored;
 
@@ -50,11 +52,38 @@ impl SettingsWrites {
 /// hands back a token, so a compromised page cannot make the backend sync, create or count a
 /// path of its own choosing.
 #[derive(Debug, Default)]
-pub struct Places(Mutex<Vec<(String, PathBuf)>>);
+pub struct Places(Mutex<Vec<(String, Place)>>);
+
+/// A place behind a token: one the person picked in the folder dialog for a purpose, which the
+/// token keeps (security review 2026-12-03, L2), or one the app proposed, which is created as a
+/// new folder before it syncs (`folder_location::create`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Place {
+    Picked { path: PathBuf, purpose: PickPurpose },
+    Proposed(Proposal),
+}
+
+impl Place {
+    pub fn path(&self) -> &Path {
+        match self {
+            Self::Picked { path, .. } => path,
+            Self::Proposed(proposal) => proposal.path(),
+        }
+    }
+}
 
 impl Places {
-    /// A new token for `path`.
-    pub fn issue(&self, path: PathBuf) -> Result<String, CommandError> {
+    /// A new token for `path`, a folder picked in the folder dialog for `purpose`.
+    pub fn issue(&self, path: PathBuf, purpose: PickPurpose) -> Result<String, CommandError> {
+        self.issue_place(Place::Picked { path, purpose })
+    }
+
+    /// A new token for a place the app proposes.
+    pub fn issue_proposal(&self, proposal: Proposal) -> Result<String, CommandError> {
+        self.issue_place(Place::Proposed(proposal))
+    }
+
+    fn issue_place(&self, place: Place) -> Result<String, CommandError> {
         use hangar_drive_crypto::Entropy as _;
         let mut bytes = [0u8; 16];
         hangar_drive_crypto::OsEntropy
@@ -62,14 +91,14 @@ impl Places {
             .map_err(|_| CommandError::unexpected("no randomness for a folder token"))?;
         let token = hangar_drive_protocol::ids::base64url(&bytes);
         let mut places = lock(&self.0);
-        places.push((token.clone(), path));
+        places.push((token.clone(), place));
         let excess = places.len().saturating_sub(MAX_PLACES);
         places.drain(..excess);
         Ok(token)
     }
 
-    /// The path behind `token`.
-    pub fn path(&self, token: &str) -> Result<PathBuf, CommandError> {
+    /// The place behind `token`.
+    pub fn place(&self, token: &str) -> Result<Place, CommandError> {
         lock(&self.0)
             .iter()
             .find(|(t, _)| t == token)
@@ -77,8 +106,13 @@ impl Places {
             .ok_or_else(|| CommandError::invalid("unknown folder token"))
     }
 
-    /// The path behind `token`, which is used up.
-    pub fn take(&self, token: &str) -> Result<PathBuf, CommandError> {
+    /// The path behind `token`.
+    pub fn path(&self, token: &str) -> Result<PathBuf, CommandError> {
+        self.place(token).map(|place| place.path().to_path_buf())
+    }
+
+    /// The place behind `token`, which is used up.
+    pub fn take(&self, token: &str) -> Result<Place, CommandError> {
         let mut places = lock(&self.0);
         let at = places
             .iter()
@@ -556,9 +590,17 @@ mod tests {
         let shell = shell();
         let token = shell
             .places
-            .issue(PathBuf::from("C:\\Users\\a\\Docs"))
+            .issue(PathBuf::from("C:\\Users\\a\\Docs"), PickPurpose::New)
             .unwrap();
         assert_eq!(token.len(), 22);
+        // The purpose stays with the token (L2).
+        assert_eq!(
+            shell.places.place(&token).unwrap(),
+            Place::Picked {
+                path: PathBuf::from("C:\\Users\\a\\Docs"),
+                purpose: PickPurpose::New
+            }
+        );
         assert_eq!(
             shell.places.path(&token).unwrap(),
             PathBuf::from("C:\\Users\\a\\Docs")
@@ -569,10 +611,27 @@ mod tests {
         );
         assert!(shell.places.take(&token).is_ok());
         assert!(shell.places.take(&token).is_err(), "used up");
-        let first = shell.places.issue(PathBuf::from("a")).unwrap();
+        let first = shell
+            .places
+            .issue(PathBuf::from("a"), PickPurpose::New)
+            .unwrap();
         for i in 0..MAX_PLACES {
-            shell.places.issue(PathBuf::from(format!("p{i}"))).unwrap();
+            shell
+                .places
+                .issue(PathBuf::from(format!("p{i}")), PickPurpose::New)
+                .unwrap();
         }
         assert!(shell.places.path(&first).is_err(), "older tokens fall out");
+        // A proposal stays a proposal behind its token, so it is created as a new folder.
+        let proposal = Proposal::Default(PathBuf::from("Hangar Drive"));
+        let token = shell.places.issue_proposal(proposal.clone()).unwrap();
+        assert_eq!(
+            shell.places.place(&token).unwrap(),
+            Place::Proposed(proposal)
+        );
+        assert_eq!(
+            shell.places.path(&token).unwrap(),
+            PathBuf::from("Hangar Drive")
+        );
     }
 }

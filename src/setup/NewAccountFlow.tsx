@@ -42,19 +42,22 @@ export const CHECK_DELAY_MS = 350;
 
 export function NewAccountFlow({
   initialLink = "",
+  initialStep = 1,
   onSwitch,
   onBack,
   onFinish,
 }: {
   /** A link the OS handed over, filled in and checked at once. */
   readonly initialLink?: string;
+  /** 3 when the account exists and only the folder is open (`setup: "folder"`). */
+  readonly initialStep?: 1 | 3;
   /** A link of another kind takes the person to its own flow. */
   readonly onSwitch?: ((kind: LinkKind, link: string) => void) | undefined;
   readonly onBack: () => void;
   /** Gets the token of the chosen place; the folder is created, the caller shows "All set". */
   readonly onFinish: (token: string) => Promise<void>;
 }) {
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [step, setStep] = useState<1 | 2 | 3>(initialStep);
   const [link, setLink] = useState(initialLink);
   const [deviceName, setDeviceName] = useState<string | null>(null);
   const [code, setCode] = useState<RecoveryCode | null>(null);
@@ -283,7 +286,7 @@ function FolderStep({
             onClick={() => {
               setMessage(null);
               void action.run(async () => {
-                const result = await backend.pickFolder({ kind: "new" });
+                const result = await backend.pickFolder({ kind: "setup" });
                 if (result.kind === "picked") setPicked(result);
                 if (result.kind === "refused")
                   setMessage(folderRefusalText(result.reason, result.folder, t));

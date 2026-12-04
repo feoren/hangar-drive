@@ -734,6 +734,10 @@ pub struct Environment {
 pub enum SetupState {
     /// No account yet.
     Needed,
+    /// This device made a new account through the setup and has no folder yet: the window shows
+    /// the setup's last step, "choose the folder" (ux-concept 4.2 step 3), also after a restart.
+    /// Ends with the first folder this device adds, whichever way.
+    Folder,
     /// Set up.
     Done,
 }

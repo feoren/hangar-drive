@@ -650,7 +650,7 @@ describe("tauri backend after the security review (L2, M2)", () => {
       pick_folder: { kind: "picked", ...place },
       default_folder_place: place,
       count_local_files: 3,
-      finish_setup: null,
+      finish_setup: "declined",
       add_folder: null,
       add_account_folder: "declined",
       join_folders: ["f"],
@@ -670,7 +670,7 @@ describe("tauri backend after the security review (L2, M2)", () => {
       folders: [{ proposedToken: "p1" }],
     });
     await backend.countLocalFiles("t0k");
-    await backend.finishSetup("t0k");
+    await expect(backend.finishSetup("t0k")).resolves.toBe("declined");
     await backend.addFolder("t0k");
     await expect(backend.addAccountFolder("f", "t0k")).resolves.toBe("declined");
     await expect(backend.joinFolders([{ folderId: "f", token: "p1" }])).resolves.toEqual(["f"]);

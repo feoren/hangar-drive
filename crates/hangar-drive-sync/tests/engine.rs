@@ -207,10 +207,12 @@ fn setup_pairing_and_sync_through_the_engine() {
     assert!(a
         .confirm_recovery_group(&group.to_ascii_lowercase())
         .unwrap());
-    assert_eq!(a.snapshot().setup, SetupState::Done);
+    // The setup goes on with its last step, the first folder.
+    assert_eq!(a.snapshot().setup, SetupState::Folder);
 
-    // A folder with a file.
+    // A folder with a file; the first folder finishes the setup.
     let folder = a.add_folder("mem:/a/Docs", "Docs").unwrap();
+    assert_eq!(a.snapshot().setup, SetupState::Done);
     disk(&disks, "mem:/a/Docs").user_write(&p(&["plan.txt"]), b"v1");
     a.tick();
     a.tick();

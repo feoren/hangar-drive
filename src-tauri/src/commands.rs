@@ -28,8 +28,9 @@ use zeroize::Zeroizing;
 use crate::clipboard::{Clipboard, ClipboardError};
 use crate::documents::{SheetDocument, ShownCode};
 use crate::error::CommandError;
+use crate::folder_location::{Created, FreshFolder, NotCreated, Proposal};
 use crate::handover::{Notice, Outcome};
-use crate::state::{lock, DialogGuard, Shell};
+use crate::state::{lock, DialogGuard, Place, Shell};
 
 type Answer<T> = Result<T, CommandError>;
 /// Counting local files stops here (ux-concept 6.5 shows "at least").
@@ -421,14 +422,20 @@ pub enum PairAnswer {
     Declined,
 }
 
-#[derive(Debug, Deserialize)]
+/// What a folder from the dialog is for. Its token keeps it (security review 2026-12-03, L2), so
+/// a place picked for one purpose is never used for another: `add_folder` takes only `New`,
+/// `finish_setup` only `Setup`, and joining an account folder only `Account` of that folder.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum PickPurpose {
+    /// Another folder of this device (`main.addFolder` in the window).
     New,
+    /// The first folder of a new account (setup step 3), added through `finish_setup`, which
+    /// asks before it uploads what the place holds.
+    Setup,
     /// A place for an account folder; which folder does not change the check.
     Account {
         #[serde(rename = "folderId")]
-        #[allow(dead_code)]
         folder_id: String,
     },
     Find {
@@ -605,7 +612,7 @@ fn without_last_dot(name: &str) -> String {
 }
 
 /// How many places `proposed_place` tries for one folder: `Name`, `Name (2)` ... `Name (99)`.
-const PROPOSAL_TRIES: u32 = 99;
+pub const PROPOSAL_TRIES: u32 = 99;
 
 /// The place proposed for an account folder: always a new folder below `base` (`~/Hangar
 /// Drive`), never an existing one and never a direct child of the home folder, where folders
@@ -744,6 +751,56 @@ async fn check_then_create(
 
 fn refused(view: FolderRefusalView) -> CommandError {
     CommandError::invalid(format!("the folder is refused: {:?}", view.reason))
+}
+
+/// Makes the place behind a token ready to sync, before anything is asked about it. A folder
+/// from the dialog is checked as a sync root and created if it is gone ([`check_then_create`]);
+/// a proposal becomes a new folder through [`crate::folder_location::create`], which checks
+/// every name it tries with the engine and never takes a link or a folder that appeared under
+/// the proposed name (security review 2026-12-03). It runs on the engine thread for those
+/// checks; creating one folder is as quick as the check itself.
+async fn ready_place(shell: &Shell, place: Place) -> Answer<Created> {
+    match place {
+        Place::Picked { path, .. } => {
+            check_then_create(shell, &path, None)
+                .await?
+                .map_err(refused)?;
+            Ok(Created { path, fresh: false })
+        }
+        Place::Proposed(proposal) => shell
+            .engine(move |core| {
+                Ok(crate::folder_location::create(&proposal, |candidate| {
+                    core.check_folder(&path_text(candidate), None)
+                }))
+            })
+            .await?
+            .map_err(|error| match error {
+                NotCreated::Refused(view) => refused(view),
+                NotCreated::Io(error) => error.into(),
+                other => CommandError::invalid(other.to_string()),
+            }),
+    }
+}
+
+/// The place behind `token` for a step that takes proposals and folders picked for a purpose
+/// `fits` accepts (security review 2026-12-03, L2). Checked before anything is created.
+fn place_for(shell: &Shell, token: &str, fits: impl Fn(&PickPurpose) -> bool) -> Answer<Place> {
+    let place = shell.places.place(token)?;
+    match &place {
+        Place::Picked { purpose, .. } if !fits(purpose) => Err(CommandError::invalid(
+            "the folder was picked for another purpose",
+        )),
+        _ => Ok(place),
+    }
+}
+
+/// The server of this device's account, for the native questions.
+async fn account_host(shell: &Shell) -> Answer<String> {
+    Ok(fresh_snapshot(shell)
+        .await?
+        .account
+        .map(|a| a.host)
+        .unwrap_or_default())
 }
 
 /// A file dialog owned by the main window: without an owner Windows may open it behind the app,
@@ -1121,16 +1178,17 @@ pub async fn default_folder_place(shell: State<'_, Shell>) -> Answer<FolderPlace
 
 async fn first_folder_place(shell: &Shell) -> Answer<FolderPlace> {
     let location = folder_location(shell).await?;
-    let path = blocking(move || {
+    let proposal = blocking(move || {
         location
             .first_folder()
             .ok_or(SyncError::Invalid("no free place for the first folder").into())
     })
     .await?;
+    let path = path_text(proposal.path());
     Ok(FolderPlace {
-        name: folder_name_of(&path_text(&path)),
-        path: path_text(&path),
-        token: shell.places.issue(path)?,
+        name: folder_name_of(&path),
+        path,
+        token: shell.places.issue_proposal(proposal)?,
     })
 }
 
@@ -1144,9 +1202,9 @@ pub async fn pick_folder(
         return Ok(PickResult::Cancelled);
     };
     let text = path_text(&path);
-    let except = match purpose {
-        PickPurpose::Find { folder_id } => Some(folder_id),
-        PickPurpose::New | PickPurpose::Account { .. } => None,
+    let except = match &purpose {
+        PickPurpose::Find { folder_id } => Some(folder_id.clone()),
+        PickPurpose::New | PickPurpose::Setup | PickPurpose::Account { .. } => None,
     };
     let probe = text.clone();
     let refusal = shell
@@ -1157,7 +1215,7 @@ pub async fn pick_folder(
         None => PickResult::Picked {
             name: folder_name_of(&text),
             path: text,
-            token: shell.places.issue(path)?,
+            token: shell.places.issue(path, purpose)?,
         },
     })
 }
@@ -1173,9 +1231,41 @@ pub async fn count_local_files(shell: State<'_, Shell>, token: String) -> Answer
     .map_err(|e| CommandError::unexpected(e.to_string()))
 }
 
+/// Adds the first folder of a new account. A place that holds files already (the default place
+/// after "Reset this device", or a folder from the dialog) is added only after a native question
+/// that names the place, the number of files and the server they go to; "no" changes nothing,
+/// keeps the token and leaves the window in its step.
 #[tauri::command]
-pub async fn finish_setup(shell: State<'_, Shell>, token: String) -> Answer<()> {
-    add_folder(shell, token).await
+pub async fn finish_setup(
+    app: AppHandle,
+    shell: State<'_, Shell>,
+    token: String,
+) -> Answer<Confirmation> {
+    set_up_first_folder(&shell, &Native(&app), &token).await
+}
+
+async fn set_up_first_folder(shell: &Shell, asker: &impl Ask, token: &str) -> Answer<Confirmation> {
+    let place = place_for(shell, token, |purpose| *purpose == PickPurpose::Setup)?;
+    let created = ready_place(shell, place).await?;
+    // Every way out below but the added folder takes a folder made just now away again (L3).
+    let fresh = FreshFolder::of(&created);
+    let files = files_at(&created.path).await?;
+    if files > 0 {
+        let host = account_host(shell).await?;
+        let confirm =
+            crate::confirm::first_folder(shell.language(), &path_text(&created.path), files, &host);
+        if !asker.ask(shell, confirm).await? {
+            return Ok(Confirmation::Declined);
+        }
+    }
+    shell.places.take(token)?;
+    let path = path_text(&created.path);
+    let name = folder_name_of(&path);
+    shell
+        .engine(move |core| core.add_folder(&path, &name).map(drop))
+        .await?;
+    fresh.keep();
+    Ok(Confirmation::Confirmed)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1266,7 +1356,8 @@ async fn account_folders(shell: &Shell) -> Answer<AccountFolders> {
             let mut chosen: Vec<PathBuf> = Vec::new();
             let mut out = Vec::new();
             for f in core.snapshot().remote_folders {
-                let used = |p: &Path| p.exists() || chosen.iter().any(|c| c == p);
+                let used =
+                    |p: &Path| crate::folder_location::occupied(p) || chosen.iter().any(|c| c == p);
                 // A place the engine would refuse (inside a synced folder) only when nothing
                 // else is free, so the window shows that refusal instead of no proposal.
                 let place = proposed_place(&probe, &f.name, |p| {
@@ -1282,12 +1373,18 @@ async fn account_folders(shell: &Shell) -> Answer<AccountFolders> {
         .await?;
     let mut folders = Vec::with_capacity(proposals.len());
     for (f, place) in proposals {
+        let proposed_path = path_text(&place);
+        let proposal = Proposal::New {
+            base: base.clone(),
+            name: f.name.clone(),
+            path: place,
+        };
         folders.push(AccountFolder {
             id: f.id,
             name: f.name,
             size: f.size,
-            proposed_path: path_text(&place),
-            proposed_token: shell.places.issue(place)?,
+            proposed_path,
+            proposed_token: shell.places.issue_proposal(proposal)?,
         });
     }
     // The free space of the volume the folders go to: the place, or the nearest folder above it
@@ -1513,15 +1610,30 @@ pub async fn resume_folder(shell: State<'_, Shell>, folder_id: String) -> Answer
         .await
 }
 
-/// `token` names a place the backend chose (security review L2); the place is checked before
-/// it is created (L4).
+/// `token` names a folder the person picked in the folder dialog for another folder of this
+/// device (security review L2, `PickPurpose::New`); the place is checked before it is created
+/// (L4). A place the app proposed and a folder picked in the setup are refused here: the first
+/// folder of a new account goes only through `finish_setup`, which asks before it uploads what
+/// the place holds already; a place picked for an account folder only joins that folder.
 #[tauri::command]
 pub async fn add_folder(shell: State<'_, Shell>, token: String) -> Answer<()> {
-    let place = shell.places.path(&token)?;
-    check_then_create(&shell, &place, None)
+    add_picked_folder(&shell, &token).await
+}
+
+async fn add_picked_folder(shell: &Shell, token: &str) -> Answer<()> {
+    let Place::Picked {
+        path: place,
+        purpose: PickPurpose::New,
+    } = shell.places.place(token)?
+    else {
+        return Err(CommandError::invalid(
+            "only a folder picked as a new folder is added here",
+        ));
+    };
+    check_then_create(shell, &place, None)
         .await?
         .map_err(refused)?;
-    shell.places.take(&token)?;
+    shell.places.take(token)?;
     let path = path_text(&place);
     let name = folder_name_of(&path);
     shell
@@ -1562,7 +1674,10 @@ async fn hand_over(
     guard: fn(&Path) -> bool,
 ) -> Answer<Outcome> {
     let snapshot = fresh_snapshot(shell).await?;
-    if snapshot.setup != SetupState::Done {
+    // With the account there and the setup's folder step open (`SetupState::Folder`) the
+    // proposal is taken like on a set-up device: it is added only after its own native
+    // question, and as the first folder it ends the setup.
+    if snapshot.setup == SetupState::Needed {
         return Ok(Outcome::Notice(Notice::NotSetUp));
     }
     let folders = snapshot.clone();
@@ -1675,15 +1790,23 @@ pub async fn add_account_folder(
 /// Joins the account folder `folder_id` at the place behind `token`. A place that already holds
 /// files is merged with the folder and uploaded to the server, so the device joins it only after
 /// a native question that names the place, the folder and the server (security review H1); the
-/// window asks nothing before it (ux-concept 6.5).
+/// window asks nothing before it (ux-concept 6.5). A proposed place is a new, empty folder
+/// ([`ready_place`]), so only a folder from the dialog leads to the question.
 async fn join_account_folder(
     shell: &Shell,
     asker: &impl Ask,
     folder_id: &str,
     token: &str,
 ) -> Answer<JoinOutcome> {
-    let place = shell.places.path(token)?;
-    let files = files_at(&place).await?;
+    let place = place_for(
+        shell,
+        token,
+        |purpose| matches!(purpose, PickPurpose::Account { folder_id: f } if f == folder_id),
+    )?;
+    let created = ready_place(shell, place).await?;
+    // Every way out below but the joined folder takes a folder made just now away again (L3).
+    let fresh = FreshFolder::of(&created);
+    let files = files_at(&created.path).await?;
     if files > 0 {
         let snapshot = fresh_snapshot(shell).await?;
         let name = snapshot
@@ -1696,21 +1819,24 @@ async fn join_account_folder(
             .as_ref()
             .map(|a| a.host.clone())
             .unwrap_or_default();
-        let confirm =
-            crate::confirm::join_folder(shell.language(), &path_text(&place), &name, files, &host);
+        let confirm = crate::confirm::join_folder(
+            shell.language(),
+            &path_text(&created.path),
+            &name,
+            files,
+            &host,
+        );
         if !asker.ask(shell, confirm).await? {
             return Ok(JoinOutcome::Declined);
         }
     }
-    check_then_create(shell, &place, None)
-        .await?
-        .map_err(refused)?;
     shell.places.take(token)?;
-    let path = path_text(&place);
+    let path = path_text(&created.path);
     let folder = folder_id.to_owned();
     shell
         .engine(move |core| core.add_account_folder(&folder, &path))
         .await?;
+    fresh.keep();
     Ok(JoinOutcome::Joined)
 }
 
@@ -4074,7 +4200,7 @@ mod tests {
         let snapshot = tauri::async_runtime::block_on(fresh_snapshot(&shell)).unwrap();
         assert_eq!(
             serde_json::to_value(&snapshot).unwrap()["setup"],
-            json!("done")
+            json!("folder")
         );
         // An engine error reaches the window as a code, not as a panic.
         let error =
@@ -4108,7 +4234,7 @@ mod tests {
         let snapshot = tauri::async_runtime::block_on(fresh_snapshot(&shell)).unwrap();
         assert_eq!(
             serde_json::to_value(&snapshot).unwrap()["setup"],
-            json!("done")
+            json!("folder")
         );
 
         let asked = std::sync::Mutex::new(Vec::new());
@@ -4285,7 +4411,7 @@ mod tests {
             tauri::async_runtime::block_on(disconnect(&shell, &no)).unwrap(),
             Confirmation::Declined
         );
-        assert_eq!(setup_state(&shell), json!("done"));
+        assert_eq!(setup_state(&shell), json!("folder"));
         {
             let asked = lock(&asked);
             assert_eq!(asked.len(), 2);
@@ -4374,7 +4500,7 @@ mod tests {
                 .unwrap(),
             Confirmation::Declined
         );
-        assert_eq!(setup_state(&shell), json!("done"));
+        assert_eq!(setup_state(&shell), json!("folder"));
         assert_eq!(
             lock(&asked).as_slice(),
             &[crate::confirm::reset_discarding_recovery(shell.language())]
@@ -4431,7 +4557,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(error.kind, hangar_drive_sync::error::ErrorKind::Invalid);
         assert!(lock(&asked).is_empty());
-        assert_eq!(setup_state(&shell), json!("done"));
+        assert_eq!(setup_state(&shell), json!("folder"));
     }
 
     // Follow-up check N-1: a folder reset asks every time, with the folder and the number of
@@ -4671,7 +4797,7 @@ mod tests {
         // No recovery runs on this device; the engine refuses, and nothing was asked.
         assert_eq!(error.kind, hangar_drive_sync::error::ErrorKind::Invalid);
         assert!(lock(&asked).is_empty());
-        assert_eq!(setup_state(&shell), json!("done"));
+        assert_eq!(setup_state(&shell), json!("folder"));
     }
 
     // ADR 0001, "the engine on the recovery in one piece": the devices come without names
@@ -4834,7 +4960,7 @@ mod tests {
             tauri::async_runtime::block_on(pair(&shell, input, "Laptop".to_owned())).unwrap_err();
         assert_eq!(error.kind, hangar_drive_sync::error::ErrorKind::Invalid);
         assert_eq!(error.message, SyncError::AlreadySetUp.to_string());
-        assert_eq!(setup_state(&shell), json!("done"));
+        assert_eq!(setup_state(&shell), json!("folder"));
     }
 
     // Security review H1: a place that holds files is joined only after a native question that
@@ -4852,7 +4978,15 @@ mod tests {
         std::fs::create_dir_all(&place).unwrap();
         std::fs::write(place.join("letter.txt"), b"x").unwrap();
         std::fs::write(place.join("notes.txt"), b"y").unwrap();
-        let token = shell.places.issue(place.clone()).unwrap();
+        let token = shell
+            .places
+            .issue(
+                place.clone(),
+                PickPurpose::Account {
+                    folder_id: "00112233445566778899aabbccddeeff".into(),
+                },
+            )
+            .unwrap();
         let asked = std::sync::Mutex::new(Vec::new());
         let outcome = tauri::async_runtime::block_on(join_account_folder(
             &shell,
@@ -4878,6 +5012,320 @@ mod tests {
         assert!(shell.places.path(&token).is_ok(), "the token stays");
         assert!(place.join("letter.txt").exists());
         let _ = std::fs::remove_dir_all(place.parent().unwrap());
+    }
+
+    /// A fresh directory below tests/.tmp/new-folders.
+    fn new_folders_dir(name: &str) -> PathBuf {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join(".tmp")
+            .join("new-folders")
+            .join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn folders_of(shell: &Shell) -> Vec<hangar_drive_sync::api::Folder> {
+        tauri::async_runtime::block_on(fresh_snapshot(shell))
+            .unwrap()
+            .folders
+    }
+
+    // Security review 2026-12-03: the first folder of a new account that holds files already,
+    // the default place after "Reset this device", is added only after a native question that
+    // names the place, the number of files and the server; "no" changes nothing and keeps the
+    // token for another try.
+    #[test]
+    fn a_first_folder_with_files_is_added_only_after_a_yes() {
+        let (shell, _events) = set_up_shell();
+        let dir = new_folders_dir("first-with-files");
+        let place = dir.join("Hangar Drive");
+        std::fs::create_dir_all(place.join("Photos")).unwrap();
+        std::fs::write(place.join("notes.txt"), b"marker").unwrap();
+        std::fs::write(place.join("Photos").join("a.jpg"), b"marker").unwrap();
+        let token = shell
+            .places
+            .issue_proposal(Proposal::Default(place.clone()))
+            .unwrap();
+        let asked = std::sync::Mutex::new(Vec::new());
+        let outcome = tauri::async_runtime::block_on(set_up_first_folder(
+            &shell,
+            &Fixed(false, &asked),
+            &token,
+        ))
+        .unwrap();
+        assert_eq!(outcome, Confirmation::Declined);
+        assert_eq!(
+            lock(&asked).as_slice(),
+            [crate::confirm::first_folder(
+                shell.language(),
+                &path_text(&place),
+                2,
+                "localhost:8080"
+            )]
+        );
+        assert!(folders_of(&shell).is_empty(), "a no adds nothing");
+        // The window stays in the setup's folder step.
+        assert_eq!(setup_state(&shell), json!("folder"));
+        assert!(shell.places.path(&token).is_ok(), "the token stays");
+        assert!(place.join("notes.txt").exists());
+
+        let outcome = tauri::async_runtime::block_on(set_up_first_folder(
+            &shell,
+            &Fixed(true, &asked),
+            &token,
+        ))
+        .unwrap();
+        assert_eq!(outcome, Confirmation::Confirmed);
+        let added = folders_of(&shell);
+        assert_eq!(added.len(), 1);
+        assert_eq!(added[0].path, path_text(&place));
+        assert!(shell.places.path(&token).is_err(), "used up");
+        assert_eq!(setup_state(&shell), json!("done"), "the setup is finished");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // A first folder with nothing in it asks nothing; a proposed new folder whose name another
+    // account took meanwhile is not taken over, the next free number is (security review
+    // 2026-12-03).
+    #[test]
+    fn a_proposed_first_folder_is_a_new_folder_and_asks_nothing() {
+        let (shell, _events) = set_up_shell();
+        let dir = new_folders_dir("first-new");
+        let chosen = dir.join("Sync");
+        std::fs::create_dir_all(&chosen).unwrap();
+        let token = shell
+            .places
+            .issue_proposal(Proposal::New {
+                base: chosen.clone(),
+                name: "Hangar Drive".into(),
+                path: chosen.join("Hangar Drive"),
+            })
+            .unwrap();
+        // Another account is quicker and puts a folder with a file under the proposed name.
+        let theirs = chosen.join("Hangar Drive");
+        std::fs::create_dir(&theirs).unwrap();
+        std::fs::write(theirs.join("planted.txt"), b"marker").unwrap();
+        let asked = std::sync::Mutex::new(Vec::new());
+        let outcome = tauri::async_runtime::block_on(set_up_first_folder(
+            &shell,
+            &Fixed(true, &asked),
+            &token,
+        ))
+        .unwrap();
+        assert_eq!(outcome, Confirmation::Confirmed);
+        assert!(
+            lock(&asked).is_empty(),
+            "a new folder holds nothing to ask about"
+        );
+        let added = folders_of(&shell);
+        assert_eq!(added.len(), 1);
+        assert_eq!(added[0].path, path_text(&chosen.join("Hangar Drive (2)")));
+        assert!(theirs.join("planted.txt").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // A proposed account folder is joined in a new folder; a link another account put under the
+    // proposed name is never followed, and nothing is asked (security review 2026-12-03).
+    #[test]
+    fn an_account_folder_is_joined_in_a_new_folder_never_through_a_link() {
+        use crate::folder_location::test_links::{link_to, unlink};
+        let (shell, _events) = set_up_shell();
+        let id = tauri::async_runtime::block_on(shell.engine(|core| {
+            let id = core.add_folder("mem:/Docs", "Docs")?;
+            core.stop_folder(&id)?;
+            Ok(id)
+        }))
+        .unwrap();
+        let dir = new_folders_dir("join-link");
+        let base = dir.join("Hangar Drive");
+        let theirs = dir.join("Theirs");
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::create_dir_all(&theirs).unwrap();
+        let token = shell
+            .places
+            .issue_proposal(Proposal::New {
+                base: base.clone(),
+                name: "Docs".into(),
+                path: base.join("Docs"),
+            })
+            .unwrap();
+        link_to(&theirs, &base.join("Docs"));
+        let asked = std::sync::Mutex::new(Vec::new());
+        let outcome = tauri::async_runtime::block_on(join_account_folder(
+            &shell,
+            &Fixed(true, &asked),
+            &id,
+            &token,
+        ))
+        .unwrap();
+        assert_eq!(outcome, JoinOutcome::Joined);
+        assert!(lock(&asked).is_empty());
+        let joined = folders_of(&shell);
+        assert_eq!(joined.len(), 1);
+        assert_eq!(joined[0].path, path_text(&base.join("Docs (2)")));
+        assert!(std::fs::read_dir(&theirs).unwrap().next().is_none());
+        unlink(&base.join("Docs"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // A proposed folder that does not sync after all (the engine refused the join) is removed
+    // again, so the next proposal finds its name free; and a proposal never goes through
+    // `addFolder`, which takes folders from the dialog only.
+    #[test]
+    fn a_proposed_folder_that_does_not_sync_leaves_nothing_behind() {
+        let (shell, _events) = set_up_shell();
+        let dir = new_folders_dir("not-synced");
+        let base = dir.join("Hangar Drive");
+        let token = shell
+            .places
+            .issue_proposal(Proposal::New {
+                base: base.clone(),
+                name: "Docs".into(),
+                path: base.join("Docs"),
+            })
+            .unwrap();
+        let asked = std::sync::Mutex::new(Vec::new());
+        let joined = tauri::async_runtime::block_on(join_account_folder(
+            &shell,
+            &Fixed(true, &asked),
+            "not hex",
+            &token,
+        ));
+        assert!(joined.is_err());
+        assert!(!base.join("Docs").exists(), "the new folder is gone again");
+
+        let default = dir.join("Default");
+        let token = shell
+            .places
+            .issue_proposal(Proposal::Default(default.clone()))
+            .unwrap();
+        let error = tauri::async_runtime::block_on(add_picked_folder(&shell, &token)).unwrap_err();
+        assert_eq!(error.kind, hangar_drive_sync::error::ErrorKind::Invalid);
+        assert!(!default.exists());
+        assert!(folders_of(&shell).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // Security review 2026-12-03, L3: a first folder made just now goes again when the setup
+    // fails after it (here the engine, on a device without an account), so no empty folder stays
+    // and the next try gets the same name.
+    #[test]
+    fn a_first_folder_that_cannot_be_added_leaves_nothing_behind() {
+        let (shell, _events) = engine_shell();
+        let dir = new_folders_dir("first-fails");
+        let chosen = dir.join("Sync");
+        let token = shell
+            .places
+            .issue_proposal(Proposal::New {
+                base: chosen.clone(),
+                name: "Hangar Drive".into(),
+                path: chosen.join("Hangar Drive"),
+            })
+            .unwrap();
+        let asked = std::sync::Mutex::new(Vec::new());
+        let result = tauri::async_runtime::block_on(set_up_first_folder(
+            &shell,
+            &Fixed(true, &asked),
+            &token,
+        ));
+        assert!(result.is_err());
+        assert!(lock(&asked).is_empty());
+        assert!(
+            !chosen.join("Hangar Drive").exists(),
+            "no empty folder stays"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // Security review 2026-12-03, L2: a folder from the dialog keeps what it was picked for. A
+    // place picked in the setup or for an account folder is never added through `add_folder`,
+    // and the setup and the join take no place picked for something else. Nothing is created
+    // for a refused token, and the token stays for its own step.
+    #[test]
+    fn a_picked_folder_is_used_only_for_what_it_was_picked_for() {
+        let (shell, _events) = set_up_shell();
+        let dir = new_folders_dir("purpose");
+        let account = "00112233445566778899aabbccddeeff";
+        let for_account = |folder_id: &str| PickPurpose::Account {
+            folder_id: folder_id.into(),
+        };
+        let invalid = |result: Answer<()>| {
+            let error = result.unwrap_err();
+            assert_eq!(error.kind, hangar_drive_sync::error::ErrorKind::Invalid);
+        };
+
+        let setup = dir.join("Setup");
+        let setup_token = shell
+            .places
+            .issue(setup.clone(), PickPurpose::Setup)
+            .unwrap();
+        let account_token = shell
+            .places
+            .issue(dir.join("Account"), for_account(account))
+            .unwrap();
+        for token in [&setup_token, &account_token] {
+            invalid(tauri::async_runtime::block_on(add_picked_folder(
+                &shell, token,
+            )));
+        }
+        let new = dir.join("New");
+        let new_token = shell.places.issue(new.clone(), PickPurpose::New).unwrap();
+        let asked = std::sync::Mutex::new(Vec::new());
+        invalid(
+            tauri::async_runtime::block_on(set_up_first_folder(
+                &shell,
+                &Fixed(true, &asked),
+                &new_token,
+            ))
+            .map(drop),
+        );
+        for token in [&new_token, &setup_token] {
+            invalid(
+                tauri::async_runtime::block_on(join_account_folder(
+                    &shell,
+                    &Fixed(true, &asked),
+                    account,
+                    token,
+                ))
+                .map(drop),
+            );
+        }
+        // A place picked for one account folder is no place for another.
+        invalid(
+            tauri::async_runtime::block_on(join_account_folder(
+                &shell,
+                &Fixed(true, &asked),
+                "ffeeddccbbaa99887766554433221100",
+                &account_token,
+            ))
+            .map(drop),
+        );
+        assert!(lock(&asked).is_empty());
+        assert_eq!(entries_of(&dir), Vec::<String>::new(), "nothing created");
+        assert!(folders_of(&shell).is_empty());
+
+        // Each token still works for its own step.
+        let outcome = tauri::async_runtime::block_on(set_up_first_folder(
+            &shell,
+            &Fixed(true, &asked),
+            &setup_token,
+        ))
+        .unwrap();
+        assert_eq!(outcome, Confirmation::Confirmed);
+        tauri::async_runtime::block_on(add_picked_folder(&shell, &new_token)).unwrap();
+        let mut added: Vec<String> = folders_of(&shell).into_iter().map(|f| f.path).collect();
+        added.sort();
+        assert_eq!(added, [path_text(&new), path_text(&setup)]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn entries_of(dir: &Path) -> Vec<String> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect()
     }
 
     /// A fresh directory below tests/.tmp/handover.
@@ -4955,6 +5403,9 @@ mod tests {
                 .folders
         };
         assert!(folders(&shell).is_empty(), "a no adds nothing");
+        // The account exists and the setup's folder step is open: the proposal is asked about
+        // like on a set-up device, and as the first folder it ends the setup.
+        assert_eq!(setup_state(&shell), json!("folder"));
 
         assert_eq!(
             hand_over_now(&shell, true, &asked, dir.join("Project")),
@@ -4964,6 +5415,7 @@ mod tests {
         assert_eq!(added.len(), 1);
         assert_eq!(added[0].path, path_text(&canonical));
         assert_eq!(added[0].name, "Project");
+        assert_eq!(setup_state(&shell), json!("done"));
 
         for again in [dir.join("Project"), dir.join("Project").join("src")] {
             assert_eq!(
