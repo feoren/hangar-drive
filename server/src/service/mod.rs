@@ -3,6 +3,7 @@
 
 pub mod accounts;
 pub mod admin;
+pub mod clients;
 pub mod commits;
 pub mod devicelog;
 pub mod devices;

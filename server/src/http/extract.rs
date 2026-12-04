@@ -246,6 +246,12 @@ pub fn bearer(headers: &HeaderMap) -> Option<SessionToken> {
     SessionToken::from_base64url(token.trim()).ok()
 }
 
+/// The app version the `User-Agent` names (`hangar-drive/X.Y.Z`), if it names one.
+pub fn client_version(headers: &HeaderMap) -> Option<hangar_drive_protocol::version::AppVersion> {
+    let value = headers.get(header::USER_AGENT)?.to_str().ok()?;
+    hangar_drive_protocol::version::AppVersion::from_user_agent(value)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

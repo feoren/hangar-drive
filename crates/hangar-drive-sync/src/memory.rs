@@ -1375,6 +1375,9 @@ pub struct ServerState {
     /// from the length it last named up to its removal, as the real server answers its proof
     /// (security review H2). Off by default, so tests can let a removed device read on.
     pub refuse_removed: bool,
+    /// While set, every call is refused with this code before anything else, as the real
+    /// server refuses an app below its minimum version (`client_outdated`).
+    pub refuse_all: Option<ErrorCode>,
     /// The server time it stamps on accepted calls and reports in the delta pull (`None`: no
     /// time, like a commit whose time expired).
     pub server_time_ms: Option<u64>,
@@ -1606,6 +1609,7 @@ impl ServerState {
             refuse_commits: None,
             presented_pin: None,
             refuse_removed: false,
+            refuse_all: None,
             server_time_ms: None,
             server: ServerId::from_bytes([0x5e; 16]),
             account: None,
@@ -1860,6 +1864,9 @@ impl MemServer {
         }
         if self.other_key(&s).is_some() {
             return Err(NetError::PinMismatch);
+        }
+        if let Some(code) = s.refuse_all {
+            return Err(refuse(code));
         }
         if s.refuse_removed {
             let removed_at = s

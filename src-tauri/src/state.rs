@@ -311,6 +311,8 @@ impl Shell {
             };
             let taken = Arc::clone(&release);
             let _ = handle.call(move |core| {
+                // Both buttons ask the server at once, also below its minimum app version.
+                core.ask_server_now();
                 if taken.swap(false, Ordering::SeqCst) {
                     core.release_held_transfers();
                 }

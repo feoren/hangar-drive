@@ -32,7 +32,9 @@
 //! | `DELETE /api/v1/folders/{folder}/retire` (brings a retired folder back) | | `204` |
 //!
 //! Every error reply is an [`ErrorBody`] with the HTTP status of [`ErrorCode::http_status`].
-//! Tokens travel only in the `Authorization: Bearer` header, never in a path or query.
+//! Tokens travel only in the `Authorization: Bearer` header, never in a path or query. An app
+//! whose `User-Agent` names a version below the operator's minimum gets
+//! [`ErrorCode::ClientOutdated`] on every path but `GET /api/v1/health` ([`crate::version`]).
 //!
 //! # Session scopes
 //!
@@ -1025,6 +1027,13 @@ pub enum ErrorCode {
     TooLarge,
     /// Too many requests.
     RateLimited,
+    /// The app is older than the minimum version the operator set
+    /// (`HANGAR_DRIVE_MIN_CLIENT_VERSION`), as it names itself in its `User-Agent`
+    /// ([`crate::version`]). Answered on every route but the health check, before anything
+    /// else of the call; nothing of it took effect. The app asks the person to update and does
+    /// not keep trying. Apps before version 0.2.3 read it as [`ErrorCode::Unknown`] and stop
+    /// syncing all the same.
+    ClientOutdated,
     /// A server error; details only in the server's log.
     Internal,
     /// A code a newer server sends.
@@ -1042,7 +1051,12 @@ impl ErrorCode {
             | ErrorCode::MissingObjects => 400,
             ErrorCode::DeltaMismatch => 409,
             ErrorCode::Unauthorized | ErrorCode::ChallengeInvalid | ErrorCode::ProofInvalid => 401,
-            ErrorCode::Forbidden | ErrorCode::InviteInvalid | ErrorCode::DeviceRemoved => 403,
+            // Not 426: that status asks for another protocol and must name it in `Upgrade`
+            // (RFC 9110, section 15.5.22); here the server refuses this app until it is updated.
+            ErrorCode::Forbidden
+            | ErrorCode::InviteInvalid
+            | ErrorCode::DeviceRemoved
+            | ErrorCode::ClientOutdated => 403,
             ErrorCode::NotFound => 404,
             ErrorCode::AlreadyExists
             | ErrorCode::RecordVersion
@@ -1613,6 +1627,12 @@ mod tests {
         assert_eq!(ErrorCode::RateLimited.http_status(), 429);
         assert_eq!(ErrorCode::FolderRetired.http_status(), 410);
         assert_eq!(ErrorCode::NotFound.http_status(), 404);
+        // The operator's minimum app version: its own code, never a server error.
+        assert_eq!(
+            serde_json::to_value(ErrorBody::new(ErrorCode::ClientOutdated)).unwrap(),
+            json!({ "code": "client_outdated" })
+        );
+        assert_eq!(ErrorCode::ClientOutdated.http_status(), 403);
         // Security review H2: the log after the device's head comes with `device_removed`.
         let removed = ErrorBody {
             removal_log: Some(LogPage {

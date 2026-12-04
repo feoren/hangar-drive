@@ -162,6 +162,9 @@ impl SyncError {
                 ErrorCode::QuotaExceeded => ErrorKind::QuotaFull,
                 ErrorCode::BudgetExceeded => ErrorKind::Budget,
                 ErrorCode::DiskReserve => ErrorKind::ServerDisk,
+                // The operator's minimum app version (ADR 0001, amendment "minimum app
+                // version"): the same banner as a server of another protocol version.
+                ErrorCode::ClientOutdated => ErrorKind::UpdateRequired,
                 _ => ErrorKind::Refused,
             },
             SyncError::Fs(FsError::Locked) => ErrorKind::Locked,
@@ -236,6 +239,10 @@ mod tests {
             serde_json::to_value(ErrorKind::RecoveryCodeUnknown).unwrap(),
             "recoveryCodeUnknown"
         );
+        // Below the server's minimum version: "update", and nothing to try again soon.
+        let outdated = SyncError::Net(NetError::Server(ErrorBody::new(ErrorCode::ClientOutdated)));
+        assert_eq!(outdated.code(), ErrorKind::UpdateRequired);
+        assert!(!outdated.is_offline());
         assert!(SyncError::Net(NetError::Unreachable).is_offline());
         let removed = SyncError::Net(NetError::DeviceRemoved(None));
         assert!(removed.is_device_removed() && !removed.is_offline());

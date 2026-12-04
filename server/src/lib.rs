@@ -260,6 +260,8 @@ pub async fn open_app(
         uploads: UploadSlots::default(),
         staging: StagingBytes::default(),
         disk_warning: Default::default(),
+        min_client_version: config.min_client_version,
+        outdated_warning: Default::default(),
         concurrency: config.concurrency,
         shutdown: shutdown_rx,
         hooks: deps.hooks,

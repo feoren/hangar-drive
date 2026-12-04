@@ -114,6 +114,9 @@ const PIN_LAPSE_MARGIN_MS: i64 = 60 * 60 * 1000;
 /// While the server reports this device as removed (security review H2), it signs in again
 /// this often, each time with a fresh challenge and proof, instead of at every pass.
 pub const REMOVAL_PROBE_MS: i64 = 60 * 60 * 1000;
+/// While the server refuses this app as older than its minimum version, it asks again this
+/// often (the operator may lower the minimum), instead of at every pass.
+pub const UPDATE_PROBE_MS: i64 = 60 * 60 * 1000;
 /// The server CLI command that prints the server key number (`server/src/main.rs`), shown in
 /// the comparison dialog (UX 8.3).
 pub const SERVER_NUMBER_COMMAND: &str = "hangar-drive-server server-key-number";
@@ -557,6 +560,11 @@ pub struct EngineCore {
     last_sync: Option<i64>,
     last_file: Option<LastFile>,
     pin_mismatch: bool,
+    /// When the server last refused this app as older than its minimum version
+    /// (`client_outdated`): sync then stays still and asks the server again only every
+    /// [`UPDATE_PROBE_MS`], instead of at every pass. Kept in memory only: an update restarts
+    /// the app, and a start without one asks once and stops again.
+    outdated_since: Option<i64>,
     pending: Option<PendingAccount>,
     recovering: Option<Recovering>,
     renewal: Option<Renewal>,
@@ -720,6 +728,7 @@ impl EngineCore {
             last_sync: None,
             last_file: None,
             pin_mismatch: false,
+            outdated_since: None,
             pending: None,
             recovering: None,
             renewal: None,
@@ -978,6 +987,12 @@ impl EngineCore {
 
     // -- The loop ---------------------------------------------------------------------------
 
+    /// Whether the server refused this app as too old for it (its minimum version, or another
+    /// protocol version).
+    fn needs_update(error: &SyncError) -> bool {
+        error.code() == crate::error::ErrorKind::UpdateRequired
+    }
+
     fn note_net(&mut self, error: &SyncError) {
         if let SyncError::Net(NetError::PinMismatch) = error {
             self.pin_mismatch = true;
@@ -1006,7 +1021,14 @@ impl EngineCore {
             let since = self.now() - r.last_ms;
             !(0..REMOVAL_PROBE_MS).contains(&since)
         });
-        if probe_due {
+        // An app below the server's minimum version waits for its update the same way: one
+        // question an hour, never a call at every pass (ADR 0001, amendment "minimum app
+        // version").
+        let update_due = self.outdated_since.is_none_or(|at| {
+            let since = self.now() - at;
+            !(0..UPDATE_PROBE_MS).contains(&since)
+        });
+        if probe_due && update_due {
             match self.tick_inner(continuation) {
                 // "Sync now" lets held files go until a pass ends with nothing left to do
                 // ([`Self::release_held_transfers`]).
@@ -1030,6 +1052,12 @@ impl EngineCore {
                 // A call that gave way to a waiting command: the next pass carries on, without
                 // the full pull of a lost connection.
                 Err(SyncError::Net(NetError::Interrupted)) => self.more_work = true,
+                // The server serves this app no more until it is updated: the window says so,
+                // and the next question goes out in an hour.
+                Err(e) if Self::needs_update(&e) => {
+                    self.outdated_since = Some(self.now());
+                    self.pull_all = true;
+                }
                 Err(e) => {
                     self.pull_all = true;
                     self.note_net(&e);
@@ -1206,8 +1234,9 @@ impl EngineCore {
                 &mut *self.ports.store,
             )?;
             // The server accepted this device's proof again: whatever it said before was not a
-            // removal (security review H2).
+            // removal (security review H2), and it serves this app's version again.
             self.persisted.removal_report = None;
+            self.outdated_since = None;
             self.last_ok_ms = now;
             self.last_refresh_ms = Some(now);
             self.connection = Connection::Online;
@@ -1323,7 +1352,7 @@ impl EngineCore {
                 settings: &self.folder_settings,
             };
             if let Err(e) = complete_pending(&mut jx, &mut list) {
-                if e.is_offline() || e.is_device_removed() {
+                if e.is_offline() || e.is_device_removed() || Self::needs_update(&e) {
                     return Err(e);
                 }
             }
@@ -1420,7 +1449,11 @@ impl EngineCore {
                     }
                     r
                 }
-                Err(e) if e.is_offline() || e.is_device_removed() => return Err(e),
+                // Below the server's minimum version every folder fails alike: the pass ends,
+                // and the app waits for its update ([`Self::tick`]).
+                Err(e) if e.is_offline() || e.is_device_removed() || Self::needs_update(&e) => {
+                    return Err(e)
+                }
                 Err(e) => {
                     // Not swallowed (finding E2E-2): the folder tries again from a full scan,
                     // and an error that persists is shown ([`Self::snapshot`]).
@@ -1988,6 +2021,16 @@ impl EngineCore {
                     a.state().current_devices().filter(|d| !d.recovery).count() > 1
                 }),
             });
+        }
+        let update = Warning::UpdateRequired {
+            id: "updateRequired".into(),
+        };
+        if self.outdated_since.is_some()
+            && !warnings
+                .iter()
+                .any(|w| warning_id(w) == warning_id(&update))
+        {
+            warnings.push(update);
         }
         if let (Some(report), Some(_)) = (&self.persisted.removal_report, &self.account) {
             warnings.push(Warning::RemovalReported {
@@ -2908,6 +2951,14 @@ impl EngineCore {
         if released {
             self.folder_settings.transfers.release();
         }
+    }
+
+    /// A person's "sync now" or "try again": the next pass asks the server at once, also while
+    /// it refused this app as older than its minimum version. Who just updated the app or whose
+    /// operator just lowered the minimum does not wait for the hourly question
+    /// ([`UPDATE_PROBE_MS`]); a server that still refuses sets the wait again in that pass.
+    pub fn ask_server_now(&mut self) {
+        self.outdated_since = None;
     }
 
     /// "Sync now": every large file held back goes in the next full pass, whatever the

@@ -74,6 +74,11 @@ use crate::ports::{NetError, ObjectFetcher, ObjectUploader, ServerApi};
 use crate::traffic::{CountingReader, TrafficCounter};
 use crate::upload::{UploadSlots, UPLOAD_WORKERS};
 
+/// The `User-Agent` of every call: `hangar-drive/X.Y.Z`, the form every app since 0.1.0 sends,
+/// which the server compares with the operator's minimum app version
+/// (`hangar_drive_protocol::version`). The packages of the workspace share one version.
+pub const USER_AGENT: &str = concat!("hangar-drive/", env!("CARGO_PKG_VERSION"));
+
 /// Largest JSON answer the client reads.
 const MAX_JSON: u64 = 16 * 1024 * 1024;
 /// Longest line of the event stream, without its line end.
@@ -411,7 +416,7 @@ impl HttpServer {
                 .redirect(reqwest::redirect::Policy::none())
                 .connect_timeout(CONNECT_TIMEOUT)
                 .pool_idle_timeout(config.idle_timeout)
-                .user_agent(concat!("hangar-drive/", env!("CARGO_PKG_VERSION")));
+                .user_agent(USER_AGENT);
             builder = match timeout {
                 Some(t) => builder.timeout(t),
                 None => builder.timeout(None),
@@ -1339,6 +1344,14 @@ impl ServerApi for HttpServer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_user_agent_names_this_apps_version_as_the_server_reads_it() {
+        use hangar_drive_protocol::version::AppVersion;
+        let named = AppVersion::from_user_agent(USER_AGENT);
+        assert!(named.is_some(), "{USER_AGENT}");
+        assert_eq!(named, AppVersion::of_release(env!("CARGO_PKG_VERSION")));
+    }
 
     #[test]
     fn endpoints_keep_a_base_path() {

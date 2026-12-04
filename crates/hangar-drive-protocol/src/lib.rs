@@ -12,6 +12,8 @@
 //! - [`format`](mod@format): the plaintext formats of directory nodes and file manifests.
 //! - [`framing`]: the `field(x)` byte framing all formats, hashes and signatures share.
 //! - [`api`]: the wire types of the server API and the closed list of error codes.
+//! - [`version`]: the app version a client names in its `User-Agent`, for the operator's
+//!   minimum.
 //!
 //! Design: ADR 0001 in `docs/wiki/pages/decisions/0001-foundation.md`.
 
@@ -23,6 +25,7 @@ pub mod framing;
 pub mod ids;
 pub mod name;
 pub mod object;
+pub mod version;
 
 use serde::{Deserialize, Serialize};
 

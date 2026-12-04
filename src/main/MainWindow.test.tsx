@@ -309,7 +309,12 @@ describe("banners", () => {
       "Dein Server lässt dieses Gerät nicht mehr herein.",
       ["Wieder koppeln", "Fehlerbericht kopieren"],
     ],
-    ["updateRequired", "Hangar Drive braucht ein Update", ["Jetzt aktualisieren"]],
+    [
+      "updateRequired",
+      "Hangar Drive braucht ein Update",
+      ["Jetzt aktualisieren", "Jetzt versuchen"],
+    ],
+    ["updateOff", "Hangar Drive braucht ein Update", ["Jetzt versuchen"]],
     [
       "serverIdentity",
       "Dein Server weist sich anders aus als sonst.",
@@ -567,6 +572,18 @@ describe("banners", () => {
     none.mock.controls.update = "upToDate";
     await click("Jetzt aktualisieren");
     expect(banner()?.textContent).toContain("Es gibt noch keine neuere Version.");
+  });
+
+  // ADR 0001, amendment "minimum app version": the engine asks a server that refused this
+  // version only once an hour; "Try now" asks at once, with and without the update button.
+  it("asks the server again at once from the update banner", async () => {
+    for (const scenario of ["updateRequired", "updateOff"] as const) {
+      const { mock } = await renderApp(scenario);
+      await click("Jetzt versuchen");
+      expect(mock.calls).toContain("retryConnection");
+      expect(document.querySelector(".feedback-error")).toBeNull();
+      cleanup();
+    }
   });
 
   it("hides the update button while this build cannot update itself", async () => {

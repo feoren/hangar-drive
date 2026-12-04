@@ -44,6 +44,9 @@ services:
       # 1200 is about 10 small files a second; raise it for a faster first sync of many small
       # files if the disk keeps up (docs/self-hosting.md, "Configuration").
       HANGAR_DRIVE_UPLOADS_PER_MINUTE: ${HANGAR_DRIVE_UPLOADS_PER_MINUTE:-1200}
+      # Oldest app version served (X.Y.Z); older apps are refused and stop syncing. Off when
+      # empty (docs/self-hosting.md, "Minimum app version").
+      HANGAR_DRIVE_MIN_CLIENT_VERSION: ${HANGAR_DRIVE_MIN_CLIENT_VERSION:-}
       # Reverse proxies whose X-Forwarded-For counts, by exact address. Empty by default: with
       # no proxy, nobody may set the client address. The caddy service below has the fixed
       # address 172.30.250.10; uncomment the next line together with it. An nginx on the host

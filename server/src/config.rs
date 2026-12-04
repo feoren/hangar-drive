@@ -10,6 +10,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::time::Duration;
 
+use hangar_drive_protocol::version::AppVersion;
 use thiserror::Error;
 
 /// TCP port the server listens on.
@@ -62,6 +63,9 @@ pub const PUBLIC_URL_VAR: &str = "HANGAR_DRIVE_PUBLIC_URL";
 /// Address to listen on (IPv4 or IPv6). The image sets `0.0.0.0`; elsewhere the default is
 /// loopback, so a server started by hand on a host is not reachable from the network by accident.
 pub const BIND_VAR: &str = "HANGAR_DRIVE_BIND";
+/// The oldest app version served (`X.Y.Z`); an app below it gets `client_outdated`. Off when
+/// empty.
+pub const MIN_CLIENT_VERSION_VAR: &str = "HANGAR_DRIVE_MIN_CLIENT_VERSION";
 
 pub const DEFAULT_PORT: u16 = 8080;
 /// Loopback: outside the container image a reverse proxy on the same host reaches it.
@@ -281,6 +285,11 @@ pub struct Config {
     pub public_url: Option<String>,
     /// [`UPLOADS_PER_MINUTE_VAR`]: the rate limit of uploads per account.
     pub uploads_per_minute: u32,
+    /// [`MIN_CLIENT_VERSION_VAR`]: apps that name an older version are refused. `None` (the
+    /// default) serves every version: a server update must never cut devices off that their
+    /// owner has not updated yet, and an app of version 0.1.0 cannot even say why it stopped,
+    /// so the operator raises it once every device runs a version that can.
+    pub min_client_version: Option<AppVersion>,
 }
 
 /// How much the server works on at once.
@@ -345,6 +354,8 @@ pub enum ConfigError {
         "{PUBLIC_URL_VAR} must be an https address such as https://drive.example.org/ (http only for localhost), without user name, query or fragment, not {0:?}"
     )]
     InvalidPublicUrl(String),
+    #[error("{MIN_CLIENT_VERSION_VAR} must be an app version such as 0.2.0, not {0:?}")]
+    InvalidMinClientVersion(String),
 }
 
 impl Config {
@@ -482,6 +493,11 @@ impl Config {
             MIN_UPLOADS_PER_MINUTE,
             MAX_UPLOADS_PER_MINUTE,
         )?;
+        let min_client_version = text(MIN_CLIENT_VERSION_VAR)
+            .map(|value| {
+                AppVersion::parse(&value).ok_or(ConfigError::InvalidMinClientVersion(value))
+            })
+            .transpose()?;
         let gc_minutes = number(GC_INTERVAL_VAR, DEFAULT_GC_INTERVAL_MINUTES, 1, 7 * 24 * 60)?;
         let grace = number(SHUTDOWN_GRACE_VAR, DEFAULT_SHUTDOWN_GRACE_SECS, 1, 600)?;
         Ok(Self {
@@ -496,6 +512,7 @@ impl Config {
             concurrency,
             public_url,
             uploads_per_minute,
+            min_client_version,
         })
     }
 
@@ -696,6 +713,33 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn the_minimum_app_version_is_off_by_default_and_checked() {
+        assert_eq!(config(&[]).unwrap().min_client_version, None);
+        assert_eq!(
+            config(&[(MIN_CLIENT_VERSION_VAR, "")])
+                .unwrap()
+                .min_client_version,
+            None,
+            "empty is off"
+        );
+        assert_eq!(
+            config(&[(MIN_CLIENT_VERSION_VAR, " 0.2.0 ")])
+                .unwrap()
+                .min_client_version,
+            Some(AppVersion::new(0, 2, 0))
+        );
+        for bad in ["0.2", "v0.2.0", "0.2.0-5", "latest", "0.2.0.0"] {
+            assert_eq!(
+                config(&[(MIN_CLIENT_VERSION_VAR, bad)]),
+                Err(ConfigError::InvalidMinClientVersion(bad.to_owned())),
+                "{bad}"
+            );
+        }
+        let message = ConfigError::InvalidMinClientVersion("x".into()).to_string();
+        assert!(message.contains(MIN_CLIENT_VERSION_VAR), "{message}");
     }
 
     #[test]

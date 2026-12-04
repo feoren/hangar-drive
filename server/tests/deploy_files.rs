@@ -177,6 +177,25 @@ fn compose_rotates_its_logs_and_names_the_upload_rate() {
 }
 
 #[test]
+fn the_minimum_app_version_reaches_the_server_and_stays_off_by_default() {
+    use hangar_drive_server::config::MIN_CLIENT_VERSION_VAR;
+    let compose = repo_file("docker-compose.yml");
+    let line = format!("{MIN_CLIENT_VERSION_VAR}: ${{{MIN_CLIENT_VERSION_VAR}:-}}");
+    assert!(
+        active_lines(&compose).iter().any(|l| l.trim() == line),
+        "compose passes {MIN_CLIENT_VERSION_VAR} on, empty by default"
+    );
+    // Only as a commented example: a copied `.env` sets no minimum.
+    let example = repo_file(".env.example");
+    assert!(example.contains(&format!("# {MIN_CLIENT_VERSION_VAR}=0.2.0")));
+    assert!(!active_lines(&example)
+        .iter()
+        .any(|l| l.contains(MIN_CLIENT_VERSION_VAR)));
+    assert!(repo_file("docs/self-hosting.md")
+        .contains(&format!("| `{MIN_CLIENT_VERSION_VAR}` | empty (off) |")));
+}
+
+#[test]
 fn the_nginx_proxy_manager_example_streams_uploads_and_events() {
     // Throughput review of the server image: NPM's generated `location /` inherits the custom
     // configuration, so the example needs no location and no forward address of its own.

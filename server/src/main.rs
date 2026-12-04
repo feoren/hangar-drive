@@ -146,6 +146,9 @@ async fn serve(config: Config) -> Result<()> {
         uploads_per_minute = config.uploads_per_minute,
         trusted_proxies = %trusted_list(&config),
         public_url = config.public_url.as_deref().unwrap_or_default(),
+        min_client_version = %config
+            .min_client_version
+            .map_or_else(|| "none".to_owned(), |v| v.to_string()),
         "server ready"
     );
     // What the operator of a host without a terminal (a NAS) would otherwise ask `status` for.

@@ -18,7 +18,7 @@ use hangar_drive_protocol::api::ErrorCode;
 
 use crate::app::AppState;
 use crate::error::ApiError;
-use crate::service::{devices, sessions};
+use crate::service::{clients, devices, sessions};
 use access::{Access, Handler};
 
 fn method_router(handler: Handler, filter: MethodFilter) -> MethodRouter<AppState> {
@@ -132,6 +132,17 @@ async fn authorize_inner(
     let access = pattern
         .as_deref()
         .and_then(|p| access::route_of(request.method(), p));
+    // An app below the operator's minimum version, before its rate limits and session: the
+    // refusal reads no database however often it tries again, and its calls take no part of
+    // the limits other clients behind its address share. The health check stays open, for the
+    // operator's probes and the app's own.
+    if let Some((_, handler)) = access {
+        if handler != Handler::Health {
+            if let Err(refused) = clients::check(&app, extract::client_version(request.headers())) {
+                return refused.into_response();
+            }
+        }
+    }
     let peer = request
         .extensions()
         .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()

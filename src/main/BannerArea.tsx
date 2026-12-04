@@ -229,13 +229,23 @@ function content(
           copyReport,
         ],
       };
-    case "updateRequired":
+    case "updateRequired": {
+      // The engine asks the server again only once an hour; after an update by hand, or once the
+      // operator lowered the minimum app version, this asks at once (ADR 0001, amendment
+      // "minimum app version").
+      const retry: BannerButton = {
+        label: t("common.retry"),
+        onClick: async () => {
+          await backend.retryConnection();
+          return null;
+        },
+      };
       if (updates.state !== "on") {
         return {
           title: null,
           body:
             updates.state === "off" ? t("update.bodyManual", { app }) : t("update.body", { app }),
-          buttons: [],
+          buttons: [retry],
         };
       }
       return {
@@ -262,8 +272,10 @@ function content(
               }
             },
           },
+          retry,
         ],
       };
+    }
     case "serverIdentity": {
       const compare: BannerButton = {
         label: t("server.fix.compare"),

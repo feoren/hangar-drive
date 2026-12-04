@@ -53,6 +53,12 @@ pub struct App {
     pub staging: StagingBytes,
     /// When the disk reserve warning was last logged ([`Throttle`], token review).
     pub disk_warning: Throttle,
+    /// `HANGAR_DRIVE_MIN_CLIENT_VERSION` (`Config::min_client_version`): apps that name an
+    /// older version are refused (`service::clients`).
+    pub min_client_version: Option<hangar_drive_protocol::version::AppVersion>,
+    /// When a refused old app was last logged ([`Throttle`]): such an app tries again and
+    /// again, and one line a minute tells the operator enough.
+    pub outdated_warning: Throttle,
     pub concurrency: Concurrency,
     /// Becomes true when the server shuts down; long-lived streams end on it.
     pub shutdown: watch::Receiver<bool>,
