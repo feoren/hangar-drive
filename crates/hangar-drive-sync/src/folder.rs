@@ -31,7 +31,7 @@ use hangar_drive_protocol::api::{CommitRequest, CommitUpload, ErrorCode, Referen
 use hangar_drive_protocol::ids::{
     Blob, CommitId, DeviceId, FolderId, Generation, ItemId, ObjectId,
 };
-use hangar_drive_protocol::name::{is_git_dir, is_ignored, is_ignored_path, RESERVED_ROOT_DIR};
+use hangar_drive_protocol::name::{is_ignored, is_ignored_path, RESERVED_ROOT_DIR};
 use hangar_drive_protocol::object::ObjectType;
 use serde::{Deserialize, Serialize};
 
@@ -50,7 +50,7 @@ use crate::error::SyncError;
 use crate::exclusions::{CountStep, Excluded, ExcludedPaths, Exclusions, Place};
 use crate::ignored::{
     carry_ignored, ignored_items, leaving_for_ignored, remove_ignored, same_without_ignored,
-    with_ignored_of, without_ignored, without_items,
+    synced_by_older_versions, with_ignored_of, without_ignored, without_items,
 };
 use crate::interrupt::Interrupt;
 use crate::merge::{ConflictCopy, ItemIds, MergeLabels};
@@ -6806,13 +6806,13 @@ impl FolderSync {
         // An incoming entry with a name this device ignores (the reserved directory at the
         // root, editor lock files, `desktop.ini` and the like) is never written: it could
         // overwrite the root marker or a quarantined file, and the scan would never see it
-        // (security review L5). The planner skips them already; a `.git` is expected in the
-        // trees of older devices and stays out of the cannot-sync list, silently, and so does a
-        // directory this device excludes.
+        // (security review L5). The planner skips them already; a `.git` and a `.hangar-drive`
+        // below the root are expected in the trees of older devices and stay out of the
+        // cannot-sync list, silently, and so does a directory this device excludes.
         for (id, node) in p.merged.iter() {
             let excluded = rule.matches(&node.parent, &node.name);
             if excluded || is_ignored(&node.name, node.parent == ROOT) {
-                if !excluded && !is_git_dir(&node.name) {
+                if !excluded && !synced_by_older_versions(node) {
                     self.meta
                         .cannot_sync
                         .insert(*id, "the name is reserved on this device".into());

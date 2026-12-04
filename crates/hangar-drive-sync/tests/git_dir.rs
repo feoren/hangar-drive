@@ -5,6 +5,9 @@
 //! index of an upgraded device can hold it. These tests replay that state with the in-memory
 //! ports: device A publishes a tree with `.git` entries as version 0.1.0 did, and the index of
 //! every device that ran that version holds them in its synced and local tree.
+//!
+//! The reserved directory `.hangar-drive` below the root, which devices before version 0.2.3
+//! synced the same way, follows the same rules (the last test).
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -1049,4 +1052,105 @@ fn a_changed_file_moved_into_an_existing_git_stays_at_its_place() {
         let under_git = d.folder.remote().get(&a.0).expect("the old ID");
         assert_eq!(under_git.parent, item(1), "the old ID stays below .git");
     }
+}
+
+/// The reserved directory of an earlier sync root below this one, `repo/.hangar-drive/` with its
+/// marker and a file in its quarantine, as devices before version 0.2.3 synced it: on the
+/// server, on both disks and in the index of both devices (security review 2026-12-03).
+fn with_old_reserved(w: &mut World) -> Vec<(ItemId, Node)> {
+    let remote = w.remote(0).clone();
+    let repo = dir_id(&remote, "repo");
+    let nodes = vec![
+        (item(11), Node::dir(repo, ".hangar-drive")),
+        (
+            item(12),
+            Node::file(item(11), "marker", version_of(&remote, "a.txt")),
+        ),
+        (item(13), Node::dir(item(11), "trash")),
+        (
+            item(14),
+            Node::file(item(13), "deleted.txt", version_of(&remote, "b.txt")),
+        ),
+    ];
+    let mut tree = remote;
+    for (id, node) in &nodes {
+        tree.insert(*id, node.clone());
+    }
+    w.publish_as_old_device(0, tree);
+    for device in &mut w.devices {
+        let fs = &device.fs;
+        assert!(fs.user_mkdir(&p(&["repo", ".hangar-drive"])));
+        assert!(fs.user_mkdir(&p(&["repo", ".hangar-drive", "trash"])));
+        assert!(fs.user_write(
+            &p(&["repo", ".hangar-drive", "marker"]),
+            b"[core]\n\tbare = false\n"
+        ));
+        assert!(fs.user_write(
+            &p(&["repo", ".hangar-drive", "trash", "deleted.txt"]),
+            b"ref: refs/heads/main\n"
+        ));
+        fs.take_events();
+        for (id, node) in &nodes {
+            device
+                .folder
+                .insert_as_synced_before_upgrade(*id, node.clone());
+        }
+    }
+    w.sync(1, false);
+    nodes
+}
+
+// What an older device uploaded of an earlier root's `.hangar-drive` stays on the server: this
+// version ignores it below the root as well, and its absence from the scan is no delete. A new
+// file in it is never uploaded, and a real change carries the old entries over unchanged.
+#[test]
+fn an_old_reserved_directory_below_the_root_is_carried_over_and_never_deleted() {
+    let mut w = synced_repo(2101);
+    let nodes = with_old_reserved(&mut w);
+    let before = w.sequence();
+    w.settle();
+    assert_eq!(w.sequence(), before, "nothing is published");
+    for i in 0..2 {
+        assert_eq!(
+            git_nodes(w.remote(i)),
+            nodes,
+            "kept on the server, device {i}"
+        );
+        let f = &w.devices[i].folder;
+        assert!(f.in_sync(), "device {i} is in sync");
+        assert!(f.meta().cannot_sync.is_empty(), "silent on device {i}");
+        assert!(f.meta().held.is_empty(), "no delete question on device {i}");
+        assert!(
+            git_nodes(f.local()).is_empty(),
+            "never scanned on device {i}"
+        );
+        assert_eq!(f.local_stats().map(|(files, _)| files), Some(3));
+    }
+
+    let fs = &w.devices[0].fs;
+    assert!(fs.user_write(
+        &p(&["repo", ".hangar-drive", "trash", "new.txt"]),
+        b"left behind"
+    ));
+    assert!(fs.user_write(&p(&["repo", "d.txt"]), b"new work"));
+    w.settle();
+    assert!(w.sequence() > before, "the real file went out");
+    for i in 0..2 {
+        assert_eq!(git_nodes(w.remote(i)), nodes, "carried over on device {i}");
+        assert!(w.devices[i].folder.in_sync());
+    }
+    let b = &w.devices[1].fs;
+    assert_eq!(
+        b.read_all(&p(&["repo", "d.txt"])).as_deref(),
+        Some(&b"new work"[..])
+    );
+    assert!(b
+        .read_all(&p(&["repo", ".hangar-drive", "trash", "new.txt"]))
+        .is_none());
+    assert_eq!(
+        b.read_all(&p(&["repo", ".hangar-drive", "trash", "deleted.txt"]))
+            .as_deref(),
+        Some(&b"ref: refs/heads/main\n"[..]),
+        "device B's copy is never touched"
+    );
 }

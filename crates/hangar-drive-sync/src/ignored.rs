@@ -2,13 +2,15 @@
 //! without being dropped from the server's tree.
 //!
 //! The rule itself is [`hangar_drive_protocol::name::is_ignored`]: the built-in ignore list,
-//! the reserved directory at the root and the Git directory [`GIT_DIR`] at every depth. The
-//! scan never adds such an entry to the local tree, and the executor never writes one.
+//! the reserved directory [`RESERVED_ROOT_DIR`] and the Git directory [`GIT_DIR`], both at every
+//! depth. The scan never adds such an entry to the local tree, and the executor never writes one.
 //!
 //! A tree from the server can still hold them: a device of version 0.1.0 synced `.git`, so its
 //! commits carry the repository, and the synced tree of a device that ran that version holds it
-//! as well. Their absence from the scan must never read as a local delete, because a device of
-//! version 0.1.0 would carry that delete out and remove its real `.git`. So the planner takes
+//! as well. Devices before version 0.2.3 synced a `.hangar-drive` below the root (the data of an
+//! earlier sync root inside the folder) in the same way. Their absence from the scan must never
+//! read as a local delete, because an older device would carry that delete out and remove its
+//! real `.git`, or the files of that folder on the server. So the planner takes
 //! the ignored entries of the synced tree as present and unchanged ([`with_ignored_of`]): the
 //! merged tree keeps the server's version of them, the commit carries them over as they are,
 //! and the executor leaves them alone ([`ignored_items`] goes into its skip set). They leave the
@@ -21,11 +23,12 @@
 //! here takes the folder's rule ([`Excluded`]) next to the built-in list.
 //!
 //! [`GIT_DIR`]: hangar_drive_protocol::name::GIT_DIR
+//! [`RESERVED_ROOT_DIR`]: hangar_drive_protocol::name::RESERVED_ROOT_DIR
 
 use std::collections::BTreeSet;
 
 use hangar_drive_protocol::ids::ItemId;
-use hangar_drive_protocol::name::{is_git_dir, is_ignored};
+use hangar_drive_protocol::name::{is_git_dir, is_ignored, is_reserved_dir};
 
 use crate::exclusions::Excluded;
 use crate::tree::{Node, Tree, ROOT};
@@ -45,23 +48,32 @@ pub fn ignored_items(tree: &Tree, rule: &Excluded) -> BTreeSet<ItemId> {
     out
 }
 
+/// Whether `node` has a name an older version synced and this one ignores: `.git` at every
+/// depth (version 0.1.0) and the reserved directory below the root (before 0.2.3). The trees of
+/// older devices hold them as a matter of course, so they are no "cannot sync" notice. The
+/// reserved directory at the root was never synced; one in a tree comes from a client that
+/// breaks the name rules.
+pub fn synced_by_older_versions(node: &Node) -> bool {
+    is_git_dir(&node.name) || (node.parent != ROOT && is_reserved_dir(&node.name))
+}
+
 /// The items `disk` holds under a name this device syncs that `target` places on or below a
-/// Git directory: a device of version 0.1.0 renamed a real directory to `.git` or moved an
-/// entry into one. This device never writes below `.git`, so they leave its disk like an
-/// incoming delete, and the target carries them over on the server as it does every ignored
-/// entry. Without this the move would be planned and skipped in every round, and the folder
-/// would never be in sync. `disk` never holds an ignored entry itself (the scan leaves them
-/// out and the planner removes them), so the intersection is the whole rule.
+/// Git directory or a reserved directory below the root ([`synced_by_older_versions`]): an
+/// older device renamed a real directory to `.git` or `.hangar-drive`, or moved an entry into
+/// one. This device never writes below them, so they leave its disk like an incoming delete,
+/// and the target carries them over on the server as it does every ignored entry. Without this
+/// the move would be planned and skipped in every round, and the folder would never be in sync.
+/// `disk` never holds an ignored entry itself (the scan leaves them out and the planner removes
+/// them), so the intersection is the whole rule.
 ///
-/// Only `.git` and the excluded places count: `.git` is the one name version 0.1.0 synced that
-/// this version ignores, and another device syncs an excluded directory like any other, so it
-/// may move an entry into it. A move into another ignored name (`desktop.ini`, `~$*`) can only
-/// come from a client that breaks the name rules; it keeps its cannot-sync notice and the entry
-/// stays on the disk.
+/// Only those names and the excluded places count: another device syncs an excluded directory
+/// like any other, so it may move an entry into it. A move into another ignored name
+/// (`desktop.ini`, `~$*`) can only come from a client that breaks the name rules; it keeps its
+/// cannot-sync notice and the entry stays on the disk.
 pub fn leaving_for_ignored(target: &Tree, disk: &Tree, rule: &Excluded) -> BTreeSet<ItemId> {
     let mut out = BTreeSet::new();
     for (id, node) in target.iter() {
-        let leaves = is_git_dir(&node.name) || rule.matches(&node.parent, &node.name);
+        let leaves = synced_by_older_versions(node) || rule.matches(&node.parent, &node.name);
         if leaves && !out.contains(id) {
             out.extend(target.subtree(id).into_iter().filter(|s| disk.contains(s)));
         }
@@ -291,5 +303,41 @@ mod tests {
         assert_eq!(leaving, [id(6)].into());
         // Without the rule the same tree keeps the directory in view.
         assert!(without_ignored(&base, &none()).contains(&id(20)));
+    }
+
+    // Security review 2026-12-03: the data of an earlier sync root below this one
+    // (`old/.hangar-drive/` with its marker and quarantine) is ignored like `.git`. What an
+    // older device uploaded of it stays on the server: its absence from the scan is no delete.
+    #[test]
+    fn a_reserved_directory_below_the_root_is_ignored_and_never_reads_as_deleted() {
+        let mut base = Tree::new();
+        base.insert(id(1), Node::dir(ROOT, "old"));
+        base.insert(id(2), Node::dir(id(1), ".hangar-drive"));
+        base.insert(id(3), Node::file(id(2), "marker", file(3)));
+        base.insert(id(4), Node::dir(id(2), "trash"));
+        base.insert(id(5), Node::file(id(4), "deleted.txt", file(5)));
+        base.insert(id(6), Node::file(id(1), "a.txt", file(6)));
+        let ignored = ignored_items(&base, &none());
+        let want: BTreeSet<ItemId> = [id(2), id(3), id(4), id(5)].into();
+        assert_eq!(ignored, want);
+        let local = without_ignored(&base, &none());
+        assert_eq!(local.ids().copied().collect::<Vec<_>>(), [id(1), id(6)]);
+        let back = with_ignored_of(&local, &base, &none());
+        assert_eq!(
+            back.iter().collect::<Vec<_>>(),
+            base.iter().collect::<Vec<_>>()
+        );
+        // An older device moves `a.txt` into it: it leaves this disk, as with `.git`.
+        let mut target = base.clone();
+        target.insert(id(6), Node::file(id(4), "a.txt", file(6)));
+        assert_eq!(
+            leaving_for_ignored(&target, &local, &none()),
+            [id(6)].into()
+        );
+        // Older devices synced it below the root, so it is no "cannot sync" notice there; at
+        // the root no device ever synced it.
+        assert!(base.get(&id(2)).is_some_and(synced_by_older_versions));
+        assert!(!synced_by_older_versions(&Node::dir(ROOT, ".hangar-drive")));
+        assert!(synced_by_older_versions(&Node::dir(ROOT, ".git")));
     }
 }

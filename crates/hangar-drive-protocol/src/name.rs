@@ -49,7 +49,8 @@ use unicode_normalization::UnicodeNormalization;
 /// most 765 bytes of UTF-8; Linux allows 255 bytes. The protocol bound is above both.
 pub const MAX_NAME_LEN: usize = 1024;
 
-/// The reserved directory at the sync root (root marker, temporary downloads). Never synced.
+/// The reserved directory at the sync root (root marker, temporary downloads, the quarantine of
+/// replaced and deleted files). Never synced, at the root or below it ([`is_reserved_dir`]).
 pub const RESERVED_ROOT_DIR: &str = ".hangar-drive";
 
 /// The Git repository directory, ignored at every depth with everything below it (ADR 0001,
@@ -687,32 +688,23 @@ const IGNORED_NAMES: [&str; 9] = [
     ".fseventsd",
 ];
 
-/// Whether `name` is on the built-in ignore list and is never added to a tree. `at_root` is
-/// true for entries directly in the sync root, where [`RESERVED_ROOT_DIR`] is ignored too.
+/// Whether `name` is on the built-in ignore list and is never added to a tree. The list is the
+/// same at every depth since the reserved directory is ignored below the root too; the second
+/// argument (whether the entry lies directly in the sync root) no longer changes the answer.
 ///
 /// The list (ADR 0001, section 7): `desktop.ini`, `Thumbs.db`, `ehthumbs.db`, `.DS_Store`,
 /// names starting with `._`, `Icon\r`, `$RECYCLE.BIN`, `System Volume Information`,
 /// `.Trashes`, `.Spotlight-V100`, `.fseventsd`, Office owner files `~$*`, Office temporary
-/// files `~*.tmp`, LibreOffice lock files `.~lock.*#`, `.hangar-drive` at the sync root, and
-/// [`GIT_DIR`] at every depth ([`is_git_dir`]). Whole names ignore ASCII case; patterns match
-/// exactly, except the `.tmp` ending, which ignores case like the Office programs that write
-/// it.
-pub fn is_ignored(name: &str, at_root: bool) -> bool {
+/// files `~*.tmp`, LibreOffice lock files `.~lock.*#`, `.hangar-drive` at every depth
+/// ([`is_reserved_dir`]), and [`GIT_DIR`] at every depth ([`is_git_dir`]). Whole names ignore
+/// ASCII case; patterns match exactly, except the `.tmp` ending, which ignores case like the
+/// Office programs that write it.
+pub fn is_ignored(name: &str, _at_root: bool) -> bool {
     let lower = name.to_ascii_lowercase();
     if IGNORED_NAMES.contains(&lower.as_str()) {
         return true;
     }
-    if is_git_dir(name) {
-        return true;
-    }
-    // The reserved directory is compared with the case keys of the name policy, not only in
-    // ASCII: a case-insensitive file system may fold a name such as `.hangar-dr\u{131}ve`
-    // (dotless i) onto the real directory, and an entry written there could reach the root
-    // marker, the temporary files or the quarantine.
-    if at_root
-        && (lower == RESERVED_ROOT_DIR
-            || CaseKeys::of(name).collides(&CaseKeys::of(RESERVED_ROOT_DIR)))
-    {
+    if is_git_dir(name) || is_reserved_dir(name) {
         return true;
     }
     if name == "Icon\r" {
@@ -760,6 +752,34 @@ pub fn is_git_dir(name: &str) -> bool {
         _ => return false,
     }
     core.eq_ignore_ascii_case(GIT_DIR) || CaseKeys::of(core).collides(&CaseKeys::of(GIT_DIR))
+}
+
+/// Whether `name` is the reserved directory [`RESERVED_ROOT_DIR`], at any depth.
+///
+/// At the root it is this folder's own data. Below the root it is the data of an earlier sync
+/// root that now lies inside this one: a folder of another account or device that synced there
+/// before "Reset this device", whose root marker, temporary downloads and quarantine of replaced
+/// and deleted files must not be uploaded into this folder. The rule looks at the name alone,
+/// like every rule of the ignore list: the scan, a tree from another device and the views decide
+/// alike without reading the disk, and an entry never switches between synced and ignored when
+/// what it holds changes. The name itself is what marks the app's data: it is the name the app
+/// gives the directory, never one it proposes for a person's folder (a leading dot is replaced,
+/// `root_dir_name` in the app), so a person's own folder of that name is not to be expected.
+///
+/// Compared with the case keys of the name policy, not only in ASCII: a case-insensitive file
+/// system may fold a name such as `.hangar-dr\u{131}ve` (dotless i) onto the real directory, and
+/// an entry written there could reach the root marker, the temporary files or the quarantine.
+pub fn is_reserved_dir(name: &str) -> bool {
+    // Cheap rejection first, since the scan asks for every entry at every depth: a name whose
+    // keys equal the reserved name has its thirteen characters once the code points HFS+ ignores
+    // are left out, the first of them the dot (a case mapping never makes a character vanish,
+    // and no composition yields an ASCII one), as `is_git_dir` reasons for `.git`.
+    let mut chars = name.chars().filter(|c| !is_hfs_ignorable(*c));
+    if chars.next() != Some('.') || chars.count() != RESERVED_ROOT_DIR.len() - 1 {
+        return false;
+    }
+    name.eq_ignore_ascii_case(RESERVED_ROOT_DIR)
+        || CaseKeys::of(name).collides(&CaseKeys::of(RESERVED_ROOT_DIR))
 }
 
 /// Whether a path below the sync root (names from the root) lies on or below an ignored entry
@@ -1241,22 +1261,37 @@ mod tests {
         ] {
             assert!(is_ignored(name, false), "{name:?} must be ignored");
         }
-        assert!(is_ignored(".hangar-drive", true));
-        assert!(!is_ignored(".hangar-drive", false));
-        // Case variants beyond ASCII that a case-insensitive file system may fold onto the
-        // reserved directory: the dotless i has the simple uppercase `I`.
+        // The reserved directory at every depth (security review 2026-12-03): below the root it
+        // is the data of an earlier sync root, which must not be uploaded into this folder.
+        // Case variants beyond ASCII that a case-insensitive file system may fold onto it count
+        // too: the dotless i has the simple uppercase `I`, and HFS+ ignores a ZWNJ.
         for name in [
+            ".hangar-drive",
             ".HANGAR-DRIVE",
             ".hangar-dr\u{131}ve",
             ".Hangar-Dr\u{131}ve",
+            ".hangar-\u{200c}drive",
         ] {
+            assert!(is_reserved_dir(name), "{name:?} is the reserved directory");
             assert!(
                 is_ignored(name, true),
                 "{name:?} must be ignored at the root"
             );
-            assert!(!is_ignored(name, false));
+            assert!(is_ignored(name, false), "{name:?} must be ignored below it");
         }
-        assert!(!is_ignored(".hangar-drives", true));
+        for name in [
+            ".hangar-drives",
+            ".hangar-driv",
+            "hangar-drive",
+            ".hangar_drive",
+            ".hangar drive",
+            "x.hangar-drive",
+            ".hangar-drive.bak",
+        ] {
+            assert!(!is_reserved_dir(name), "{name:?} is no reserved directory");
+            assert!(!is_ignored(name, true), "{name:?} must be synced");
+            assert!(!is_ignored(name, false), "{name:?} must be synced");
+        }
         // The Git directory (or the `.git` file of a worktree) at every depth, in every
         // spelling a case-insensitive file system folds onto it: ASCII case, the dotless i and
         // the code points HFS+ ignores.
@@ -1323,7 +1358,19 @@ mod tests {
             "pre-commit"
         ])));
         assert!(is_ignored_path(&path(&[".hangar-drive", "tmp"])));
-        assert!(!is_ignored_path(&path(&["sub", ".hangar-drive", "x"])));
+        assert!(is_ignored_path(&path(&[
+            "sub",
+            ".hangar-drive",
+            "trash",
+            "x"
+        ])));
+        assert!(is_ignored_path(&path(&[
+            "a",
+            "b",
+            ".Hangar-Drive",
+            "marker"
+        ])));
+        assert!(!is_ignored_path(&path(&["sub", ".hangar-drives", "x"])));
         assert!(!is_ignored_path(&path(&["repo", ".gitignore"])));
         assert!(!is_ignored_path(&[]));
         for name in [

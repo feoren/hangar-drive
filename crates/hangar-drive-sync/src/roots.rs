@@ -548,10 +548,10 @@ mod tests {
         ] {
             std::fs::write(dir.join(name), b"x").unwrap();
         }
-        // Thumbs.db and the reserved directory at the root are ignored; a directory of that
-        // name below the root is not reserved.
+        // Thumbs.db and the reserved directory are ignored, below the root as well (security
+        // review 2026-12-03): they are never uploaded, so they are not counted.
         std::fs::write(dir.join("sub").join(".hangar-drive").join("d.txt"), b"x").unwrap();
-        assert_eq!(count_files(&dir, 100), 4);
+        assert_eq!(count_files(&dir, 100), 3);
         assert_eq!(count_files(&dir, 2), 2);
         assert_eq!(count_files(&dir.join("missing"), 100), 0);
     }
