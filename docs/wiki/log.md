@@ -356,3 +356,8 @@ The first folder of the setup asks natively before files already in it are uploa
 places are created new only, and the reserved .hangar-drive directory is ignored at every depth.
 SetupState gains `folder` (engine note first_folder_pending, kept across restarts); the window
 shows step 3 for it. Pages: [[ux-concept]] (4.2.1), [[0001-foundation]] (amendment 2026-12-03).
+
+## [2026-12-04] update | ADR 0001: minimum app version and removing old Git data
+Amendments for the minimum app version (403 `client_outdated`, hourly probe, "Try now") and the
+removal of old `.git` entries (folder menu, native question, no undo, not while a folder is
+stopped at the tree limit). Pages: [[0001-foundation]].

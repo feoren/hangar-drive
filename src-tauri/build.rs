@@ -56,6 +56,7 @@ const COMMANDS: &[&str] = &[
     "count_generated",
     "answer_generated",
     "include_excluded",
+    "remove_old_git",
     "get_folder_number",
     "list_mass_delete",
     "resolve_mass_delete",
@@ -263,6 +264,13 @@ const TEXT_KEYS: &[&str] = &[
     "excluded.includeAsk",
     "excluded.includeCopies.",
     "excluded.include",
+    // Removing the .git data version 0.1.0 synced (ADR 0001, amendment "removing old Git data").
+    "oldGit.ask",
+    "oldGit.askBody",
+    "oldGit.askOld",
+    "oldGit.confirm",
+    "size.units",
+    "size.decimal",
     "devices.lookAlike.question",
     "devices.lookAlike.yes",
     // The Explorer's context menu, written into the registry (src/explorer).

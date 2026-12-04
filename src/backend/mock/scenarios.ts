@@ -84,6 +84,7 @@ export const SCENARIOS = [
   { id: "generated", label: "Generated directories found" },
   { id: "generatedMany", label: "Many generated directories found" },
   { id: "excluded", label: "Directories excluded on this device" },
+  { id: "oldGit", label: "Old Git data on the server" },
   { id: "freeze", label: "No news from other devices" },
   { id: "massDelete", label: "342 files deleted" },
   { id: "incomingDelete", label: "Another device deleted 342 files" },
@@ -183,6 +184,7 @@ function manyFolders(): Folder[] {
       bytes: 120_000_000 + i * 1_870_000_000,
       fileCount: 40 + i * 1311,
       excludedCount: i === 3 ? 2 : 0,
+      oldGitBytes: 0,
     });
   }
   return out;
@@ -376,6 +378,7 @@ function preparingState(state: MockState): void {
       bytes: null,
       fileCount: null,
       excludedCount: 0,
+      oldGitBytes: 0,
     },
   ];
   state.remoteFolders = [];
@@ -606,6 +609,12 @@ export function scenarioState(id: ScenarioId, now: Millis): MockState {
       state.exclusions = { "f-main": fx.exclusions() };
       state.folders = state.folders.map((folder) =>
         folder.id === "f-main" ? { ...folder, excludedCount: fx.exclusions().length } : folder,
+      );
+      break;
+    case "oldGit":
+      // What devices of version 0.1.0 synced of the repository's `.git` before 0.2.
+      state.folders = state.folders.map((folder) =>
+        folder.id === "f-main" ? { ...folder, oldGitBytes: 1_480_000_000 } : folder,
       );
       break;
     case "freeze":

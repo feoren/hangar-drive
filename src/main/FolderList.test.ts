@@ -32,6 +32,7 @@ function folder(status: FolderStatus): Folder {
     bytes: null,
     fileCount: null,
     excludedCount: 0,
+    oldGitBytes: 0,
   };
 }
 

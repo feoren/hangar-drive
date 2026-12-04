@@ -632,7 +632,14 @@ function FolderRowView({
   // choice's.
   const lastToggle = useRef(0);
   const [toggleError, setToggleError] = useState<unknown>(null);
+  // The line under the row after a menu action that has no dialog of its own to answer in.
+  const [done, setDone] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  // The next look into the menu ends the line of the last action.
+  const showMenu = (next: boolean) => {
+    if (next) setDone(null);
+    setMenuOpen(next);
+  };
   const main = useRef<HTMLButtonElement>(null);
   const status = folderStatusText(folder, t, language, alert);
   const shortStatus = folderShortStatusText(folder, t, language, alert);
@@ -757,6 +764,26 @@ function FolderRowView({
               },
             ]
           : []),
+        // The `.git` data version 0.1.0 synced: no question of the window's own, the shell asks
+        // natively and names the size, as with "delete on all devices".
+        ...(folder.oldGitBytes > 0
+          ? [
+              {
+                id: "oldGit",
+                label: t("folder.menu.oldGit", {
+                  size: formatSize(language, folder.oldGitBytes),
+                }),
+                onSelect: () => {
+                  setDone(null);
+                  void action.run(async () => {
+                    if (await backend.removeOldGit(folder.id)) {
+                      setDone(t("folder.oldGitRemoved"));
+                    }
+                  });
+                },
+              },
+            ]
+          : []),
         {
           id: "stop",
           label: t("folder.menu.stop"),
@@ -796,7 +823,7 @@ function FolderRowView({
         // marks on screen always show what the menu acts on.
         if (!marked && selection !== null) selection.select(folder.id, "plain");
         main.current?.focus();
-        setMenuOpen(true);
+        showMenu(true);
       }}
     >
       <div className="row-line">
@@ -850,7 +877,7 @@ function FolderRowView({
           onKeyDown={(event) => {
             if (isMenuKey(event)) {
               event.preventDefault();
-              setMenuOpen(true);
+              showMenu(true);
               return;
             }
             // Space marks or unmarks the focused folder, as in Explorer; Enter opens it.
@@ -922,7 +949,7 @@ function FolderRowView({
           items={items}
           label={t("main.rowMenu", { name: folder.name })}
           open={menuOpen}
-          onOpenChange={setMenuOpen}
+          onOpenChange={showMenu}
           returnFocus={main}
         />
       </div>
@@ -936,6 +963,7 @@ function FolderRowView({
       {(action.error ?? toggleError) !== null && (
         <Feedback tone="error">{errorText(action.error ?? toggleError, t)}</Feedback>
       )}
+      {done !== null && action.error === null && <Feedback>{done}</Feedback>}
     </div>
   );
 }

@@ -36,6 +36,7 @@ function folder(id: string, name: string, path = `C:\\${name}`): Folder {
     bytes: null,
     fileCount: null,
     excludedCount: 0,
+    oldGitBytes: 0,
   };
 }
 

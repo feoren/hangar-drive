@@ -10,7 +10,7 @@
 //! | Pure core | [`tree`] (the three trees), [`merge`] (ADR 3 merge and the join), [`names`] (conflict and restore labels, N6), [`planner`] (one round), [`apply`] (the disk in a working order), [`changes`] (a folder's recent changes, file by file, in pages) |
 //! | Folder loop | [`folder`] (scan, pull and verify, merge, publish with compare-and-swap and side commit, apply, re-anchor, restore, barrier) |
 //! | Account | [`account`] (log, epochs, rings, records, counter), [`removal`] (removal as a resumable job, N1, N2 and H1), [`recovery`] (the recovery device's one append) |
-//! | Rules | [`exclusions`] (generated directories one device leaves out), [`paging`] (every paged list, M1), [`roots`] (which folders may be sync roots, M4), [`links`] (invite, pairing and recovery links), [`reminder`] (when to remind of the recovery sheet), [`shape`] (whether a changed file looks encrypted), [`compare`] (which conflict versions the window may show side by side) |
+//! | Rules | [`exclusions`] (generated directories one device leaves out), [`old_git`] (the `.git` entries version 0.1.0 left on the server), [`paging`] (every paged list, M1), [`roots`] (which folders may be sync roots, M4), [`links`] (invite, pairing and recovery links), [`reminder`] (when to remind of the recovery sheet), [`shape`] (whether a changed file looks encrypted), [`compare`] (which conflict versions the window may show side by side) |
 //! | Objects | [`codec`] (trees to objects and back), [`chunker`] (4 MiB chunks, parallel hashing with backpressure), [`upload`] (parallel object uploads) |
 //! | Ports | [`ports`] (file system, server API, store, clock, randomness, keychain) |
 //! | Real ports | [`localfs`] (`\\?\` paths, name checks, directories on the way, atomic writes without replacing, locked files, 8.3), [`trash`] (recycle bin and quarantine for incoming deletes), [`watch`] (`notify` 9), [`index`] (SQLite), [`http`] (reqwest, rustls, SPKI pin, SSE), [`traffic`] (byte counts of the connection) |
@@ -44,6 +44,7 @@
 //! | `listNotSynced`, `getFolderNumber` | same names |
 //! | `listExclusions`, `answerGenerated`, `includeExcluded` | same names, after the `generated` warning ([`exclusions`]) |
 //! | `countGenerated` | `generated_count`, whose job the app runs off the engine thread ([`exclusions::FileCountJob`]) |
+//! | `removeOldGit` | `old_git_preview` before the app's native confirmation, then `remove_old_git` bound to it ([`old_git`]) |
 //! | `listMassDelete`, `resolveMassDelete` | same names (folder ID from the warning) |
 //! | `listIncomingDelete`, `resolveIncomingDelete` | same names, with `incoming_delete_revision` read before the app's native confirmation |
 //! | `resolveSuspicious` | `resolve_suspicious`, with `suspicious_revision` read before the app's native confirmation (folder ID from the warning) |
@@ -91,6 +92,7 @@ pub mod localfs;
 pub mod memory;
 pub mod merge;
 pub mod names;
+pub mod old_git;
 pub mod paging;
 pub mod planner;
 pub mod ports;

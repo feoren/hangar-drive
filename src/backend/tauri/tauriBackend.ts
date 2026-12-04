@@ -336,6 +336,9 @@ export class TauriBackend implements Backend {
   includeExcluded(folderId: FolderId, entryId: string) {
     return this.call("includeExcluded", { folderId, entryId }, d.bool);
   }
+  removeOldGit(folderId: FolderId) {
+    return this.call("removeOldGit", { folderId }, d.bool);
+  }
   getFolderNumber(folderId: FolderId) {
     return this.call("getFolderNumber", { folderId }, d.folderNumber);
   }

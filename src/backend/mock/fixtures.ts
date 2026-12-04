@@ -67,6 +67,7 @@ export function folders(): Folder[] {
       bytes: 2_412_000_000,
       fileCount: 1_234,
       excludedCount: 0,
+      oldGitBytes: 0,
     },
     {
       id: "f-photos",
@@ -80,6 +81,7 @@ export function folders(): Folder[] {
       bytes: 86_300_000_000,
       fileCount: 18_406,
       excludedCount: 0,
+      oldGitBytes: 0,
     },
   ];
 }

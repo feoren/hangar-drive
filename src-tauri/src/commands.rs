@@ -2030,6 +2030,38 @@ async fn include_excluded_with(
     Ok(true)
 }
 
+/// Removes the `.git` data devices of version 0.1.0 left in a folder on the server, after a
+/// native question that names the folder and the size (ADR 0001, amendment "removing old Git
+/// data"); `false`: the person said no. With nothing to remove it asks nothing.
+#[tauri::command]
+pub async fn remove_old_git(
+    app: AppHandle,
+    shell: State<'_, Shell>,
+    folder_id: String,
+) -> Answer<bool> {
+    remove_old_git_with(&shell, &Native(&app), folder_id).await
+}
+
+async fn remove_old_git_with(shell: &Shell, asker: &impl Ask, folder_id: String) -> Answer<bool> {
+    let folder = folder_id.clone();
+    let preview = shell
+        .engine(move |core| core.old_git_preview(&folder))
+        .await?;
+    if preview.files == 0 && preview.bytes == 0 {
+        return Ok(true);
+    }
+    let confirm =
+        crate::confirm::remove_old_git(shell.language(), &preview.folder_name, preview.bytes);
+    if !asker.ask(shell, confirm).await? {
+        return Ok(false);
+    }
+    // Bound to what the person was asked about: the engine refuses when it grew since.
+    shell
+        .engine(move |core| core.remove_old_git(&folder_id, &preview))
+        .await?;
+    Ok(true)
+}
+
 #[tauri::command]
 pub async fn get_folder_number(shell: State<'_, Shell>, folder_id: String) -> Answer<FolderNumber> {
     let number = shell
@@ -3460,6 +3492,7 @@ macro_rules! command_handler {
             $crate::commands::count_generated,
             $crate::commands::answer_generated,
             $crate::commands::include_excluded,
+            $crate::commands::remove_old_git,
             $crate::commands::get_folder_number,
             $crate::commands::list_mass_delete,
             $crate::commands::resolve_mass_delete,
@@ -3580,6 +3613,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "count_generated",
     "answer_generated",
     "include_excluded",
+    "remove_old_git",
     "get_folder_number",
     "list_mass_delete",
     "resolve_mass_delete",
@@ -3802,6 +3836,7 @@ mod tests {
             bytes,
             file_count: bytes.map(|_| 12),
             excluded_count: 2,
+            old_git_bytes: 3_000,
         };
         assert_eq!(
             serde_json::to_value(folder(Some(2_400))).unwrap(),
@@ -3816,7 +3851,8 @@ mod tests {
                 "heldCount": 0,
                 "bytes": 2400,
                 "fileCount": 12,
-                "excludedCount": 2
+                "excludedCount": 2,
+                "oldGitBytes": 3000
             })
         );
         // A preparation, as the row and the header read it.
@@ -4394,6 +4430,34 @@ mod tests {
     fn setup_state(shell: &Shell) -> serde_json::Value {
         let snapshot = tauri::async_runtime::block_on(fresh_snapshot(shell)).unwrap();
         serde_json::to_value(&snapshot).unwrap()["setup"].clone()
+    }
+
+    // Removing old Git data asks natively only when there is some (ADR 0001, amendment
+    // "removing old Git data"); a folder the engine does not know is an error, not a question.
+    #[test]
+    fn removing_old_git_data_asks_nothing_when_there_is_none() {
+        let (shell, _events) = set_up_shell();
+        let folder = tauri::async_runtime::block_on(shell.engine(|core| {
+            let folder = core.add_folder("mem:/Docs", "Docs")?;
+            core.tick();
+            Ok(folder)
+        }))
+        .unwrap();
+        let asked = std::sync::Mutex::new(Vec::new());
+        assert!(tauri::async_runtime::block_on(remove_old_git_with(
+            &shell,
+            &Fixed(false, &asked),
+            folder
+        ))
+        .unwrap());
+        assert!(lock(&asked).is_empty(), "nothing to ask about");
+        assert!(tauri::async_runtime::block_on(remove_old_git_with(
+            &shell,
+            &Fixed(true, &asked),
+            "00".repeat(16)
+        ))
+        .is_err());
+        assert!(lock(&asked).is_empty());
     }
 
     // Security review M4: resetting and disconnecting ask natively; "no" changes nothing and is

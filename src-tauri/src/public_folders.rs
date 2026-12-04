@@ -266,6 +266,7 @@ mod tests {
             bytes: Some(1),
             file_count: Some(1),
             excluded_count: 0,
+            old_git_bytes: 0,
         }
     }
 

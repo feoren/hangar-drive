@@ -231,6 +231,7 @@ export const snapshot = object({
       bytes: nullable(num),
       fileCount: nullable(num),
       excludedCount: num,
+      oldGitBytes: orDefault(num, 0),
     }),
   ),
   activity: array(activityEntry),

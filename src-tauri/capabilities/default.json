@@ -48,6 +48,7 @@
     "allow-count-generated",
     "allow-answer-generated",
     "allow-include-excluded",
+    "allow-remove-old-git",
     "allow-get-folder-number",
     "allow-list-mass-delete",
     "allow-resolve-mass-delete",

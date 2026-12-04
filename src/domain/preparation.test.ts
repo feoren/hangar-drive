@@ -40,6 +40,7 @@ function folder(
     bytes: null,
     fileCount: null,
     excludedCount: 0,
+    oldGitBytes: 0,
   };
 }
 

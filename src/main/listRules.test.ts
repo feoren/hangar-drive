@@ -33,6 +33,7 @@ function folder(id: string, extra: Partial<Folder> = {}): Folder {
     bytes: null,
     fileCount: null,
     excludedCount: 0,
+    oldGitBytes: 0,
     ...extra,
   };
 }

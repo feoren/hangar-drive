@@ -607,6 +607,16 @@ const de = {
   "generated.kind.pythonEnv": "Python-Umgebung",
   "folder.menu.excluded.one": "{count} ausgenommener Ordner",
   "folder.menu.excluded.other": "{count} ausgenommene Ordner",
+  "folder.menu.oldGit": "Alte Git-Daten vom Server entfernen ({size})",
+  "folder.oldGitRemoved": "Die alten Git-Daten sind vom Server entfernt.",
+  "oldGit.ask": "Alte Git-Daten von „{folder}“ vom Server entfernen?",
+  "oldGit.askBody":
+    "{app} 0.1.0 hat die versteckten .git-Ordner dieses Ordners mit auf den Server geladen, zusammen bis zu {size}. Deine Dateien bleiben überall, wie sie sind, und auf Geräten mit Version 0.2 oder neuer auch die .git-Ordner. Der Platz auf dem Server wird frei, sobald die alten Versionen ablaufen.",
+  "oldGit.askOld":
+    "Ein Gerät, auf dem noch {app} 0.1.0 läuft, verschiebt dabei seine .git-Ordner in den Papierkorb. Aktualisiere solche Geräte vorher. Wer den Server betreibt, kann vorher die Mindestversion 0.2.0 setzen, dann holt ein solches Gerät nichts mehr ab.",
+  "oldGit.confirm": "Vom Server entfernen",
+  "size.units": "B|kB|MB|GB|TB",
+  "size.decimal": ",",
   "excluded.title": "Auf diesem Gerät ausgenommen",
   "excluded.body":
     "Diese Ordner werden auf diesem Gerät nicht synchronisiert. Auf deinen anderen Geräten und auf dem Server bleiben sie, wie sie sind.",
@@ -1746,6 +1756,16 @@ const en: Dictionary = {
   "generated.kind.pythonEnv": "Python environment",
   "folder.menu.excluded.one": "{count} excluded folder",
   "folder.menu.excluded.other": "{count} excluded folders",
+  "folder.menu.oldGit": "Remove old Git data from the server ({size})",
+  "folder.oldGitRemoved": "The old Git data is removed from the server.",
+  "oldGit.ask": "Remove old Git data of “{folder}” from the server?",
+  "oldGit.askBody":
+    "{app} 0.1.0 uploaded the hidden .git folders of this folder to the server, up to {size} in all. Your files stay as they are everywhere, and so do the .git folders on devices with version 0.2 or newer. The space on the server becomes free once the old versions expire.",
+  "oldGit.askOld":
+    "A device that still runs {app} 0.1.0 moves its .git folders to the trash when this happens. Update such devices first. Whoever runs the server can set the minimum version 0.2.0 beforehand, then such a device fetches nothing any more.",
+  "oldGit.confirm": "Remove from server",
+  "size.units": "B|kB|MB|GB|TB",
+  "size.decimal": ".",
   "excluded.title": "Excluded on this device",
   "excluded.body":
     "These folders are not synced on this device. On your other devices and on the server they stay as they are.",
@@ -2842,6 +2862,16 @@ const el: Dictionary = {
   "generated.kind.pythonEnv": "Περιβάλλον Python",
   "folder.menu.excluded.one": "{count} εξαιρεμένος φάκελος",
   "folder.menu.excluded.other": "{count} εξαιρεμένοι φάκελοι",
+  "folder.menu.oldGit": "Αφαίρεση παλιών δεδομένων Git από τον διακομιστή ({size})",
+  "folder.oldGitRemoved": "Τα παλιά δεδομένα Git αφαιρέθηκαν από τον διακομιστή.",
+  "oldGit.ask": "Αφαίρεση παλιών δεδομένων Git του «{folder}» από τον διακομιστή;",
+  "oldGit.askBody":
+    "Το {app} 0.1.0 ανέβασε τους κρυφούς φακέλους .git αυτού του φακέλου στον διακομιστή, συνολικά έως {size}. Τα αρχεία σου μένουν παντού όπως είναι, και σε συσκευές με έκδοση 0.2 ή νεότερη και οι φάκελοι .git. Ο χώρος στον διακομιστή ελευθερώνεται μόλις λήξουν οι παλιές εκδόσεις.",
+  "oldGit.askOld":
+    "Μια συσκευή που τρέχει ακόμη το {app} 0.1.0 μετακινεί τότε τους φακέλους .git της στον κάδο. Ενημέρωσε πρώτα τέτοιες συσκευές. Όποιος διαχειρίζεται τον διακομιστή μπορεί να ορίσει πρώτα την ελάχιστη έκδοση 0.2.0, και τότε μια τέτοια συσκευή δεν παίρνει πια τίποτα.",
+  "oldGit.confirm": "Αφαίρεση από τον διακομιστή",
+  "size.units": "B|kB|MB|GB|TB",
+  "size.decimal": ",",
   "excluded.title": "Εξαιρεμένοι σε αυτή τη συσκευή",
   "excluded.body":
     "Αυτοί οι φάκελοι δεν συγχρονίζονται σε αυτή τη συσκευή. Στις άλλες συσκευές σου και στον διακομιστή μένουν ως έχουν.",
@@ -3993,6 +4023,16 @@ const es: Dictionary = {
   "folder.menu.excluded.one": "{count} carpeta excluida",
   "folder.menu.excluded.many": "{count} de carpetas excluidas",
   "folder.menu.excluded.other": "{count} carpetas excluidas",
+  "folder.menu.oldGit": "Quitar datos antiguos de Git del servidor ({size})",
+  "folder.oldGitRemoved": "Los datos antiguos de Git se han quitado del servidor.",
+  "oldGit.ask": "¿Quitar del servidor los datos antiguos de Git de «{folder}»?",
+  "oldGit.askBody":
+    "{app} 0.1.0 subió al servidor las carpetas ocultas .git de esta carpeta, hasta {size} en total. Tus archivos se quedan como están en todas partes, y en los dispositivos con la versión 0.2 o posterior también las carpetas .git. El espacio en el servidor se libera cuando caducan las versiones antiguas.",
+  "oldGit.askOld":
+    "Un dispositivo que todavía usa {app} 0.1.0 mueve entonces sus carpetas .git a la papelera. Actualiza antes esos dispositivos. Quien administra el servidor puede fijar antes la versión mínima 0.2.0, y entonces ese dispositivo ya no recibe nada.",
+  "oldGit.confirm": "Quitar del servidor",
+  "size.units": "B|kB|MB|GB|TB",
+  "size.decimal": ",",
   "excluded.title": "Excluidas en este dispositivo",
   "excluded.body":
     "Estas carpetas no se sincronizan en este dispositivo. En tus otros dispositivos y en el servidor quedan como están.",
@@ -5169,6 +5209,16 @@ const fr: Dictionary = {
   "folder.menu.excluded.one": "{count} dossier exclu",
   "folder.menu.excluded.many": "{count} de dossiers exclus",
   "folder.menu.excluded.other": "{count} dossiers exclus",
+  "folder.menu.oldGit": "Retirer les anciennes données Git du serveur ({size})",
+  "folder.oldGitRemoved": "Les anciennes données Git sont retirées du serveur.",
+  "oldGit.ask": "Retirer du serveur les anciennes données Git de « {folder} » ?",
+  "oldGit.askBody":
+    "{app} 0.1.0 a envoyé sur le serveur les dossiers .git cachés de ce dossier, jusqu’à {size} au total. Tes fichiers restent tels quels partout, et les dossiers .git aussi sur les appareils en version 0.2 ou plus récente. L’espace sur le serveur se libère dès que les anciennes versions expirent.",
+  "oldGit.askOld":
+    "Un appareil qui utilise encore {app} 0.1.0 déplace alors ses dossiers .git dans la corbeille. Mets d’abord ces appareils à jour. La personne qui gère le serveur peut d’abord fixer la version minimale 0.2.0, et un tel appareil ne récupère alors plus rien.",
+  "oldGit.confirm": "Retirer du serveur",
+  "size.units": "o|ko|Mo|Go|To",
+  "size.decimal": ",",
   "excluded.title": "Exclus sur cet appareil",
   "excluded.body":
     "Ces dossiers ne sont pas synchronisés sur cet appareil. Sur tes autres appareils et sur le serveur, ils restent tels quels.",
@@ -6358,6 +6408,16 @@ const it: Dictionary = {
   "folder.menu.excluded.one": "{count} cartella esclusa",
   "folder.menu.excluded.many": "{count} di cartelle escluse",
   "folder.menu.excluded.other": "{count} cartelle escluse",
+  "folder.menu.oldGit": "Rimuovi i vecchi dati Git dal server ({size})",
+  "folder.oldGitRemoved": "I vecchi dati Git sono stati rimossi dal server.",
+  "oldGit.ask": "Rimuovere dal server i vecchi dati Git di «{folder}»?",
+  "oldGit.askBody":
+    "{app} 0.1.0 ha caricato sul server le cartelle .git nascoste di questa cartella, fino a {size} in tutto. I tuoi file restano ovunque come sono, e sui dispositivi con la versione 0.2 o successiva anche le cartelle .git. Lo spazio sul server si libera quando le vecchie versioni scadono.",
+  "oldGit.askOld":
+    "Un dispositivo che usa ancora {app} 0.1.0 sposta allora le sue cartelle .git nel cestino. Aggiorna prima questi dispositivi. Chi gestisce il server può impostare prima la versione minima 0.2.0, così un dispositivo del genere non riceve più nulla.",
+  "oldGit.confirm": "Rimuovi dal server",
+  "size.units": "B|kB|MB|GB|TB",
+  "size.decimal": ",",
   "excluded.title": "Escluse su questo dispositivo",
   "excluded.body":
     "Queste cartelle non vengono sincronizzate su questo dispositivo. Sugli altri tuoi dispositivi e sul server restano come sono.",
@@ -7479,6 +7539,16 @@ const ja: Dictionary = {
   "generated.kind.cacheTag": "プログラムのキャッシュ",
   "generated.kind.pythonEnv": "Python 環境",
   "folder.menu.excluded.other": "除外したフォルダー {count} 個",
+  "folder.menu.oldGit": "古い Git データをサーバーから削除（{size}）",
+  "folder.oldGitRemoved": "古い Git データをサーバーから削除しました。",
+  "oldGit.ask": "「{folder}」の古い Git データをサーバーから削除しますか？",
+  "oldGit.askBody":
+    "{app} 0.1.0 は、このフォルダーの隠し .git フォルダーをサーバーにアップロードしました（合計で最大 {size}）。ファイルはどこでもそのまま残り、バージョン 0.2 以降のデバイスでは .git フォルダーもそのまま残ります。サーバーの空き容量は、古いバージョンの期限が切れると増えます。",
+  "oldGit.askOld":
+    "まだ {app} 0.1.0 を使っているデバイスでは、そのデバイスの .git フォルダーがごみ箱に移動します。先にそのようなデバイスを更新してください。サーバーの管理者が先に最小バージョン 0.2.0 を設定すれば、そのようなデバイスはもう何も受け取りません。",
+  "oldGit.confirm": "サーバーから削除",
+  "size.units": "B|KB|MB|GB|TB",
+  "size.decimal": ".",
   "excluded.title": "このデバイスで除外",
   "excluded.body":
     "これらのフォルダーはこのデバイスでは同期されません。ほかのデバイスとサーバーではそのまま残ります。",
@@ -8617,6 +8687,16 @@ const pl: Dictionary = {
   "folder.menu.excluded.few": "{count} wykluczone foldery",
   "folder.menu.excluded.many": "{count} wykluczonych folderów",
   "folder.menu.excluded.other": "{count} wykluczonego folderu",
+  "folder.menu.oldGit": "Usuń stare dane Git z serwera ({size})",
+  "folder.oldGitRemoved": "Stare dane Git zostały usunięte z serwera.",
+  "oldGit.ask": "Usunąć z serwera stare dane Git folderu „{folder}”?",
+  "oldGit.askBody":
+    "{app} 0.1.0 wysłał na serwer ukryte foldery .git tego folderu, łącznie do {size}. Twoje pliki wszędzie zostają bez zmian, a na urządzeniach z wersją 0.2 lub nowszą także foldery .git. Miejsce na serwerze zwolni się, gdy stare wersje wygasną.",
+  "oldGit.askOld":
+    "Urządzenie, na którym działa jeszcze {app} 0.1.0, przeniesie wtedy swoje foldery .git do kosza. Najpierw zaktualizuj takie urządzenia. Osoba prowadząca serwer może wcześniej ustawić minimalną wersję 0.2.0, wtedy takie urządzenie nic już nie pobierze.",
+  "oldGit.confirm": "Usuń z serwera",
+  "size.units": "B|kB|MB|GB|TB",
+  "size.decimal": ",",
   "excluded.title": "Wykluczone na tym urządzeniu",
   "excluded.body":
     "Te foldery nie są synchronizowane na tym urządzeniu. Na innych urządzeniach i na serwerze zostają bez zmian.",
@@ -9849,6 +9929,16 @@ const pt: Dictionary = {
   "folder.menu.excluded.one": "{count} pasta deixada de fora",
   "folder.menu.excluded.many": "{count} de pastas deixadas de fora",
   "folder.menu.excluded.other": "{count} pastas deixadas de fora",
+  "folder.menu.oldGit": "Remover dados antigos do Git do servidor ({size})",
+  "folder.oldGitRemoved": "Os dados antigos do Git foram removidos do servidor.",
+  "oldGit.ask": "Remover do servidor os dados antigos do Git de “{folder}”?",
+  "oldGit.askBody":
+    "O {app} 0.1.0 enviou ao servidor as pastas .git ocultas desta pasta, até {size} no total. Seus arquivos ficam como estão em todos os lugares, e nos dispositivos com a versão 0.2 ou mais recente também as pastas .git. O espaço no servidor fica livre quando as versões antigas expiram.",
+  "oldGit.askOld":
+    "Um dispositivo que ainda usa o {app} 0.1.0 move então as pastas .git dele para a lixeira. Atualize esses dispositivos antes. Quem administra o servidor pode definir antes a versão mínima 0.2.0, e então esse dispositivo não recebe mais nada.",
+  "oldGit.confirm": "Remover do servidor",
+  "size.units": "B|kB|MB|GB|TB",
+  "size.decimal": ",",
   "excluded.title": "Deixadas de fora neste dispositivo",
   "excluded.body":
     "Estas pastas não são sincronizadas neste dispositivo. Nos seus outros dispositivos e no servidor elas ficam como estão.",
@@ -11072,6 +11162,16 @@ const ru: Dictionary = {
   "folder.menu.excluded.few": "{count} исключённые папки",
   "folder.menu.excluded.many": "{count} исключённых папок",
   "folder.menu.excluded.other": "{count} исключённой папки",
+  "folder.menu.oldGit": "Удалить старые данные Git с сервера ({size})",
+  "folder.oldGitRemoved": "Старые данные Git удалены с сервера.",
+  "oldGit.ask": "Удалить с сервера старые данные Git папки «{folder}»?",
+  "oldGit.askBody":
+    "{app} 0.1.0 загрузил на сервер скрытые папки .git этой папки, всего до {size}. Твои файлы везде останутся как есть, а на устройствах с версией 0.2 или новее и папки .git. Место на сервере освободится, когда истечёт срок старых версий.",
+  "oldGit.askOld":
+    "Устройство, на котором ещё работает {app} 0.1.0, при этом переместит свои папки .git в корзину. Сначала обнови такие устройства. Тот, кто управляет сервером, может заранее задать минимальную версию 0.2.0, и тогда такое устройство больше ничего не получит.",
+  "oldGit.confirm": "Удалить с сервера",
+  "size.units": "Б|КБ|МБ|ГБ|ТБ",
+  "size.decimal": ",",
   "excluded.title": "Исключены на этом устройстве",
   "excluded.body":
     "Эти папки не синхронизируются на этом устройстве. На других твоих устройствах и на сервере они остаются как есть.",
@@ -12259,6 +12359,16 @@ const tr: Dictionary = {
   "generated.kind.pythonEnv": "Python ortamı",
   "folder.menu.excluded.one": "{count} hariç tutulan klasör",
   "folder.menu.excluded.other": "{count} hariç tutulan klasör",
+  "folder.menu.oldGit": "Eski Git verilerini sunucudan kaldır ({size})",
+  "folder.oldGitRemoved": "Eski Git verileri sunucudan kaldırıldı.",
+  "oldGit.ask": "“{folder}” klasörünün eski Git verileri sunucudan kaldırılsın mı?",
+  "oldGit.askBody":
+    "{app} 0.1.0 bu klasörün gizli .git klasörlerini sunucuya yükledi, toplam en fazla {size}. Dosyaların her yerde olduğu gibi kalır, sürüm 0.2 veya daha yeni cihazlarda .git klasörleri de. Sunucudaki alan, eski sürümlerin süresi dolunca boşalır.",
+  "oldGit.askOld":
+    "Hâlâ {app} 0.1.0 çalıştıran bir cihaz bu durumda .git klasörlerini çöp kutusuna taşır. Önce bu cihazları güncelle. Sunucuyu yöneten kişi önceden en düşük sürümü 0.2.0 olarak ayarlayabilir, o zaman böyle bir cihaz artık hiçbir şey almaz.",
+  "oldGit.confirm": "Sunucudan kaldır",
+  "size.units": "B|kB|MB|GB|TB",
+  "size.decimal": ",",
   "excluded.title": "Bu cihazda hariç tutulanlar",
   "excluded.body":
     "Bu klasörler bu cihazda eşitlenmez. Diğer cihazlarında ve sunucuda oldukları gibi kalırlar.",
@@ -13284,6 +13394,16 @@ const zh: Dictionary = {
   "generated.kind.cacheTag": "程序缓存",
   "generated.kind.pythonEnv": "Python 环境",
   "folder.menu.excluded.other": "已排除 {count} 个文件夹",
+  "folder.menu.oldGit": "从服务器移除旧的 Git 数据（{size}）",
+  "folder.oldGitRemoved": "旧的 Git 数据已从服务器移除。",
+  "oldGit.ask": "要从服务器移除“{folder}”的旧 Git 数据吗？",
+  "oldGit.askBody":
+    "{app} 0.1.0 把此文件夹中隐藏的 .git 文件夹上传到了服务器，总共最多 {size}。你的文件在各处都保持不变，在 0.2 或更高版本的设备上，.git 文件夹也保持不变。旧版本过期后，服务器上的空间就会释放。",
+  "oldGit.askOld":
+    "仍在运行 {app} 0.1.0 的设备会因此把它的 .git 文件夹移到回收站。请先更新这些设备。服务器管理员可以事先把最低版本设为 0.2.0，这样此类设备就不会再收到任何内容。",
+  "oldGit.confirm": "从服务器移除",
+  "size.units": "B|KB|MB|GB|TB",
+  "size.decimal": ".",
   "excluded.title": "在此设备上已排除",
   "excluded.body": "这些文件夹不会在此设备上同步。在其他设备和服务器上它们保持原样。",
   "excluded.include": "重新同步",

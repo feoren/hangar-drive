@@ -556,6 +556,7 @@ mod tests {
                 bytes: Some(1_200),
                 file_count: Some(3),
                 excluded_count: 0,
+                old_git_bytes: 0,
             }],
             activity: Vec::new(),
             warnings: vec![Warning::Suspect {

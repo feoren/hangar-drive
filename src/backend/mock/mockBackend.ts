@@ -890,6 +890,7 @@ export class MockBackend implements Backend {
           bytes: 48_200_000,
           fileCount: 312,
           excludedCount: 0,
+          oldGitBytes: 0,
         },
       ],
       activity: [],
@@ -992,6 +993,7 @@ export class MockBackend implements Backend {
         bytes: null,
         fileCount: null,
         excludedCount: 0,
+        oldGitBytes: 0,
       })),
       activity: [],
       conflicts: [],
@@ -1194,6 +1196,7 @@ export class MockBackend implements Backend {
         bytes: null,
         fileCount: null,
         excludedCount: 0,
+        oldGitBytes: 0,
       },
     ];
     this.firstFolderAdded();
@@ -1228,6 +1231,7 @@ export class MockBackend implements Backend {
         bytes: null,
         fileCount: null,
         excludedCount: 0,
+        oldGitBytes: 0,
       },
     ];
     this.firstFolderAdded();
@@ -1361,6 +1365,20 @@ export class MockBackend implements Backend {
     this.state.exclusions = { ...this.state.exclusions, [folderId]: left };
     this.state.folders = this.state.folders.map((folder) =>
       folder.id === folderId ? { ...folder, excludedCount: left.length } : folder,
+    );
+    this.emitSnapshot();
+    return true;
+  }
+
+  async removeOldGit(folderId: FolderId): Promise<boolean> {
+    await this.call(`removeOldGit:${folderId}`);
+    if (!this.state.folders.some((folder) => folder.id === folderId)) {
+      throw new BackendError("unexpected", "removeOldGit");
+    }
+    // The shell's native question naming the size, answered "no".
+    if (this.controls.nativeConfirm === "no") return false;
+    this.state.folders = this.state.folders.map((folder) =>
+      folder.id === folderId ? { ...folder, oldGitBytes: 0 } : folder,
     );
     this.emitSnapshot();
     return true;

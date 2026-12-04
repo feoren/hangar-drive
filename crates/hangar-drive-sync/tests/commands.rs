@@ -1026,6 +1026,16 @@ fn files_that_look_encrypted_never_reach_the_other_device() {
             "B keeps d{i:02}"
         );
     }
+    // Removing old Git data is a commit that could carry this disk's state past the stop: it is
+    // neither offered nor run (ADR 0001, amendment "removing old Git data").
+    assert!(a.old_git_preview(&folder).is_err(), "nothing to ask about");
+    let answered = hangar_drive_sync::api::OldGitPreview {
+        folder_name: "Docs".into(),
+        files: u64::MAX,
+        bytes: u64::MAX,
+        head: None,
+    };
+    assert!(a.remove_old_git(&folder, &answered).is_err(), "refused");
     let revision = a.suspicious_revision(&folder).unwrap();
     assert!(a.resolve_suspicious(&folder, true, revision + 1).is_err());
     assert_eq!(a.resolve_suspicious(&folder, true, revision).unwrap(), 25);

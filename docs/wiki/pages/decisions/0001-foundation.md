@@ -6167,3 +6167,132 @@ gone with the account. The window shows step 3 for `folder`, also after a reload
 **Evidence.** `crates/hangar-drive-sync/tests/setup_state.rs` (needed, folder, done across a
 restart; an account folder ends the step; a paired device; state of an earlier version),
 `src/setup/SetupFlow.test.tsx` ("folder step").
+
+## Amendment 2026-12-03: a minimum app version, and removing old Git data
+
+Status: proposed. Two follow-ups of the amendment "Git repositories are never synced" (its open
+points "carried entries cost space" and "devices of version 0.1.0 stay exposed"), after 0.2 went
+out to every device.
+
+### Minimum app version
+
+**Context.** Devices of version 0.1.0 still sync `.git` both ways. Once every device runs 0.2 or
+newer, the operator wants old apps kept away for good, and a later protocol change needs the
+same lever.
+
+**Options.** A new header or a version field in every request: needs a client change, and 0.1.0
+would never send it. The `User-Agent` every app sends since 0.1.0 (`hangar-drive/X.Y.Z`, reqwest's
+builder in `crates/hangar-drive-sync/src/http.rs`): no client change, old apps are recognized.
+Chosen: the `User-Agent`.
+
+**Decision.**
+
+- `HANGAR_DRIVE_MIN_CLIENT_VERSION` (`X.Y.Z`, `server/src/config.rs`), **off by default**: a
+  server update must never cut off devices the owner has not updated, and 0.1.0 cannot even say
+  why it stopped. The operator sets `0.2.0` once every device runs 0.2.0 or newer
+  (`docs/self-hosting.md`, "Minimum app version").
+- The check (`server/src/service/clients.rs`, called first in `authorize_inner` of
+  `server/src/http/mod.rs`) runs before rate limits, the session and the body, on every route
+  but the health check, and costs no database read. A request without a recognizable app
+  version (a script, curl) is served: the check keeps honest old apps away and is no access
+  control, since any client can name any version. A refused app gets a throttled
+  `operator warning` in the log.
+- Its own error code `client_outdated` with **403**, not 500 and not 426: a 426 response
+  requires an `Upgrade` header naming a protocol to switch to (RFC 9110, section 15.5.22,
+  `[UNVERIFIED: no wiki source page yet]`), and this is an app update. Versions are parsed by
+  `hangar_drive_protocol::version::AppVersion` (strict `X.Y.Z`, a build suffix `-N` or `+N`
+  allowed in the `User-Agent`).
+- The app maps `client_outdated` to `ErrorKind::UpdateRequired` and shows the existing
+  "needs an update" banner (`Warning::UpdateRequired`, texts already in all twelve languages).
+  The engine then stops asking: it probes the server once an hour (`UPDATE_PROBE_MS`), never
+  at every pass, and goes on by itself once the server serves it again (the operator lowered
+  the minimum, or the update came). Every nudge of the shell asks at once
+  (`EngineCore::ask_server_now`). The banner offers "Try now" (`common.retry`,
+  `retry_connection`) next to "Update now", and alone in a build that cannot update itself, so
+  the person asks at once after an update by hand or once the operator lowered the minimum; the
+  header shows no "Sync now" while this banner stands (its state is "needs your help"). A first
+  version offered only "Update now", which left the hourly probe and a restart as the only ways
+  back (manager review 2026-12-03). The state is kept in memory only, so a restart asks once at
+  once.
+- Apps before 0.2.3 know no `client_outdated` and show no message about it. Read in the code at
+  tag `v0.2.2`: the unknown code deserializes to `ErrorCode::Unknown`, which
+  `NetError::is_transient` counts as transient, so the engine treats the refusal like a server
+  that does not answer, retries at every pass and shows the server as not responding after
+  `SILENT_AFTER_MS` (two minutes). Such a device stops syncing and is updated by hand before
+  the minimum is set.
+
+**Tests.** `server/tests/min_version.rs` (refused on feed and sign-in challenge, health open,
+the versions at and above the minimum and a request without a version served, no minimum:
+0.1.0 served), `crates/hangar-drive-sync/tests/min_version.rs` (the real server against this
+app's own `User-Agent`; the engine with `MemServer::refuse_all`: banner at once, no call for
+the rest of the hour, one probe, recovery, and "try now" asking at once), unit tests in `version`, `config`, `clients`,
+`error` and `http`, `server/tests/deploy_files.rs` for Compose, `.env.example` and the docs, and
+`src/main/MainWindow.test.tsx` ("asks the server again at once from the update banner", with
+and without the update button).
+
+### Removing old Git data from the server
+
+**Context.** The `.git` entries 0.1.0 uploaded stay in the server's trees: every device of 0.2
+carries them over so that a device of 0.1.0 does not read their absence as a delete. They count
+toward the quota and the tree limit, and no window shows them. With end-to-end encryption the
+server sees no names, so only a device can find them and upload their removal.
+
+**Options.** The server deletes them: impossible, it cannot see them. Each device drops them on
+its own in its next commit: silent data loss on any device still on 0.1.0, which would delete
+its real `.git`. A person's action from the folder menu, as an ordinary commit: chosen.
+
+**Decision.**
+
+- `crates/hangar-drive-sync/src/old_git.rs` finds every entry on or below a Git directory
+  (`name::is_git_dir`, every spelling) in the server's tree and sums its files' sizes. The
+  snapshot carries the sum per folder (`Folder::old_git_bytes`, kept with the folder's other
+  numbers and computed again only when the server's tree changed).
+- The folder menu offers "Remove old Git data from the server (1.5 GB)" when the sum is above
+  zero. The shell asks natively (`confirm::remove_old_git`) and names the folder, the size as
+  an upper bound ("up to": another file may share content), that the files stay as they are
+  everywhere and the `.git` folders on devices with version 0.2 or newer, that the space is
+  freed once the old versions expire, that a device still on 0.1.0 moves its `.git` folders to
+  its trash, and that the operator can set the minimum version 0.2.0 first. The window asks
+  nothing before it; after the removal the row says so in one line (`folder.oldGitRemoved`).
+- Only while the folder syncs or is paused (`old_git_removable`). Every stop has a reason of
+  its own (files that look encrypted, a missing folder, an older state or a removed device's
+  heads on the server, a newer version's state), and `publish_tree` may carry a side commit of
+  this disk's state past it; there the snapshot reports no old Git data, so the menu offers
+  nothing, and the engine refuses. That includes the stop at the tree limit: there the remote
+  tree is still the last one taken in while the frontier is the head beyond the limits, so a
+  commit of that tree without `.git` would silently drop whatever that head brought (manager
+  review 2026-12-03); the way out there stays a restore.
+- The removal is one ordinary commit of the server's tree without the entries
+  (`FolderSync::remove_old_git`, through `publish_tree`), bound to the preview the person
+  answered (`EngineCore::old_git_preview`, `remove_old_git`): refused when the server's head
+  moved or the entries grew since. Their versions stay in the history and expire with the
+  retention like every replaced version; nothing is deleted on the server at once.
+- **No undo.** The removal gives no undo token and leaves no last action behind, so its change
+  cannot ride along on the undo of a later restore that takes the last action without a commit
+  of its own (a trash restore whose items are back already). An undo could not bring `.git`
+  back anyway: every restore and undo carries the server's ignored entries over in place of its
+  own (`carry_ignored`), and the server's tree has none left. Test
+  `removing_old_git_entries_leaves_nothing_to_undo_and_an_undo_brings_none_back`
+  (`crates/hangar-drive-sync/tests/git_dir.rs`).
+- Devices of 0.2 or newer never touch their real `.git`: the executor leaves ignored entries
+  alone, and the guard for incoming mass deletes counts only real files, so the commit raises
+  no question on the other devices.
+- **No automatic removal.** It would need proof that no device of 0.1.0 is still active in the
+  account. The only witness is the server (which apps it saw), and the server is untrusted in
+  this design; a wrong answer deletes a real repository on a device. Besides, nothing is
+  deleted without the person's decision. With the minimum app version at `0.2.0`, no device of
+  0.1.0 can pull the commit at all, which makes the removal safe.
+
+**Tests.** `crates/hangar-drive-sync/tests/git_dir.rs`
+(`removing_old_git_entries_clears_the_server_and_leaves_every_disk_alone`,
+`removing_thousands_of_old_git_files_asks_no_incoming_delete_question`), unit tests in
+`old_git` and `engine` (the answer bound to head, files and bytes),
+`crates/hangar-drive-sync/tests/commands.rs` (refused while stopped for suspicious changes),
+`crates/hangar-drive-sync/tests/tree_limits.rs` (neither offered nor run at the tree limit),
+`src-tauri/src/confirm.rs`
+(question and sizes in every language), `src-tauri/src/commands.rs` (nothing to remove asks
+nothing), `src/main/oldGit.test.tsx` (menu entry with size, "no" keeps it).
+
+**Open.** The space a real repository adds is still not measured. The release notes of the
+version that ships this (telling owners to update every device, then set the minimum and remove
+the old data) are the owner's call.

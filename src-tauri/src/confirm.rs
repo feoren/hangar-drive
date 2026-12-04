@@ -541,6 +541,54 @@ pub fn include_excluded(language: &str, path: &str, copies: u64) -> Confirm {
     )
 }
 
+/// "Remove old Git data of this folder from the server?" with its size, that the Git folders on
+/// the disks stay, and that a device still on version 0.1.0 deletes its own (ADR 0001,
+/// amendment "removing old Git data"); the window asks nothing before it.
+pub fn remove_old_git(language: &str, folder: &str, bytes: u64) -> Confirm {
+    let params = Params::from([
+        ("folder", folder.to_owned()),
+        ("size", size_text(language, bytes)),
+    ]);
+    question(
+        language,
+        &[
+            filled(language, "oldGit.ask", &params),
+            filled(language, "oldGit.askBody", &params),
+            filled(language, "oldGit.askOld", &params),
+        ],
+        "oldGit.confirm",
+        "common.cancel",
+    )
+}
+
+/// A size as the window's `formatSize` writes it: decimal units, one decimal below 100 and none
+/// when it is whole, the language's unit symbols and decimal mark, and a no-break space before
+/// the unit.
+pub fn size_text(language: &str, bytes: u64) -> String {
+    let units: Vec<&str> = texts::text(language, "size.units")
+        .unwrap_or("B|kB|MB|GB|TB")
+        .split('|')
+        .collect();
+    let decimal = texts::text(language, "size.decimal").unwrap_or(".");
+    let mut unit = 0;
+    let mut div: u64 = 1;
+    while bytes / div >= 1000 && unit + 1 < units.len() {
+        div *= 1000;
+        unit += 1;
+    }
+    let symbol = units.get(unit).copied().unwrap_or("B");
+    let (bytes, div) = (u128::from(bytes), u128::from(div));
+    let tenths = (bytes * 10 + div / 2) / div;
+    let number = if unit == 0 || tenths >= 1000 {
+        ((bytes + div / 2) / div).to_string()
+    } else if tenths % 10 == 0 {
+        (tenths / 10).to_string()
+    } else {
+        format!("{}{decimal}{}", tenths / 10, tenths % 10)
+    };
+    format!("{number}\u{a0}{symbol}")
+}
+
 /// "Remove these devices from your account?" with their labels
 /// ([`recovery_device_label`]), at the end of a recovery (follow-up check N-2).
 pub fn recovery_cleanup(language: &str, devices: &[String]) -> Confirm {
@@ -1051,6 +1099,90 @@ mod tests {
                 assert!(complete(&c), "{lang}: {c:?}");
             }
         }
+    }
+
+    #[test]
+    fn removing_old_git_data_names_the_folder_the_size_and_the_old_devices() {
+        let c = remove_old_git("de", "Projekte", 1_480_000_000);
+        assert!(
+            c.message
+                .starts_with("Alte Git-Daten von „Projekte“ vom Server entfernen?"),
+            "{}",
+            c.message
+        );
+        assert!(
+            c.message.contains(
+                "Hangar Drive 0.1.0 hat die versteckten .git-Ordner dieses Ordners mit auf den \
+                 Server geladen, zusammen bis zu 1,5\u{a0}GB."
+            ),
+            "{}",
+            c.message
+        );
+        assert!(
+            c.message.contains(
+                "Deine Dateien bleiben überall, wie sie sind, und auf Geräten mit Version 0.2 \
+                 oder neuer auch die .git-Ordner."
+            ),
+            "{}",
+            c.message
+        );
+        assert!(
+            c.message.contains(
+                "Ein Gerät, auf dem noch Hangar Drive 0.1.0 läuft, verschiebt dabei seine \
+                 .git-Ordner in den Papierkorb."
+            ),
+            "{}",
+            c.message
+        );
+        assert!(
+            c.message.contains("die Mindestversion 0.2.0 setzen"),
+            "{}",
+            c.message
+        );
+        assert_eq!(
+            (c.yes.as_str(), c.no.as_str()),
+            ("Vom Server entfernen", "Abbrechen")
+        );
+        let c = remove_old_git("en", "x\u{202E}gpj", 12_000);
+        assert!(
+            c.message.contains("\u{2068}x\u{FFFD}gpj\u{2069}"),
+            "{}",
+            c.message
+        );
+        assert!(
+            c.message.contains("up to 12\u{a0}kB in all"),
+            "{}",
+            c.message
+        );
+        // Every language names the product, both versions and the minimum the operator can set.
+        for lang in texts::LANGUAGES {
+            let c = remove_old_git(lang, "Docs", 3_400_000);
+            assert!(complete(&c), "{lang}: {c:?}");
+            for version in ["Hangar Drive 0.1.0", "0.2", "0.2.0", ".git"] {
+                assert!(c.message.contains(version), "{lang}: {}", c.message);
+            }
+        }
+        // Japanese writes its parentheses full width, as everywhere else in its texts.
+        let c = remove_old_git("ja", "Docs", 3_400_000);
+        assert!(
+            c.message.contains("（合計で最大 3.4\u{a0}MB）"),
+            "{}",
+            c.message
+        );
+    }
+
+    #[test]
+    fn sizes_read_as_in_the_window() {
+        assert_eq!(size_text("en", 0), "0\u{a0}B");
+        assert_eq!(size_text("en", 999), "999\u{a0}B");
+        assert_eq!(size_text("en", 1_000), "1\u{a0}kB");
+        assert_eq!(size_text("en", 1_250), "1.3\u{a0}kB");
+        assert_eq!(size_text("de", 1_250), "1,3\u{a0}kB");
+        assert_eq!(size_text("en", 99_940), "99.9\u{a0}kB");
+        assert_eq!(size_text("en", 123_456_789), "123\u{a0}MB");
+        assert_eq!(size_text("fr", 2_500_000_000), "2,5\u{a0}Go");
+        assert_eq!(size_text("ru", 7_000_000_000_000), "7\u{a0}ТБ");
+        assert_eq!(size_text("en", u64::MAX), "18446744\u{a0}TB");
     }
 
     #[test]

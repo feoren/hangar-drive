@@ -301,6 +301,7 @@ mod tests {
                 bytes: None,
                 file_count: None,
                 excluded_count: 0,
+                old_git_bytes: 0,
             }],
             activity: Vec::new(),
             warnings: Vec::new(),

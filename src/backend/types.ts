@@ -151,6 +151,11 @@ export interface Folder {
   readonly fileCount: number | null;
   /** Directories this device leaves out of the folder (generated ones the person excluded). */
   readonly excludedCount: number;
+  /**
+   * Bytes of the `.git` data devices of version 0.1.0 left in the folder on the server; 0 when
+   * there is none (and from an older shell). The folder menu offers to remove it.
+   */
+  readonly oldGitBytes: number;
   /** The window's own: a pause or resume of this folder the engine has not confirmed yet. */
   readonly changing?: Changing;
 }
@@ -1325,6 +1330,11 @@ export interface Backend {
    * stay as conflict copies) the shell asks natively first; false: the person said no.
    */
   includeExcluded(folderId: FolderId, entryId: string): Promise<boolean>;
+  /**
+   * Removes the `.git` data devices of version 0.1.0 left in the folder on the server (its
+   * `oldGitBytes`). The shell asks natively first and names the size; false: the person said no.
+   */
+  removeOldGit(folderId: FolderId): Promise<boolean>;
   /** Checks with the server first; "offline" without a connection (8.6). */
   getFolderNumber(
     folderId: FolderId,

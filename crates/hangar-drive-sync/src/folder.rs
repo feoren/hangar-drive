@@ -7298,6 +7298,18 @@ impl FolderSync {
         }
     }
 
+    /// Removes the `.git` entries devices of version 0.1.0 put on the server: the server's tree
+    /// without them, as a normal commit ([`crate::old_git`]). It has no undo: an undo carries
+    /// the server's ignored entries over ([`carry_ignored`]), so it could not bring them back,
+    /// and its change must not ride along on the undo of a later restore that takes the last
+    /// action without a commit of its own.
+    pub fn remove_old_git(&mut self, cx: &mut Ctx<'_>) -> Result<(), SyncError> {
+        let tree = crate::old_git::without_old_git(&self.remote);
+        self.publish_tree(cx, tree)?;
+        self.last_action = None;
+        Ok(())
+    }
+
     /// A person's action on the history (a restore): `tree` with the ignored entries of the
     /// server's tree carried over in place of its own (`crate::ignored`), published as a
     /// normal commit.

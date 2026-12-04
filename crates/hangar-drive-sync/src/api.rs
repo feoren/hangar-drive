@@ -260,6 +260,10 @@ pub struct Folder {
     pub file_count: Option<u64>,
     /// Directories this device excludes from it ([`crate::exclusions`]).
     pub excluded_count: u64,
+    /// The bytes of the `.git` entries devices of version 0.1.0 left in its tree on the server
+    /// ([`crate::old_git`]); 0 when there are none, or while the folder is stopped for a reason
+    /// that rules out removing them. The window offers to remove them.
+    pub old_git_bytes: u64,
 }
 
 /// What happened to a file.
@@ -607,6 +611,20 @@ pub struct IncludePreview {
     /// Entries the server and this disk both hold below it.
     pub copies: u64,
     /// The server's head (root of its tree) the count is of.
+    pub head: Option<String>,
+}
+
+/// What the question before removing a folder's old `.git` entries from the server names
+/// ([`crate::old_git`]), and the state it is of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OldGitPreview {
+    /// The folder's name.
+    pub folder_name: String,
+    /// Their files.
+    pub files: u64,
+    /// Their bytes.
+    pub bytes: u64,
+    /// The server's head (root of its tree) the numbers are of.
     pub head: Option<String>,
 }
 

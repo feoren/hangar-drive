@@ -245,6 +245,11 @@ fn a_head_beyond_the_limits_stops_the_folder_and_undo_a_device_brings_it_back() 
     assert!(disks.borrow()[&PathBuf::from("mem:/a/Docs")]
         .read_all(&p(&["d"]))
         .is_none());
+    // Removing old Git data is no way out of this stop (ADR 0001, amendment "removing old Git
+    // data"): the remote tree is still the last one taken in, not the head beyond the limits, so
+    // a commit of it without `.git` would drop everything that head brought, unasked.
+    assert!(a.old_git_preview(&folder).is_err(), "not offered");
+    assert!(snapshot.folders.iter().all(|f| f.old_git_bytes == 0));
 
     // "Undo a device": the last head before B's.
     let b_id = a

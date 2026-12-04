@@ -405,6 +405,8 @@ struct FolderSums {
     bytes_left: u64,
     /// Files and bytes on this disk ([`FolderSync::local_stats`]).
     stats: Option<(u64, u64)>,
+    /// Bytes of the old `.git` entries of the server's tree ([`crate::old_git`]).
+    old_git_bytes: u64,
 }
 
 /// Failed rounds in a row after which a folder's error is shown: a single failure (a head that
@@ -1709,6 +1711,13 @@ impl EngineCore {
             down,
             bytes_left: Self::bytes_left(f),
             stats: f.sync.local_stats(),
+            // Offered only where the removal may run ([`old_git_removable`]); the key holds
+            // the folder's state, so a stop or its end computes this again.
+            old_git_bytes: if old_git_removable(f.sync.state()) {
+                crate::old_git::old_git_stats(f.sync.remote()).bytes
+            } else {
+                0
+            },
         };
         SUMS_COMPUTED.with(|n| n.set(n.get().saturating_add(1)));
         *f.sums.borrow_mut() = Some((key, sums));
@@ -1860,6 +1869,7 @@ impl EngineCore {
                 bytes: sums.stats.map(|(_, bytes)| bytes),
                 file_count: sums.stats.map(|(files, _)| files),
                 excluded_count: meta.exclusions.excluded.len() as u64,
+                old_git_bytes: sums.old_git_bytes,
             });
             if !meta.exclusions.open.is_empty() {
                 warnings.push(Warning::Generated {
@@ -2000,6 +2010,7 @@ impl EngineCore {
                 bytes: None,
                 file_count: None,
                 excluded_count: 0,
+                old_git_bytes: 0,
             });
         }
         let needed: u64 = self
@@ -3907,6 +3918,46 @@ impl EngineCore {
             return Err(SyncError::Invalid("exclusion"));
         }
         Ok(())
+    }
+
+    /// What the shell's question names before the old `.git` entries of a folder leave the
+    /// server ([`crate::old_git`]): the folder's name, their files and bytes, and the server's
+    /// head the numbers are of. The answer is bound to it ([`Self::remove_old_git`]).
+    /// Refused in a state that stops the folder for a reason of its own
+    /// ([`old_git_removable`]).
+    pub fn old_git_preview(&self, folder: &str) -> Result<OldGitPreview, SyncError> {
+        let f = self.folder(folder)?;
+        if !old_git_removable(f.sync.state()) {
+            return Err(SyncError::Invalid("the folder is stopped"));
+        }
+        let stats = crate::old_git::old_git_stats(f.sync.remote());
+        Ok(OldGitPreview {
+            folder_name: f.sync.meta().name.clone(),
+            files: stats.files,
+            bytes: stats.bytes,
+            head: f.sync.meta().remote_root.map(|r| r.to_hex()),
+        })
+    }
+
+    /// Removes the old `.git` entries of a folder from the server (`removeOldGit`): one
+    /// ordinary commit of the server's tree without them, which no disk of version 0.2 or newer
+    /// acts on, and whose dropped versions expire with the retention. Bound to the preview the
+    /// person answered: refused when the server's head moved since or the entries grew, and in
+    /// a state that stops the folder for a reason of its own ([`old_git_removable`]); with
+    /// nothing left to remove it does nothing.
+    pub fn remove_old_git(
+        &mut self,
+        folder: &str,
+        answered: &OldGitPreview,
+    ) -> Result<(), SyncError> {
+        let now = self.old_git_preview(folder)?;
+        if now.files == 0 && now.bytes == 0 {
+            return Ok(());
+        }
+        if !old_git_preview_holds(&now, answered) {
+            return Err(SyncError::Invalid("the folder changed since the question"));
+        }
+        self.with_ctx(folder, |sync, cx| sync.remove_old_git(cx))
     }
 
     /// Entries never synced (`listNotSynced`), and first the files an active folder holds back
@@ -6023,6 +6074,23 @@ fn preview_still_holds(now: &IncludePreview, answered: &IncludePreview) -> bool 
     now.head == answered.head && now.copies <= answered.copies
 }
 
+/// Whether a folder in `state` may remove its old `.git` entries from the server: only while it
+/// syncs or is paused. Every stop has a reason of its own (files that look encrypted, a missing
+/// folder, an older or a removed device's state on the server, a newer version's state), and the
+/// commit may carry a side commit of this disk's state ([`FolderSync::publish_tree`]) past it.
+/// At the tree limit the remote tree is still the last one taken in while the frontier is the
+/// head beyond the limits, so a commit of that tree without `.git` would drop whatever the head
+/// brought, which the question never names; the way out there is a restore.
+fn old_git_removable(state: FolderState) -> bool {
+    matches!(state, FolderState::Active | FolderState::Paused)
+}
+
+/// Whether the answer to the question before removing old `.git` entries still fits what is
+/// there now: the same head of the server, and no more files or bytes than the question named.
+fn old_git_preview_holds(now: &OldGitPreview, answered: &OldGitPreview) -> bool {
+    now.head == answered.head && now.files <= answered.files && now.bytes <= answered.bytes
+}
+
 fn parse_folder(folder: &str) -> Result<FolderId, SyncError> {
     FolderId::from_hex(folder).map_err(|_| SyncError::Invalid("folder id"))
 }
@@ -6388,6 +6456,40 @@ mod tests {
             ..asked.clone()
         };
         assert!(!preview_still_holds(&moved, &asked));
+    }
+
+    // The removal of old `.git` entries removes no more than the question named: the same head,
+    // no more files and no more bytes.
+    #[test]
+    fn an_answer_to_remove_old_git_is_bound_to_the_state_it_was_asked_about() {
+        let asked = OldGitPreview {
+            folder_name: "Docs".into(),
+            files: 40,
+            bytes: 9_000,
+            head: Some("aa".into()),
+        };
+        assert!(old_git_preview_holds(&asked, &asked));
+        let fewer = OldGitPreview {
+            files: 39,
+            bytes: 8_000,
+            ..asked.clone()
+        };
+        assert!(old_git_preview_holds(&fewer, &asked));
+        let more_files = OldGitPreview {
+            files: 41,
+            ..asked.clone()
+        };
+        assert!(!old_git_preview_holds(&more_files, &asked));
+        let more_bytes = OldGitPreview {
+            bytes: 9_001,
+            ..asked.clone()
+        };
+        assert!(!old_git_preview_holds(&more_bytes, &asked));
+        let moved = OldGitPreview {
+            head: Some("bb".into()),
+            ..asked.clone()
+        };
+        assert!(!old_git_preview_holds(&moved, &asked));
     }
 
     // Security review of the `.git` exclusion, N1: a conflict link that names a `.git` hook (or

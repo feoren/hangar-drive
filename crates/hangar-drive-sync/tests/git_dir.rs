@@ -1154,3 +1154,125 @@ fn an_old_reserved_directory_below_the_root_is_carried_over_and_never_deleted() 
         "device B's copy is never touched"
     );
 }
+
+// -- Removing the old entries from the server (ADR 0001, amendment "removing old Git data") ---
+
+/// Device `i` removes the old `.git` entries of the server's tree, as the folder menu does.
+fn remove_old_git(w: &mut World, i: usize) {
+    w.with(i, |folder, cx| folder.remove_old_git(cx))
+        .expect("remove");
+}
+
+// "Undo" after the removal: the removal leaves no change behind for an undo token, so none
+// can come from it later; and even an undo of exactly that change brings no `.git` back to the
+// server, because every undo carries over the server's ignored entries.
+#[test]
+fn removing_old_git_entries_leaves_nothing_to_undo_and_an_undo_brings_none_back() {
+    let mut w = synced_repo(7003);
+    with_old_git(&mut w);
+    w.settle();
+    let with_git = w.remote(1).clone();
+    assert!(!git_nodes(&with_git).is_empty());
+
+    remove_old_git(&mut w, 1);
+    assert!(
+        w.with(1, |folder, _| folder.take_last_action()).is_none(),
+        "no change left for an undo token"
+    );
+    let change = hangar_drive_sync::folder::UndoState::between(&with_git, w.remote(1));
+    let before = w.sequence();
+    w.with(1, |folder, cx| folder.revert(cx, &change))
+        .expect("revert");
+    w.settle();
+    assert_eq!(w.sequence(), before, "the undo has nothing to put back");
+    for (i, d) in w.devices.iter().enumerate() {
+        assert!(
+            git_nodes(d.folder.remote()).is_empty(),
+            "no .git on the server, device {i}"
+        );
+    }
+}
+
+#[test]
+fn removing_old_git_entries_clears_the_server_and_leaves_every_disk_alone() {
+    let mut w = synced_repo(7001);
+    with_old_git(&mut w);
+    w.settle();
+    let (git_a, git_b) = (w.git_on_disk(0), w.git_on_disk(1));
+    assert_eq!(git_b.len(), 5);
+    let stats = hangar_drive_sync::old_git::old_git_stats(w.remote(1));
+    let expected = [
+        b"[core]\n\tbare = false\n".len(),
+        b"ref: refs/heads/main\n".len(),
+        b"#!/bin/sh\necho hook\n".len(),
+    ]
+    .iter()
+    .sum::<usize>() as u64;
+    assert_eq!(stats.files, 3);
+    assert_eq!(stats.bytes, expected);
+    let before = w.sequence();
+
+    remove_old_git(&mut w, 1);
+    assert_eq!(w.sequence(), before + 1, "one ordinary commit");
+    w.settle();
+    assert_eq!(w.sequence(), before + 1, "and nothing after it");
+    for (i, d) in w.devices.iter().enumerate() {
+        let f = &d.folder;
+        assert!(
+            git_nodes(f.remote()).is_empty(),
+            "gone on the server, device {i}"
+        );
+        assert!(
+            hangar_drive_sync::old_git::old_git_stats(f.remote()).is_empty(),
+            "nothing left to offer on device {i}"
+        );
+        assert!(f.in_sync(), "device {i} is in sync");
+        assert!(
+            f.meta().held.is_empty(),
+            "no mass delete question on device {i}"
+        );
+        assert!(
+            f.meta().incoming_held.is_empty(),
+            "no incoming delete question on device {i}"
+        );
+        assert_eq!(f.local_stats().map(|(files, _)| files), Some(3));
+    }
+    assert_eq!(w.git_on_disk(0), git_a, "device A's .git is untouched");
+    assert_eq!(w.git_on_disk(1), git_b, "device B's .git is untouched");
+    for name in ["a.txt", "b.txt", "c.txt"] {
+        for d in &w.devices {
+            assert!(d.fs.read_all(&p(&["repo", name])).is_some());
+        }
+    }
+}
+
+#[test]
+fn removing_thousands_of_old_git_files_asks_no_incoming_delete_question() {
+    let mut w = World::new(7002);
+    let fs = &w.devices[0].fs;
+    assert!(fs.user_mkdir(&p(&["docs"])));
+    for i in 0..10 {
+        let name = format!("f{i}.txt");
+        assert!(fs.user_write(&p(&["docs", &name]), format!("file {i}").as_bytes()));
+    }
+    w.settle();
+    old_git_files(&mut w, 2_000);
+    assert_eq!(
+        hangar_drive_sync::old_git::old_git_stats(w.remote(1)).files,
+        2_000
+    );
+
+    remove_old_git(&mut w, 0);
+    w.sync(1, false);
+    assert!(
+        w.devices[1].folder.meta().incoming_held.is_empty(),
+        "2,000 hidden entries leaving are no mass delete of the person's files"
+    );
+    w.settle();
+    for (i, d) in w.devices.iter().enumerate() {
+        let f = &d.folder;
+        assert!(git_nodes(f.remote()).is_empty(), "gone on device {i}");
+        assert!(f.in_sync(), "device {i} is in sync");
+        assert_eq!(f.local_stats().map(|(files, _)| files), Some(10));
+    }
+}
