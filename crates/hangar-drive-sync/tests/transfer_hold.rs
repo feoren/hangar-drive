@@ -135,6 +135,10 @@ fn p(names: &[&str]) -> Vec<String> {
 fn two_devices(world: &World) -> (EngineCore, EngineCore, String) {
     let mut a = world.device(1, SharedKeychain::default());
     let mut b = world.device(2, SharedKeychain::default());
+    // Whole rounds per tick: under load the time budget cuts a round short, and the fixed
+    // rounds these tests count would not finish the work (as in `engine_budget.rs`).
+    a.set_work_budget(None);
+    b.set_work_budget(None);
     set_up(&mut a, false);
     let folder = a.add_folder("mem:/a/Docs", "Docs").unwrap();
     world
