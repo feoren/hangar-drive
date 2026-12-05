@@ -291,6 +291,257 @@ fn measure_the_planner_on_large_trees() {
     }
 }
 
+/// The whole-tree steps after a scan of a large new folder, each on its own, with the real local
+/// index: copying a tree, planning the first sync, encoding the merged tree cold (every node and
+/// manifest sealed) and warm (every object known), and the chunk list lookups of an upload's
+/// check for stale contents. `HANGAR_DRIVE_PERF_ITEMS` sets the number of files (184,000 by
+/// default, the owner's large folder), 100 per directory.
+#[test]
+#[ignore]
+fn measure_the_whole_tree_steps_of_a_large_first_sync() {
+    use hangar_drive_crypto::folder_keys::FolderKeyRing;
+    use hangar_drive_protocol::ids::{Generation, ObjectId};
+    use hangar_drive_sync::codec::{self, FolderCrypto};
+    use hangar_drive_sync::ports::{ChunkList, Store};
+    let n: u64 = std::env::var("HANGAR_DRIVE_PERF_ITEMS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(184_000);
+    let dirs = n.div_ceil(100);
+    let base = tmp("whole-tree");
+    let mut store = SqliteStore::open(&base.join("index").join("index.db")).unwrap();
+    let account = AccountId::from_bytes([0xac; 16]);
+    let folder = FolderId::from_bytes([0xf0; 16]);
+    let ring = FolderKeyRing::new(folder, 1, &mut hangar_drive_crypto::entropy::OsEntropy).unwrap();
+    let crypto = FolderCrypto::new(&account, &ring, Generation(1)).unwrap();
+    let mut local = Tree::new();
+    for d in 0..dirs {
+        local.insert(id(d), Node::dir(ROOT, format!("p{d:05}")));
+    }
+    let start = Instant::now();
+    for i in 0..n {
+        let mut content = [0u8; 32];
+        content[..8].copy_from_slice(&i.to_be_bytes());
+        let content = ContentKey(content);
+        let mut chunk = [0x5c; 32];
+        chunk[..8].copy_from_slice(&i.to_be_bytes());
+        store
+            .put_chunk_list(
+                &folder,
+                &content,
+                &ChunkList {
+                    generation: Some(1),
+                    chunks: vec![ObjectId::from_bytes(chunk)],
+                },
+            )
+            .unwrap();
+        let mut node = file(i, id(i % dirs), 0);
+        if let hangar_drive_sync::tree::NodeKind::File(v) = &mut node.kind {
+            v.content = content;
+        }
+        local.insert(id(dirs + i), node);
+    }
+    local.clear_dirty();
+    println!(
+        "{} items, chunk lists stored in {:.0} ms",
+        local.len(),
+        ms(start)
+    );
+    let start = Instant::now();
+    let copy = local.clone();
+    println!("clone of the local tree: {:.0} ms", ms(start));
+    drop(copy);
+    let empty_tree = Tree::new();
+    let words = LabelWords::default();
+    let labels = MergeLabels {
+        words: &words,
+        device: "Laptop",
+        date: "2026-12-03",
+    };
+    let empty = Default::default();
+    let start = Instant::now();
+    let p = plan(
+        PlanInput {
+            remote: &empty_tree,
+            synced: &empty_tree,
+            local: &local,
+            delayed: &empty,
+            restore: &empty,
+            excluded: &hangar_drive_sync::exclusions::Excluded::none(),
+            suspended: &empty,
+        },
+        &labels,
+        &mut Ids(0),
+    );
+    println!("plan of the first sync: {:.0} ms", ms(start));
+    let start = Instant::now();
+    let cold = codec::encode(
+        &p.merged,
+        &crypto,
+        &store,
+        &mut hangar_drive_crypto::entropy::OsEntropy,
+    )
+    .unwrap();
+    println!(
+        "encoding, every object sealed: {:.0} ms ({} sealed)",
+        ms(start),
+        cold.sealed.len()
+    );
+    let start = Instant::now();
+    codec::remember_uploaded(&cold, &folder, &mut store).unwrap();
+    println!("remembering them in one write: {:.0} ms", ms(start));
+    // A round's worth of landed objects at the server's highest upload rate (12,000 a minute).
+    let some: std::collections::BTreeSet<ObjectId> =
+        cold.digests.keys().take(200).copied().collect();
+    let start = Instant::now();
+    codec::remember_some(&cold, &folder, &mut store, &|id| some.contains(id)).unwrap();
+    println!("remembering 200 of them: {:.1} ms", ms(start));
+    let contents: Vec<ContentKey> = cold.fresh_contents.iter().copied().collect();
+    let start = Instant::now();
+    store.mark_committed_all(&folder, &contents).unwrap();
+    println!(
+        "marking {} contents committed in one write: {:.0} ms",
+        contents.len(),
+        ms(start)
+    );
+    let start = Instant::now();
+    let warm = codec::encode(
+        &p.merged,
+        &crypto,
+        &store,
+        &mut hangar_drive_crypto::entropy::OsEntropy,
+    )
+    .unwrap();
+    println!(
+        "encoding, every object known: {:.0} ms ({} sealed)",
+        ms(start),
+        warm.sealed.len()
+    );
+    let start = Instant::now();
+    let mut found = 0usize;
+    for content in warm.chunks.keys() {
+        found += usize::from(store.chunk_list(&folder, content).unwrap().is_some());
+    }
+    println!(
+        "a chunk list lookup per content: {:.0} ms ({found})",
+        ms(start)
+    );
+    // The local tree of a first sync stored as a scan's end does: item IDs at random, with a
+    // file ID each, once in one transaction and once in pieces into a second folder.
+    let random = |i: u64| {
+        let mut x = i.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut bytes = [0u8; 16];
+        for half in bytes.chunks_mut(8) {
+            x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            half.copy_from_slice(&(x ^ (x >> 31)).to_be_bytes());
+        }
+        ItemId::from_bytes(bytes)
+    };
+    let rows: Vec<(ItemId, Node, u128)> = local
+        .iter()
+        .map(|(id, node)| {
+            (
+                random(u64::from_be_bytes(id.as_bytes()[8..].try_into().unwrap())),
+                node.clone(),
+                u128::from(id.as_bytes()[15]),
+            )
+        })
+        .collect();
+    let batch = |rows: &[(ItemId, Node, u128)]| hangar_drive_sync::ports::SaveBatch {
+        local: hangar_drive_sync::tree::TreeDelta {
+            upsert: rows.iter().map(|(id, n, _)| (*id, n.clone())).collect(),
+            remove: Vec::new(),
+        },
+        file_ids: rows.iter().map(|(id, _, f)| (*id, Some(*f))).collect(),
+        ..Default::default()
+    };
+    let start = Instant::now();
+    store
+        .save_folder(&FolderId::from_bytes([0xf1; 16]), &batch(&rows))
+        .unwrap();
+    println!(
+        "storing the local tree in one transaction: {:.0} ms",
+        ms(start)
+    );
+    for step in [4096usize, 1024] {
+        let other = FolderId::from_bytes([if step == 4096 { 0xf2 } else { 0xf3 }; 16]);
+        let mut times: Vec<f64> = rows
+            .chunks(step)
+            .map(|piece| {
+                let start = Instant::now();
+                store.save_folder(&other, &batch(piece)).unwrap();
+                ms(start)
+            })
+            .collect();
+        times.sort_by(f64::total_cmp);
+        println!(
+            "storing it in pieces of {step}: {} pieces, median {:.1} ms, max {:.1} ms, sum {:.0} ms",
+            times.len(),
+            times[times.len() / 2],
+            times[times.len() - 1],
+            times.iter().sum::<f64>()
+        );
+    }
+    // The same pieces with the IDs a scan gives its new items, against IDs below a common
+    // prefix that count up: the order of the IDs decides how many pages of the index a piece
+    // writes.
+    let prefixed = |lower: &dyn Fn(u64) -> [u8; 8]| -> Vec<(ItemId, Node, u128)> {
+        rows.iter()
+            .enumerate()
+            .map(|(n, (_, node, f))| {
+                let mut bytes = [0x7a; 16];
+                bytes[8..].copy_from_slice(&lower(n as u64 + 1));
+                (ItemId::from_bytes(bytes), node.clone(), *f)
+            })
+            .collect()
+    };
+    let hashed = |n: u64| {
+        use sha2::Digest;
+        let digest = sha2::Sha256::new()
+            .chain_update(b"scan-item-ids")
+            .chain_update([5u8; 32])
+            .chain_update(n.to_be_bytes())
+            .finalize();
+        let mut lower = [0u8; 8];
+        lower.copy_from_slice(&digest[..8]);
+        lower
+    };
+    // As a scan makes them (`identify::ScanIds`): a counter of 32 bits, then 32 hashed bits.
+    let counted_then_hashed = |n: u64| {
+        let mut lower = hashed(n);
+        lower.copy_within(..4, 4);
+        lower[..4].copy_from_slice(&(n as u32).to_be_bytes());
+        lower
+    };
+    for (name, folder, ids) in [
+        ("counting up", 0xf4u8, prefixed(&|n: u64| n.to_be_bytes())),
+        ("hashed", 0xf5u8, prefixed(&hashed)),
+        (
+            "counting up, then hashed",
+            0xf6u8,
+            prefixed(&counted_then_hashed),
+        ),
+    ] {
+        let other = FolderId::from_bytes([folder; 16]);
+        let mut times: Vec<f64> = ids
+            .chunks(4096)
+            .map(|piece| {
+                let start = Instant::now();
+                store.save_folder(&other, &batch(piece)).unwrap();
+                ms(start)
+            })
+            .collect();
+        times.sort_by(f64::total_cmp);
+        println!(
+            "storing it in pieces of 4096, IDs below a prefix {name}: median {:.1} ms, max {:.1} ms, sum {:.0} ms",
+            times[times.len() / 2],
+            times[times.len() - 1],
+            times.iter().sum::<f64>()
+        );
+    }
+}
+
 /// How a round's cost grows with the folder's history: one device commits a changed file again
 /// and again (a log file, say), and every so often an idle round and a round with one change
 /// are timed. `HANGAR_DRIVE_PERF_COMMITS` sets the number of commits (5000 by default).

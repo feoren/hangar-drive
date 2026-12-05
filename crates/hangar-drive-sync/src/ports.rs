@@ -878,6 +878,49 @@ pub trait Store {
         id: &ObjectId,
         plaintext: &[u8],
     ) -> Result<(), StoreError>;
+    /// Remembers the IDs of uploaded `objects` (plaintext digest and ID, as
+    /// [`Self::put_object_for`]) and caches their `plaintexts`, in one write where the index
+    /// can: one row at a time cost about 150 µs in the SQLite index, 27.5 s for the 185,841
+    /// objects of a first sync of 184,000 files
+    /// (`docs/wiki/raw/2026-12-03-stepwise-planning-measurement.md`). The IDs must all be
+    /// written; the plaintexts are best effort and end at the first that does not fit (an index
+    /// volume near its reserve), without an error, and never take the IDs with them.
+    fn put_uploaded(
+        &mut self,
+        folder: &FolderId,
+        objects: &[([u8; 32], ObjectId)],
+        plaintexts: &[(ObjectId, &[u8])],
+    ) -> Result<(), StoreError> {
+        for (digest, id) in objects {
+            self.put_object_for(folder, digest, id)?;
+        }
+        for (id, plaintext) in plaintexts {
+            if self.put_plaintext(folder, id, plaintext).is_err() {
+                break;
+            }
+        }
+        Ok(())
+    }
+    /// Forgets the object IDs of `objects` ([`Self::put_object_for`]): the server lacks them
+    /// after all (it deletes uploads no commit names after a day), so the next encoding seals
+    /// them again. Their cached plaintexts stay: each is still the plaintext of its ID.
+    fn forget_uploaded(
+        &mut self,
+        folder: &FolderId,
+        objects: &[ObjectId],
+    ) -> Result<(), StoreError>;
+    /// [`Self::mark_committed`] for every content of `contents`, in one write where the index
+    /// can.
+    fn mark_committed_all(
+        &mut self,
+        folder: &FolderId,
+        contents: &[ContentKey],
+    ) -> Result<(), StoreError> {
+        for content in contents {
+            self.mark_committed(folder, content)?;
+        }
+        Ok(())
+    }
     /// Keeps of a folder's caches only the plaintexts and object IDs of `objects` and the chunk
     /// lists of `contents`; returns how many rows went (security review, MEDIUM 3: the caches
     /// grew without a bound). Everything dropped is a cache: a plaintext is fetched from the

@@ -259,6 +259,17 @@ impl Tree {
         self.nodes.iter()
     }
 
+    /// The items after `after` in ID order (every item for `None`), for a walk over the tree
+    /// that stops and goes on later from the last item it looked at.
+    pub fn iter_after(&self, after: Option<&ItemId>) -> impl Iterator<Item = (&ItemId, &Node)> {
+        use std::ops::Bound;
+        let lower = match after {
+            Some(id) => Bound::Excluded(*id),
+            None => Bound::Unbounded,
+        };
+        self.nodes.range((lower, Bound::Unbounded))
+    }
+
     /// Every item ID in order.
     pub fn ids(&self) -> impl Iterator<Item = &ItemId> {
         self.nodes.keys()
@@ -522,6 +533,18 @@ impl Tree {
     /// Forgets the record of changed rows (after loading from storage).
     pub fn clear_dirty(&mut self) {
         self.dirty.clear();
+    }
+
+    /// Whether rows changed since the last [`Self::take_delta`].
+    pub fn has_unsaved(&self) -> bool {
+        !self.dirty.is_empty()
+    }
+
+    /// Forgets the changed rows of `ids`, which are stored as they are now.
+    pub fn mark_saved<'a>(&mut self, ids: impl IntoIterator<Item = &'a ItemId>) {
+        for id in ids {
+            self.dirty.remove(id);
+        }
     }
 
     /// Moves item `from` to the ID `to`: the node keeps its place and its children follow.

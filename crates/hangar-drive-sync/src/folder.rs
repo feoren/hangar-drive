@@ -48,6 +48,7 @@ use crate::codec::{self, CodecError, Encoded, FolderCrypto};
 use crate::download::{FetchLane, Fetched, DOWNLOAD_WORKERS, FETCH_WINDOW_BYTES};
 use crate::error::SyncError;
 use crate::exclusions::{CountStep, Excluded, ExcludedPaths, Exclusions, Place};
+use crate::identify::{identify, Identified, IdentifyRequest};
 use crate::ignored::{
     carry_ignored, ignored_items, leaving_for_ignored, remove_ignored, same_without_ignored,
     synced_by_older_versions, with_ignored_of, without_ignored, without_items,
@@ -55,11 +56,13 @@ use crate::ignored::{
 use crate::interrupt::Interrupt;
 use crate::merge::{ConflictCopy, ItemIds, MergeLabels};
 use crate::names::{date_label, LabelWords};
+use crate::plan_job::{Job, JobLane, JobState, PlanJob, PlanOutcome, PlanRequest};
 use crate::planner::{hold_deletes, plan, Plan, PlanInput, MASS_DELETE_THRESHOLD};
 use crate::ports::{
     random_item_id, ChunkList, Clock, EntryType, Expect, FileSystem, FsError, Keychain, NetError,
     PartialFile, SaveBatch, ServerApi, Stat, Store,
 };
+use crate::rebuild::{build as build_local, BuildRequest, Built};
 use crate::shape::{self, Sample};
 use crate::tree::{ContentKey, FileVersion, NameIndex, Node, NodeKind, Tree, TreeDelta, ROOT};
 use crate::upload::{
@@ -203,6 +206,19 @@ pub struct FolderSettings {
     /// asked by the scan before such a file is hashed for upload and by the apply step before
     /// such a file is downloaded; the engine sets it.
     pub transfers: crate::ports::TransferGate,
+    /// Holds the threads that identify a scan's items or build its new local tree until it
+    /// opens ([`crate::plan_job::JobGate`]); open but in tests that need such a thread still at
+    /// work.
+    pub job_gate: crate::plan_job::JobGate,
+    /// [`Self::job_gate`] for the threads that plan a round.
+    pub plan_gate: crate::plan_job::JobGate,
+    /// New items of a scan stored ahead of its local tree in one transaction
+    /// ([`SAVE_STEP_ITEMS`]).
+    pub save_step_items: usize,
+    /// The items from which a round plans, identifies a scan's items and builds its local tree
+    /// on a thread of its own ([`THREAD_ITEMS`]); below, it does so at once. Tests set 0 to
+    /// take the thread for any folder.
+    pub thread_items: usize,
 }
 
 impl Default for FolderSettings {
@@ -231,6 +247,10 @@ impl Default for FolderSettings {
             progress: crate::progress::Progress::default(),
             fetch_budget: crate::download::FetchBudget::default(),
             transfers: crate::ports::TransferGate::default(),
+            job_gate: crate::plan_job::JobGate::default(),
+            plan_gate: crate::plan_job::JobGate::default(),
+            save_step_items: SAVE_STEP_ITEMS,
+            thread_items: THREAD_ITEMS,
         }
     }
 }
@@ -864,6 +884,13 @@ pub struct FolderSync {
     partial_hashes: BTreeMap<Vec<String>, PartialHash>,
     /// Uploads under way, kept across rounds ([`UploadJob`]), newest last. Not stored.
     jobs: Vec<UploadJob>,
+    /// A new upload's job made part way ([`JobBuild`]). Not stored.
+    job_build: Option<JobBuild>,
+    /// Sealed nodes and manifests of the publish under way that the index already remembers
+    /// as uploaded: each round writes those that landed in it ([`FolderSync::remember_landed`]),
+    /// so the commit writes only the rest. Kept by the cache pruning, dropped once a publish is
+    /// done. Not stored.
+    remembered: BTreeSet<ObjectId>,
     /// The download lane of a round that stopped with chunks in flight or fetched and not
     /// written yet ([`crate::download`]); the next round takes them from it. Not stored.
     fetch: Option<FetchLane>,
@@ -886,6 +913,18 @@ pub struct FolderSync {
     /// A scan the budget or a waiting command stopped part way, continued by the next round
     /// while nothing it was made from changed ([`PendingScan`]). Not stored.
     pending_scan: Option<PendingScan>,
+    /// Items a dropped scan stored ahead of its tree ([`FolderSync::store_ahead`]), removed from
+    /// the index with the next write. Not stored.
+    stray_rows: BTreeSet<ItemId>,
+    /// A plan made in steps, continued by the next round while nothing it was made from changed
+    /// ([`PendingPlan`]). Not stored.
+    planning: Option<PendingPlan>,
+    /// Kept plans dropped in a row for a changed tree or head ([`FolderSync::plan_in_steps`]);
+    /// from [`PLAN_DROPS_AT_ONCE`] on the next plan is made at once. Not stored.
+    plan_drops: u32,
+    /// The lanes of the whole-tree work on threads of their own: one thread of each kind at
+    /// a time ([`JobLane`]). Not stored.
+    lanes: JobLanes,
     /// The last round ended for a waiting command after its scan, before its plan
     /// ([`FolderSync::round_inner`]); this one goes on to the plan whatever waits, so commands
     /// that keep coming never hold the uploads back. Not stored.
@@ -974,6 +1013,9 @@ struct UploadJob {
     /// The round whose ask covered every candidate; in any other round the upload asks again
     /// before it reports done, since the server deletes uploads no commit names after a day.
     asked_round: u64,
+    /// The ask before the upload reports done, made in queries across rounds: the last
+    /// candidate asked about and what the server lacks so far.
+    check: Option<(ObjectId, Vec<ObjectId>)>,
     /// The server lost objects this upload sent (a hostile or broken server): its cuts do not
     /// ask for an immediate next round, so the loop keeps its pause (security review of the
     /// budget, L2).
@@ -982,6 +1024,188 @@ struct UploadJob {
     /// waiting command), so the next round books their results; `None` once nothing is in
     /// flight, which ends its workers.
     flight: Option<Lane>,
+}
+
+/// The queue of a new upload made in steps ([`FolderSync::queue_for`] is the same without a
+/// stop): a walk over the disk's files for the chunks it holds, then the objects in read order.
+/// Its parts are kept in the order they end up in, so nothing is sorted at the end. A step looks
+/// at its stop after every [`QUEUE_STEP_ITEMS`] items, and each step does some work.
+#[derive(Debug)]
+struct QueueBuild {
+    wanted: BTreeSet<ObjectId>,
+    /// The last item of the disk looked at, and whether the walk is through.
+    after: Option<ItemId>,
+    walked: bool,
+    sources: BTreeMap<ObjectId, (Vec<String>, u64, ContentKey)>,
+    sizes: BTreeMap<ObjectId, u64>,
+    /// The chunks found on the disk by path and chunk index: the read order.
+    by_place: BTreeMap<(Vec<String>, u64), ObjectId>,
+    /// The last wanted object sorted into `unknown`, the chunks or `sealed`, and whether all are.
+    sorted_after: Option<ObjectId>,
+    sorted: bool,
+    unknown: Vec<ObjectId>,
+    sealed: Vec<ObjectId>,
+    left: u64,
+    /// Items looked at so far, for tests.
+    #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
+    looked: usize,
+}
+
+/// Items a [`QueueBuild`] takes between two looks at its stop.
+const QUEUE_STEP_ITEMS: usize = 512;
+
+impl QueueBuild {
+    fn new(missing: &[ObjectId]) -> Self {
+        Self {
+            wanted: missing.iter().copied().collect(),
+            after: None,
+            walked: false,
+            sources: BTreeMap::new(),
+            sizes: BTreeMap::new(),
+            by_place: BTreeMap::new(),
+            sorted_after: None,
+            sorted: false,
+            unknown: Vec::new(),
+            sealed: Vec::new(),
+            left: 0,
+            looked: 0,
+        }
+    }
+
+    /// Goes on until the queue is made (its order, sizes, sources and bytes) or `stop` says so.
+    #[allow(clippy::type_complexity)]
+    fn step(
+        &mut self,
+        encoded: &Encoded,
+        disk: &Tree,
+        stop: &mut dyn FnMut() -> bool,
+    ) -> Option<(
+        Vec<ObjectId>,
+        BTreeMap<ObjectId, u64>,
+        BTreeMap<ObjectId, (Vec<String>, u64, ContentKey)>,
+        u64,
+    )> {
+        let mut taken = 0usize;
+        while !self.walked {
+            let mut walk = disk.iter_after(self.after.as_ref());
+            loop {
+                if taken == QUEUE_STEP_ITEMS {
+                    if stop() {
+                        return None;
+                    }
+                    taken = 0;
+                }
+                let Some((item, node)) = walk.next() else {
+                    self.walked = true;
+                    break;
+                };
+                taken += 1;
+                self.looked += 1;
+                self.after = Some(*item);
+                let Some(v) = node.kind.file() else {
+                    continue;
+                };
+                let Some(chunks) = encoded.chunks.get(&v.content) else {
+                    continue;
+                };
+                if !chunks
+                    .iter()
+                    .any(|c| self.wanted.contains(c) && !self.sources.contains_key(c))
+                {
+                    continue;
+                }
+                let Some(path) = disk.path(item) else {
+                    continue;
+                };
+                for (index, chunk) in chunks.iter().enumerate() {
+                    if !self.wanted.contains(chunk) || self.sources.contains_key(chunk) {
+                        continue;
+                    }
+                    let start =
+                        (index as u64).saturating_mul(hangar_drive_protocol::object::CHUNK_SIZE);
+                    self.sizes.insert(
+                        *chunk,
+                        v.size
+                            .saturating_sub(start)
+                            .min(hangar_drive_protocol::object::CHUNK_SIZE),
+                    );
+                    self.sources
+                        .insert(*chunk, (path.clone(), index as u64, v.content));
+                    self.by_place.insert((path.clone(), index as u64), *chunk);
+                }
+            }
+        }
+        while !self.sorted {
+            let lower = match self.sorted_after {
+                Some(id) => std::ops::Bound::Excluded(id),
+                None => std::ops::Bound::Unbounded,
+            };
+            let mut ids = self.wanted.range((lower, std::ops::Bound::Unbounded));
+            loop {
+                if taken == QUEUE_STEP_ITEMS {
+                    if stop() {
+                        return None;
+                    }
+                    taken = 0;
+                }
+                let Some(id) = ids.next() else {
+                    self.sorted = true;
+                    break;
+                };
+                taken += 1;
+                self.looked += 1;
+                self.sorted_after = Some(*id);
+                if let Some(blob) = encoded.sealed.get(id) {
+                    let size = blob.len() as u64;
+                    self.sizes.insert(*id, size);
+                    self.sealed.push(*id);
+                    self.left = self.left.saturating_add(size);
+                } else if self.sources.contains_key(id) {
+                    let size = self.sizes.get(id).copied().unwrap_or(0);
+                    self.left = self.left.saturating_add(size);
+                } else {
+                    self.unknown.push(*id);
+                }
+            }
+        }
+        let sealed = &encoded.sealed;
+        let order: Vec<ObjectId> = std::mem::take(&mut self.unknown)
+            .into_iter()
+            .chain(
+                self.by_place
+                    .values()
+                    .filter(|id| !sealed.contains_key(id))
+                    .copied(),
+            )
+            .chain(std::mem::take(&mut self.sealed))
+            .collect();
+        Some((
+            order,
+            std::mem::take(&mut self.sizes),
+            std::mem::take(&mut self.sources),
+            self.left,
+        ))
+    }
+}
+
+/// A new upload's job made part way ([`FolderSync::build_job`]): valid for the root,
+/// generation and candidates it was begun for, replaced by the next build for others, and
+/// dropped with the uploads' state once a publish is done. Not stored.
+#[derive(Debug)]
+struct JobBuild {
+    root: ObjectId,
+    generation: u32,
+    candidates: [u8; 32],
+    /// The round it began in.
+    began_round: u64,
+    /// Some candidates were known to be on the server and not asked about.
+    carried: bool,
+    /// The candidates to ask about, how many of them were asked, and what the server lacks.
+    ask: Vec<ObjectId>,
+    asked: usize,
+    missing: Vec<ObjectId>,
+    /// The queue, once the ask is through.
+    queue: Option<QueueBuild>,
 }
 
 /// How a staged upload stopped.
@@ -1002,6 +1226,9 @@ enum Stop {
     Yield,
     /// A chunk is no longer what the disk holds.
     Changed,
+    /// The server lacks nodes or manifests the index names as on it
+    /// ([`FolderSync::forget_lost`]).
+    Lost(Vec<ObjectId>),
     /// A failure to report.
     Error(PublishFailure),
 }
@@ -1010,7 +1237,7 @@ impl Stop {
     /// Sets `stop` to `next` unless it already holds a failure: a failure of an object still in
     /// flight replaces an ordinary end, and the first failure is the one reported.
     fn halt(stop: &mut Option<Stop>, next: Stop) {
-        if !matches!(stop, Some(Stop::Changed | Stop::Error(_))) {
+        if !matches!(stop, Some(Stop::Changed | Stop::Lost(_) | Stop::Error(_))) {
             *stop = Some(next);
         }
     }
@@ -1024,6 +1251,54 @@ struct PendingPublish {
     plan: Plan,
     encoded: Option<Encoded>,
 }
+
+/// A plan made in steps across rounds ([`FolderSync::plan_in_steps`]): the merge on a planning
+/// thread, then the encoding of its target. Valid while its key matches, like a pending publish;
+/// dropped with every change the person stores outside a round ([`FolderSync::save`]) and when
+/// the folder does not run ([`FolderSync::release_transfers`]). Not stored: a restart plans
+/// again.
+#[derive(Debug)]
+struct PendingPlan {
+    key: PendingKey,
+    stage: PlanStage,
+}
+
+/// Where a plan made in steps goes on.
+#[derive(Debug)]
+enum PlanStage {
+    /// The merge runs on its thread. `delayed` are the deletes it takes as present, and `held`
+    /// says it is the second merge of a plan whose local deletes the mass delete guard holds.
+    Merge {
+        job: PlanJob,
+        delayed: BTreeSet<ItemId>,
+        held: bool,
+    },
+    /// The plan is made and checked; its target is encoded in steps.
+    Encode {
+        plan: Box<Plan>,
+        encoding: Box<codec::Encoding>,
+    },
+}
+
+/// The lanes of a folder's whole-tree work on threads of their own, one per kind
+/// ([`JobLane`]).
+#[derive(Debug, Default)]
+struct JobLanes {
+    plan: JobLane,
+    identify: JobLane,
+    build: JobLane,
+}
+
+/// Kept plans dropped in a row for a changed tree or head after which the next plan is made at
+/// once, on the engine thread: a server head that moves in every round (another device that
+/// commits again and again) would otherwise drop every plan made across rounds before it is
+/// through, and this device's changes would never go out (acceptance review of the stepwise
+/// planning, N2).
+const PLAN_DROPS_AT_ONCE: u32 = 2;
+
+/// How long the engine thread waits for a planning thread at once before it looks at the budget
+/// and for a waiting command again.
+const PLAN_WAIT_SLICE: std::time::Duration = std::time::Duration::from_millis(5);
 
 /// What a pending publish was planned from: the three trees (their editions change with every
 /// insert and remove), the server's head and root, and the writable generation. Anything else a
@@ -1091,9 +1366,90 @@ struct ScanKey {
 enum ScanStage {
     /// The walk, with the directories still to list (none once it is through).
     Walk(Box<WalkState>),
+    /// The walk is through; the items are identified ([`Identifying`]).
+    Identify(Box<Identifying>),
     /// The items are identified; hashing goes on with the files left.
     Hash(Box<HashState>),
+    /// The hashing is through; the new local tree is built and stored ([`Ending`]).
+    End(Box<Ending>),
 }
+
+/// The end of a scan under way ([`FolderSync::end_step`]): the new local tree built on a thread
+/// of its own ([`crate::rebuild`]), then its new items stored ahead of it in short transactions,
+/// then the tree taken. What waits for the next scan is settled when the tree is taken.
+#[derive(Debug)]
+struct Ending {
+    /// The thread, until its tree came.
+    job: Option<Job<Built>>,
+    /// The new tree.
+    built: Option<Box<Built>>,
+    /// The rows of [`crate::rebuild::Built::ahead`] stored so far.
+    written: usize,
+    failed: Vec<ItemId>,
+    /// Whether every file of the scan was hashed.
+    all_done: bool,
+    deferred: BTreeMap<Vec<String>, Stat>,
+    recheck: BTreeSet<Vec<String>>,
+    rehash: BTreeSet<ContentKey>,
+    held_up: BTreeMap<Vec<String>, crate::ports::HoldReason>,
+    /// Whether each file hashed now looks encrypted ([`suspicious_verdicts`]), judged when the
+    /// end began, so the files that do are never stored ahead of the tree.
+    verdicts: Vec<(ItemId, bool)>,
+    /// The contents of the new tree's files, whose chunk lists the cache pruning keeps.
+    contents: Vec<ContentKey>,
+    /// The new files in no tree yet, hashed or waiting: how many and their bytes.
+    waiting: (u64, u64),
+}
+
+/// The identification of a scan's items under way ([`FolderSync::identify_step`]): on a
+/// thread of its own with copies of the trees ([`crate::identify`]), then the index's look at
+/// the chunk lists of the changed files, in slices. The trees and the generation it read are
+/// the key of its pending scan ([`ScanKey`]); the other values it read are kept here and
+/// compared when its result comes.
+#[derive(Debug)]
+struct Identifying {
+    /// The thread, until its result came.
+    job: Option<Job<Identified>>,
+    /// The result.
+    found: Option<Box<Identified>>,
+    /// Per job of the result taken so far: the content to compare with.
+    compare_to: Vec<Option<ContentKey>>,
+    unreadable: Vec<Vec<String>>,
+    vanished: Vec<Place>,
+    /// Why large files waited when it began ([`crate::ports::TransferGate::current`]).
+    hold: Option<crate::ports::HoldReason>,
+    /// [`FolderSync::rehash`] when it began.
+    rehash: BTreeSet<ContentKey>,
+}
+
+/// How a round's part of the identification ended.
+enum IdentifyEnd {
+    /// The scan goes on with hashing.
+    Done(Box<HashState>),
+    /// Kept for the next round.
+    Kept(Box<Identifying>),
+    /// Made from values that are no longer the folder's: the scan starts afresh.
+    Stale,
+}
+
+/// The items from which the whole-tree work of a round runs on a thread of its own
+/// ([`FolderSettings::thread_items`]): the plan, the identification of a scan's items and the
+/// new local tree each took about 2 to 7 µs an item at 184,000 items, so below this a folder
+/// does each at once in about 40 to 140 ms
+/// (`docs/wiki/raw/2026-12-03-stepwise-planning-measurement.md`). A small folder thus keeps the
+/// order of a round as before: a command that waits from the round's start does not leave its
+/// scan or plan for the next round, where a thread under load may not be through within a wait
+/// slice.
+pub const THREAD_ITEMS: usize = 20_000;
+
+/// New items of a scan stored ahead of its local tree in one transaction
+/// ([`FolderSync::end_step`]): a node and a file ID each, about 2 µs a row in the SQLite index,
+/// so a piece takes about 16 ms.
+pub const SAVE_STEP_ITEMS: usize = 4096;
+
+/// Changed files whose chunk list a round asks the index for before it looks for a waiting
+/// command ([`FolderSync::identify_step`]).
+const COMPARE_STEP_FILES: usize = 256;
 
 /// How a round's part of the walk ended ([`FolderSync::walk`]).
 enum WalkEnd {
@@ -2332,6 +2688,8 @@ impl FolderSync {
             partial_hashes: BTreeMap::new(),
             recheck: BTreeSet::new(),
             jobs: Vec::new(),
+            job_build: None,
+            remembered: BTreeSet::new(),
             fetch: None,
             partial_downloads: BTreeMap::new(),
             held_up: BTreeMap::new(),
@@ -2339,6 +2697,10 @@ impl FolderSync {
             known_present: BTreeSet::new(),
             pending: None,
             pending_scan: None,
+            stray_rows: BTreeSet::new(),
+            planning: None,
+            plan_drops: 0,
+            lanes: JobLanes::default(),
             yielded: false,
             round_seq: 0,
             upload_until: None,
@@ -2420,6 +2782,8 @@ impl FolderSync {
             partial_hashes: BTreeMap::new(),
             recheck: BTreeSet::new(),
             jobs: Vec::new(),
+            job_build: None,
+            remembered: BTreeSet::new(),
             fetch: None,
             partial_downloads: BTreeMap::new(),
             held_up: BTreeMap::new(),
@@ -2427,6 +2791,10 @@ impl FolderSync {
             known_present: BTreeSet::new(),
             pending: None,
             pending_scan: None,
+            stray_rows: BTreeSet::new(),
+            planning: None,
+            plan_drops: 0,
+            lanes: JobLanes::default(),
             yielded: false,
             round_seq: 0,
             upload_until: None,
@@ -2475,6 +2843,7 @@ impl FolderSync {
             _ => serde_json::to_vec(&self.meta),
         }
         .map_err(|e| SyncError::Corrupt(e.to_string()))?;
+        let mut stray = self.take_stray_rows();
         let mut batch = SaveBatch {
             remote: self.remote.take_delta(),
             synced: self.synced.take_delta(),
@@ -2488,25 +2857,42 @@ impl FolderSync {
         let rows = [&batch.remote, &batch.synced, &batch.local]
             .iter()
             .any(|d| !d.upsert.is_empty() || !d.remove.is_empty())
-            || !batch.file_ids.is_empty();
+            || !batch.file_ids.is_empty()
+            || !stray.is_empty();
         // A round saves after every step; most of them change nothing in an idle folder, and
         // an unchanged state is not written again (finding F of the second performance review).
         if !meta_changed && !rows {
             return Ok(());
         }
+        // A change stored outside a round is the person's action (a decision, a restore, a
+        // pause): the work kept part way goes first, so the rows a dropped scan stored ahead of
+        // its tree leave the index in this very write (security review of the stepwise
+        // planning, N1); before, they stayed until the next one.
+        if !self.in_round {
+            self.drop_pending_work();
+            stray.extend(self.take_stray_rows());
+        }
+        batch.local.remove.extend(stray.iter().copied());
+        batch.file_ids.extend(
+            stray
+                .iter()
+                .filter(|id| !self.file_ids.contains_key(*id))
+                .map(|id| (*id, None)),
+        );
         if meta_changed {
             batch.meta = Some(meta.clone());
         }
-        store.save_folder(&self.folder, &batch)?;
+        if let Err(e) = store.save_folder(&self.folder, &batch) {
+            self.stray_rows.extend(stray);
+            return Err(e.into());
+        }
         if meta_changed {
             self.saved_meta = Some(meta);
         }
-        // A change stored outside a round is the person's action (a decision, a restore, a
-        // pause): the next round plans again and is not skipped.
+        // The next round plans again and is not skipped.
         if !self.in_round {
             self.quiet = false;
             self.pending = None;
-            self.drop_pending_scan();
         }
         Ok(())
     }
@@ -2557,6 +2943,8 @@ impl FolderSync {
             )
             .collect();
         objects.extend(codec::cached_reachable(&roots, &self.folder, cx.store)?);
+        // The objects of the publish under way that landed already: its commit counts on them.
+        objects.extend(self.remembered.iter().copied());
         let mut contents: BTreeSet<ContentKey> = [&self.remote, &self.synced, &self.local]
             .into_iter()
             .flat_map(|t| {
@@ -2567,12 +2955,16 @@ impl FolderSync {
         // A scan kept while it hashes holds versions whose chunk lists are in the index but in
         // no tree yet; the publish after the scan needs them. A kept walk holds none, and the
         // lists of a scan dropped since are no one's and go with this pruning.
-        if let Some(PendingScan {
-            stage: ScanStage::Hash(h),
-            ..
-        }) = &self.pending_scan
-        {
-            contents.extend(h.versions.values().map(|v| v.content));
+        match &self.pending_scan {
+            Some(PendingScan {
+                stage: ScanStage::Hash(h),
+                ..
+            }) => contents.extend(h.versions.values().map(|v| v.content)),
+            Some(PendingScan {
+                stage: ScanStage::End(e),
+                ..
+            }) => contents.extend(e.contents.iter().copied()),
+            _ => {}
         }
         Ok(cx.store.retain_cache(&self.folder, &objects, &contents)?)
     }
@@ -2730,6 +3122,7 @@ impl FolderSync {
             && self.deferred.is_empty()
             && self.recheck.is_empty()
             && self.pending_scan.is_none()
+            && self.planning.is_none()
         {
             return false;
         }
@@ -2740,6 +3133,7 @@ impl FolderSync {
                     || self.meta.full_next
                     || self.pending.is_some()
                     || self.pending_scan.is_some()
+                    || self.planning.is_some()
                     || !self.deferred.is_empty()
                     || !self.recheck.is_empty()
                     || !self.rehash.is_empty()
@@ -2990,7 +3384,7 @@ impl FolderSync {
         if !matches!(
             &self.pending_scan,
             Some(PendingScan {
-                stage: ScanStage::Walk(_),
+                stage: ScanStage::Walk(_) | ScanStage::Identify(_),
                 ..
             })
         ) {
@@ -3062,6 +3456,13 @@ impl FolderSync {
         // A scan kept while it hashes: its new files are in no tree yet, hashed or not, and the
         // last scan's list of waiting files is among them; they count as waiting meanwhile, so a
         // folder never reads as up to date while a scan of new files goes on.
+        if let Some(PendingScan {
+            stage: ScanStage::End(e),
+            ..
+        }) = &self.pending_scan
+        {
+            return e.waiting;
+        }
         if let Some(PendingScan {
             stage: ScanStage::Hash(h),
             ..
@@ -3138,7 +3539,18 @@ impl FolderSync {
             return Ok(report);
         }
         let began = std::time::Instant::now();
-        let scanned = self.scan(cx)?;
+        // A plan made in steps is finished before the next scan: a scan that changed the local
+        // tree would drop it, and during a long preparation, where nearly every round ends a
+        // scan, no plan would ever be finished and nothing would go up. What the watcher reports
+        // meanwhile waits in the scan scope for the round after the plan, as it waits for the
+        // plan of a round today. A round without a budget (an undo, which must come after every
+        // local change) scans and plans at once instead, and the kept plan goes.
+        let planning = self.budget.is_some() && self.planning.is_some();
+        let scanned = if planning {
+            ScanEnd::Done
+        } else {
+            self.scan(cx)?
+        };
         self.save(cx.store)?;
         // A scan stopped part way: the round ends here, and the next one goes on with it.
         if scanned == ScanEnd::Suspended || self.meta.state != FolderState::Active {
@@ -3148,8 +3560,9 @@ impl FolderSync {
         // the scan stored and nothing planned, sent or applied, so the command does not wait for
         // the plan, the encoding of the whole tree and the first ask of its upload (3 to 6 s at
         // 140,000 to 180,000 items, `docs/wiki/raw/2026-12-01-command-latency-measurement.md`).
-        // Once in a row only.
+        // Once in a row only. A plan kept part way stops for the command itself, and no scan ran.
         if self.budget.is_some()
+            && !planning
             && Self::yields(cx, began)
             && !std::mem::replace(&mut self.yielded, true)
         {
@@ -3219,7 +3632,14 @@ impl FolderSync {
         for _ in 0..attempts {
             let (p, mut encoded) = match resumed.take() {
                 Some(pending) => (pending.plan, pending.encoded),
-                None => (self.plan_round(cx, &mut report)?, None),
+                None => match self.plan_in_steps(cx, &mut report, !planning)? {
+                    Some(planned) => planned,
+                    // The plan goes on in the next round, which takes it while nothing changed.
+                    None => {
+                        self.save(cx.store)?;
+                        return Ok(report);
+                    }
+                },
             };
             if !p.publish {
                 planned = Some(p);
@@ -3780,13 +4200,15 @@ impl FolderSync {
         }
     }
 
-    fn plan_round(
+    /// What a plan holds back besides the trees: the items to restore, the changes held for
+    /// looking encrypted, and the deletes delayed or held (with the originals of the held
+    /// changes). Also forgets held deletes that are no question any more.
+    #[allow(clippy::type_complexity)]
+    fn plan_sets(
         &mut self,
-        cx: &mut Ctx<'_>,
-        report: &mut RoundReport,
-    ) -> Result<Plan, SyncError> {
-        let now = cx.clock.now_ms();
-        let delay = cx.settings.delete_delay_ms;
+        now: i64,
+        delay: i64,
+    ) -> (BTreeSet<ItemId>, BTreeSet<ItemId>, BTreeSet<ItemId>) {
         // A held delete whose item is back on the disk (or gone from the base) is no question
         // any more.
         let (synced, local) = (&self.synced, &self.local);
@@ -3816,6 +4238,16 @@ impl FolderSync {
             .chain(originals)
             .filter(|id| !restore.contains(id))
             .collect();
+        (restore, suspended, delayed)
+    }
+
+    fn plan_round(
+        &mut self,
+        cx: &mut Ctx<'_>,
+        report: &mut RoundReport,
+    ) -> Result<Plan, SyncError> {
+        let now = cx.clock.now_ms();
+        let (restore, suspended, delayed) = self.plan_sets(now, cx.settings.delete_delay_ms);
         let date = date_label(now, cx.settings.tz_offset_minutes);
         let device_name = cx.account.device_name().to_owned();
         let labels = MergeLabels {
@@ -3863,6 +4295,207 @@ impl FolderSync {
         self.guard_incoming(now, files, *cx.account.device(), &mut p);
         report.copies.extend(p.copies.iter().copied());
         Ok(p)
+    }
+
+    /// The plan of a round with a work budget, made in steps across rounds so that a command
+    /// never waits for the plan and the encoding of a large tree (ADR 0001, amendment "large
+    /// folders planned in steps"): the merge runs on a planning thread ([`PlanJob`]) while the
+    /// engine thread waits for it in slices and stops for a waiting command or at the budget,
+    /// and the encoding of the target goes on across rounds ([`codec::Encoding`]). What it has
+    /// made so far is kept in [`PendingPlan`], keyed like a pending publish ([`PendingKey`]):
+    /// once a tree or the server's head changed it is dropped and the plan starts afresh, so a
+    /// plan is never taken from inputs that are no longer the folder's. The guards run on the
+    /// engine thread as in [`Self::plan_round`], when the merge is taken: the mass delete guard
+    /// (with a second merge on the thread when it holds deletes), the incoming delete guard,
+    /// and the conflict copies for the report.
+    ///
+    /// A kept plan dropped for a changed tree or head in a round that did not scan (`scanned`
+    /// false: the round went on with the kept plan instead) ends the round, so the next one
+    /// scans before it plans again: a server head that moves in every round would otherwise
+    /// keep the scan from ever running. From [`PLAN_DROPS_AT_ONCE`] such drops in a row on, the
+    /// plan is made at once, as without a budget, so it is through before the head moves again.
+    ///
+    /// Without a budget (a direct caller that expects a whole round) it is [`Self::plan_round`],
+    /// and a kept plan goes. Returns the plan and, when it publishes a target within the limits,
+    /// its encoding; `None` when the round stops before ([`Self::cut`] set, the next round goes
+    /// on).
+    fn plan_in_steps(
+        &mut self,
+        cx: &mut Ctx<'_>,
+        report: &mut RoundReport,
+        scanned: bool,
+    ) -> Result<Option<(Plan, Option<Encoded>)>, SyncError> {
+        let Some(budget) = self.budget else {
+            self.planning = None;
+            return Ok(Some((self.plan_round(cx, report)?, None)));
+        };
+        let until = budget.phase_until(cx.clock.now_ms());
+        let key = self.pending_key(cx);
+        let mut stage = match self.planning.take() {
+            Some(pending) if pending.key == key => pending.stage,
+            kept => {
+                if kept.is_some() {
+                    self.plan_drops = self.plan_drops.saturating_add(1);
+                    if !scanned {
+                        self.cut = true;
+                        return Ok(None);
+                    }
+                }
+                if self.plan_drops >= PLAN_DROPS_AT_ONCE {
+                    self.plan_drops = 0;
+                    return Ok(Some((self.plan_round(cx, report)?, None)));
+                }
+                self.start_plan(cx, None)?
+            }
+        };
+        loop {
+            stage = match stage {
+                PlanStage::Merge { job, delayed, held } => {
+                    let outcome = loop {
+                        match job.wait(PLAN_WAIT_SLICE) {
+                            JobState::Ready(outcome) => break outcome,
+                            JobState::Failed => {
+                                return Err(SyncError::Invalid("the plan of a round failed"))
+                            }
+                            // The planning thread goes on meanwhile; the next round takes its
+                            // plan.
+                            JobState::Running if Self::spent(cx, Some(until)) => {
+                                self.keep_planning(key, PlanStage::Merge { job, delayed, held });
+                                return Ok(None);
+                            }
+                            JobState::Running => {}
+                        }
+                    };
+                    let PlanOutcome { mut plan, within } = *outcome;
+                    let now = cx.clock.now_ms();
+                    let files = self.files_before(now);
+                    if !held {
+                        if let Some(unapproved) =
+                            self.mass_delete_holds(cx, files, &plan.local_deletes)
+                        {
+                            // As in [`Self::plan_round`]: the same delayed deletes and the held
+                            // ones, so no delete that was delayed in the first merge passes
+                            // the second unchecked.
+                            self.meta.held.extend(unapproved);
+                            report.held = self.meta.held.iter().copied().collect();
+                            let delayed: BTreeSet<ItemId> =
+                                delayed.union(&self.meta.held).copied().collect();
+                            stage = self.start_plan(cx, Some(delayed))?;
+                            continue;
+                        }
+                    }
+                    self.guard_incoming(now, files, *cx.account.device(), &mut plan);
+                    report.copies.extend(plan.copies.iter().copied());
+                    // Nothing to encode: the plan only brings the disk to the server's tree, or
+                    // its target is beyond the limits, which the round checks next.
+                    if !plan.publish || !within {
+                        self.plan_drops = 0;
+                        return Ok(Some((plan, None)));
+                    }
+                    PlanStage::Encode {
+                        encoding: Box::new(codec::Encoding::new(&plan.merged, false)),
+                        plan: Box::new(plan),
+                    }
+                }
+                PlanStage::Encode { plan, mut encoding } => {
+                    let chain_generation = self.view.frontier().map(|f| f.generation);
+                    let crypto = cx.account.folder_crypto(&self.folder, chain_generation)?;
+                    // Each round encodes for at least the scan's share before it stops for a
+                    // waiting command, so the encoding gets on while commands keep coming.
+                    let began = std::time::Instant::now();
+                    let (clock, settings) = (cx.clock, cx.settings);
+                    let mut stop = || {
+                        clock.now_ms() >= until
+                            || (settings.interrupt.pending()
+                                && began.elapsed()
+                                    >= std::time::Duration::from_millis(settings.scan_yield_ms))
+                    };
+                    match encoding.step(&plan.merged, &crypto, cx.store, cx.entropy, &mut stop)? {
+                        Some(encoded) => {
+                            self.plan_drops = 0;
+                            return Ok(Some((*plan, Some(encoded))));
+                        }
+                        None => {
+                            self.keep_planning(key, PlanStage::Encode { plan, encoding });
+                            return Ok(None);
+                        }
+                    }
+                }
+            };
+        }
+    }
+
+    /// Starts the merge of a plan on a planning thread ([`PlanJob`]) with copies of the trees
+    /// and what the plan holds back ([`Self::plan_sets`]), or, after the mass delete guard held
+    /// deletes, with `delayed` (the first merge's delayed and held deletes).
+    fn start_plan(
+        &mut self,
+        cx: &mut Ctx<'_>,
+        delayed: Option<BTreeSet<ItemId>>,
+    ) -> Result<PlanStage, SyncError> {
+        let now = cx.clock.now_ms();
+        let held = delayed.is_some();
+        let (restore, suspended, first) = self.plan_sets(now, cx.settings.delete_delay_ms);
+        let delayed = delayed.unwrap_or(first);
+        let mut seed = [0u8; 32];
+        cx.entropy.fill(&mut seed)?;
+        let request = PlanRequest {
+            remote: self.remote.clone(),
+            synced: self.synced.clone(),
+            local: self.local.clone(),
+            delayed: delayed.clone(),
+            restore,
+            excluded: self.excluded(),
+            suspended,
+            words: cx.settings.words.clone(),
+            device: cx.account.device_name().to_owned(),
+            date: date_label(now, cx.settings.tz_offset_minutes),
+            seed,
+            max_items: cx.settings.max_tree_items,
+            max_depth: cx.settings.max_tree_depth,
+        };
+        let size = self
+            .local
+            .len()
+            .max(self.synced.len())
+            .max(self.remote.len());
+        let job = if self.on_thread(cx, size) {
+            PlanJob::spawn_behind(request, cx.settings.plan_gate.clone(), &self.lanes.plan)
+        } else {
+            PlanJob::ready(crate::plan_job::run(&request))
+        };
+        Ok(PlanStage::Merge { job, delayed, held })
+    }
+
+    /// Whether whole-tree work over `items` runs on a thread of its own: in a round with a work
+    /// budget, from [`FolderSettings::thread_items`] on.
+    fn on_thread(&self, cx: &Ctx<'_>, items: usize) -> bool {
+        self.budget.is_some() && items >= cx.settings.thread_items
+    }
+
+    /// Keeps a plan made part way for the folder's next round ([`PendingPlan`]).
+    fn keep_planning(&mut self, key: PendingKey, stage: PlanStage) {
+        self.planning = Some(PendingPlan { key, stage });
+        self.cut = true;
+    }
+
+    /// Whether a plan made in steps waits for the folder's next round ([`PendingPlan`]), for
+    /// tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn plan_pending(&self) -> bool {
+        self.planning.is_some()
+    }
+
+    /// Where the job of a new upload made in steps is ([`JobBuild`]): whether the server was
+    /// asked about every candidate, and how many items its queue looked at so far; for tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn job_build_progress(&self) -> Option<(bool, usize)> {
+        self.job_build.as_ref().map(|b| {
+            (
+                b.asked >= b.ask.len(),
+                b.queue.as_ref().map_or(0, |q| q.looked),
+            )
+        })
     }
 
     /// The mass delete guard (security review, LOW 1) for the local `deletes` of a plan, with
@@ -3993,8 +4626,10 @@ impl FolderSync {
                 (scope, 0, ScanStage::Walk(Box::new(walk)))
             }
         };
-        let hash = match stage {
-            ScanStage::Hash(hash) => hash,
+        let identifying = match stage {
+            ScanStage::Hash(hash) => return self.hash_and_build(cx, scope, walk_ms, hash, began),
+            ScanStage::End(ending) => return self.end_step(cx, scope, walk_ms, ending),
+            ScanStage::Identify(identifying) => identifying,
             ScanStage::Walk(mut walk) => {
                 let started = cx.clock.now_ms();
                 let until = self.budget.map(|b| b.phase_until(started));
@@ -4018,19 +4653,35 @@ impl FolderSync {
                     WalkEnd::Suspended | WalkEnd::Done => {}
                 }
                 let started = cx.clock.now_ms();
-                let identified = self.identify(cx, *walk)?;
+                let begun = self.begin_identify(cx, *walk)?;
                 walk_ms = walk_ms.saturating_add(cx.clock.now_ms().saturating_sub(started));
-                let Some(hash) = identified else {
+                let Some(identifying) = begun else {
                     self.stop_too_large_in_scan(cx.clock.now_ms());
                     return Ok(ScanEnd::Done);
                 };
-                let hash = Box::new(hash);
-                if self.budget.is_some() && Self::yields(cx, began) {
-                    return Ok(self.suspend_scan(cx, scope, walk_ms, ScanStage::Hash(hash)));
-                }
-                hash
+                Box::new(identifying)
             }
         };
+        let started = cx.clock.now_ms();
+        let until = self.budget.map(|b| b.phase_until(started));
+        let step = self.identify_step(cx, identifying, until)?;
+        walk_ms = walk_ms.saturating_add(cx.clock.now_ms().saturating_sub(started));
+        let hash = match step {
+            IdentifyEnd::Done(hash) => hash,
+            IdentifyEnd::Kept(identifying) => {
+                return Ok(self.suspend_scan(cx, scope, walk_ms, ScanStage::Identify(identifying)));
+            }
+            // The scan starts afresh in the next round, with the paths it took reported again.
+            IdentifyEnd::Stale => {
+                self.restore_scope(scope);
+                self.scanning = false;
+                self.cut = true;
+                return Ok(ScanEnd::Suspended);
+            }
+        };
+        if self.budget.is_some() && Self::yields(cx, began) {
+            return Ok(self.suspend_scan(cx, scope, walk_ms, ScanStage::Hash(hash)));
+        }
         self.hash_and_build(cx, scope, walk_ms, hash, began)
     }
 
@@ -4438,9 +5089,16 @@ impl FolderSync {
         Ok(WalkEnd::Done)
     }
 
-    /// Identifies the items the walk found and decides which files need hashing; `None` when
-    /// the folder is beyond its limits.
-    fn identify(&mut self, cx: &mut Ctx<'_>, w: WalkState) -> Result<Option<HashState>, SyncError> {
+    /// Begins the identification of the items the walk found ([`crate::identify`]); `None` when
+    /// the folder is beyond its limits. What needs the disk or changes the folder's state is
+    /// done here: held directories leave the scan, a file ID found at two paths is read again,
+    /// and the entries that cannot sync are noted. The rest runs on a thread of its own with
+    /// copies of the trees in a round with a work budget, else here at once.
+    fn begin_identify(
+        &mut self,
+        cx: &mut Ctx<'_>,
+        w: WalkState,
+    ) -> Result<Option<Identifying>, SyncError> {
         let WalkState {
             waited,
             mut found,
@@ -4455,44 +5113,41 @@ impl FolderSync {
         if found.len() > max_items || found.last().is_some_and(|(p, _)| p.len() > max_depth) {
             return Ok(None);
         }
-        let reader = cx.account.folder_reader(&self.folder)?;
-        let newest = reader.writable_generation();
-        let tolerance = cx.fs.mtime_tolerance_ms();
-        let local_index = NameIndex::new(&self.local);
-        let remote_index = std::cell::OnceCell::new();
-        let rule = self.excluded();
-        let excluded_paths = rule.paths_in(&self.local);
         // A finding held for its answer stays out like an excluded directory; its parent's
         // listing put it in before its own listing told what it is.
         if !held_dirs.is_empty() {
             found.retain(|(path, _)| !held_dirs.contains(path));
         }
-        found.sort_by(|a, b| a.0.len().cmp(&b.0.len()).then(a.0.cmp(&b.0)));
         // One file ID at several paths is a hard link, or an entry the person moved while the
         // walk read the folder: listed at its old place before the move and at its new one
         // after it. Read again, a path that no longer holds the ID is left out. Before, both
         // were kept as hard links, and the moved file went out twice, as a new item next to
-        // the old one (fault simulation, seed 779).
-        let mut by_id: BTreeMap<u128, Vec<usize>> = BTreeMap::new();
-        for (i, (_, stat)) in found.iter().enumerate() {
-            if let Some(f) = stat.file_id {
-                by_id.entry(f).or_default().push(i);
-            }
-        }
+        // the old one (fault simulation, seed 779). Sorted pairs instead of a map of lists:
+        // the check runs on the engine thread over every entry of the walk.
+        let mut by_id: Vec<(u128, usize)> = found
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (_, stat))| stat.file_id.map(|f| (f, i)))
+            .collect();
+        by_id.sort_unstable();
         let mut stale: BTreeSet<usize> = BTreeSet::new();
-        for (f, at) in by_id.iter().filter(|(_, at)| at.len() > 1) {
-            for &i in at {
+        for run in by_id
+            .chunk_by(|a, b| a.0 == b.0)
+            .filter(|run| run.len() > 1)
+        {
+            for &(f, i) in run {
                 let holds = cx
                     .fs
                     .stat(&found[i].0)
                     .ok()
                     .flatten()
-                    .is_some_and(|s| s.file_id == Some(*f));
+                    .is_some_and(|s| s.file_id == Some(f));
                 if !holds {
                     stale.insert(i);
                 }
             }
         }
+        drop(by_id);
         if !stale.is_empty() {
             found = found
                 .into_iter()
@@ -4505,260 +5160,129 @@ impl FolderSync {
         not_synced.dedup();
         self.meta.not_synced = not_synced;
 
-        // 2. Identify items: a known file ID at a new path is a move, unless the old path
-        // still holds the same file ID (a second hard link).
-        //
-        // An item the synced tree holds and the local tree lost counts as well: a scan that
-        // read the folder while the person moved an entry saw it at neither place and took it
-        // as deleted (the delete waits for its delay). Found again under its file ID, it is the
-        // same item moved; before, it became a delete plus a new item, so every other device
-        // downloaded it again, held it twice until the delete went out and then put the old one
-        // in its recycle bin (fault simulation, seed 58). A file counts only with the size and
-        // modification time of its synced version, which a move keeps: a file ID the file
-        // system gave to a new file after the delete (ADR 0001, section 7, "File IDs on Unix")
-        // does not take over the old item's history.
-        let lost_node = |item: &ItemId| -> Option<&Node> {
-            if self.local.contains(item) {
-                None
-            } else {
-                self.synced.get(item)
-            }
-        };
-        // Lost items first, so an item of the local tree wins a file ID both hold: one the file
-        // system gave again to a file that came in after the loss is that file's, not the lost
-        // item's (map order by item ID would otherwise decide).
-        let by_file_id: BTreeMap<u128, ItemId> = self
-            .file_ids
+        let newest = cx
+            .account
+            .folder_reader(&self.folder)?
+            .writable_generation();
+        let rule = self.excluded();
+        let places: Vec<Place> = self
+            .meta
+            .exclusions
+            .excluded
             .iter()
-            .filter(|(item, _)| lost_node(item).is_some())
+            .map(|e| &e.place)
             .chain(
-                self.file_ids
+                self.meta
+                    .exclusions
+                    .open
                     .iter()
-                    .filter(|(item, _)| self.local.contains(item)),
+                    .filter(|f| f.held)
+                    .map(|f| &f.place),
             )
-            .map(|(item, id)| (*id, *item))
+            .cloned()
             .collect();
-        let found_ids: BTreeMap<Vec<String>, Option<u128>> =
-            found.iter().map(|(p, s)| (p.clone(), s.file_id)).collect();
-        let mut claimed: BTreeSet<ItemId> = BTreeSet::new();
-        let mut by_path: BTreeMap<Vec<String>, ItemId> = BTreeMap::new();
-        let mut items: Vec<(ItemId, Vec<String>, Stat)> = Vec::new();
-        // Per found entry: the item it moved from, the item at its path, the item of its ID.
-        type Candidates = (Option<ItemId>, Option<ItemId>, Option<ItemId>);
-        let mut candidates: Vec<Candidates> = Vec::with_capacity(found.len());
-        for (path, stat) in &found {
-            let is_dir = stat.kind == EntryType::Directory;
-            let at_path = local_index
-                .lookup_exact(path)
-                .filter(|id| self.local.get(id).is_some_and(|n| n.is_dir() == is_dir));
-            let same_kind = |id: &ItemId| match (self.local.get(id), lost_node(id)) {
-                (Some(n), _) => n.is_dir() == is_dir,
-                (None, Some(n)) => match n.kind.file() {
-                    None => is_dir,
-                    Some(v) => {
-                        !is_dir
-                            && v.size == stat.size
-                            && (v.mtime_ms - stat.mtime_ms).abs() <= tolerance
-                    }
-                },
-                (None, None) => false,
-            };
-            let by_id = stat
-                .file_id
-                .and_then(|f| by_file_id.get(&f))
-                .copied()
-                .filter(same_kind);
-            let moved = by_id.filter(|x| {
-                let old = self.local.path(x).unwrap_or_default();
-                old != *path && found_ids.get(&old).copied().flatten() != stat.file_id
-            });
-            candidates.push((moved, at_path, by_id));
-        }
-        // Moves claim their items first, before any entry takes one by its path: a file
-        // renamed with a new file written under its old name (how many editors keep a backup)
-        // is the item moved plus a new item, whichever name comes first in the walk. Taken in
-        // path order, the old name took the item by its path when it came first, and the moved
-        // file became a new item: against the rule above, and together with a lost reply the
-        // next merge held the moved content twice (fault simulation, seed 79).
-        let mut chosen: Vec<Option<ItemId>> = Vec::with_capacity(found.len());
-        for (moved, _, _) in &candidates {
-            let take = moved.filter(|id| claimed.insert(*id));
-            chosen.push(take);
-        }
-        // Then an entry that its path and its file ID both name: the path lookup falls back to
-        // the comparison key, so on a disk that tells case or normalization apart a new name
-        // (`é.txt` in NFD next to the synced one in NFC) took the synced item when it came first
-        // in the walk, and the synced file became a new item (fault simulation, seed 1098).
-        for (pick, (_, at_path, by_id)) in chosen.iter_mut().zip(&candidates) {
-            if pick.is_none() && at_path.is_some() && at_path == by_id {
-                *pick = at_path.filter(|id| claimed.insert(*id));
-            }
-        }
-        for ((path, stat), (pick, (_, at_path, by_id))) in
-            found.iter().zip(chosen.into_iter().zip(&candidates))
-        {
-            let item = match pick.or_else(|| {
-                [*at_path, *by_id]
-                    .into_iter()
-                    .flatten()
-                    .find(|id| claimed.insert(*id))
-            }) {
-                Some(id) => id,
-                None => {
-                    let id = random_item_id(cx.entropy)?;
-                    claimed.insert(id);
-                    id
-                }
-            };
-            by_path.insert(path.clone(), item);
-            items.push((item, path.clone(), *stat));
-        }
-        // An excluded directory whose directory above was renamed in this scan is at a new
-        // path the walk did not know: it leaves the scan now, before anything is hashed.
-        if !rule.is_empty() {
-            let dirs_at: BTreeMap<ItemId, &Vec<String>> = items
-                .iter()
-                .filter(|(_, _, stat)| stat.kind == EntryType::Directory)
-                .map(|(item, path, _)| (*item, path))
-                .collect();
-            let mut moved = ExcludedPaths::default();
-            for place in self
-                .meta
-                .exclusions
-                .excluded
-                .iter()
-                .map(|e| &e.place)
-                .chain(
-                    self.meta
-                        .exclusions
-                        .open
-                        .iter()
-                        .filter(|f| f.held)
-                        .map(|f| &f.place),
-                )
-            {
-                let Some(parent) = dirs_at.get(&place.parent) else {
-                    continue;
-                };
-                let mut path = (*parent).clone();
-                path.push(place.name.clone());
-                if !excluded_paths.covers(&path) {
-                    moved.push(path);
-                }
-            }
-            if !moved.is_empty() {
-                items.retain(|(_, path, _)| !moved.covers(path));
-                by_path.retain(|path, _| !moved.covers(path));
-            }
-        }
-        // The findings of the walk, by the item that holds each.
-        for (path, kind, held) in generated {
-            let Some((name, parent_path)) = path.split_last() else {
-                continue;
-            };
-            let parent = if parent_path.is_empty() {
-                Some(ROOT)
-            } else {
-                by_path.get(parent_path).copied()
-            };
-            if let Some(parent) = parent {
-                let place = Place {
-                    parent,
-                    name: name.clone(),
-                };
-                self.meta.exclusions.note(place, kind, held);
-            }
-        }
-        for place in &vanished {
-            self.meta.exclusions.forget_open(place);
-        }
-
-        // 3. Which files need hashing. An unchanged file whose chunks an upload could not seal
-        // ([`FolderSync::rehash`]) is hashed again under the newest generation.
-        let rehash_contents = self.rehash.clone();
-        // Large files wait for upload while the device's conditions ask for it: not hashed, the
-        // known version (or none) stays meanwhile, and the next scan asks again. A hash that
-        // started already goes on, as does one the synced or remote tree needs (leaving it out
-        // would read as a local delete).
+        let mut seed = [0u8; 32];
+        cx.entropy.fill(&mut seed)?;
         let hold = cx.settings.transfers.current();
-        let mut held_up = BTreeMap::new();
-        let mut deferred = BTreeMap::new();
-        let mut recheck = BTreeSet::new();
-        let mut jobs = Vec::new();
-        let mut job_items = Vec::new();
-        // Per job: the content of the previous version (or, for a join, of the remote file at
-        // the path) when its chunk list is of an older generation than the newest; the job
-        // computes the IDs under that generation as well, to tell locally whether the content
-        // is still that one.
-        let mut compare_to: Vec<Option<ContentKey>> = Vec::new();
-        let mut versions: BTreeMap<ItemId, FileVersion> = BTreeMap::new();
-        // Per job: whether the budget may leave it for the next scan. A file the local tree
-        // knows keeps its known version meanwhile; a new file stays out of the tree, which only
-        // delays its upload. A file the synced or the remote tree knows (by item or, for a
-        // join, by path) is always hashed: leaving it out would read as a local delete.
-        let mut deferrable: Vec<bool> = Vec::new();
-        for (item, path, stat) in &items {
-            if stat.kind != EntryType::File {
-                continue;
-            }
-            let prev = self.local.get(item).and_then(|n| n.kind.file()).copied();
-            // A remote file at the same path does not keep a new file from waiting: the remote
-            // tree may be older than the next pull, so `apply_plan` leaves every remote item at
-            // a waiting path alone until the file is hashed (security review of the budget,
-            // H1).
-            let may_wait =
-                prev.is_some() || (!self.synced.contains(item) && !self.remote.contains(item));
-            let same_id = self.file_ids.get(item).copied() == stat.file_id
-                || stat.file_id.is_none()
-                || !self.file_ids.contains_key(item);
-            if let Some(v) = prev {
-                if v.size == stat.size && (v.mtime_ms - stat.mtime_ms).abs() <= tolerance && same_id
-                {
-                    if !rehash_contents.contains(&v.content) {
-                        versions.insert(*item, v);
-                        continue;
+        let request = IdentifyRequest {
+            local: Cow::Borrowed(&self.local),
+            synced: Cow::Borrowed(&self.synced),
+            remote: Cow::Borrowed(&self.remote),
+            file_ids: Cow::Borrowed(&self.file_ids),
+            partial_hashes: Cow::Borrowed(&self.partial_hashes),
+            rehash: Cow::Borrowed(&self.rehash),
+            found,
+            generated,
+            waited,
+            excludes: !rule.is_empty(),
+            places,
+            excluded_paths: rule.paths_in(&self.local),
+            tolerance: cx.fs.mtime_tolerance_ms(),
+            newest,
+            hold,
+            seed,
+        };
+        let size = request.found.len().max(self.local.len());
+        let (job, found) = if self.on_thread(cx, size) {
+            let request = IdentifyRequest {
+                local: Cow::Owned(request.local.into_owned()),
+                synced: Cow::Owned(request.synced.into_owned()),
+                remote: Cow::Owned(request.remote.into_owned()),
+                file_ids: Cow::Owned(request.file_ids.into_owned()),
+                partial_hashes: Cow::Owned(request.partial_hashes.into_owned()),
+                rehash: Cow::Owned(request.rehash.into_owned()),
+                ..request
+            };
+            let job = Job::start(
+                "hangar-drive-identify",
+                request,
+                identify,
+                cx.settings.job_gate.clone(),
+                &self.lanes.identify,
+            );
+            (Some(job), None)
+        } else {
+            (None, Some(Box::new(identify(request))))
+        };
+        Ok(Some(Identifying {
+            job,
+            found,
+            compare_to: Vec::new(),
+            unreadable,
+            vanished,
+            hold,
+            rehash: self.rehash.clone(),
+        }))
+    }
+
+    /// Goes on with the identification of a scan's items ([`Identifying`]): waits for its
+    /// thread in slices, then asks the index which changed files to compare with an older
+    /// generation, a slice of files at a time. Stops for a waiting command or at `until` and
+    /// keeps what it has; a result made from values that are no longer the folder's is dropped.
+    fn identify_step(
+        &mut self,
+        cx: &mut Ctx<'_>,
+        mut identifying: Box<Identifying>,
+        until: Option<i64>,
+    ) -> Result<IdentifyEnd, SyncError> {
+        if identifying.found.is_none() {
+            let Some(job) = identifying.job.as_ref() else {
+                return Err(SyncError::Invalid("an identification without its job"));
+            };
+            let found = loop {
+                match job.wait(PLAN_WAIT_SLICE) {
+                    JobState::Ready(found) => break found,
+                    JobState::Failed => {
+                        return Err(SyncError::Invalid("the identification of a scan failed"))
                     }
-                    jobs.push(HashJob {
-                        path: path.clone(),
-                        generation: newest,
-                        compare: None,
-                        pausable: may_wait,
-                        resume: self.partial_hashes.get(path).cloned(),
-                    });
-                    job_items.push((*item, prev, *stat));
-                    compare_to.push(None);
-                    deferrable.push(may_wait);
-                    continue;
-                }
-            }
-            if let Some(reason) = crate::ports::TransferGate::holds(hold, stat.size) {
-                if may_wait && !self.partial_hashes.contains_key(path) {
-                    if let Some(v) = prev {
-                        versions.insert(*item, v);
-                        recheck.insert(path.clone());
-                    } else {
-                        deferred.insert(path.clone(), *stat);
+                    // The thread goes on meanwhile; the next round takes its result.
+                    JobState::Running if Self::spent(cx, until) => {
+                        return Ok(IdentifyEnd::Kept(identifying))
                     }
-                    held_up.insert(path.clone(), reason);
-                    continue;
+                    JobState::Running => {}
                 }
+            };
+            identifying.job = None;
+            // The trees and the generation are the pending scan's key ([`ScanKey`]); these
+            // are the other values the identification read.
+            if identifying.hold != cx.settings.transfers.current()
+                || identifying.rehash != self.rehash
+            {
+                return Ok(IdentifyEnd::Stale);
             }
-            // A changed file, or a join, is always hashed under the newest generation: its
-            // chunk IDs go to the server, and under an older generation a removed device could
-            // check guesses of the new content against them (security review "chunk IDs of new
-            // content under a generation a removed device knows"). Whether the content is
-            // still the previous version's (or the remote file's) is told locally from the
-            // same read, under that version's generation; those IDs are never sent.
-            let before = prev.map(|v| v.content).or_else(|| {
-                // A join: the remote item at the same path.
-                remote_index
-                    .get_or_init(|| NameIndex::new(&self.remote))
-                    .lookup_exact(path)
-                    .and_then(|r| self.remote.get(&r))
-                    .and_then(|n| n.kind.file())
-                    .map(|v| v.content)
-            });
-            let compare = before
+            identifying.found = Some(found);
+        }
+        let Some(found) = identifying.found.as_mut() else {
+            return Err(SyncError::Invalid("an identification without its result"));
+        };
+        let reader = cx.account.folder_reader(&self.folder)?;
+        let mut asked = 0usize;
+        while identifying.compare_to.len() < found.before.len() {
+            if asked >= COMPARE_STEP_FILES && Self::spent(cx, until) {
+                return Ok(IdentifyEnd::Kept(identifying));
+            }
+            let i = identifying.compare_to.len();
+            let compare = found.before[i]
                 .and_then(|c| {
                     cx.store
                         .chunk_list(&self.folder, &c)
@@ -4767,38 +5291,65 @@ impl FolderSync {
                         .and_then(|l| l.generation)
                         .map(|g| (c, Generation(g)))
                 })
-                // A content an upload could not seal is hashed anew, not matched again.
-                .filter(|(c, g)| {
-                    *g != newest && reader.keys(*g).is_ok() && !rehash_contents.contains(c)
-                });
-            jobs.push(HashJob {
-                path: path.clone(),
-                generation: newest,
-                compare: compare.map(|(_, g)| g),
-                pausable: may_wait,
-                resume: self.partial_hashes.get(path).cloned(),
-            });
-            job_items.push((*item, prev, *stat));
-            compare_to.push(compare.map(|(c, _)| c));
-            deferrable.push(may_wait);
+                .filter(|(_, g)| *g != found.jobs[i].generation && reader.keys(*g).is_ok());
+            found.jobs[i].compare = compare.map(|(_, g)| g);
+            identifying.compare_to.push(compare.map(|(c, _)| c));
+            if found.before[i].is_some() {
+                asked += 1;
+            }
         }
+        let Identifying {
+            found,
+            compare_to,
+            unreadable,
+            vanished,
+            rehash,
+            ..
+        } = *identifying;
+        let Some(found) = found else {
+            return Err(SyncError::Invalid("an identification without its result"));
+        };
+        Ok(IdentifyEnd::Done(Box::new(self.finish_identify(
+            cx, *found, compare_to, unreadable, vanished, rehash,
+        ))))
+    }
 
-        // Files that waited since an earlier scan go first: in path order a folder that keeps
-        // changing (a log, a database) would fill the first batch, the only one a spent budget
-        // still hashes, in every scan, and the files that wait would starve (LOW 3).
-        let mut queue: VecDeque<usize> = (0..jobs.len()).collect();
-        if !waited.is_empty() {
-            queue
-                .make_contiguous()
-                .sort_by_key(|i| !waited.contains(&jobs[*i].path));
+    /// Takes an identification in ([`crate::identify::Identified`]): notes the generated
+    /// directories found, and the scan goes on with hashing.
+    fn finish_identify(
+        &mut self,
+        cx: &mut Ctx<'_>,
+        found: Identified,
+        compare_to: Vec<Option<ContentKey>>,
+        unreadable: Vec<Vec<String>>,
+        vanished: Vec<Place>,
+        rehash_contents: BTreeSet<ContentKey>,
+    ) -> HashState {
+        let Identified {
+            items,
+            by_path,
+            notes,
+            jobs,
+            job_items,
+            deferrable,
+            versions,
+            deferred,
+            recheck,
+            held_up,
+            queue,
+            left,
+            ..
+        } = found;
+        for (place, kind, held) in notes {
+            self.meta.exclusions.note(place, kind, held);
+        }
+        for place in &vanished {
+            self.meta.exclusions.forget_open(place);
         }
         self.hashed_in_scan = !jobs.is_empty();
         // What is left to hash is the preparation's remaining work: counted from the stats the
         // walk read anyway, so the progress costs no extra pass over the disk.
         if !jobs.is_empty() {
-            let left = job_items
-                .iter()
-                .fold(0u64, |sum, (_, _, stat)| sum.saturating_add(stat.size));
             self.preparation
                 .get_or_insert_with(Default::default)
                 .plan(jobs.len() as u64, left);
@@ -4810,10 +5361,16 @@ impl FolderSync {
                 .progress
                 .phase(&self.folder.to_string(), self.phase());
         }
-        let paths: BTreeSet<&Vec<String>> = jobs.iter().map(|j| &j.path).collect();
-        self.partial_hashes.retain(|path, _| paths.contains(path));
+        // A job resumes the chunks an earlier scan hashed of its file; those of files no job
+        // hashes any more go.
+        let resumed: BTreeSet<&Vec<String>> = jobs
+            .iter()
+            .filter(|j| j.resume.is_some())
+            .map(|j| &j.path)
+            .collect();
+        self.partial_hashes.retain(|path, _| resumed.contains(path));
         let done = vec![false; jobs.len()];
-        Ok(Some(HashState {
+        HashState {
             items,
             by_path,
             unreadable,
@@ -4832,7 +5389,7 @@ impl FolderSync {
             held_up,
             rehash_contents,
             hash_left_ms: None,
-        }))
+        }
     }
 
     /// Hashes the files of `h` and builds the new local tree, or keeps the scan for the next
@@ -4870,6 +5427,7 @@ impl FolderSync {
         };
         // Large files stopped part way in this round: hashed first when the scan goes on.
         let mut stopped: Vec<usize> = Vec::new();
+        let mut hashed_here = false;
         while !h.queue.is_empty() {
             let mut batch: Vec<usize> = Vec::new();
             let mut bytes = 0u64;
@@ -4885,6 +5443,7 @@ impl FolderSync {
             }
             let batch_jobs: Vec<HashJob> = batch.iter().map(|i| h.jobs[*i].clone()).collect();
             let hashed = hash_many(cx.fs, &batch_jobs, reader.all_keys(), threads, &stop);
+            hashed_here = true;
             for (&index, result) in batch.iter().zip(hashed) {
                 match result {
                     // Left for later, which goes on from these chunks.
@@ -4934,6 +5493,25 @@ impl FolderSync {
                 break;
             }
         }
+        // A command that came while this round hashed goes before the end of a large scan, which
+        // copies the trees for the new one (50 ms at 184,000 items, 100 to 370 ms under load):
+        // the next round begins it at once, with nothing left to hash. A small scan ends here,
+        // in well under a millisecond.
+        if hashed_here
+            && until.is_some()
+            && Self::yields(cx, began)
+            && self.on_thread(cx, h.items.len().max(self.local.len()))
+        {
+            return Ok(self.suspend_scan(cx, scope, walk_ms, ScanStage::Hash(h)));
+        }
+        let ending = self.begin_end(cx, h)?;
+        self.end_step(cx, scope, walk_ms, Box::new(ending))
+    }
+
+    /// Begins the end of a scan whose hashing is through ([`Ending`]): settles what waits for
+    /// the next scan, and builds the new local tree ([`crate::rebuild`]) on a thread of its own
+    /// from copies of the trees in a round with a work budget, else here at once.
+    fn begin_end(&mut self, cx: &mut Ctx<'_>, h: Box<HashState>) -> Result<Ending, SyncError> {
         let HashState {
             items,
             by_path,
@@ -4951,17 +5529,16 @@ impl FolderSync {
             failed,
             ..
         } = *h;
-        for item in failed {
-            let entry = self.meta.backoff.entry(item).or_insert((0, 0));
-            entry.0 += 1;
-        }
-        // A file left for the next scan keeps the preparation going; without one it is over.
-        if done.iter().all(|d| *d) {
-            self.preparation = None;
-        }
         let mut rehash = BTreeSet::new();
+        let mut waiting = (0u64, 0u64);
         for (index, (item, prev, stat)) in job_items.iter().enumerate() {
             if done[index] {
+                if prev.is_none() {
+                    waiting = (
+                        waiting.0.saturating_add(1),
+                        waiting.1.saturating_add(stat.size),
+                    );
+                }
                 continue;
             }
             // Left for the next scan: the known version stays meanwhile, and an unchanged file
@@ -4976,111 +5553,225 @@ impl FolderSync {
                 deferred.insert(jobs[index].path.clone(), *stat);
             }
         }
+        for stat in deferred.values() {
+            waiting = (
+                waiting.0.saturating_add(1),
+                waiting.1.saturating_add(stat.size),
+            );
+        }
+        let contents: Vec<ContentKey> = versions.values().map(|v| v.content).collect();
+        // Judged now, from the trees the scan's key holds unchanged until its end: a file that
+        // looks encrypted, or one held already, is not stored ahead, so a crash between two
+        // pieces leaves no row of it in the index without its verdict (security review of the
+        // stepwise planning, M2).
+        let verdicts = suspicious_verdicts(&self.synced, &self.remote, shapes);
+        let held_back: BTreeSet<ItemId> = verdicts
+            .iter()
+            .filter(|(_, flagged)| *flagged)
+            .map(|(item, _)| *item)
+            .chain(self.meta.suspicious.keys().copied())
+            .collect();
+        let (job, built) = if self.on_thread(cx, items.len().max(self.local.len())) {
+            let request = BuildRequest {
+                local: self.local.clone(),
+                synced: Cow::Owned(self.synced.clone()),
+                file_ids: Cow::Owned(self.file_ids.clone()),
+                items,
+                by_path,
+                versions,
+                hashed_ids,
+                unreadable,
+                ahead: true,
+                held_back,
+            };
+            let job = Job::start(
+                "hangar-drive-build",
+                request,
+                build_local,
+                cx.settings.job_gate.clone(),
+                &self.lanes.build,
+            );
+            (Some(job), None)
+        } else {
+            let local = std::mem::take(&mut self.local);
+            let built = build_local(BuildRequest {
+                local,
+                synced: Cow::Borrowed(&self.synced),
+                file_ids: Cow::Borrowed(&self.file_ids),
+                items,
+                by_path,
+                versions,
+                hashed_ids,
+                unreadable,
+                ahead: false,
+                held_back,
+            });
+            (None, Some(Box::new(built)))
+        };
+        Ok(Ending {
+            job,
+            built,
+            written: 0,
+            failed,
+            all_done: done.iter().all(|d| *d),
+            deferred,
+            recheck,
+            rehash,
+            held_up,
+            verdicts,
+            contents,
+            waiting,
+        })
+    }
+
+    /// Goes on with the end of a scan ([`Ending`]): waits for the new tree's thread in slices,
+    /// then stores its new items ahead ([`crate::rebuild::Built::ahead`]) in transactions of
+    /// [`FolderSettings::save_step_items`], and takes the tree once all are stored. Stops for a
+    /// waiting command or at the budget between two, at least one a round, and keeps the end
+    /// for the next round.
+    fn end_step(
+        &mut self,
+        cx: &mut Ctx<'_>,
+        scope: ScanScope,
+        walk_ms: i64,
+        mut ending: Box<Ending>,
+    ) -> Result<ScanEnd, SyncError> {
+        let until = self.budget.map(|b| b.phase_until(cx.clock.now_ms()));
+        if ending.built.is_none() {
+            let Some(job) = ending.job.as_ref() else {
+                return Err(SyncError::Invalid("the end of a scan without its job"));
+            };
+            let built = loop {
+                match job.wait(PLAN_WAIT_SLICE) {
+                    JobState::Ready(built) => break built,
+                    JobState::Failed => {
+                        return Err(SyncError::Invalid("the new tree of a scan failed"))
+                    }
+                    // The thread goes on meanwhile; the next round takes its tree.
+                    JobState::Running if Self::spent(cx, until) => {
+                        return Ok(self.suspend_scan(cx, scope, walk_ms, ScanStage::End(ending)));
+                    }
+                    JobState::Running => {}
+                }
+            };
+            ending.job = None;
+            ending.built = Some(built);
+        }
+        let step = cx.settings.save_step_items.max(1);
+        let mut pieces = 0usize;
+        loop {
+            let Some(built) = ending.built.as_ref() else {
+                return Err(SyncError::Invalid("the end of a scan without its tree"));
+            };
+            if ending.written >= built.ahead.len() {
+                break;
+            }
+            if pieces > 0 && Self::spent(cx, until) {
+                return Ok(self.suspend_scan(cx, scope, walk_ms, ScanStage::End(ending)));
+            }
+            let to = ending.written.saturating_add(step).min(built.ahead.len());
+            if let Err(e) = self.store_ahead(cx.store, &built.ahead[ending.written..to]) {
+                // What went to the index before is no one's now; the next save removes it.
+                let stored = built.ahead[..ending.written].iter().map(|(id, _, _)| *id);
+                self.stray_rows.extend(stored);
+                return Err(e);
+            }
+            ending.written = to;
+            pieces += 1;
+        }
+        self.finish_end(cx, *ending)?;
+        Ok(ScanEnd::Done)
+    }
+
+    /// Stores `rows` of a new local tree ahead of it ([`crate::rebuild::Built::ahead`]) in one
+    /// transaction, with the removal of rows a dropped scan stored ahead ([`Self::stray_rows`]):
+    /// those must be gone before new ones go, so no two items of one path meet in the index.
+    fn store_ahead(
+        &mut self,
+        store: &mut dyn Store,
+        rows: &[(ItemId, Node, Option<u128>)],
+    ) -> Result<(), SyncError> {
+        let stray = self.take_stray_rows();
+        let mut batch = SaveBatch {
+            remote: TreeDelta::default(),
+            synced: TreeDelta::default(),
+            local: TreeDelta {
+                upsert: rows.iter().map(|(id, n, _)| (*id, n.clone())).collect(),
+                remove: stray.clone(),
+            },
+            file_ids: rows
+                .iter()
+                .filter_map(|(id, _, f)| f.map(|f| (*id, Some(f))))
+                .collect(),
+            meta: None,
+        };
+        batch.file_ids.extend(
+            stray
+                .iter()
+                .filter(|id| !self.file_ids.contains_key(*id))
+                .map(|id| (*id, None)),
+        );
+        if let Err(e) = store.save_folder(&self.folder, &batch) {
+            self.stray_rows.extend(stray);
+            return Err(e.into());
+        }
+        Ok(())
+    }
+
+    /// The rows a dropped scan stored ahead whose items the local tree does not hold.
+    fn take_stray_rows(&mut self) -> Vec<ItemId> {
+        std::mem::take(&mut self.stray_rows)
+            .into_iter()
+            .filter(|id| !self.local.contains(id))
+            .collect()
+    }
+
+    /// Ends a scan with its new local tree: takes it and settles what waits.
+    fn finish_end(&mut self, cx: &mut Ctx<'_>, ending: Ending) -> Result<(), SyncError> {
+        let Ending {
+            built,
+            failed,
+            all_done,
+            deferred,
+            recheck,
+            rehash,
+            held_up,
+            verdicts,
+            ..
+        } = ending;
+        let Some(built) = built else {
+            return Err(SyncError::Invalid("the end of a scan without its tree"));
+        };
+        for item in failed {
+            let entry = self.meta.backoff.entry(item).or_insert((0, 0));
+            entry.0 += 1;
+        }
+        // A file left for the next scan keeps the preparation going; without one it is over.
+        if all_done {
+            self.preparation = None;
+        }
         // The scan's view of what waits replaces the last one's.
         self.deferred = deferred;
         self.recheck = recheck;
         self.rehash = rehash;
         self.held_up = held_up;
         let now = cx.clock.now_ms();
-        for (item, flagged) in suspicious_verdicts(&self.synced, &self.remote, shapes) {
+        for (item, flagged) in verdicts {
             if flagged {
                 self.meta.suspicious.entry(item).or_insert(now);
             } else {
                 self.meta.suspicious.remove(&item);
             }
         }
-        // 5. Build the new local tree.
-        let mut tree = Tree::new();
-        let mut file_ids = BTreeMap::new();
-        for (item, path, stat) in &items {
-            let parent_path: Vec<String> = path[..path.len() - 1].to_vec();
-            let parent = if parent_path.is_empty() {
-                ROOT
-            } else {
-                match by_path.get(&parent_path) {
-                    Some(p) => *p,
-                    None => continue,
-                }
-            };
-            let Some(name) = path.last().cloned() else {
-                continue;
-            };
-            let conflict_of = self.local.get(item).and_then(|n| n.conflict_of);
-            let kind = if stat.kind == EntryType::Directory {
-                NodeKind::Directory
-            } else {
-                match versions.get(item) {
-                    Some(v) => NodeKind::File(*v),
-                    None => continue,
-                }
-            };
-            if parent != ROOT && !tree.contains(&parent) {
-                continue;
-            }
-            tree.insert(
-                *item,
-                Node {
-                    parent,
-                    name,
-                    kind,
-                    conflict_of,
-                },
-            );
-            if let Some(f) = hashed_ids.get(item).copied().or(stat.file_id) {
-                file_ids.insert(*item, f);
-            }
-        }
-        // A directory that could not be read keeps what the index knew below it.
-        if !unreadable.is_empty() {
-            let local_index = NameIndex::new(&self.local);
-            for dir in &unreadable {
-                if let Some(dir_id) = local_index.lookup(dir) {
-                    for id in self.local.subtree(&dir_id) {
-                        if id == dir_id || tree.contains(&id) {
-                            continue;
-                        }
-                        if let Some(node) = self.local.get(&id) {
-                            tree.insert(id, node.clone());
-                            if let Some(f) = self.file_ids.get(&id) {
-                                file_ids.insert(id, *f);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        // Store the new tree as a delta against the old one.
-        let old_ids: Vec<ItemId> = self.local.ids().copied().collect();
-        for id in old_ids {
-            if !tree.contains(&id) {
-                self.local.remove(&id);
-            }
-        }
-        for (id, node) in tree.iter() {
-            if self.local.get(id) != Some(node) {
-                self.local.insert(*id, node.clone());
-            }
-        }
-        // A synced item this scan did not find keeps its file ID while its delete waits, so
-        // the next scan still knows it when it turns up at another place (step 2), unless an
-        // entry found now holds that ID.
-        let taken: BTreeSet<u128> = file_ids.values().copied().collect();
-        for (id, f) in &self.file_ids {
-            if !tree.contains(id) && self.synced.contains(id) && !taken.contains(f) {
-                file_ids.insert(*id, *f);
-            }
-        }
-        for (id, f) in &file_ids {
-            if self.file_ids.get(id) != Some(f) {
-                self.file_ids_dirty.insert(*id, Some(*f));
-            }
-        }
-        for id in self.file_ids.keys() {
-            if !file_ids.contains_key(id) {
-                self.file_ids_dirty.insert(*id, None);
-            }
-        }
+        let Built {
+            local,
+            file_ids,
+            file_ids_changed,
+            ..
+        } = *built;
+        self.local = local;
         self.file_ids = file_ids;
+        self.file_ids_dirty.extend(file_ids_changed);
         // A question whose directory above is gone from every tree went with it; an exclusion
         // keeps its last path and binds to a directory found there again.
         let (local, synced, remote) = (&self.local, &self.synced, &self.remote);
@@ -5106,7 +5797,7 @@ impl FolderSync {
         );
         self.note_local_deletes(cx.clock.now_ms());
         self.local_known = true;
-        Ok(ScanEnd::Done)
+        Ok(())
     }
 
     /// Stops the folder as too large from a scan: what waited for its hash waits no longer.
@@ -5263,6 +5954,14 @@ impl FolderSync {
         None
     }
 
+    /// Drops a kept scan ([`Self::drop_pending_scan`]) and a plan made part way
+    /// ([`PendingPlan`]): the folder lets go of what it worked on, and the next round reads the
+    /// disk and plans afresh. A planning thread still at work finishes alone, and its plan goes.
+    fn drop_pending_work(&mut self) {
+        self.drop_pending_scan();
+        self.planning = None;
+    }
+
     /// Drops a kept scan: the paths it took from [`Self::scan_scope`] are reported again, so
     /// the next scan reads them. Nothing else of it reached the folder's state.
     fn drop_pending_scan(&mut self) {
@@ -5270,7 +5969,19 @@ impl FolderSync {
             return;
         };
         self.scanning = false;
-        match (pending.scope, &mut self.scan_scope) {
+        if let ScanStage::End(ending) = &pending.stage {
+            if let Some(built) = &ending.built {
+                let stored = built.ahead[..ending.written].iter().map(|(id, _, _)| *id);
+                self.stray_rows.extend(stored);
+            }
+        }
+        self.restore_scope(pending.scope);
+    }
+
+    /// Reports the paths a scan took from [`Self::scan_scope`] again, so the next scan reads
+    /// them.
+    fn restore_scope(&mut self, scope: ScanScope) {
+        match (scope, &mut self.scan_scope) {
             (ScanScope::Full, scope) => *scope = ScanScope::Full,
             (ScanScope::Paths(_), ScanScope::Full) => {}
             (ScanScope::Paths(paths), ScanScope::Paths(set)) => {
@@ -5286,6 +5997,32 @@ impl FolderSync {
     #[cfg(any(test, feature = "test-support"))]
     pub fn scan_pending(&self) -> bool {
         self.pending_scan.is_some()
+    }
+
+    /// Where the end of a scan kept for the next round is ([`Ending`]): the new items stored
+    /// ahead of the tree so far and in all, once the tree is built; for tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn scan_end_pending(&self) -> Option<(usize, usize)> {
+        match &self.pending_scan {
+            Some(PendingScan {
+                stage: ScanStage::End(e),
+                ..
+            }) => e.built.as_ref().map(|b| (e.written, b.ahead.len())),
+            _ => None,
+        }
+    }
+
+    /// Whether a scan waits for the folder's next round with its items being identified
+    /// ([`Identifying`]), for tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn identify_pending(&self) -> bool {
+        matches!(
+            &self.pending_scan,
+            Some(PendingScan {
+                stage: ScanStage::Identify(_),
+                ..
+            })
+        )
     }
 
     /// Local deletes: remembers when each was first seen.
@@ -5598,10 +6335,15 @@ impl FolderSync {
             if !chunks.iter().any(|c| candidates.contains(c)) {
                 continue;
             }
-            let generation = cx
-                .store
-                .chunk_list(&self.folder, content)?
-                .and_then(|l| l.generation);
+            // The generation the encoding read with the list; the index only for an encoding
+            // that did not record it.
+            let generation = match encoded.chunk_generations.get(content) {
+                Some(generation) => *generation,
+                None => cx
+                    .store
+                    .chunk_list(&self.folder, content)?
+                    .and_then(|l| l.generation),
+            };
             // No generation: the list came from a manifest of a commit, whose chunks the
             // server holds.
             if generation.is_none_or(|g| g == writable) {
@@ -5650,7 +6392,7 @@ impl FolderSync {
     /// disk, and their bytes (finding H: chunks by path and chunk index, so a file is read from
     /// its start to its end, not in the order of the IDs). Chunks the disk cannot produce come
     /// first, so a changed disk ends the upload before anything else is sent; sealed nodes and
-    /// manifests come last.
+    /// manifests come last. [`QueueBuild`] without a stop.
     #[allow(clippy::type_complexity)]
     fn queue_for(
         encoded: &Encoded,
@@ -5662,64 +6404,12 @@ impl FolderSync {
         BTreeMap<ObjectId, (Vec<String>, u64, ContentKey)>,
         u64,
     ) {
-        let wanted: BTreeSet<ObjectId> = missing.iter().copied().collect();
-        let mut sources: BTreeMap<ObjectId, (Vec<String>, u64, ContentKey)> = BTreeMap::new();
-        let mut sizes: BTreeMap<ObjectId, u64> = BTreeMap::new();
-        for (item, node) in disk.iter() {
-            let Some(v) = node.kind.file() else {
-                continue;
-            };
-            let Some(chunks) = encoded.chunks.get(&v.content) else {
-                continue;
-            };
-            if !chunks
-                .iter()
-                .any(|c| wanted.contains(c) && !sources.contains_key(c))
-            {
-                continue;
-            }
-            let Some(path) = disk.path(item) else {
-                continue;
-            };
-            for (index, chunk) in chunks.iter().enumerate() {
-                if !wanted.contains(chunk) || sources.contains_key(chunk) {
-                    continue;
-                }
-                let start =
-                    (index as u64).saturating_mul(hangar_drive_protocol::object::CHUNK_SIZE);
-                sizes.insert(
-                    *chunk,
-                    v.size
-                        .saturating_sub(start)
-                        .min(hangar_drive_protocol::object::CHUNK_SIZE),
-                );
-                sources.insert(*chunk, (path.clone(), index as u64, v.content));
+        let mut build = QueueBuild::new(missing);
+        loop {
+            if let Some(queue) = build.step(encoded, disk, &mut || false) {
+                return queue;
             }
         }
-        let mut unknown = Vec::new();
-        let mut chunks: Vec<(&Vec<String>, u64, ObjectId)> = Vec::new();
-        let mut sealed = Vec::new();
-        for id in &wanted {
-            if let Some(blob) = encoded.sealed.get(id) {
-                sizes.insert(*id, blob.len() as u64);
-                sealed.push(*id);
-            } else if let Some((path, index, _)) = sources.get(id) {
-                chunks.push((path, *index, *id));
-            } else {
-                unknown.push(*id);
-            }
-        }
-        chunks.sort();
-        let order: Vec<ObjectId> = unknown
-            .into_iter()
-            .chain(chunks.into_iter().map(|(_, _, id)| id))
-            .chain(sealed)
-            .collect();
-        let left = order
-            .iter()
-            .map(|id| sizes.get(id).copied().unwrap_or(0))
-            .fold(0u64, u64::saturating_add);
-        (order, sizes, sources, left)
     }
 
     /// Puts `ids` back at the front of the job's queue, in read order.
@@ -5744,7 +6434,7 @@ impl FolderSync {
     /// is answered, while the answers stay for the next round to book. Nothing is lost.
     pub fn release_transfers(&mut self) {
         // A scan goes on only within a run of the folder, as its hashes in parts do.
-        self.drop_pending_scan();
+        self.drop_pending_work();
         for job in &mut self.jobs {
             if let Some(lane) = &mut job.flight {
                 lane.close();
@@ -5761,7 +6451,7 @@ impl FolderSync {
     /// device signed out) or gives it another root.
     pub fn discard_partials(&mut self, fs: &dyn FileSystem) {
         // What a kept scan read belongs to the place the folder leaves.
-        self.drop_pending_scan();
+        self.drop_pending_work();
         for (_, gone) in std::mem::take(&mut self.partial_downloads) {
             let _ = fs.partial_remove(&gone.part.name);
         }
@@ -5857,18 +6547,18 @@ impl FolderSync {
             .jobs
             .iter()
             .position(|j| j.root == encoded.root && j.generation == generation);
-        // A kept job for the same candidates passed this check when it was made.
-        if kept.is_none_or(|i| self.jobs[i].candidates != digest) {
-            let stale = self.stale_contents(cx, generation, encoded, candidates)?;
-            if !stale.is_empty() {
-                // Never asked about: the next scan hashes these files under the writable
-                // generation, and the publish goes on with their new chunks.
-                self.rehash.extend(stale);
-                return Err(PublishFailure::LocalChanged);
-            }
-        }
         let mut job = match kept {
             Some(index) => {
+                // A kept job for the same candidates passed this check when it was made.
+                if self.jobs[index].candidates != digest {
+                    let stale = self.stale_contents(cx, generation, encoded, candidates)?;
+                    if !stale.is_empty() {
+                        // Never asked about: the next scan hashes these files under the
+                        // writable generation, and the publish goes on with their new chunks.
+                        self.rehash.extend(stale);
+                        return Err(PublishFailure::LocalChanged);
+                    }
+                }
                 let mut job = self.jobs.remove(index);
                 if job.candidates != digest {
                     // The parent moved on (an intermediate commit): what is no candidate any
@@ -5885,39 +6575,15 @@ impl FolderSync {
                         .fold(0u64, u64::saturating_add);
                     job.candidates = digest;
                     job.asked_round = 0;
+                    job.check = None;
                 }
                 job
             }
-            None => {
-                // Objects an upload under way already found on the server, or sent, are not
-                // asked about again now; the ask before the commit covers them.
-                let ask: Vec<ObjectId> = candidates
-                    .iter()
-                    .filter(|id| !self.known_present.contains(id))
-                    .copied()
-                    .collect();
-                let carried = ask.len() < candidates.len();
-                let missing = Self::ask_missing(cx, &self.folder, &ask)?;
-                let lacking: BTreeSet<ObjectId> = missing.iter().copied().collect();
-                self.known_present
-                    .extend(ask.iter().filter(|id| !lacking.contains(id)).copied());
-                let (order, sizes, sources, left) = Self::queue_for(encoded, disk, &missing);
-                UploadJob {
-                    root: encoded.root,
-                    generation,
-                    candidates: digest,
-                    queue: order.into(),
-                    sizes,
-                    sources,
-                    left,
-                    sent: Vec::new(),
-                    sent_round: self.round_seq,
-                    since_stage: (0, 0),
-                    asked_round: if carried { 0 } else { self.round_seq },
-                    stalled: false,
-                    flight: None,
-                }
-            }
+            None => match self.build_job(cx, encoded, candidates, disk, generation, digest)? {
+                Some(job) => job,
+                // Made in part: the next round goes on with it ([`JobBuild`]).
+                None => return Err(PublishFailure::Yielded),
+            },
         };
         // Uploads of other plans take nothing new while this one runs: their workers end once
         // their request is answered, and the answers stay for a round that takes that job up
@@ -5928,12 +6594,126 @@ impl FolderSync {
             }
         }
         let result = self.run_job(cx, crypto, encoded, candidates, disk, stage, &mut job);
+        let remembered = self.remember_landed(cx, encoded, &job);
         match &result {
             // The disk changed: the next scan and plan start a new upload.
             Err(PublishFailure::LocalChanged) => {}
             _ => self.store_job(job),
         }
+        remembered?;
         result
+    }
+
+    /// The job of a new upload, made in steps across rounds while the round has a budget
+    /// ([`JobBuild`]): the check for stale contents, the ask which candidates the server lacks
+    /// (in queries of the protocol's size), and the queue in read order ([`QueueBuild`]). At
+    /// 184,000 new files the ask and the queue took 1 to 2.5 s in one piece
+    /// (`docs/wiki/raw/2026-12-03-stepwise-planning-measurement.md`); now a waiting command or
+    /// the end of the upload phase stops it between two queries or after a slice of the queue,
+    /// and the next round goes on while the job is for the same root, generation and
+    /// candidates. `None` when it stopped part way. Each call does some work.
+    fn build_job(
+        &mut self,
+        cx: &mut Ctx<'_>,
+        encoded: &Encoded,
+        candidates: &BTreeSet<ObjectId>,
+        disk: &Tree,
+        generation: u32,
+        digest: [u8; 32],
+    ) -> Result<Option<UploadJob>, PublishFailure> {
+        let same = |b: &JobBuild| {
+            b.root == encoded.root && b.generation == generation && b.candidates == digest
+        };
+        let mut build = match self.job_build.take() {
+            Some(build) if same(&build) => build,
+            _ => {
+                let stale = self.stale_contents(cx, generation, encoded, candidates)?;
+                if !stale.is_empty() {
+                    // Never asked about: the next scan hashes these files under the writable
+                    // generation, and the publish goes on with their new chunks.
+                    self.rehash.extend(stale);
+                    return Err(PublishFailure::LocalChanged);
+                }
+                // Objects an upload under way already found on the server, or sent, are not
+                // asked about again now; the ask before the commit covers them.
+                let ask: Vec<ObjectId> = candidates
+                    .iter()
+                    .filter(|id| !self.known_present.contains(id))
+                    .copied()
+                    .collect();
+                JobBuild {
+                    root: encoded.root,
+                    generation,
+                    candidates: digest,
+                    began_round: self.round_seq,
+                    carried: ask.len() < candidates.len(),
+                    ask,
+                    asked: 0,
+                    missing: Vec::new(),
+                    queue: None,
+                }
+            }
+        };
+        // Without a budget it runs to its end, as before.
+        let until = self.upload_deadline(cx);
+        let mut worked = false;
+        while build.asked < build.ask.len() {
+            if worked && Self::spent(cx, until) {
+                self.job_build = Some(build);
+                self.cut = true;
+                return Ok(None);
+            }
+            let end = build
+                .asked
+                .saturating_add(hangar_drive_protocol::api::MAX_MISSING_QUERY)
+                .min(build.ask.len());
+            let batch = &build.ask[build.asked..end];
+            let missing = cx.server.missing_objects(&self.folder, batch)?;
+            let lacking: BTreeSet<ObjectId> = missing.iter().copied().collect();
+            self.known_present
+                .extend(batch.iter().filter(|id| !lacking.contains(id)).copied());
+            build.missing.extend(missing);
+            build.asked = end;
+            worked = true;
+        }
+        let made = {
+            let queue = build
+                .queue
+                .get_or_insert_with(|| QueueBuild::new(&build.missing));
+            // A step looks at its stop only after a slice of items, so it does some work also
+            // in a round that asked nothing; before, such a round made the rest of the queue in
+            // one piece (acceptance review of the stepwise planning, N3).
+            let mut stop = || Self::spent(cx, until);
+            queue.step(encoded, disk, &mut stop)
+        };
+        let Some((order, sizes, sources, left)) = made else {
+            self.job_build = Some(build);
+            self.cut = true;
+            return Ok(None);
+        };
+        // A job made within one round asked about every candidate in it; one made across
+        // rounds asks once more before it reports done.
+        let asked_round = if !build.carried && build.began_round == self.round_seq {
+            self.round_seq
+        } else {
+            0
+        };
+        Ok(Some(UploadJob {
+            root: encoded.root,
+            generation,
+            candidates: digest,
+            queue: order.into(),
+            sizes,
+            sources,
+            left,
+            sent: Vec::new(),
+            sent_round: self.round_seq,
+            since_stage: (0, 0),
+            asked_round,
+            check: None,
+            stalled: false,
+            flight: None,
+        }))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -6127,10 +6907,38 @@ impl FolderSync {
                     return None;
                 }
                 if job.asked_round != self.round_seq {
-                    let all: Vec<ObjectId> = candidates.iter().copied().collect();
-                    let missing = match Self::ask_missing(cx, &self.folder, &all) {
-                        Ok(missing) => missing,
-                        Err(e) => return Some(Stop::Error(e.into())),
+                    // In queries of the protocol's size, kept across rounds: a waiting command
+                    // or the deadline stops it between two (at 370,000 candidates the ask took
+                    // about a second in one piece), and each round asks at least once.
+                    let mut asked = false;
+                    let missing = loop {
+                        let (after, mut lacking) = match job.check.take() {
+                            Some((after, lacking)) => (Some(after), lacking),
+                            None => (None, Vec::new()),
+                        };
+                        let lower = after.map_or(std::ops::Bound::Unbounded, |id| {
+                            std::ops::Bound::Excluded(id)
+                        });
+                        let batch: Vec<ObjectId> = candidates
+                            .range((lower, std::ops::Bound::Unbounded))
+                            .take(hangar_drive_protocol::api::MAX_MISSING_QUERY)
+                            .copied()
+                            .collect();
+                        let Some(last) = batch.last().copied() else {
+                            break lacking;
+                        };
+                        if (asked || *dispatched > 0) && Self::spent(cx, until) {
+                            if let Some(after) = after {
+                                job.check = Some((after, lacking));
+                            }
+                            return Some(Stop::Yield);
+                        }
+                        match cx.server.missing_objects(&self.folder, &batch) {
+                            Ok(missing) => lacking.extend(missing),
+                            Err(e) => return Some(Stop::Error(e.into())),
+                        }
+                        asked = true;
+                        job.check = Some((last, lacking));
                     };
                     job.asked_round = self.round_seq;
                     if !missing.is_empty() {
@@ -6156,6 +6964,11 @@ impl FolderSync {
                 Payload::Sealed(Bytes::copy_from_slice(blob))
             } else {
                 let Some((path, index, _)) = job.sources.get(&id) else {
+                    job.queue.push_front(id);
+                    let lost = Self::lost_objects(encoded, job);
+                    if lost.contains(&id) {
+                        return Some(Stop::Lost(lost));
+                    }
                     // A chunk this device cannot produce: the disk changed, scan again.
                     return Some(Stop::Changed);
                 };
@@ -6233,6 +7046,71 @@ impl FolderSync {
         Stop::halt(stop, Stop::Error(error.into()));
     }
 
+    /// Remembers in the index the sealed nodes and manifests of `encoded` that landed on the
+    /// server in this round (`job.sent`), in one write. Before, the commit wrote every object of
+    /// a publish at once, one row at a time: 27.5 s on the engine thread for the 185,841 objects
+    /// of a first sync of 184,000 files
+    /// (`docs/wiki/raw/2026-12-03-stepwise-planning-measurement.md`); a round lands at most a
+    /// few hundred. Remembering an object before its commit is what the commit did as well: it
+    /// remembered before it sent, and the ask before an upload reports done finds an object the
+    /// server dropped meanwhile.
+    fn remember_landed(
+        &mut self,
+        cx: &mut Ctx<'_>,
+        encoded: &Encoded,
+        job: &UploadJob,
+    ) -> Result<(), PublishFailure> {
+        if job.sent_round != self.round_seq {
+            return Ok(());
+        }
+        let landed: BTreeSet<ObjectId> = job
+            .sent
+            .iter()
+            .filter(|id| encoded.digests.contains_key(id) && !self.remembered.contains(id))
+            .copied()
+            .collect();
+        if landed.is_empty() {
+            return Ok(());
+        }
+        codec::remember_some(encoded, &self.folder, cx.store, &|id| landed.contains(id))
+            .map_err(SyncError::from)?;
+        self.remembered.extend(landed);
+        Ok(())
+    }
+
+    /// The queued objects of `job` that are no chunk of `encoded` and were not sealed now: nodes
+    /// and manifests the encoding found in the index as on the server ([`Store::object_for`]),
+    /// which the server lacks.
+    fn lost_objects(encoded: &Encoded, job: &UploadJob) -> Vec<ObjectId> {
+        let chunks: BTreeSet<&ObjectId> = encoded.chunks.values().flatten().collect();
+        job.queue
+            .iter()
+            .filter(|id| {
+                !encoded.sealed.contains_key(id)
+                    && !job.sources.contains_key(id)
+                    && !chunks.contains(id)
+            })
+            .copied()
+            .collect()
+    }
+
+    /// Forgets that the server holds `lost` ([`Store::forget_uploaded`]), so the next encoding
+    /// seals them again and their upload sends them (security review of the stepwise planning,
+    /// M1). The index remembers nodes and manifests once they land ([`Self::remember_landed`]),
+    /// and the server deletes uploads no commit names after a day: after a restart, an upload
+    /// left that long found them in the index, could not send them and scanned again, round
+    /// after round, without ever committing.
+    fn forget_lost(&mut self, cx: &mut Ctx<'_>, lost: &[ObjectId]) -> Result<(), PublishFailure> {
+        cx.store
+            .forget_uploaded(&self.folder, lost)
+            .map_err(SyncError::from)?;
+        for id in lost {
+            self.remembered.remove(id);
+            self.known_present.remove(id);
+        }
+        Ok(())
+    }
+
     /// Books an object the server now holds, as one upload at a time did.
     fn book_sent(&mut self, cx: &Ctx<'_>, job: &mut UploadJob, id: ObjectId) {
         let size = job.sizes.get(&id).copied().unwrap_or(0);
@@ -6268,6 +7146,10 @@ impl FolderSync {
                 // A stalled upload waits for the loop's pause instead of running without one.
                 self.cut |= !job.stalled;
                 Err(PublishFailure::Yielded)
+            }
+            Stop::Lost(lost) => {
+                self.forget_lost(cx, &lost)?;
+                Err(PublishFailure::LocalChanged)
             }
             Stop::Changed => {
                 let queued: Vec<ObjectId> =
@@ -6448,8 +7330,12 @@ impl FolderSync {
             if !digest.full {
                 let added: BTreeSet<ObjectId> = delta.added.iter().copied().collect();
                 self.upload(cx, crypto, encoded, &added, disk)?;
-                codec::remember_uploaded(encoded, &self.folder, cx.store)
-                    .map_err(SyncError::from)?;
+                // What landed in earlier rounds is remembered already ([`Self::remember_landed`]).
+                let remembered = &self.remembered;
+                codec::remember_some(encoded, &self.folder, cx.store, &|id| {
+                    !remembered.contains(id)
+                })
+                .map_err(SyncError::from)?;
                 let code = |r: &Result<(), PublishFailure>| match r {
                     Err(PublishFailure::Error(SyncError::Net(e))) => e.code(),
                     _ => None,
@@ -6514,11 +7400,10 @@ impl FolderSync {
         if result.is_ok() {
             // The commit names the contents of its new manifests: their chunks may be asked
             // about again later, after a rotation as well ([`FolderSync::stale_contents`]).
-            for content in &encoded.fresh_contents {
-                cx.store
-                    .mark_committed(&self.folder, content)
-                    .map_err(SyncError::from)?;
-            }
+            let contents: Vec<ContentKey> = encoded.fresh_contents.iter().copied().collect();
+            cx.store
+                .mark_committed_all(&self.folder, &contents)
+                .map_err(SyncError::from)?;
         }
         *slot = Some(encoded);
         if result.is_ok() && self.gated {
@@ -6528,6 +7413,8 @@ impl FolderSync {
         if result.is_ok() {
             // Everything is committed: the uploads' state starts afresh with the next change.
             self.jobs.clear();
+            self.job_build = None;
+            self.remembered.clear();
             self.known_present.clear();
         }
         result
@@ -7448,7 +8335,7 @@ impl FolderSync {
                 "files that look encrypted wait for a decision",
             ));
         }
-        self.drop_pending_scan();
+        self.drop_pending_work();
         let synced: Vec<ItemId> = self.synced.ids().copied().collect();
         for id in synced {
             self.synced.remove(&id);
@@ -7508,7 +8395,7 @@ impl FolderSync {
         }
         // The person confirmed this against the disk as it is now: a scan kept from before
         // would merge what it read then.
-        self.drop_pending_scan();
+        self.drop_pending_work();
         let folder = self.folder;
         let (delta, _) =
             crate::paging::collect_delta(0, |cursor| cx.server.commits(&folder, cursor))?;
@@ -7552,7 +8439,7 @@ impl FolderSync {
             if self.meta.state == FolderState::Active {
                 self.meta.state = FolderState::Stopped(StopReason::OlderState);
             }
-            self.drop_pending_scan();
+            self.drop_pending_work();
             self.save(cx.store)?;
             return Err(match scanned {
                 Err(e) => e,
@@ -8983,6 +9870,117 @@ mod tests {
     }
 
     use super::*;
+
+    /// The queue of a new upload made in steps, stopped at every point it may stop at, is the
+    /// queue made at once, and equals the order of the queue before it was made in steps:
+    /// chunks the disk cannot produce first, then the chunks by path and chunk index, then the
+    /// sealed nodes and manifests.
+    #[test]
+    fn a_queue_made_in_steps_equals_the_queue_made_at_once() {
+        let id = |n: u32| {
+            let mut b = [0u8; 16];
+            b[..4].copy_from_slice(&n.to_be_bytes());
+            b[15] = 7;
+            ItemId::from_bytes(b)
+        };
+        let object = |tag: u8, n: u32| {
+            let mut b = [tag; 32];
+            b[..4].copy_from_slice(&n.to_be_bytes());
+            ObjectId::from_bytes(b)
+        };
+        let chunk = hangar_drive_protocol::object::CHUNK_SIZE;
+        let mut disk = Tree::new();
+        let mut chunks = BTreeMap::new();
+        let mut missing = Vec::new();
+        // 40 directories of 30 files, each file of three chunks; IDs out of path order.
+        for d in 0..40u32 {
+            let dir = id(100_000 + (d * 7919) % 40);
+            disk.insert(dir, Node::dir(ROOT, format!("d{d:02}")));
+            for f in 0..30u32 {
+                let n = d * 30 + f;
+                let mut key = [0u8; 32];
+                key[..4].copy_from_slice(&n.to_be_bytes());
+                let content = ContentKey(key);
+                let parts: Vec<ObjectId> = (0..3).map(|i| object(1, n * 3 + i)).collect();
+                // Every chunk of every other file, and the last chunk of the rest.
+                missing.extend(
+                    parts
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, c)| (n.is_multiple_of(2) || i == 2).then_some(*c)),
+                );
+                chunks.insert(content, parts);
+                let version = FileVersion {
+                    size: 2 * chunk + n as u64,
+                    mtime_ms: 0,
+                    executable: false,
+                    content,
+                };
+                disk.insert(
+                    id((n * 104_729) % 1_000_003),
+                    Node::file(dir, format!("f{f:02}"), version),
+                );
+            }
+        }
+        let mut sealed = BTreeMap::new();
+        for n in 0..50u32 {
+            sealed.insert(object(2, n), vec![0u8; 100 + n as usize]);
+            missing.push(object(2, n));
+        }
+        // Chunks no file on the disk holds any more.
+        missing.extend((0..5).map(|n| object(3, n)));
+        let encoded = Encoded {
+            root: object(2, 0),
+            sealed,
+            digests: BTreeMap::new(),
+            plaintexts: BTreeMap::new(),
+            reachable: BTreeSet::new(),
+            chunks,
+            chunk_generations: BTreeMap::new(),
+            fresh_contents: BTreeSet::new(),
+        };
+        let whole = FolderSync::queue_for(&encoded, &disk, &missing);
+        let mut build = QueueBuild::new(&missing);
+        let mut steps = 0;
+        let stepped = loop {
+            steps += 1;
+            if let Some(queue) = build.step(&encoded, &disk, &mut || true) {
+                break queue;
+            }
+            assert!(steps < 1_000);
+        };
+        assert!(steps > 3, "{steps} steps");
+        assert_eq!(stepped.0, whole.0);
+        assert_eq!(stepped.1, whole.1);
+        assert_eq!(stepped.2, whole.2);
+        assert_eq!(stepped.3, whole.3);
+        // The order: unknown chunks, chunks by path and index, sealed objects.
+        let order = whole.0;
+        assert_eq!(
+            &order[..5],
+            &(0..5).map(|n| object(3, n)).collect::<Vec<_>>()[..]
+        );
+        assert_eq!(
+            &order[order.len() - 50..],
+            &(0..50).map(|n| object(2, n)).collect::<Vec<_>>()[..]
+        );
+        let places: Vec<(Vec<String>, u64)> = order[5..order.len() - 50]
+            .iter()
+            .map(|c| {
+                let (path, index, _) = &whole.2[c];
+                (path.clone(), *index)
+            })
+            .collect();
+        let mut sorted = places.clone();
+        sorted.sort();
+        assert_eq!(places, sorted, "chunks in read order");
+        assert_eq!(places.len(), 20 * 30 * 3 + 20 * 30);
+        let sizes: u64 = order
+            .iter()
+            .map(|c| whole.1.get(c).copied().unwrap_or(0))
+            .sum();
+        assert_eq!(whole.3, sizes);
+    }
 
     struct Broken;
 

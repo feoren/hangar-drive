@@ -184,6 +184,11 @@ pub struct Encoded {
     pub reachable: BTreeSet<ObjectId>,
     /// Chunks per content of the tree's files.
     pub chunks: BTreeMap<ContentKey, Vec<ObjectId>>,
+    /// The generation of each content's chunk list as the index held it when the tree was
+    /// encoded (`None`: the list came from a manifest of a commit), so the upload's check for
+    /// chunks of an older generation does not read every list again
+    /// (`FolderSync::stale_contents`).
+    pub chunk_generations: BTreeMap<ContentKey, Option<u32>>,
     /// The contents of the manifests sealed now: once the commit is in, a commit named them
     /// ([`Store::mark_committed`]).
     pub fresh_contents: BTreeSet<ContentKey>,
@@ -221,73 +226,168 @@ fn encode_with(
     entropy: &mut dyn Entropy,
     fresh: bool,
 ) -> Result<Encoded, CodecError> {
-    let mut out = Encoded {
-        root: ObjectId::from_bytes([0; 32]),
-        sealed: BTreeMap::new(),
-        digests: BTreeMap::new(),
-        plaintexts: BTreeMap::new(),
-        reachable: BTreeSet::new(),
-        chunks: BTreeMap::new(),
-        fresh_contents: BTreeSet::new(),
-    };
-    let folder = *crypto.folder();
-    let mut ids: BTreeMap<ItemId, ObjectId> = BTreeMap::new();
-    // Children before their parents, so every child ID is known when its parent is encoded:
-    // the breadth-first order reversed, O(n) (security review M3; the depth of every directory
-    // was O(n x depth)).
-    let mut order = tree.dirs_top_down();
-    order.reverse();
-    order.push(ROOT);
-    for dir in order {
-        let mut entries = Vec::new();
-        for child in tree.children(&dir) {
-            let node = tree.get(child).ok_or(CodecError::Inconsistent)?;
-            let entry = match &node.kind {
-                NodeKind::Directory => DirectoryEntry {
-                    name: node.name.clone(),
-                    item: *child,
-                    kind: EntryKind::Directory,
-                    child: *ids.get(child).ok_or(CodecError::Inconsistent)?,
-                    size: 0,
-                    mtime_ms: 0,
-                    flags: EntryFlags::NONE,
-                    conflict_of: node.conflict_of,
-                },
-                NodeKind::File(v) => {
-                    let manifest =
-                        encode_manifest(v, crypto, store, &folder, entropy, fresh, &mut out)?;
-                    DirectoryEntry {
-                        name: node.name.clone(),
-                        item: *child,
-                        kind: EntryKind::File,
-                        child: manifest,
-                        size: v.size,
-                        mtime_ms: v.mtime_ms,
-                        flags: EntryFlags::executable(v.executable),
-                        conflict_of: node.conflict_of,
-                    }
-                }
-            };
-            entries.push(entry);
-        }
-        let plaintext = DirectoryNode::new(entries)?.encode()?;
-        let id = put_object(
-            ObjectType::DirectoryNode,
-            &plaintext,
-            crypto,
-            store,
-            &folder,
-            entropy,
-            fresh,
-            &mut out,
-        )?;
-        if dir == ROOT {
-            out.root = id;
-        } else {
-            ids.insert(dir, id);
+    let mut encoding = Encoding::new(tree, fresh);
+    loop {
+        if let Some(out) = encoding.step(tree, crypto, store, entropy, &mut || false)? {
+            return Ok(out);
         }
     }
-    Ok(out)
+}
+
+/// Entries an [`Encoding`] takes between two looks at its caller's stop condition: a look costs
+/// a clock read, an entry a few microseconds (a chunk list and an object ID from the index).
+const ENCODE_STEP_ENTRIES: usize = 64;
+
+/// An encoding of a tree that goes on across calls of [`Encoding::step`], so the encoding of a
+/// large tree (2.4 to 2.7 s at 184,000 files with the real index,
+/// `docs/wiki/raw/2026-12-03-stepwise-planning-measurement.md`) can stop for a waiting command
+/// and go on later (ADR 0001, amendment "large folders planned in steps"). [`encode`] runs the
+/// same steps without a stop, so a stepwise encoding of an unchanged tree against an unchanged
+/// index gives what [`encode`] gives.
+///
+/// Every call must pass the tree the encoding was made for, unchanged: the caller keys a kept
+/// encoding by the tree's edition. The index may gain chunk lists and object IDs between two
+/// calls (an upload, a scan of another file), which only means an object found known instead of
+/// sealed again or the other way round; both name the same plaintext.
+#[derive(Debug)]
+pub struct Encoding {
+    fresh: bool,
+    /// The directories to encode, children before their parents and the root last: the
+    /// breadth-first order reversed, O(n) (security review M3; the depth of every directory was
+    /// O(n x depth)).
+    order: Vec<ItemId>,
+    /// The position in `order` of the directory under way.
+    next: usize,
+    /// The directory under way: its children, how many of them are encoded, and their entries.
+    current: Option<(Vec<ItemId>, usize, Vec<DirectoryEntry>)>,
+    /// The node IDs of the directories encoded so far.
+    ids: BTreeMap<ItemId, ObjectId>,
+    out: Encoded,
+}
+
+impl Encoding {
+    /// An encoding of `tree` that has not started yet; `fresh` as in [`encode_fresh`].
+    pub fn new(tree: &Tree, fresh: bool) -> Self {
+        let mut order = tree.dirs_top_down();
+        order.reverse();
+        order.push(ROOT);
+        Self {
+            fresh,
+            order,
+            next: 0,
+            current: None,
+            ids: BTreeMap::new(),
+            out: Encoded {
+                root: ObjectId::from_bytes([0; 32]),
+                sealed: BTreeMap::new(),
+                digests: BTreeMap::new(),
+                plaintexts: BTreeMap::new(),
+                reachable: BTreeSet::new(),
+                chunks: BTreeMap::new(),
+                chunk_generations: BTreeMap::new(),
+                fresh_contents: BTreeSet::new(),
+            },
+        }
+    }
+
+    /// Goes on with the encoding of `tree` until it is done (`Some` with the result) or `stop`
+    /// says so (`None`; the next call goes on from there). `stop` is asked after every
+    /// [`ENCODE_STEP_ENTRIES`] entries and after every directory, so each call does some work.
+    pub fn step(
+        &mut self,
+        tree: &Tree,
+        crypto: &FolderCrypto,
+        store: &dyn Store,
+        entropy: &mut dyn Entropy,
+        stop: &mut dyn FnMut() -> bool,
+    ) -> Result<Option<Encoded>, CodecError> {
+        let folder = *crypto.folder();
+        while let Some(&dir) = self.order.get(self.next) {
+            let (children, done, entries) = self.current.get_or_insert_with(|| {
+                let children: Vec<ItemId> = tree.children(&dir).copied().collect();
+                let entries = Vec::with_capacity(children.len());
+                (children, 0, entries)
+            });
+            let mut taken = 0usize;
+            while let Some(child) = children.get(*done) {
+                if taken == ENCODE_STEP_ENTRIES {
+                    if stop() {
+                        return Ok(None);
+                    }
+                    taken = 0;
+                }
+                let node = tree.get(child).ok_or(CodecError::Inconsistent)?;
+                let entry = match &node.kind {
+                    NodeKind::Directory => DirectoryEntry {
+                        name: node.name.clone(),
+                        item: *child,
+                        kind: EntryKind::Directory,
+                        child: *self.ids.get(child).ok_or(CodecError::Inconsistent)?,
+                        size: 0,
+                        mtime_ms: 0,
+                        flags: EntryFlags::NONE,
+                        conflict_of: node.conflict_of,
+                    },
+                    NodeKind::File(v) => {
+                        let manifest = encode_manifest(
+                            v,
+                            crypto,
+                            store,
+                            &folder,
+                            entropy,
+                            self.fresh,
+                            &mut self.out,
+                        )?;
+                        DirectoryEntry {
+                            name: node.name.clone(),
+                            item: *child,
+                            kind: EntryKind::File,
+                            child: manifest,
+                            size: v.size,
+                            mtime_ms: v.mtime_ms,
+                            flags: EntryFlags::executable(v.executable),
+                            conflict_of: node.conflict_of,
+                        }
+                    }
+                };
+                entries.push(entry);
+                *done += 1;
+                taken += 1;
+            }
+            let entries = self
+                .current
+                .take()
+                .map(|(_, _, entries)| entries)
+                .unwrap_or_default();
+            let plaintext = DirectoryNode::new(entries)?.encode()?;
+            let id = put_object(
+                ObjectType::DirectoryNode,
+                &plaintext,
+                crypto,
+                store,
+                &folder,
+                entropy,
+                self.fresh,
+                &mut self.out,
+            )?;
+            if dir == ROOT {
+                self.out.root = id;
+            } else {
+                self.ids.insert(dir, id);
+            }
+            self.next += 1;
+            if self.next < self.order.len() && stop() {
+                return Ok(None);
+            }
+        }
+        let done = Self::new(&Tree::new(), self.fresh);
+        Ok(Some(std::mem::replace(self, done).out))
+    }
+
+    /// The directories encoded so far and the directories of the tree, for progress and tests.
+    pub fn progress(&self) -> (usize, usize) {
+        (self.next, self.order.len())
+    }
 }
 
 fn encode_manifest(
@@ -306,6 +406,7 @@ fn encode_manifest(
                 .chunk_list(folder, &v.content)?
                 .ok_or(CodecError::UnknownContent)?;
             out.chunks.insert(v.content, list.chunks.clone());
+            out.chunk_generations.insert(v.content, list.generation);
             list.chunks
         }
     };
@@ -890,15 +991,33 @@ pub fn remember_uploaded(
     folder: &FolderId,
     store: &mut dyn Store,
 ) -> Result<(), StoreError> {
-    for (id, digest) in &encoded.digests {
-        store.put_object_for(folder, digest, id)?;
+    remember_some(encoded, folder, store, &|_| true)
+}
+
+/// [`remember_uploaded`] for the objects of `encoded` that `wanted` names, in one write
+/// ([`Store::put_uploaded`]).
+pub fn remember_some(
+    encoded: &Encoded,
+    folder: &FolderId,
+    store: &mut dyn Store,
+    wanted: &dyn Fn(&ObjectId) -> bool,
+) -> Result<(), StoreError> {
+    let objects: Vec<([u8; 32], ObjectId)> = encoded
+        .digests
+        .iter()
+        .filter(|(id, _)| wanted(id))
+        .map(|(id, digest)| (*digest, *id))
+        .collect();
+    let plaintexts: Vec<(ObjectId, &[u8])> = encoded
+        .plaintexts
+        .iter()
+        .filter(|(id, _)| wanted(id))
+        .map(|(id, plaintext)| (*id, plaintext.as_slice()))
+        .collect();
+    if objects.is_empty() && plaintexts.is_empty() {
+        return Ok(());
     }
-    for (id, plaintext) in &encoded.plaintexts {
-        if store.put_plaintext(folder, id, plaintext).is_err() {
-            break;
-        }
-    }
-    Ok(())
+    store.put_uploaded(folder, &objects, &plaintexts)
 }
 
 #[cfg(test)]
@@ -906,6 +1025,172 @@ mod tests {
     use super::*;
     use crate::names::tests::Rng;
     use std::collections::HashMap;
+
+    /// A folder's keys, and a tree of `dirs` directories with `files` files each whose chunk
+    /// lists are in a new index; every tenth directory's node is known to the index as uploaded.
+    fn encodable(dirs: u32, files: u32) -> (FolderCrypto, crate::memory::MemStore, Tree) {
+        use crate::ports::Store as _;
+        let account = AccountId::from_bytes([1; 16]);
+        let folder = FolderId::from_bytes([2; 16]);
+        let ring = FolderKeyRing::new(folder, 1, &mut crate::memory::SeededRandom::new(9)).unwrap();
+        let crypto = FolderCrypto::new(&account, &ring, Generation(1)).unwrap();
+        let mut store = crate::memory::MemStore::new();
+        let item = |d: u32, f: u32| {
+            let mut b = [0u8; 16];
+            b[..4].copy_from_slice(&d.to_be_bytes());
+            b[4..8].copy_from_slice(&f.to_be_bytes());
+            b[15] = 1;
+            ItemId::from_bytes(b)
+        };
+        let mut tree = Tree::new();
+        for d in 0..dirs {
+            let dir = item(d, u32::MAX);
+            tree.insert(dir, Node::dir(ROOT, format!("d{d}")));
+            for f in 0..files {
+                let mut key = [0u8; 32];
+                key[..4].copy_from_slice(&d.to_be_bytes());
+                key[4..8].copy_from_slice(&f.to_be_bytes());
+                let content = ContentKey(key);
+                let list = ChunkList {
+                    generation: Some(1),
+                    chunks: vec![ObjectId::from_bytes(key)],
+                };
+                store.put_chunk_list(&folder, &content, &list).unwrap();
+                let version = FileVersion {
+                    size: 10,
+                    mtime_ms: 1_000,
+                    executable: false,
+                    content,
+                };
+                tree.insert(item(d, f), Node::file(dir, format!("f{f}"), version));
+            }
+        }
+        // Known nodes are taken from the index instead of sealed again, in steps as at once.
+        let whole = encode(
+            &tree,
+            &crypto,
+            &store,
+            &mut crate::memory::SeededRandom::new(1),
+        )
+        .unwrap();
+        for (id, digest) in whole.digests.iter().step_by(10) {
+            store.put_object_for(&folder, digest, id).unwrap();
+        }
+        (crypto, store, tree)
+    }
+
+    fn same_encoding(a: &Encoded, b: &Encoded) {
+        assert_eq!(a.root, b.root);
+        assert_eq!(a.reachable, b.reachable);
+        // The sealed bytes carry a nonce each; their IDs are keyed hashes of the plaintexts.
+        assert_eq!(
+            a.sealed.keys().collect::<Vec<_>>(),
+            b.sealed.keys().collect::<Vec<_>>()
+        );
+        assert_eq!(a.digests, b.digests);
+        assert_eq!(a.plaintexts, b.plaintexts);
+        assert_eq!(a.chunks, b.chunks);
+        assert_eq!(a.chunk_generations, b.chunk_generations);
+        assert_eq!(a.fresh_contents, b.fresh_contents);
+    }
+
+    /// An encoding stopped at every point it may stop at and carried on gives what the encoding
+    /// in one piece gives (ADR 0001, amendment "large folders planned in steps"): the same root,
+    /// objects, chunks and caches. Each step does some work, and a directory with more entries
+    /// than a step takes is cut inside.
+    #[test]
+    fn an_encoding_stopped_at_every_point_equals_the_encoding_at_once() {
+        let (crypto, store, tree) = encodable(12, 150);
+        let whole = encode(
+            &tree,
+            &crypto,
+            &store,
+            &mut crate::memory::SeededRandom::new(5),
+        )
+        .unwrap();
+        for fresh in [false, true] {
+            let whole = if fresh {
+                encode_fresh(
+                    &tree,
+                    &crypto,
+                    &store,
+                    &mut crate::memory::SeededRandom::new(5),
+                )
+                .unwrap()
+            } else {
+                whole.clone()
+            };
+            let mut encoding = Encoding::new(&tree, fresh);
+            let mut entropy = crate::memory::SeededRandom::new(5);
+            let mut steps = 0usize;
+            let sliced = loop {
+                let before = encoding.progress();
+                steps += 1;
+                if let Some(done) = encoding
+                    .step(&tree, &crypto, &store, &mut entropy, &mut || true)
+                    .unwrap()
+                {
+                    break done;
+                }
+                assert!(steps < 10_000, "the encoding does not get on");
+                assert!(encoding.progress() >= before);
+            };
+            same_encoding(&sliced, &whole);
+            // 13 directories, each of the 12 with 150 entries cut into three steps.
+            assert!(steps > 13 * 2, "{steps} steps");
+        }
+        let fresh = encode_fresh(
+            &tree,
+            &crypto,
+            &store,
+            &mut crate::memory::SeededRandom::new(5),
+        )
+        .unwrap();
+        assert!(
+            whole.sealed.len() < fresh.sealed.len(),
+            "some objects were known to the index"
+        );
+    }
+
+    /// An encoding with a deadline stops soon after it, and the steps together give the whole
+    /// encoding: the small form of the large measurement in `tests/throughput_bench.rs`
+    /// (`command_latency`).
+    #[test]
+    fn an_encoding_stops_at_its_deadline_and_goes_on() {
+        let (crypto, store, tree) = encodable(40, 500);
+        let whole = encode(
+            &tree,
+            &crypto,
+            &store,
+            &mut crate::memory::SeededRandom::new(6),
+        )
+        .unwrap();
+        let mut encoding = Encoding::new(&tree, false);
+        let mut entropy = crate::memory::SeededRandom::new(6);
+        let (mut steps, mut longest) = (0usize, std::time::Duration::ZERO);
+        let sliced = loop {
+            steps += 1;
+            let began = std::time::Instant::now();
+            let deadline = began + std::time::Duration::from_millis(2);
+            let mut stop = || std::time::Instant::now() >= deadline;
+            let done = encoding
+                .step(&tree, &crypto, &store, &mut entropy, &mut stop)
+                .unwrap();
+            longest = longest.max(began.elapsed());
+            if let Some(done) = done {
+                break done;
+            }
+            assert!(steps < 100_000);
+        };
+        same_encoding(&sliced, &whole);
+        assert!(steps > 1, "20,000 files in one step of 2 ms");
+        // A step overshoots its deadline by at most one slice of entries or one directory node;
+        // the bound is loose for a loaded machine and an unoptimized build.
+        assert!(
+            longest < std::time::Duration::from_millis(250),
+            "the longest step took {longest:?}"
+        );
+    }
 
     /// Objects in memory, with a count of every read.
     #[derive(Default)]

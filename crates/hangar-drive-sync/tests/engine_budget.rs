@@ -18,8 +18,9 @@ use hangar_drive_sync::folder::ReanchorOutcome;
 use hangar_drive_sync::memory::{
     FsCall, MemFs, MemServer, MemStore, SeededRandom, ServerState, SharedClock, SharedKeychain,
 };
+use hangar_drive_sync::plan_job::JobGate;
 use hangar_drive_sync::ports::{ChunkList, Clock, FileSystem, ServerApi, Store};
-use hangar_drive_sync::tree::ContentKey;
+use hangar_drive_sync::tree::{ContentKey, Node, ROOT};
 
 type Disks = Rc<RefCell<BTreeMap<PathBuf, Arc<MemFs>>>>;
 
@@ -1167,6 +1168,58 @@ mod rounds {
         assert!(report.published, "the hashed part went out");
         assert!(!report.in_sync, "in sync while files wait for their hash");
     }
+
+    /// The nodes and manifests of an upload across rounds are in the index once they land, not
+    /// only with the commit, so the encoding of the next plan finds them there and seals none
+    /// of them again; the upload ends with every object sent once (acceptance review of the
+    /// stepwise planning, N4).
+    #[test]
+    fn landed_objects_are_in_the_index_before_the_commit_and_the_next_plan_seals_none_again() {
+        use hangar_drive_protocol::ids::ObjectId;
+        use std::collections::BTreeSet;
+        let clock = SharedClock::at(1_795_651_200_000);
+        let (server, mut d0, _d1) = setup(&clock);
+        for i in 0..60 {
+            d0.fs
+                .user_write(&p(&format!("f{i:02}.txt")), format!("file {i}").as_bytes());
+        }
+        server.borrow_mut().put_cost = Some(clock.cost(100, Duration::ZERO));
+        let mut rounds = 0;
+        while d0.store.object_ids(&FOLDER).is_empty() {
+            round(&mut d0, &clock, Some(1000));
+            clock.advance(1_000);
+            rounds += 1;
+            assert!(rounds < 100, "no node or manifest landed");
+        }
+        assert_eq!(server.borrow().head(&FOLDER), None, "before the commit");
+        let landed = d0.store.object_ids(&FOLDER);
+        let uploaded: BTreeSet<ObjectId> = server.borrow().object_puts.keys().copied().collect();
+        assert!(landed.is_subset(&uploaded));
+        let crypto = d0.account.folder_crypto(&FOLDER, None).unwrap();
+        let encoded =
+            hangar_drive_sync::codec::encode(d0.folder.local(), &crypto, &d0.store, &mut d0.rng)
+                .unwrap();
+        assert!(landed.iter().all(|id| encoded.reachable.contains(id)));
+        assert!(
+            landed.iter().all(|id| !encoded.sealed.contains_key(id)),
+            "the next plan seals landed objects again"
+        );
+        server.borrow_mut().put_cost = None;
+        while server.borrow().head(&FOLDER).is_none() {
+            round(&mut d0, &clock, Some(1000));
+            clock.advance(1_000);
+            rounds += 1;
+            assert!(rounds < 200, "the upload did not finish");
+        }
+        let most = server
+            .borrow()
+            .object_puts
+            .values()
+            .copied()
+            .max()
+            .unwrap_or(0);
+        assert_eq!(most, 1, "an object was uploaded twice");
+    }
 }
 
 /// A server that takes a second per object (measured on a slow server, 2026-11-28): the
@@ -1926,4 +1979,787 @@ fn a_dropped_scan_counts_no_failed_hash() {
     core.tick();
     assert!(!core.scan_pending(&id));
     assert_eq!(core.hash_failures(&id), 1, "one scan ended, one failure");
+}
+
+/// Raises a command at the first disk access of every pass of `core`, which waits until the test
+/// takes it from the returned slot (the engine runs it then).
+fn a_command_in_every_pass(fs: &MemFs, core: &EngineCore) -> Raised {
+    let slot = Raised::default();
+    let (raised, interrupt) = (Arc::clone(&slot), core.interrupt());
+    fs.set_call_hook(Some(Box::new(move |_, _| {
+        let mut waiting = raised.lock().unwrap();
+        if waiting.is_none() {
+            *waiting = Some(interrupt.raise());
+        }
+    })));
+    slot
+}
+
+/// A folder of `dirs` directories whose first round stopped in its plan for a waiting command,
+/// with a command still raised in every pass.
+fn stopped_in_its_plan(dirs: usize) -> (World, EngineCore, FolderId, Arc<MemFs>, Raised) {
+    let (world, mut core, folder, fs, _) = folder_of_directories(dirs);
+    core.set_thread_items(0);
+    let slot = a_command_in_every_pass(&fs, &core);
+    let id = folder.to_string();
+    let mut passes = 0;
+    while !core.plan_pending(&id) {
+        core.tick();
+        drop(slot.lock().unwrap().take());
+        passes += 1;
+        assert!(passes < 2_000, "the round never got to its plan");
+    }
+    assert!(!core.scan_pending(&id), "the scan ended before the plan");
+    (world, core, folder, fs, slot)
+}
+
+/// A command that comes while a round plans a large folder stops the plan at once (the merge
+/// goes on on its thread, the encoding stops after a directory or a slice of entries), with
+/// nothing sent; the next passes go on with the kept plan instead of planning again, so the
+/// folder gets up to date while commands keep coming. Before, the plan and encoding of 140,000
+/// items held a command for 3 to 7 s
+/// (`docs/wiki/raw/2026-12-01-command-latency-measurement.md`).
+#[test]
+fn a_waiting_command_stops_the_plan_and_the_next_passes_go_on_with_it() {
+    const DIRS: usize = 30;
+    let (world, mut core, folder, fs, slot) = stopped_in_its_plan(DIRS);
+    assert_eq!(
+        world.shared.borrow().head(&folder),
+        None,
+        "nothing went out"
+    );
+    assert_eq!(world.objects(&folder).1, 0, "nothing was uploaded");
+    assert!(core.has_more_work(), "the plan goes on in the next pass");
+    // A pass encodes at least a directory of the kept plan: a plan made afresh in every pass
+    // would never get past the first one.
+    let mut passes = 0;
+    while world.shared.borrow().head(&folder).is_none() {
+        core.tick();
+        drop(slot.lock().unwrap().take());
+        passes += 1;
+        assert!(passes < 2_000, "the kept plan did not get on");
+    }
+    fs.set_call_hook(None);
+    sync_to_the_end(&world, &mut core);
+    assert!(!core.plan_pending(&folder.to_string()));
+    assert_eq!(core.snapshot().folders[0].file_count, Some(2 * DIRS as u64));
+    assert_eq!(world.objects(&folder).0, 1, "an object was uploaded twice");
+}
+
+/// The person's change drops a plan kept part way (here: pausing the folder), and the plan made
+/// afresh takes what changed meanwhile: nothing planned from the old state goes out, nothing is
+/// lost.
+#[test]
+fn a_persons_change_drops_a_kept_plan_and_nothing_is_lost() {
+    const DIRS: usize = 30;
+    let (world, mut core, folder, fs, slot) = stopped_in_its_plan(DIRS);
+    let id = folder.to_string();
+    fs.set_call_hook(None);
+    drop(slot.lock().unwrap().take());
+    core.set_folder_paused(&id, true).unwrap();
+    assert!(!core.plan_pending(&id), "a pause lets the plan go");
+    core.set_folder_paused(&id, false).unwrap();
+    assert!(fs.user_write(&p(&["late.txt"]), b"written during the pause"));
+    assert!(fs.user_delete(&p(&["d03", "f1.txt"])));
+    sync_to_the_end(&world, &mut core);
+    let head = core.get_timeline(&id, 1).unwrap().entries[0].id.clone();
+    let paths: Vec<String> = core
+        .get_tree_at(&id, &head)
+        .unwrap()
+        .nodes
+        .into_iter()
+        .map(|n| n.path)
+        .filter(|p| p.ends_with(".txt"))
+        .collect();
+    assert_eq!(paths.len(), 2 * DIRS, "{paths:?}");
+    assert!(paths.iter().any(|p| p.ends_with("late.txt")));
+    assert!(!paths
+        .iter()
+        .any(|p| p.contains("d03") && p.ends_with("f1.txt")));
+}
+
+/// Files that change on disk while a plan is kept go up as they are now: the kept plan goes out
+/// as planned, and the scan of the round after it reads the changes (the executor never
+/// overwrites or deletes what changed since the scan). A second device gets the new bytes, and
+/// a file deleted meanwhile is gone there too.
+#[test]
+fn files_changed_while_a_plan_is_kept_go_up_as_they_are_now() {
+    const DIRS: usize = 30;
+    let (world, mut core, folder, fs, slot) = stopped_in_its_plan(DIRS);
+    let new = b"rewritten while the plan was kept".to_vec();
+    assert!(fs.user_write(&p(&["d07", "f0.txt"]), &new));
+    assert!(fs.user_delete(&p(&["d08", "f1.txt"])));
+    fs.set_call_hook(None);
+    drop(slot.lock().unwrap().take());
+    sync_to_the_end(&world, &mut core);
+    assert_eq!(
+        as_second_device_sees(&world, &mut core, &folder, &["d07", "f0.txt"]),
+        Some(new)
+    );
+    let b = world.disk("mem:/b/Docs");
+    assert_eq!(b.read_all(&p(&["d08", "f1.txt"])), None);
+    assert_eq!(
+        b.read_all(&p(&["d08", "f0.txt"])),
+        Some(b"file 0 of directory 8".to_vec())
+    );
+}
+
+/// One pass of `core` with a command raised at its first file system call
+/// ([`a_command_in_every_pass`]).
+fn tick_with_a_command(core: &mut EngineCore, slot: &Raised) {
+    core.tick();
+    drop(slot.lock().unwrap().take());
+}
+
+/// The files and directories of the folder's newest timeline entry, by path.
+fn paths_at_head(core: &mut EngineCore, folder: &FolderId) -> Vec<String> {
+    let id = folder.to_string();
+    let head = core.get_timeline(&id, 1).unwrap().entries[0].id.clone();
+    let mut paths: Vec<String> = core
+        .get_tree_at(&id, &head)
+        .unwrap()
+        .nodes
+        .into_iter()
+        .map(|n| n.path)
+        .collect();
+    paths.sort();
+    paths
+}
+
+/// A folder of `dirs` directories whose first scan stopped for a waiting command while its items
+/// are identified on their thread, held there by the closed gate it returns, with a command
+/// still raised in every pass.
+fn stopped_in_its_identification(
+    dirs: usize,
+) -> (World, EngineCore, FolderId, Arc<MemFs>, Raised, JobGate) {
+    let (world, mut core, folder, fs, _) = folder_of_directories(dirs);
+    let gate = JobGate::closed();
+    core.set_job_gate(gate.clone());
+    core.set_thread_items(0);
+    let slot = a_command_in_every_pass(&fs, &core);
+    let id = folder.to_string();
+    let mut passes = 0;
+    while !core.identify_pending(&id) {
+        tick_with_a_command(&mut core, &slot);
+        passes += 1;
+        assert!(passes < 2_000, "the scan never got to its identification");
+    }
+    (world, core, folder, fs, slot, gate)
+}
+
+/// The items of a scan are identified on a thread of their own while commands keep coming: the
+/// scan is kept at its identification across passes with nothing sent, and once the thread is
+/// through the folder goes up exactly as one whose items were identified in the round that
+/// walked it. Before, identifying 184,000 entries held a command for 0.5 to 1.3 s
+/// (`docs/wiki/raw/2026-12-03-stepwise-planning-measurement.md`).
+#[test]
+fn items_identified_on_their_thread_across_passes_are_the_items_identified_at_once() {
+    const DIRS: usize = 30;
+    let (world, mut core, folder, _, _) = folder_of_directories(DIRS);
+    sync_to_the_end(&world, &mut core);
+    let at_once = paths_at_head(&mut core, &folder);
+    let files = at_once.iter().filter(|p| p.ends_with(".txt")).count();
+    assert_eq!(files, 2 * DIRS);
+
+    let (world, mut core, folder, fs, slot, gate) = stopped_in_its_identification(DIRS);
+    let id = folder.to_string();
+    for _ in 0..5 {
+        tick_with_a_command(&mut core, &slot);
+        assert!(core.identify_pending(&id), "the identification is kept");
+    }
+    assert_eq!(
+        world.shared.borrow().head(&folder),
+        None,
+        "nothing went out"
+    );
+    fs.set_call_hook(None);
+    gate.open();
+    sync_to_the_end(&world, &mut core);
+    assert!(!core.scan_pending(&id));
+    assert_eq!(paths_at_head(&mut core, &folder), at_once);
+    assert_eq!(world.objects(&folder).0, 1, "an object was uploaded twice");
+    assert_eq!(
+        as_second_device_sees(&world, &mut core, &folder, &["d12", "f1.txt"]),
+        Some(b"file 1 of directory 12".to_vec())
+    );
+}
+
+/// The person's change drops an identification kept part way (here: pausing the folder), and
+/// its result, which comes after, is never taken: the scan starts afresh and takes what changed
+/// meanwhile, nothing of the old state goes out, nothing is lost.
+#[test]
+fn a_persons_change_drops_a_kept_identification_and_nothing_is_lost() {
+    const DIRS: usize = 30;
+    let (world, mut core, folder, fs, _, gate) = stopped_in_its_identification(DIRS);
+    let id = folder.to_string();
+    fs.set_call_hook(None);
+    core.set_folder_paused(&id, true).unwrap();
+    assert!(
+        !core.identify_pending(&id) && !core.scan_pending(&id),
+        "a pause lets the identification go"
+    );
+    core.set_folder_paused(&id, false).unwrap();
+    assert!(fs.user_write(&p(&["late.txt"]), b"written during the pause"));
+    assert!(fs.user_delete(&p(&["d03", "f1.txt"])));
+    // The dropped thread finishes now, after the change; its result has no one to go to.
+    gate.open();
+    sync_to_the_end(&world, &mut core);
+    let paths = paths_at_head(&mut core, &folder);
+    let files: Vec<&String> = paths.iter().filter(|p| p.ends_with(".txt")).collect();
+    assert_eq!(files.len(), 2 * DIRS, "{files:?}");
+    assert!(files.iter().any(|p| p.ends_with("late.txt")));
+    assert!(!files
+        .iter()
+        .any(|p| p.contains("d03") && p.ends_with("f1.txt")));
+    assert_eq!(world.objects(&folder).0, 1, "an object was uploaded twice");
+}
+
+/// Every item of a stored tree has its directory, and no directory holds two items of one name
+/// (case folded).
+fn assert_a_valid_tree(nodes: &[(ItemId, Node)]) {
+    let ids: std::collections::BTreeSet<ItemId> = nodes.iter().map(|(id, _)| *id).collect();
+    let mut names = std::collections::BTreeSet::new();
+    for (id, node) in nodes {
+        assert!(
+            node.parent == ROOT || ids.contains(&node.parent),
+            "{id:?} without its directory"
+        );
+        assert!(
+            names.insert((node.parent, node.name.to_lowercase())),
+            "two items named {} in one directory",
+            node.name
+        );
+    }
+}
+
+/// A folder of `dirs` directories of two files on a device of `world` with the index `store`,
+/// whose first scan stopped between two transactions that store its new items ahead of its
+/// local tree, with a command still raised in every pass.
+fn stopped_while_its_scan_end_stores(
+    world: &World,
+    keys: &SharedKeychain,
+    store: &MemStore,
+    dirs: usize,
+) -> (EngineCore, FolderId, Arc<MemFs>, Raised) {
+    let mut core = world.device(1, keys, store);
+    core.set_scan_yield_ms(0);
+    core.set_save_step_items(8);
+    core.set_thread_items(0);
+    let folder = account_with_files(world, &mut core, 0);
+    let fs = world.disk("mem:/a/Docs");
+    for d in 0..dirs {
+        let dir = format!("d{d:02}");
+        assert!(fs.user_mkdir(std::slice::from_ref(&dir)));
+        for f in 0..2 {
+            let content = format!("file {f} of directory {d}");
+            assert!(fs.user_write(&[dir.clone(), format!("f{f}.txt")], content.as_bytes()));
+        }
+    }
+    let slot = a_command_in_every_pass(&fs, &core);
+    let id = folder.to_string();
+    let mut passes = 0;
+    loop {
+        tick_with_a_command(&mut core, &slot);
+        if let Some((written, all)) = core.scan_end_pending(&id) {
+            if written > 0 && written < all {
+                break;
+            }
+        }
+        passes += 1;
+        assert!(passes < 2_000, "the scan never stored part of its tree");
+    }
+    (core, folder, fs, slot)
+}
+
+/// The end of a large scan stores the new items of its tree in short transactions across
+/// passes, before it takes the tree. The app ending between two leaves an index whose local
+/// tree is valid (every item below its directory, no name twice), and the restart syncs every
+/// file exactly once. Before, the end of a scan of 184,000 files stored the tree in one
+/// transaction of about 1 s on the engine thread
+/// (`docs/wiki/raw/2026-12-03-stepwise-planning-measurement.md`).
+#[test]
+fn an_app_that_ends_while_a_scan_stores_its_tree_leaves_a_valid_index() {
+    const DIRS: usize = 30;
+    let world = World::new(SharedClock::at(START_MS));
+    let keys = SharedKeychain::default();
+    let store = MemStore::new();
+    let (core, folder, fs, _slot) = stopped_while_its_scan_end_stores(&world, &keys, &store, DIRS);
+    assert_eq!(
+        world.shared.borrow().head(&folder),
+        None,
+        "nothing went out"
+    );
+    // The app ends here, without the save after the scan.
+    drop(core);
+    fs.set_call_hook(None);
+    let stored = store.load_folder(&folder).unwrap().unwrap();
+    assert_a_valid_tree(&stored.local);
+    assert!(
+        !stored.local.is_empty() && stored.local.len() < 3 * DIRS,
+        "part of the tree: {}",
+        stored.local.len()
+    );
+
+    let mut core = world.device(1, &keys, &store);
+    sync_to_the_end(&world, &mut core);
+    let paths = paths_at_head(&mut core, &folder);
+    assert_eq!(
+        paths.iter().filter(|p| p.ends_with(".txt")).count(),
+        2 * DIRS
+    );
+    assert_eq!(world.objects(&folder).0, 1, "an object was uploaded twice");
+    let stored = store.load_folder(&folder).unwrap().unwrap();
+    assert_a_valid_tree(&stored.local);
+    assert_eq!(stored.local.len(), paths.len());
+}
+
+/// A scan end whose next piece the index refuses keeps nothing, and the files the watcher
+/// reported for that scan still go up in the next rounds: the scan took their paths, and a
+/// failed round makes the folder's next scan a full one (`EngineCore::tick`, finding E2E-2).
+/// Without that, they would wait for the hourly full scan (acceptance review of the stepwise
+/// planning, follow-up).
+#[test]
+fn a_piece_the_index_refuses_leaves_the_reported_paths_for_the_next_scan() {
+    const DIRS: usize = 30;
+    let world = World::new(SharedClock::at(START_MS));
+    let keys = SharedKeychain::default();
+    let store = MemStore::new();
+    let mut core = world.device(1, &keys, &store);
+    let folder = account_with_files(&world, &mut core, 2);
+    let id = folder.to_string();
+    sync_to_the_end(&world, &mut core);
+    core.set_scan_yield_ms(0);
+    core.set_save_step_items(8);
+    core.set_thread_items(0);
+    let fs = world.disk("mem:/a/Docs");
+    for d in 0..DIRS {
+        let dir = format!("d{d:02}");
+        assert!(fs.user_mkdir(std::slice::from_ref(&dir)));
+        for f in 0..2 {
+            let content = format!("file {f} of directory {d}");
+            assert!(fs.user_write(&[dir.clone(), format!("f{f}.txt")], content.as_bytes()));
+        }
+    }
+    let slot = a_command_in_every_pass(&fs, &core);
+    let mut passes = 0;
+    loop {
+        tick_with_a_command(&mut core, &slot);
+        if let Some((written, all)) = core.scan_end_pending(&id) {
+            if written > 0 && written < all {
+                break;
+            }
+        }
+        passes += 1;
+        assert!(passes < 2_000, "the scan never stored part of its tree");
+    }
+    fs.set_call_hook(None);
+    drop(slot.lock().unwrap().take());
+    store.fail_folder_saves(1);
+    core.tick();
+    assert_eq!(core.scan_end_pending(&id), None, "the failed end was kept");
+    world.clock.advance(20_000);
+    core.tick();
+    sync_to_the_end(&world, &mut core);
+    let paths = paths_at_head(&mut core, &folder);
+    assert_eq!(
+        paths.iter().filter(|p| p.ends_with(".txt")).count(),
+        2 + 2 * DIRS,
+        "the reported files did not go up"
+    );
+    let stored = store.load_folder(&folder).unwrap().unwrap();
+    assert_a_valid_tree(&stored.local);
+}
+
+/// The person's change drops a scan end that stored part of its tree ahead (here: pausing the
+/// folder): those rows leave the index with its next write, so the scan made afresh, which
+/// finds the same files as new items again, never meets them there.
+#[test]
+fn a_dropped_scan_end_leaves_nothing_of_its_tree_in_the_index() {
+    const DIRS: usize = 30;
+    let world = World::new(SharedClock::at(START_MS));
+    let keys = SharedKeychain::default();
+    let store = MemStore::new();
+    let (mut core, folder, fs, _slot) =
+        stopped_while_its_scan_end_stores(&world, &keys, &store, DIRS);
+    let id = folder.to_string();
+    fs.set_call_hook(None);
+    core.set_folder_paused(&id, true).unwrap();
+    assert_eq!(core.scan_end_pending(&id), None, "a pause lets the scan go");
+    core.set_folder_paused(&id, false).unwrap();
+    let stored = store.load_folder(&folder).unwrap().unwrap();
+    assert!(
+        stored.local.is_empty(),
+        "{} rows stayed",
+        stored.local.len()
+    );
+    sync_to_the_end(&world, &mut core);
+    let stored = store.load_folder(&folder).unwrap().unwrap();
+    assert_a_valid_tree(&stored.local);
+    // The tree the person sees, item for item: no row of the dropped scan stayed beside it.
+    assert_eq!(stored.local.len(), paths_at_head(&mut core, &folder).len());
+    assert_eq!(world.objects(&folder).0, 1, "an object was uploaded twice");
+}
+
+/// The person's change drops a scan end that stored part of its tree ahead (here: pausing the
+/// folder), and the write that stores the change takes those rows out of the index with it: an
+/// app that ends right after leaves none of them (security review of the stepwise planning,
+/// N1). Before, they stayed until the folder's next write.
+#[test]
+fn a_persons_change_takes_the_rows_of_a_dropped_scan_end_out_in_its_own_write() {
+    const DIRS: usize = 30;
+    let world = World::new(SharedClock::at(START_MS));
+    let keys = SharedKeychain::default();
+    let store = MemStore::new();
+    let (mut core, folder, fs, _slot) =
+        stopped_while_its_scan_end_stores(&world, &keys, &store, DIRS);
+    fs.set_call_hook(None);
+    let before = store.load_folder(&folder).unwrap().unwrap().local.len();
+    assert!(before > 0, "part of the tree is stored ahead");
+    core.set_folder_paused(&folder.to_string(), true).unwrap();
+    // The app ends here.
+    drop(core);
+    let stored = store.load_folder(&folder).unwrap().unwrap();
+    assert!(
+        stored.local.is_empty(),
+        "{} of {before} rows stayed",
+        stored.local.len()
+    );
+}
+
+/// A document's start: a ZIP signature and text.
+fn document() -> Vec<u8> {
+    let mut bytes = b"PK\x03\x04".to_vec();
+    bytes.extend("a document with some words ".repeat(200).bytes());
+    bytes
+}
+
+/// Bytes that look random: a fixed pseudo random stream, nothing else.
+fn noise(len: usize) -> Vec<u8> {
+    let mut x = 0x9E37_79B9_7F4A_7C15u64;
+    (0..len)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 24) as u8
+        })
+        .collect()
+}
+
+/// A copy that looks encrypted next to a synced document is held back also when the app ends
+/// while the scan that found it stores its tree in pieces: the file is never stored ahead of
+/// its verdict, so the scan after the restart finds it new, judges it again and holds it
+/// (security review of the stepwise planning, M2). Before, its row was in the first piece, the
+/// restart took it as known and unchanged, and it went out.
+#[test]
+fn a_file_that_looks_encrypted_stays_held_when_the_app_ends_while_its_scan_stores_its_tree() {
+    const DIRS: usize = 30;
+    let world = World::new(SharedClock::at(START_MS));
+    let keys = SharedKeychain::default();
+    let store = MemStore::new();
+    let mut core = world.device(1, &keys, &store);
+    core.set_scan_yield_ms(0);
+    core.set_save_step_items(8);
+    core.set_thread_items(0);
+    let folder = account_with_files(&world, &mut core, 0);
+    let id = folder.to_string();
+    let fs = world.disk("mem:/a/Docs");
+    assert!(fs.user_write(&p(&["a.docx"]), &document()));
+    sync_to_the_end(&world, &mut core);
+    // The encrypted copy first in the scan's order, then many new files.
+    assert!(fs.user_write(&p(&["a.docx.locked"]), &noise(4096)));
+    for d in 0..DIRS {
+        let dir = format!("d{d:02}");
+        assert!(fs.user_mkdir(std::slice::from_ref(&dir)));
+        for f in 0..2 {
+            let content = format!("file {f} of directory {d}");
+            assert!(fs.user_write(&[dir.clone(), format!("f{f}.txt")], content.as_bytes()));
+        }
+    }
+    let slot = a_command_in_every_pass(&fs, &core);
+    let mut passes = 0;
+    loop {
+        tick_with_a_command(&mut core, &slot);
+        if let Some((written, all)) = core.scan_end_pending(&id) {
+            if written > 0 && written < all {
+                break;
+            }
+        }
+        passes += 1;
+        assert!(passes < 2_000, "the scan never stored part of its tree");
+    }
+    // The app ends between two pieces.
+    drop(core);
+    fs.set_call_hook(None);
+    let mut core = world.device(1, &keys, &store);
+    sync_to_the_end(&world, &mut core);
+    let paths = paths_at_head(&mut core, &folder);
+    assert_eq!(
+        paths.iter().filter(|p| p.ends_with(".txt")).count(),
+        2 * DIRS,
+        "the other files went up"
+    );
+    assert!(
+        !paths.iter().any(|p| p.ends_with("a.docx.locked")),
+        "the encrypted copy went out"
+    );
+    assert_eq!(core.snapshot().folders[0].held_count, 1);
+}
+
+/// Nodes and manifests of an upload are remembered in the index once they land. The server
+/// deletes uploads no commit names after a day; an app that starts again later finds them in
+/// the index, the server lacks them, and the upload seals them again instead of scanning again
+/// and again without ever committing (security review of the stepwise planning, M1).
+#[test]
+fn an_upload_whose_objects_the_server_dropped_after_a_day_goes_up_after_a_restart() {
+    const FILES: usize = 60;
+    let world = World::new(SharedClock::at(START_MS));
+    let keys = SharedKeychain::default();
+    let store = MemStore::new();
+    let mut core = world.device(1, &keys, &store);
+    let folder = account_with_files(&world, &mut core, FILES);
+    world.shared.borrow_mut().put_cost = Some(world.clock.cost(100, Duration::ZERO));
+    let mut passes = 0;
+    while store.object_ids(&folder).is_empty() {
+        core.tick();
+        world.clock.advance(1_000);
+        passes += 1;
+        assert!(passes < 100, "no node or manifest landed");
+    }
+    assert_eq!(world.shared.borrow().head(&folder), None, "no commit yet");
+    // The app ends; a day later the server deleted every upload no commit names.
+    drop(core);
+    world.clock.advance(25 * 60 * 60 * 1000);
+    {
+        let mut s = world.shared.borrow_mut();
+        let uploaded: std::collections::BTreeSet<ObjectId> =
+            s.object_puts.keys().copied().collect();
+        s.delete_objects(&folder, &uploaded);
+        s.put_cost = None;
+    }
+    assert_eq!(world.objects(&folder).1, 0);
+    let mut core = world.device(1, &keys, &store);
+    let mut passes = 0;
+    loop {
+        world.clock.advance(1_000);
+        core.tick();
+        passes += 1;
+        if !core.has_more_work() && core.snapshot().folders[0].status == FolderStatus::UpToDate {
+            break;
+        }
+        assert!(passes < 100, "the upload never got to its commit");
+    }
+    let (_, stored, live) = world.objects(&folder);
+    assert_eq!(stored, live, "the server holds exactly the committed tree");
+    let paths = paths_at_head(&mut core, &folder);
+    assert_eq!(paths.iter().filter(|p| p.ends_with(".txt")).count(), FILES);
+}
+
+/// An undo while a plan is kept part way runs a whole round: it scans first, so a change on the
+/// disk goes out before the undo, and the kept plan goes (acceptance review of the stepwise
+/// planning, N1). Before, the round skipped the scan for the kept plan and kept it after.
+#[test]
+fn an_undo_while_a_plan_is_kept_scans_first_and_lets_the_plan_go() {
+    const DIRS: usize = 30;
+    let (world, mut core, folder, fs, _) = folder_of_directories(DIRS);
+    let id = folder.to_string();
+    sync_to_the_end(&world, &mut core);
+    assert!(fs.user_write(&p(&["d00", "f0.txt"]), b"second version"));
+    sync_to_the_end(&world, &mut core);
+    let first = core
+        .get_timeline(&id, 20)
+        .unwrap()
+        .entries
+        .last()
+        .unwrap()
+        .id
+        .clone();
+    let hangar_drive_sync::api::RestoreOutcome::Done {
+        undo_token: Some(token),
+        ..
+    } = core.restore_file(&id, &first, "d00/f0.txt").unwrap()
+    else {
+        panic!("restore");
+    };
+    sync_to_the_end(&world, &mut core);
+    // A plan held on its thread, kept across passes.
+    let gate = JobGate::closed();
+    core.set_plan_gate(gate.clone());
+    core.set_thread_items(0);
+    assert!(fs.user_write(&p(&["d01", "f0.txt"]), b"changed"));
+    let slot = a_command_in_every_pass(&fs, &core);
+    let mut passes = 0;
+    while !core.plan_pending(&id) {
+        world.clock.advance(1_000);
+        tick_with_a_command(&mut core, &slot);
+        passes += 1;
+        assert!(passes < 2_000, "the round never got to its plan");
+    }
+    // A pass notes the change on the disk and goes on with the kept plan.
+    assert!(fs.user_write(&p(&["late.txt"]), b"written before the undo"));
+    world.clock.advance(1_000);
+    tick_with_a_command(&mut core, &slot);
+    assert!(core.plan_pending(&id));
+    fs.set_call_hook(None);
+    drop(slot.lock().unwrap().take());
+    core.undo(&token).unwrap();
+    assert!(!core.plan_pending(&id), "the kept plan stayed");
+    assert!(
+        paths_at_head(&mut core, &folder)
+            .iter()
+            .any(|p| p == "late.txt"),
+        "the change on the disk did not go out first"
+    );
+    gate.open();
+}
+
+/// A kept plan that another device's commits drop again and again does not keep the scan from
+/// running: the round that drops it ends, the next one scans, and after the second drop in a row
+/// the plan is made at once, so a file of this device goes up within a bounded number of passes
+/// while the other device commits in every one (acceptance review of the stepwise planning,
+/// N2). Before, every pass dropped the kept plan, planned afresh on a thread and kept that one,
+/// and never scanned or published.
+#[test]
+fn a_plan_dropped_by_another_devices_commits_in_every_pass_still_lets_a_file_go_up() {
+    const DIRS: usize = 30;
+    let (world, mut a, folder, fs, _) = folder_of_directories(DIRS);
+    let id = folder.to_string();
+    sync_to_the_end(&world, &mut a);
+    let mut b = world.device(2, &SharedKeychain::default(), &MemStore::new());
+    pair(&world, &mut a, &mut b);
+    b.add_account_folder(&id, "mem:/b/Docs").unwrap();
+    for _ in 0..10 {
+        world.clock.advance(20_000);
+        a.tick();
+        b.tick();
+    }
+    let b_disk = world.disk("mem:/b/Docs");
+    // Plans of `a` are held on their threads, so each is kept until a commit of `b` drops it;
+    // the clock runs, so a round that waits for one ends at its small budget.
+    let gate = JobGate::closed();
+    a.set_plan_gate(gate.clone());
+    a.set_thread_items(0);
+    a.set_work_budget(Some(50));
+    let running = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let ticker = {
+        let (clock, running) = (world.clock.clone(), Arc::clone(&running));
+        std::thread::spawn(move || {
+            while running.load(std::sync::atomic::Ordering::Relaxed) {
+                clock.advance(1);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        })
+    };
+    assert!(fs.user_write(&p(&["mine.txt"]), b"from the first device"));
+    let mut passes = 0;
+    while !paths_at_head(&mut a, &folder)
+        .iter()
+        .any(|p| p == "mine.txt")
+    {
+        // `b` commits a file of its own.
+        assert!(b_disk.user_write(&p(&[&format!("b{passes:03}.txt")]), b"from the second"));
+        for _ in 0..3 {
+            world.clock.advance(20_000);
+            b.tick();
+        }
+        world.clock.advance(20_000);
+        a.tick();
+        passes += 1;
+        assert!(passes < 60, "the file did not go up");
+    }
+    running.store(false, std::sync::atomic::Ordering::Relaxed);
+    ticker.join().unwrap();
+    gate.open();
+}
+
+/// The job of a new upload made across rounds goes on in a round that asks the server nothing
+/// more for a slice of its queue only, and stops for a waiting command (acceptance review of
+/// the stepwise planning, N3). Before, such a round made the rest of the queue in one piece.
+#[test]
+fn a_continued_upload_job_stops_after_a_slice_of_its_queue() {
+    const DIRS: usize = 600;
+    let (_world, mut core, folder, fs, _) = folder_of_directories(DIRS);
+    let id = folder.to_string();
+    let slot = a_command_in_every_pass(&fs, &core);
+    let mut passes = 0;
+    let looked = loop {
+        tick_with_a_command(&mut core, &slot);
+        if let Some((true, looked)) = core.job_build_progress(&id) {
+            if looked > 0 {
+                break looked;
+            }
+        }
+        passes += 1;
+        assert!(passes < 5_000, "the upload's queue never began");
+    };
+    loop {
+        tick_with_a_command(&mut core, &slot);
+        let Some((_, now)) = core.job_build_progress(&id) else {
+            panic!("the rest of the queue was made in one pass after {looked} items");
+        };
+        if now > looked {
+            break;
+        }
+        passes += 1;
+        assert!(passes < 5_000, "the queue did not go on");
+    }
+    fs.set_call_hook(None);
+}
+
+/// Switches the hold of large transfers for a test.
+#[derive(Default)]
+struct HoldSwitch(std::sync::Mutex<Option<hangar_drive_sync::ports::HoldReason>>);
+
+impl hangar_drive_sync::ports::TransferConditions for HoldSwitch {
+    fn hold_large(&self) -> Option<hangar_drive_sync::ports::HoldReason> {
+        *self.0.lock().unwrap()
+    }
+}
+
+/// An identification made before the hold of large transfers was switched on is dropped when
+/// its thread is through, and the scan starts afresh with the hold: the large file waits, every
+/// other file goes up exactly once, and the large one follows once the hold ends (acceptance
+/// review of the stepwise planning, N4).
+#[test]
+fn an_identification_made_before_a_hold_switched_on_is_dropped_and_nothing_is_lost() {
+    use hangar_drive_sync::ports::{HoldReason, LARGE_TRANSFER_BYTES};
+    const DIRS: usize = 30;
+    let (world, mut core, folder, fs, _) = folder_of_directories(DIRS);
+    let id = folder.to_string();
+    let large = vec![7u8; usize::try_from(LARGE_TRANSFER_BYTES).unwrap() + 1];
+    assert!(fs.user_write(&p(&["big.bin"]), &large));
+    let hold = Arc::new(HoldSwitch::default());
+    core.set_transfer_conditions(hold.clone());
+    let gate = JobGate::closed();
+    core.set_job_gate(gate.clone());
+    core.set_thread_items(0);
+    let slot = a_command_in_every_pass(&fs, &core);
+    let mut passes = 0;
+    while !core.identify_pending(&id) {
+        tick_with_a_command(&mut core, &slot);
+        passes += 1;
+        assert!(passes < 2_000, "the scan never got to its identification");
+    }
+    *hold.0.lock().unwrap() = Some(HoldReason::MeteredNetwork);
+    fs.set_call_hook(None);
+    drop(slot.lock().unwrap().take());
+    gate.open();
+    sync_to_the_end(&world, &mut core);
+    let paths = paths_at_head(&mut core, &folder);
+    assert_eq!(
+        paths.iter().filter(|p| p.ends_with(".txt")).count(),
+        2 * DIRS
+    );
+    assert!(
+        !paths.iter().any(|p| p == "big.bin"),
+        "the large file went up while held"
+    );
+    assert_eq!(world.objects(&folder).0, 1, "an object was uploaded twice");
+    *hold.0.lock().unwrap() = None;
+    world.clock.advance(20_000);
+    core.tick();
+    sync_to_the_end(&world, &mut core);
+    assert!(paths_at_head(&mut core, &folder)
+        .iter()
+        .any(|p| p == "big.bin"));
 }

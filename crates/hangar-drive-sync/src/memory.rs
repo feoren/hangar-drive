@@ -1086,6 +1086,8 @@ struct MemStoreInner {
     plaintexts: BTreeMap<(FolderId, ObjectId), Vec<u8>>,
     account: BTreeMap<String, Vec<u8>>,
     saves: u64,
+    /// Folder saves still to refuse ([`MemStore::fail_folder_saves`]).
+    refused_saves: u64,
 }
 
 /// What a test runs before every write to a [`MemStore`] ([`MemStore::set_write_hook`]).
@@ -1134,9 +1136,26 @@ impl MemStore {
         }
     }
 
+    /// Refuses the next `count` folder saves with an error, as a database that failed, and
+    /// changes nothing for them; for tests.
+    pub fn fail_folder_saves(&self, count: u64) {
+        self.0.borrow_mut().refused_saves = count;
+    }
+
     /// Number of folder saves so far.
     pub fn saves(&self) -> u64 {
         self.0.borrow().saves
+    }
+
+    /// The object IDs the index knows as on the server for `folder` ([`Store::object_for`]).
+    pub fn object_ids(&self, folder: &FolderId) -> BTreeSet<ObjectId> {
+        self.0
+            .borrow()
+            .objects
+            .iter()
+            .filter(|((f, _), _)| f == folder)
+            .map(|(_, id)| *id)
+            .collect()
     }
 
     /// Rows of the caches (plaintexts, object IDs, chunk lists) of all folders.
@@ -1177,6 +1196,10 @@ impl Store for MemStore {
     fn save_folder(&mut self, folder: &FolderId, batch: &SaveBatch) -> Result<(), StoreError> {
         self.before_write();
         let mut inner = self.0.borrow_mut();
+        if inner.refused_saves > 0 {
+            inner.refused_saves -= 1;
+            return Err(StoreError::Db("a save refused for the test".into()));
+        }
         inner.saves += 1;
         let rows = inner.folders.entry(*folder).or_default();
         apply_delta(&mut rows.remote, &batch.remote);
@@ -1275,6 +1298,19 @@ impl Store for MemStore {
             .borrow_mut()
             .plaintexts
             .insert((*folder, *id), plaintext.to_vec());
+        Ok(())
+    }
+
+    fn forget_uploaded(
+        &mut self,
+        folder: &FolderId,
+        objects: &[ObjectId],
+    ) -> Result<(), StoreError> {
+        let lost: BTreeSet<&ObjectId> = objects.iter().collect();
+        self.0
+            .borrow_mut()
+            .objects
+            .retain(|(f, _), id| f != folder || !lost.contains(id));
         Ok(())
     }
 

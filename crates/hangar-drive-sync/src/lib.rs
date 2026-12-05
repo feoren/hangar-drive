@@ -8,7 +8,7 @@
 //! | Layer | Modules |
 //! | --- | --- |
 //! | Pure core | [`tree`] (the three trees), [`merge`] (ADR 3 merge and the join), [`names`] (conflict and restore labels, N6), [`planner`] (one round), [`apply`] (the disk in a working order), [`changes`] (a folder's recent changes, file by file, in pages) |
-//! | Folder loop | [`folder`] (scan, pull and verify, merge, publish with compare-and-swap and side commit, apply, re-anchor, restore, barrier) |
+//! | Folder loop | [`folder`] (scan, pull and verify, merge, publish with compare-and-swap and side commit, apply, re-anchor, restore, barrier), [`plan_job`] (a round's plan on a thread of its own), [`identify`] (a scan's items identified on a thread of its own), [`rebuild`] (a scan's new local tree built on a thread of its own) |
 //! | Account | [`account`] (log, epochs, rings, records, counter), [`removal`] (removal as a resumable job, N1, N2 and H1), [`recovery`] (the recovery device's one append) |
 //! | Rules | [`exclusions`] (generated directories one device leaves out), [`old_git`] (the `.git` entries version 0.1.0 left on the server), [`paging`] (every paged list, M1), [`roots`] (which folders may be sync roots, M4), [`links`] (invite, pairing and recovery links), [`reminder`] (when to remind of the recovery sheet), [`shape`] (whether a changed file looks encrypted), [`compare`] (which conflict versions the window may show side by side) |
 //! | Objects | [`codec`] (trees to objects and back), [`chunker`] (4 MiB chunks, parallel hashing with backpressure), [`upload`] (parallel object uploads) |
@@ -82,6 +82,7 @@ pub mod error;
 pub mod exclusions;
 pub mod folder;
 pub mod http;
+pub mod identify;
 pub mod ignored;
 pub mod index;
 pub mod interrupt;
@@ -94,9 +95,11 @@ pub mod merge;
 pub mod names;
 pub mod old_git;
 pub mod paging;
+pub mod plan_job;
 pub mod planner;
 pub mod ports;
 pub mod progress;
+pub mod rebuild;
 pub mod recovery;
 pub mod reminder;
 pub mod removal;

@@ -5708,6 +5708,44 @@ impl EngineCore {
         self.folder_settings.scan_yield_ms = ms;
     }
 
+    /// Holds the threads that identify a scan's items or build its new local tree behind `gate`
+    /// ([`crate::plan_job::JobGate`]), for tests that need such a thread still at work.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_job_gate(&mut self, gate: crate::plan_job::JobGate) {
+        self.folder_settings.job_gate = gate;
+    }
+
+    /// Holds the threads that plan a round behind `gate`, for tests that need a plan kept while
+    /// scans go on.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_plan_gate(&mut self, gate: crate::plan_job::JobGate) {
+        self.folder_settings.plan_gate = gate;
+    }
+
+    /// Sets from how many items a round's whole-tree work runs on a thread of its own
+    /// ([`crate::folder::THREAD_ITEMS`]), for tests that need the thread with a small folder.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_thread_items(&mut self, items: usize) {
+        self.folder_settings.thread_items = items;
+    }
+
+    /// Sets how many new items of a scan one transaction stores ahead of its tree
+    /// ([`crate::folder::SAVE_STEP_ITEMS`]), for tests that stop between two.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_save_step_items(&mut self, items: usize) {
+        self.folder_settings.save_step_items = items;
+    }
+
+    /// Where the end of a scan kept for the next round is: the new items stored ahead of the
+    /// tree so far and in all, for tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn scan_end_pending(&self, folder: &str) -> Option<(usize, usize)> {
+        parse_folder(folder)
+            .ok()
+            .and_then(|id| self.folders.get(&id))
+            .and_then(|f| f.sync.scan_end_pending())
+    }
+
     /// The failed hashes the folder counts (locked or changed while read), over all its files,
     /// for tests.
     #[cfg(any(test, feature = "test-support"))]
@@ -5725,6 +5763,35 @@ impl EngineCore {
             .ok()
             .and_then(|id| self.folders.get(&id))
             .is_some_and(|f| f.sync.scan_pending())
+    }
+
+    /// Whether the folder's next round goes on with the identification of a scan's items, for
+    /// tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn identify_pending(&self, folder: &str) -> bool {
+        parse_folder(folder)
+            .ok()
+            .and_then(|id| self.folders.get(&id))
+            .is_some_and(|f| f.sync.identify_pending())
+    }
+
+    /// Whether the folder's next round goes on with a plan a round stopped part way, for tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn plan_pending(&self, folder: &str) -> bool {
+        parse_folder(folder)
+            .ok()
+            .and_then(|id| self.folders.get(&id))
+            .is_some_and(|f| f.sync.plan_pending())
+    }
+
+    /// Where the job of the folder's new upload made in steps is: whether the server was asked
+    /// about every candidate, and how many items its queue looked at; for tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn job_build_progress(&self, folder: &str) -> Option<(bool, usize)> {
+        parse_folder(folder)
+            .ok()
+            .and_then(|id| self.folders.get(&id))
+            .and_then(|f| f.sync.job_build_progress())
     }
 
     /// Transfer lanes of every folder whose worker threads still take work, for tests that

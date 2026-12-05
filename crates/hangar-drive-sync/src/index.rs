@@ -319,6 +319,36 @@ impl SqliteStore {
         })
     }
 
+    /// Caches `plaintexts` of the folder `f` in one transaction ([`Store::put_uploaded`]): best
+    /// effort, as one at a time, so the first that does not fit ends the cache.
+    fn put_plaintexts(
+        &mut self,
+        f: &[u8],
+        plaintexts: &[(ObjectId, &[u8])],
+    ) -> Result<(), StoreError> {
+        if plaintexts.is_empty() {
+            return Ok(());
+        }
+        let tx = self.conn.transaction().map_err(db)?;
+        {
+            let mut cache = tx
+                .prepare_cached(
+                    "INSERT OR REPLACE INTO plaintexts (folder, id, data) VALUES (?1, ?2, ?3)",
+                )
+                .map_err(db)?;
+            for (id, plaintext) in plaintexts {
+                if self.space.ensure(plaintext.len()).is_err()
+                    || cache
+                        .execute(params![f, id.as_bytes().as_slice(), plaintext])
+                        .is_err()
+                {
+                    break;
+                }
+            }
+        }
+        tx.commit().map_err(db)
+    }
+
     /// Deletes the rows of `table` of `folder` whose `column` is not in `keep`. Table and
     /// column names come only from the fixed calls in [`Store::retain_cache`].
     fn retain_rows(
@@ -745,6 +775,91 @@ impl Store for SqliteStore {
         Ok(())
     }
 
+    fn put_uploaded(
+        &mut self,
+        folder: &FolderId,
+        objects: &[([u8; 32], ObjectId)],
+        plaintexts: &[(ObjectId, &[u8])],
+    ) -> Result<(), StoreError> {
+        let f = folder.as_bytes().as_slice();
+        let tx = self.conn.transaction().map_err(db)?;
+        {
+            let mut put = tx
+                .prepare_cached(
+                    "INSERT OR REPLACE INTO objects (folder, digest, id) VALUES (?1, ?2, ?3)",
+                )
+                .map_err(db)?;
+            for (digest, id) in objects {
+                put.execute(params![f, digest.as_slice(), id.as_bytes().as_slice()])
+                    .map_err(db)?;
+            }
+        }
+        tx.commit().map_err(db)?;
+        // The plaintexts in a transaction of their own, whose failure is no error: a full
+        // volume may roll back the whole transaction a statement fails in (SQLite's
+        // `SQLITE_FULL`), which in one transaction with the IDs took them along.
+        let _ = self.put_plaintexts(f, plaintexts);
+        Ok(())
+    }
+
+    fn forget_uploaded(
+        &mut self,
+        folder: &FolderId,
+        objects: &[ObjectId],
+    ) -> Result<(), StoreError> {
+        if objects.is_empty() {
+            return Ok(());
+        }
+        let lost: std::collections::BTreeSet<[u8; 32]> =
+            objects.iter().map(|id| *id.as_bytes()).collect();
+        let f = folder.as_bytes().as_slice();
+        let tx = self.conn.transaction().map_err(db)?;
+        {
+            // The table is keyed by digest; one pass over the folder's rows finds the IDs.
+            let mut rows = tx
+                .prepare_cached("SELECT digest, id FROM objects WHERE folder = ?1")
+                .map_err(db)?;
+            let mut digests: Vec<Vec<u8>> = Vec::new();
+            for row in rows
+                .query_map(params![f], |r| {
+                    Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?))
+                })
+                .map_err(db)?
+            {
+                let (digest, id) = row.map_err(db)?;
+                if blob32(&id).is_ok_and(|id| lost.contains(&id)) {
+                    digests.push(digest);
+                }
+            }
+            let mut forget = tx
+                .prepare_cached("DELETE FROM objects WHERE folder = ?1 AND digest = ?2")
+                .map_err(db)?;
+            for digest in digests {
+                forget.execute(params![f, digest]).map_err(db)?;
+            }
+        }
+        tx.commit().map_err(db)
+    }
+
+    fn mark_committed_all(
+        &mut self,
+        folder: &FolderId,
+        contents: &[ContentKey],
+    ) -> Result<(), StoreError> {
+        self.space.ensure(contents.len().saturating_mul(64))?;
+        let f = folder.as_bytes().as_slice();
+        let tx = self.conn.transaction().map_err(db)?;
+        {
+            let mut mark = tx
+                .prepare_cached("INSERT OR IGNORE INTO committed (folder, content) VALUES (?1, ?2)")
+                .map_err(db)?;
+            for content in contents {
+                mark.execute(params![f, content.0.as_slice()]).map_err(db)?;
+            }
+        }
+        tx.commit().map_err(db)
+    }
+
     fn retain_cache(
         &mut self,
         folder: &FolderId,
@@ -829,6 +944,109 @@ mod tests {
         assert!(!store.is_committed(&folder, &b).unwrap());
         store.delete_folder(&folder).unwrap();
         assert!(!store.is_committed(&folder, &a).unwrap());
+    }
+
+    /// The batch writes of the commit path store what the writes one row at a time stored: every
+    /// object ID and cached plaintext of an upload, every content a commit named (twice and
+    /// already noted ones included), for their folder only.
+    #[test]
+    fn batch_writes_store_what_single_writes_store() {
+        let dir = crate::scratch::ScratchDir::new("index-batch-writes");
+        let mut store = SqliteStore::open(&dir.join("index.sqlite3")).unwrap();
+        let (folder, other) = (FolderId::from_bytes([1; 16]), FolderId::from_bytes([2; 16]));
+        let objects: Vec<([u8; 32], ObjectId)> = (1..=3u8)
+            .map(|n| ([n; 32], ObjectId::from_bytes([n + 10; 32])))
+            .collect();
+        let plain: Vec<(ObjectId, Vec<u8>)> = objects
+            .iter()
+            .map(|(_, id)| (*id, id.as_bytes()[..4].to_vec()))
+            .collect();
+        let plaintexts: Vec<(ObjectId, &[u8])> =
+            plain.iter().map(|(id, p)| (*id, p.as_slice())).collect();
+        store.put_uploaded(&folder, &objects, &plaintexts).unwrap();
+        for ((digest, id), (_, p)) in objects.iter().zip(&plain) {
+            assert_eq!(store.object_for(&folder, digest).unwrap(), Some(*id));
+            assert_eq!(store.plaintext(&folder, id).unwrap().as_ref(), Some(p));
+            assert_eq!(store.object_for(&other, digest).unwrap(), None);
+        }
+        let (a, b, c) = (
+            ContentKey([4; 32]),
+            ContentKey([5; 32]),
+            ContentKey([6; 32]),
+        );
+        store.mark_committed(&folder, &a).unwrap();
+        store.mark_committed_all(&folder, &[a, b, b]).unwrap();
+        assert!(store.is_committed(&folder, &a).unwrap());
+        assert!(store.is_committed(&folder, &b).unwrap());
+        assert!(!store.is_committed(&folder, &c).unwrap());
+        assert!(!store.is_committed(&other, &b).unwrap());
+        store.mark_committed_all(&folder, &[]).unwrap();
+    }
+
+    /// A full index takes the plaintexts of an upload, never its object IDs: those are written
+    /// in a transaction of their own, and the cache's failure is no error (security review of
+    /// the stepwise planning, N5). Before, one transaction held both, and the full volume's
+    /// rollback (`SQLITE_FULL`) took the IDs with it.
+    #[test]
+    fn a_full_index_keeps_the_ids_of_an_upload_without_its_plaintexts() {
+        let dir = crate::scratch::ScratchDir::new("index-full-plaintexts");
+        let mut store = SqliteStore::open(&dir.join("index.sqlite3")).unwrap();
+        let folder = FolderId::from_bytes([1; 16]);
+        let objects: Vec<([u8; 32], ObjectId)> = (1..=20u8)
+            .map(|n| ([n; 32], ObjectId::from_bytes([n + 100; 32])))
+            .collect();
+        let plain: Vec<(ObjectId, Vec<u8>)> = objects
+            .iter()
+            .map(|(_, id)| (*id, vec![id.as_bytes()[0]; 256 * 1024]))
+            .collect();
+        let plaintexts: Vec<(ObjectId, &[u8])> =
+            plain.iter().map(|(id, p)| (*id, p.as_slice())).collect();
+        // Room for the IDs, not for 5 MiB of plaintexts.
+        let pages: i64 = store
+            .conn
+            .query_row("PRAGMA page_count", [], |r| r.get(0))
+            .unwrap();
+        store
+            .conn
+            .pragma_update(None, "max_page_count", pages + 16)
+            .unwrap();
+        store.put_uploaded(&folder, &objects, &plaintexts).unwrap();
+        for (digest, id) in &objects {
+            assert_eq!(store.object_for(&folder, digest).unwrap(), Some(*id));
+        }
+        let cached = plain
+            .iter()
+            .filter(|(id, _)| store.plaintext(&folder, id).unwrap().is_some())
+            .count();
+        assert!(cached < plain.len(), "the cache did not fill the index");
+    }
+
+    /// Forgetting objects the server lacks takes their IDs, of this folder only, and keeps
+    /// their plaintexts and every other ID (security review of the stepwise planning, M1).
+    #[test]
+    fn forgotten_uploads_leave_only_their_ids() {
+        let dir = crate::scratch::ScratchDir::new("index-forget-uploaded");
+        let mut store = SqliteStore::open(&dir.join("index.sqlite3")).unwrap();
+        let (folder, other) = (FolderId::from_bytes([1; 16]), FolderId::from_bytes([2; 16]));
+        let objects: Vec<([u8; 32], ObjectId)> = (1..=4u8)
+            .map(|n| ([n; 32], ObjectId::from_bytes([n + 10; 32])))
+            .collect();
+        let plaintexts: Vec<(ObjectId, &[u8])> =
+            objects.iter().map(|(_, id)| (*id, &b"plain"[..])).collect();
+        store.put_uploaded(&folder, &objects, &plaintexts).unwrap();
+        store.put_uploaded(&other, &objects, &[]).unwrap();
+        let lost = [objects[1].1, objects[3].1];
+        store.forget_uploaded(&folder, &lost).unwrap();
+        for (n, (digest, id)) in objects.iter().enumerate() {
+            let kept = n % 2 == 0;
+            assert_eq!(
+                store.object_for(&folder, digest).unwrap(),
+                kept.then_some(*id)
+            );
+            assert_eq!(store.object_for(&other, digest).unwrap(), Some(*id));
+            assert!(store.plaintext(&folder, id).unwrap().is_some());
+        }
+        store.forget_uploaded(&folder, &[]).unwrap();
     }
     use crate::tree::tests::{file, id};
     use crate::tree::ROOT;
@@ -1022,6 +1240,7 @@ mod tests {
             plaintexts: [(oid, b"plain".to_vec())].into_iter().collect(),
             reachable: [oid].into_iter().collect(),
             chunks: std::collections::BTreeMap::new(),
+            chunk_generations: std::collections::BTreeMap::new(),
             fresh_contents: std::collections::BTreeSet::new(),
         };
         crate::codec::remember_uploaded(&encoded, &folder, &mut store).unwrap();
