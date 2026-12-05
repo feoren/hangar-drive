@@ -156,7 +156,11 @@ export function formatSince(language: Language, ms: number, now: number = Date.n
 
 const UNITS = ["byte", "kilobyte", "megabyte", "gigabyte", "terabyte"] as const;
 
-/** "12,4 GB" with decimal units, the way Windows Explorer and macOS Finder count. */
+/**
+ * "12,4 GB" with decimal units, the way Windows Explorer and macOS Finder count. Some languages
+ * put a plain space before the unit (German "153 MB"); it becomes a no-break space so a narrow
+ * window never wraps between the number and the unit.
+ */
 export function formatSize(language: Language, bytes: number): string {
   let value = Math.max(0, bytes);
   let unit = 0;
@@ -176,7 +180,9 @@ export function formatSize(language: Language, bytes: number): string {
     options,
     () => new Intl.NumberFormat(LOCALES[language], options),
     (value): value is Intl.NumberFormat => value instanceof Intl.NumberFormat,
-  ).format(value);
+  )
+    .format(value)
+    .replace(/ /g, " ");
 }
 
 function numberFormat(language: Language, options: Intl.NumberFormatOptions): Intl.NumberFormat {

@@ -9,6 +9,7 @@ import {
   formatSize,
   formatTime,
 } from "./format";
+import { LANGUAGES } from "./i18n";
 
 /** Intl puts narrow and normal no-break spaces between number and unit. */
 function plain(text: string): string {
@@ -35,6 +36,15 @@ describe("format", () => {
     expect(plain(formatSize("de", 620_000_000_000))).toBe("620 GB");
     expect(plain(formatRelative("en", NOW - DAY, NOW))).toBe("yesterday");
     expect(plain(formatSince("de", NOW - DAY, NOW))).toBe("gestern");
+  });
+
+  // A narrow window must not wrap "153 MB" between the number and the unit.
+  it("keeps a size's number and unit on one line in every language", () => {
+    for (const language of LANGUAGES) {
+      for (const bytes of [512, 48_200, 153_000_000, 6_200_000_000]) {
+        expect(formatSize(language, bytes), `${language} ${String(bytes)}`).not.toContain(" ");
+      }
+    }
   });
 
   it("formats times and dates for the language", () => {

@@ -67,13 +67,13 @@ describe("the traffic line", () => {
     expect(line.getAttribute("role")).toBe("group");
     expect(line.getAttribute("aria-label")).toBe("Netzwerkverkehr");
     expect(line.title).toBe(
-      "Hochladen: 5,2 MB/s\nHerunterladen: 300 kB/s\nSeit dem Start: 6,2 MB hochgeladen, 300 kB heruntergeladen",
+      "Hochladen: 5,2 MB/s\nHerunterladen: 300 kB/s\nSeit dem Start: 6,2 MB hochgeladen, 300 kB heruntergeladen",
     );
     const read = Array.from(line.querySelectorAll(".sr-only"), (element) => element.textContent);
     expect(read).toEqual([
       "Hochladen: 5,2 MB/s",
       "Herunterladen: 300 kB/s",
-      "Seit dem Start: 6,2 MB hochgeladen, 300 kB heruntergeladen",
+      "Seit dem Start: 6,2 MB hochgeladen, 300 kB heruntergeladen",
     ]);
     // The arrows tell the directions apart, not only the colors; both are hidden from screen
     // readers, which hear the words.
