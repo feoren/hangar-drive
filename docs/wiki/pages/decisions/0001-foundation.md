@@ -7065,3 +7065,245 @@ hours changes only a bound): 0.30 ms before, 10.05 ms after, once per
 account and collection step (hourly by default). `EXPLAIN QUERY PLAN` uses `objects_pending`
 with `(folder_pk=? AND declared=? AND uploaded_ms>?)` for both the outer rows and the activity
 list, which SQLite builds once (`LIST SUBQUERY`).
+
+## Amendment 2026-12-05: global ignore file
+
+Builds on "ignore file per folder" (2026-12-04), which is not released yet (0.2.3), so nothing
+below has legacy to carry. The owner's wish: "the constant deleting, correcting and excluding is
+a nuisance; make it more user friendly and automatic: one global ignore file of the app's own,
+made automatically, like a `.gitignore`, with the most common entries, changeable in the
+settings". The per folder file stays, for rules that should hold on every device of the account.
+
+### What is decided
+
+- **One list per device, in the app's configuration folder.** `global-ignore.txt` next to the
+  settings file (`settings::config_dir`, separate for a development build), never inside a synced
+  folder, so it is not synced and every device has its own. It holds in every folder of the
+  device. Same syntax and bounds as the folder's file (64 KiB, 1000 lines, 512 bytes a line, each
+  layer by itself, so a long global list never pushes the folder's lines out).
+- **Made at the first start, never replaced.** `ignore_list::open_global` runs before the engine
+  starts and makes the file with `create_new`: a file that is there, also an empty one, is kept
+  untouched. A deleted file is made again at the next start; the file's comments say so, and that
+  emptying it switches the list off. No "reset to defaults" button: one more control for
+  something a comment explains in one line. Making or checking the file may fail (a directory, a
+  link or a locked file in its place): it is only logged, and the engine's handle
+  (`GlobalIgnore::file`) always points at the path (review M2).
+- **A layer of its own, which the folder's file cannot lift** (review M1).
+  `IgnoreRules::parse_layers(global, own)` keeps the two as separate layers: an entry is ignored
+  when the places this device excludes, or the global list, or the folder's file ignore it
+  (`places || global || folder`). A `!` line works within its own file only. The folder's file
+  comes from other devices, and one that is not the person's (a stolen laptop, a hostile build)
+  could otherwise write `!.env` and upload what the person keeps home; the first version of this
+  amendment let the folder's file come after the global lines and take entries back, which the
+  security review found. Everything downstream is unchanged: the rules are the same
+  `IgnoreRules`, so a match is never scanned, uploaded, downloaded, written, renamed or deleted,
+  no question comes (a delete there never counts for the delete question, an open finding it
+  covers goes away, an exclusion made without a question that it covers is dropped), and what
+  the server holds stays as it is. A folder that wants a name in the global list synced again
+  removes the line from the global list; one that wants more ignored adds a line to its own file.
+- **A change reaches kept work.** The text in effect is stored per folder
+  (`FolderMeta::global_ignore_rules`), so a change made while the app was off is found at the first
+  round (the entries it frees leave the base and join as new, the ones it takes off the sync leave
+  the local tree, a full scan follows) exactly like a change of the folder's file
+  (`FolderSync::set_rule_texts`). Both guards of the 2026-12-04 amendment fire: the counter of
+  rule changes (`IgnoreState::epoch`, part of `PendingKey` and `ScanKey`) is raised, so a kept
+  plan goes and a kept scan starts again, and the digest (of both layers; comments and blank
+  lines are no rules and left out) is part of `Excluded::fingerprint`, so the storage overview's
+  cache of the largest files is walked again.
+- **Looked at every pass.** The engine's pass asks `FolderSync::note_global_ignore` for every
+  folder (no watcher reports a file outside the folders, and a quiet folder skips its rounds): a
+  changed text asks for a full scan, and the round takes it in at its start
+  (`take_global_ignore`). `GlobalIgnore` (`global_ignore.rs`) stats the file and reads it again
+  only when its size or time changed.
+- **Known or unknown** (review M2). `GlobalIgnore::text` answers `Known(text)` or `Unknown`, and an
+  unknown answer changes nothing: the folder keeps the text stored in its meta, also after a
+  restart, so a start with the file gone, a directory, a file nobody may read now, or text that
+  does not compile never switches the list off (before, such a start read as "no rules", freed
+  every ignored entry and sent it up). A link to a regular file is read like the file; the link
+  check (`ignore_list::checked`) guards the editor start only.
+- **A change waits for the file to settle** (reviews B1, N1, L1, L2, H1, H3). The file is read at
+  every look; its stamp is size, modification time and a hash of the content, so a change of the
+  same size within the same clock tick is seen too. A text that differs from the one that holds
+  waits until the same stamp is still there after `global_ignore::SETTLE` (two seconds) has
+  passed on the monotonic clock since it was first seen; the file's time is only part of the
+  stamp and never compared with the clock, so a file dated an hour ahead settles like any other.
+  A program that truncates the file and writes it again, or a person half way through typing,
+  never switches the list off for a moment. **Only rules added** (every rule line of the holding
+  text is still there, in the same order, and no new line is a `!` line) hold at once: nothing is
+  freed by them. A rule that goes, a new `!` line or lines in another order wait; the order
+  counts because the last matching line decides (`*.log` moved below `!keep.log` frees
+  `keep.log` without a line gone, found in the acceptance review). The unit tests measure the
+  settle time on a clock they move by hand, never by sleeping, so a slow machine cannot turn
+  them red. The first text of a new handle (a start) holds at
+  once only when the file is older than the settle time or the app made it in this very start
+  (`GlobalIgnore::file_made`, which `open_global` uses when the file was not there); a file that
+  was there and is brand new (freshly emptied, written by something else) is unknown until it
+  has settled, and the text stored with each folder holds meanwhile. There is still no hold for
+  the person and no one-minute rule: the file belongs to this device alone, so the protections
+  of a folder's file from other devices (security review M1, N1, R1 to R6) do not apply.
+- **One calm notice at the first take** (review N2). When a folder takes the list in for the first
+  time (the update that brought it) and that takes files that synced before off the sync, the
+  window names the number once (`ignoreChanged`, no question, "Verstanden" closes it). The notice
+  carries where it came from (`global`, set only by the take of the global list; kept when
+  several changes add up only if every part is global): the window then says "Ignorier-Liste für
+  alle Ordner gilt jetzt in ..." and its button opens the global list (`editGlobalIgnoreFile`,
+  with the settings row's hint) instead of the folder's own (review N2). Later changes of the list
+  are the person's own and are not named back to them.
+- **The comments speak the device's language** (review B2). The patterns are the same in every
+  language (`GLOBAL_BUILD_PATTERNS` and the other lists in `ignore_file.rs`); the comments come
+  from the shell's texts (`globalIgnore.file.*`, 12 languages), with the names of the folder
+  menu entry and of the settings from the same keys the window uses (`folder.menu.ignoreFile`,
+  `settings.ignoreList`, `settings.autoExcludeGenerated`), wrapped at 76 characters. Comments are
+  no rules, so every language gives the same rules and the same digest (a test per language).
+  The folder's own file stays English.
+
+### The defaults
+
+The list starts with comments and then: build output and dependencies (`node_modules/`,
+`.venv/`, `__pycache__/`, `*.pyc`, the tool caches `.pytest_cache/`, `.mypy_cache/`,
+`.ruff_cache/`, `.tox/`, `.gradle/`, `.next/`, `.nuxt/`, `.svelte-kit/`, `.turbo/`,
+`.parcel-cache/`), leftovers of editors and the system (`.DS_Store`, `Thumbs.db`, `desktop.ini`,
+`*.tmp`, `*.swp`, `*.swo`) and the lock files of Office and LibreOffice (`~$*`, `.~lock.*#`). The
+names the built-in list ignores anyway say so in the file, so removing their line is not read as
+taking them back.
+
+- **`target/`, `build/` and `dist/` are commented examples, not rules** (the first version of this
+  amendment had them active; the review changed it). People give their own work these names, and
+  an active entry would silently stop a folder with real work from being backed up, with nothing
+  that tells the person. The owner named them as examples of what the list may hold, not as a
+  decision to ignore them. Real build folders are found by their markers (`CACHEDIR.TAG` of a
+  Cargo `target`, a `package.json` beside `node_modules`, the layout of a Python environment) and
+  excluded by "Erzeugte Ordner automatisch ausnehmen"; the comments in the file say so and show
+  the three names with a `#` to remove. The 2026-12-04 amendment's reasoning for leaving them out
+  therefore stands.
+- **No `.idea/workspace.xml`.** A pattern with a `/` is matched on whole paths, which makes the
+  walk of a tree four times as slow (88 to 90 ms against 22 to 24 ms at 162,200 items,
+  measurement of 2026-12-04); every default is a name, and a unit test keeps it so. A folder that
+  needs it writes the line in its own file.
+
+### Moved out of the folder
+
+- **The folder's file is no longer made on its own.** `FolderSettings::make_ignore_file`,
+  `FolderMeta::ignore_file_seeded` and `FolderSync::seed_ignore_file` are gone. The file appears
+  when someone opens "Ignorier-Liste bearbeiten" in a folder's menu: with only a comment header
+  (`folder_default_content`), since the common names are in the global list, and never replacing
+  one that is there. Before, every folder of every device got a copy of the defaults, which two
+  devices made at the same time and the merge had to take as one. There is no legacy: the seeding
+  was in 0.2.3, which is not released.
+- **`next_text`** no longer answers "the defaults" while the folder's file is on its way down:
+  the global list holds meanwhile, so no folder is unprotected, and the parameter `remote_holds`
+  is gone.
+- **`matches_everything`** (the hold of a foreign list) looks at the folder's text by itself, as
+  before; the counts of the hold compare the layered rules.
+- **The folder's header** says that nothing in the file takes back what the global list ignores.
+
+### Fewer questions
+
+Reviewed in `src-tauri/src/confirm.rs` and the window. Silent now, because nothing is lost or
+because a list decided it already:
+
+- **What a list covers** (the folder's file, the global list) never asks, never uploads, never
+  counts for a delete (above), and is no "cannot be stored here" notice either:
+  `FolderSync::unlisted_cannot_sync` leaves out an entry the rules cover, so a file whose name
+  Windows refuses and that `*.tmp` matches is nobody's question. Only the marked entries and
+  their ancestors are checked against the rules (review B3), never the whole tree, which the
+  banner's count asks for at every snapshot.
+- **"Sync again" of an excluded directory** no longer asks natively when files there differ
+  (`confirm::include_excluded`, the keys `excluded.includeAsk` and `excluded.includeCopies` are
+  gone). Both versions stay, the local one as a conflict copy: nothing is lost, and the copies
+  show in the folder's conflicts like any others. The calm line afterwards names how many
+  entries both sides hold there (`excluded.includedCopies`, review N3): that is the most copies
+  that can come of it, since equal files are taken once, and the exact number only exists once
+  the next rounds have merged. The command still binds the call to what the engine saw
+  (`IncludePreview`), which refuses when the directory changed in between.
+
+Kept, because a wrong click loses data or lets a foreign device decide: the native questions
+before deleting many files on the other devices or here (`mass_delete`, `incoming_delete`), before
+sending or taking back files that look encrypted, before taking over a foreign ignore list that
+takes many files off the sync (`ignore_held`), before removing old Git data from the server,
+before resetting a folder, a device or the account, and the question for a generated directory
+that sits in a directory which syncs already (finding M2: another device could otherwise put a
+cache tag there and take it off this device's sync). The calm notices (`generatedExcluded`,
+`ignoreChanged`) are no questions and stay.
+
+### In the window
+
+Settings, General: "Ignorier-Liste für alle Ordner" (`IgnoreListRow`), one row with a help line and
+one button ("Bearbeiten") that opens the list in the person's text editor through
+`edit_global_ignore_file`, the way "Edit ignore list" does for a folder: no argument, the shell
+knows the one file, the same checks before the editor starts (a regular file right in its folder,
+no link, not executable on Unix, again right before the start). A line below says that saving
+applies it. Texts in all 12 languages (`settings.ignoreList*`), the changelog point of 0.2.3 is
+rewritten.
+
+### Not chosen
+
+- **A global layer that the folder's file can take back (the first design):** it let a foreign
+  `!.env` upload a file the person keeps home (review M1).
+- **Syncing the global list between devices:** the folder's file already is the list that holds
+  on every device; a second synced list would bring back the questions of a foreign change (M1) for
+  a file the person does not look at. A list per device is also what `.gitignore`'s global file is.
+- **Writing the defaults into the folder's file at join time:** this was the 2026-12-04 design;
+  a copy per folder cannot follow a change of the defaults and shows up as a file in every folder.
+- **A notice for the person's own change of the global list:** the person just made it; the
+  counts would be shown right after they saved.
+- **An editor inside the app, a reset button:** more controls for what a text editor and one line
+  of the file's header do.
+
+### Tests
+
+`crates/hangar-drive-sync/tests/ignore_file.rs`: the list holds on both devices with no ignore
+file in any folder and the usual question without it
+(`the_global_list_holds_without_an_ignore_file_in_any_folder`); each device's list is its own
+(`the_global_list_is_per_device`); the folder's file adds to it and never takes an entry back,
+its own `!` line still works on its own lines, another folder is unaffected
+(`a_folders_own_file_adds_to_the_global_list_and_never_takes_it_back`); a foreign `!.env` does
+not upload what the global `.env` keeps home, and does where there is no such entry
+(`a_foreign_negation_does_not_upload_what_the_global_list_keeps_home`); a restart with a
+directory, a link or a locked or missing file in the list's place keeps every stored rule and
+nothing goes up
+(`a_start_with_a_directory_a_link_or_an_unreadable_file_keeps_the_stored_rules`); the first take
+names the files it takes off the sync, a list that takes nothing and a later change name none
+(`the_first_take_of_the_list_names_the_files_it_takes_off_the_sync`); a name a list covers is no
+name issue, with marks set directly, and all four are questions without the list
+(`a_name_a_list_covers_is_no_name_issue`); deleting a parent with an ignored subtree of 150
+files still asks for the real files
+(`deleting_a_parent_with_an_ignored_subtree_still_asks_for_the_real_files`); one
+list for every folder of a device, with a device with another list as the counter-check
+(`one_list_holds_in_every_folder_of_the_device`); a list that comes later leaves what the server
+holds and is stored (`a_global_list_that_comes_later_leaves_what_the_server_holds_as_it_is`); a
+change made while the app was off
+(`a_change_made_while_the_app_was_off_is_found_after_the_restart`);
+no delete question below what the list matches, the same delete elsewhere asks
+(`deletes_below_what_the_global_list_matches_never_ask`); an open question the list covers goes
+away and a directory it covers is never excluded on its own (the two tests of 2026-12-04, now with
+the list). `tests/engine_budget.rs`: a kept plan and a kept scan go under a changed list, and stay
+under an unchanged one (`a_plan_begun_under_the_old_global_list_is_not_taken_under_a_new_one`,
+`a_scan_kept_under_the_old_global_list_starts_again_under_a_new_one`; red without the counter in
+the keys). Unit tests: `ignore_file.rs` (layers, bounds per layer, digest, the defaults stay on
+names), `global_ignore.rs` (read again on change, known and unknown, a link to a file is read,
+a locked file is unknown, a new state holds only once settled and a truncated file never
+switches the list off, a file dated ahead settles, a change of the same size and time is seen,
+only added rules in the same order hold at once, a fresh file at the start is unknown unless the
+app made it, bounds, `set` only without a file), `exclusions.rs` (the fingerprint
+sees the global layer), `src-tauri/src/ignore_list.rs`
+(made also in a missing folder, never replaced, an empty file stays empty, a directory in its
+place refused, the comments in every language with the same rules and digest, the handle points
+at the file when making it failed). Vitest: the settings row opens the list, shows the hint only
+after, shows an error instead of the hint, and names no folder (`settings.test.tsx`,
+`tauriBackend.test.ts`).
+
+### Open points
+
+- `[UNVERIFIED]` by hand on a running app: the Windows editor start from the settings row (same
+  code path as the folder menu's) and the first-start creation in `%LOCALAPPDATA%\Hangar Drive`;
+  no dev instance was started for this change.
+- The name-issue filter is tested with marks set directly (`mark_cannot_sync`), since the
+  in-memory file system never refuses a name; a real refusal on Windows is `[UNVERIFIED]` by hand.
+- A person who adds `build/` or `dist/` to the list stops a folder with real work in it from
+  syncing without a word; the commented examples and their note say so, and the person reads all
+  of it in one place.
+- The hint in the file's comments, in the device's language, says not to link the file into a
+  synced folder; the link check guards the editor start only, and a link is read like the file.
+- The quiet period needs a monotonic clock, so a start never trusts the time of a file that is
+  newer than two seconds (see above); a file that is older holds as it is.

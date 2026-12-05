@@ -3406,6 +3406,36 @@ build output that used to bring two questions.
   ignore list for new files" (`ignoreChangedRules`), "A new ignore list waits for a decision"
   (`ignoreHeld`).
 
+## Ignore list for all folders (2026-12-05)
+
+[Design, owner 2026-12-05] Rules and reasons in [[0001-foundation]], amendment "global ignore
+file". The person never has to write a pattern: the app makes one list for the whole device at
+its first start, with the common names, and a hit is handled quietly.
+
+- **Settings, General:** one row "Ignorier-Liste für alle Ordner" with a help line and the button
+  "Bearbeiten". It opens the list in the system's text editor and shows a calm line below
+  ("Die Ignorier-Liste für alle Ordner ist in deinem Texteditor offen. Sobald du speicherst, gilt
+  sie in jedem Ordner auf diesem Gerät; was schon auf dem Server liegt, bleibt dort."). No
+  editor inside the app, no reset button (the file's header says how to get the defaults back).
+- **The folder menu** keeps "Ignorier-Liste bearbeiten" for rules that hold on all devices; the
+  folder's file is made only then.
+- **Fewer questions:** nothing a list covers asks or is named; "Wieder synchronisieren" of an
+  excluded directory asks nothing any more (both versions stay), and its calm line afterwards
+  names how many entries both sides hold there (`excluded.includedCopies`), the most conflict
+  copies that can come of it.
+- **First take:** when the list first takes files that synced before off a folder's sync, the
+  folder's calm notice `ignoreChanged` names the number once, with no question. Its title is
+  "Ignorier-Liste für alle Ordner gilt jetzt in „{folder}“" (`ignoreChanged.globalTitle`), and
+  "Ignorier-Liste öffnen" opens the global list with the settings row's hint, not the folder's
+  own file.
+- **The file's comments** are in the device's language (`globalIgnore.file.*`), including the
+  hint not to link the file into a synced folder (`globalIgnore.file.noLink`); the patterns are
+  the same in every language.
+- **Texts** (12 languages): `settings.ignoreList`, `settings.ignoreListHelp`,
+  `settings.ignoreListOpen`, `settings.ignoreListHint`, `globalIgnore.file.*`,
+  `excluded.includedCopies`, `ignoreChanged.globalTitle`; the help of "Erzeugte Ordner
+  automatisch ausnehmen" names build folders such as `target`, which only the markers find.
+
 ## Preparation progress and the folder status icon (2026-11-30)
 
 [Design, owner 2026-11-30] Rules and reasons in [[0001-foundation]], amendment "preparation
