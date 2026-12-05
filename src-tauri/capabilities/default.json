@@ -80,6 +80,7 @@
     "allow-get-trash",
     "allow-get-changes",
     "allow-restore-trash",
+    "allow-get-storage-overview",
     "allow-list-devices",
     "allow-rename-device",
     "allow-get-safety-number",

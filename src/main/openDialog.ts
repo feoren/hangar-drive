@@ -6,6 +6,8 @@ import type { Folder, FolderId, Warning } from "../backend/types";
 export type OpenDialog =
   | { readonly kind: "devices" }
   | { readonly kind: "activity" }
+  /** What takes space on the server and here (from the view menu, the storage line, a banner). */
+  | { readonly kind: "storage" }
   | { readonly kind: "settings" }
   | { readonly kind: "help" }
   /** "Check for updates" in the main menu, or the hint after a failed install. */

@@ -479,6 +479,10 @@ export class TauriBackend implements Backend {
     return this.call("restoreTrash", { folderId, itemIds }, d.restoreOutcome);
   }
 
+  getStorageOverview() {
+    return this.call("getStorageOverview", {}, d.storageOverview);
+  }
+
   listDevices() {
     return this.call("listDevices", {}, d.deviceList);
   }

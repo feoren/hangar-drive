@@ -876,6 +876,64 @@ export interface DeviceList {
 }
 
 /**
+ * The account on the server, from its storage report (ADR 0001, amendment "storage overview").
+ * The quota limits current files only; older versions and deleted files do not count against it
+ * and come free by themselves once the server's window has passed.
+ */
+export interface StorageServer {
+  readonly quota: number;
+  readonly current: number;
+  /** What is left of the quota. */
+  readonly free: number;
+  /** Older versions and deleted files together: the server cannot tell them apart. */
+  readonly older: number;
+  /** Of `older`, what comes free within a week. */
+  readonly olderSoon: number;
+  /** When the last of `older` with a date comes free; null when none has one. */
+  readonly olderAllBy: Millis | null;
+  /** Of `older`, what the server keeps without a date (the newest states, held states). */
+  readonly olderKept: number;
+  readonly retentionDays: number;
+  /** The newest states of each folder the server keeps regardless of age. */
+  readonly keptStates: number;
+}
+
+export type StoragePlace = "here" | "elsewhere" | "deleted";
+
+export interface StorageFolder {
+  readonly id: FolderId;
+  readonly name: string;
+  readonly place: StoragePlace;
+  readonly current: number;
+  /** Older versions and deleted files on the server; null without the server's numbers. */
+  readonly older: number | null;
+  /** Days a deleted folder can still come back. */
+  readonly daysLeft: number | null;
+}
+
+export interface LargeFile {
+  readonly folderId: FolderId;
+  readonly folderName: string;
+  /** Path in the folder, "/" separated. */
+  readonly path: string;
+  readonly name: string;
+  readonly size: number;
+}
+
+/** What takes space (`getStorageOverview`). Reading it changes nothing. */
+export interface StorageOverview {
+  readonly server: StorageServer | null;
+  /** Whether the server's numbers are there, and if not, why. */
+  readonly reach: "server" | "offline" | "busy" | "unsupported";
+  /** The largest folders first, at most ten. */
+  readonly folders: readonly StorageFolder[];
+  /** Folders beyond the list. */
+  readonly moreFolders: number;
+  /** The largest files of the folders on this device, largest first, at most ten. */
+  readonly largest: readonly LargeFile[];
+}
+
+/**
  * Whether to remind the person of the recovery sheet (UX 10.3): `oldSheet` for a sheet printed
  * before version 4 (it does not bind the server address; after "I still have it" it comes back
  * in 30 days, until a new sheet is printed), `periodic` every six months since the last reminder
@@ -1439,6 +1497,10 @@ export interface Backend {
    */
   getChanges(folderId: FolderId, cursor: string | null): Promise<ChangePage>;
   restoreTrash(folderId: FolderId, itemIds: readonly string[]): Promise<RestoreOutcome>;
+
+  // Storage
+  /** What takes space; the server's numbers are read at most once a minute. */
+  getStorageOverview(): Promise<StorageOverview>;
 
   // Devices (10)
   listDevices(): Promise<DeviceList>;

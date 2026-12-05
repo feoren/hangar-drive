@@ -78,6 +78,8 @@ import type {
   Settings,
   ShownVersions,
   Snapshot,
+  StorageFolder,
+  StorageOverview,
   Timeline,
   TrafficHistory,
   TrafficSample,
@@ -1943,6 +1945,80 @@ export class MockBackend implements Backend {
       return { ...outcome, renamedTo: null };
     }
     return outcome;
+  }
+
+  // Storage
+
+  /**
+   * As the engine: the server's numbers only with `storageReach` "server", the folders' current
+   * sizes from this device otherwise, a deleted folder only while the server reports it.
+   */
+  async getStorageOverview(): Promise<StorageOverview> {
+    await this.call("getStorageOverview");
+    const state = this.state;
+    const withServer = state.storageReach === "server" && state.storage !== null;
+    const current: StorageFolder[] = [
+      ...state.folders.map((folder) => ({
+        id: folder.id,
+        name: folder.name,
+        place: "here" as const,
+        current: folder.bytes ?? 0,
+        older: null,
+        daysLeft: null,
+      })),
+      ...state.remoteFolders.map((folder) => ({
+        id: folder.id,
+        name: folder.name,
+        place: "elsewhere" as const,
+        current: folder.size,
+        older: null,
+        daysLeft: null,
+      })),
+    ];
+    const total = current.reduce((sum, folder) => sum + folder.current, 0);
+    const deletedBytes = 1_900_000_000;
+    const folders: StorageFolder[] = withServer
+      ? [
+          ...current.map((folder) => ({
+            ...folder,
+            older: total > 0 ? Math.round((state.olderBytes * folder.current) / total) : 0,
+          })),
+          ...state.deletedFolders.map((folder) => ({
+            id: folder.id,
+            name: folder.name,
+            place: "deleted" as const,
+            current: 0,
+            older: deletedBytes,
+            daysLeft: folder.daysLeft,
+          })),
+        ]
+      : current;
+    const size = (folder: StorageFolder) => folder.current + (folder.older ?? 0);
+    folders.sort((a, b) => size(b) - size(a) || a.name.localeCompare(b.name));
+    const older = state.olderBytes + (withServer ? state.deletedFolders.length * deletedBytes : 0);
+    const retentionDays = state.account?.retentionDays ?? 30;
+    return {
+      server:
+        withServer && state.storage
+          ? {
+              quota: state.storage.quota,
+              current: state.storage.used,
+              free: Math.max(0, state.storage.quota - state.storage.used),
+              older,
+              olderSoon: Math.round(older * 0.28),
+              olderAllBy: older > 0 ? this.now() + retentionDays * fx.DAY : null,
+              olderKept: Math.round(older * 0.12),
+              retentionDays,
+              keptStates: 10,
+            }
+          : null,
+      reach: state.storage === null ? "unsupported" : state.storageReach,
+      folders: folders.slice(0, 10),
+      moreFolders: Math.max(0, folders.length - 10),
+      largest: fx
+        .largestFiles()
+        .filter((file) => state.folders.some((folder) => folder.id === file.folderId)),
+    };
   }
 
   // Devices

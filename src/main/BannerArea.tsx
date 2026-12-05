@@ -409,7 +409,18 @@ function content(
     case "quotaFull":
       return { title: t("quotaFull.title"), body: t("quotaFull.body"), buttons: [copyReport] };
     case "quota":
-      return { title: t("quota.title"), body: t("quota.body"), buttons: [] };
+      return {
+        title: t("quota.title"),
+        body: t("quota.body"),
+        buttons: [
+          {
+            label: t("storage.open"),
+            onClick: () => {
+              open({ kind: "storage" });
+            },
+          },
+        ],
+      };
     case "serverDisk":
       return { title: t("serverDisk.title"), body: t("serverDisk.body"), buttons: [copyReport] };
     case "diskFull":

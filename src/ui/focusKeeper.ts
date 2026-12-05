@@ -11,6 +11,8 @@ const FOCUSABLE = [
   "select:not(:disabled)",
   "textarea:not(:disabled)",
   "[href]",
+  // The toggle of a disclosure; without it a dialog's Tab cycle skipped every "why" and "more".
+  "details > summary:first-of-type",
   '[tabindex]:not([tabindex="-1"])',
 ].join(", ");
 
@@ -18,7 +20,12 @@ const FOCUSABLE = [
 export function focusables(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
     (element) =>
-      element.tabIndex >= 0 && !element.closest("[hidden]") && !element.closest("[inert]"),
+      // A disclosure's toggle is focusable by default, though not every DOM reports a tabIndex
+      // of 0 for it; an explicit tabindex="-1" still takes it out.
+      (element.tabIndex >= 0 ||
+        (element.localName === "summary" && !element.hasAttribute("tabindex"))) &&
+      !element.closest("[hidden]") &&
+      !element.closest("[inert]"),
   );
 }
 

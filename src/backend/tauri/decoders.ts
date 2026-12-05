@@ -29,6 +29,7 @@ import type {
   InspectedLink,
   InviteCheck,
   JoinOutcome,
+  LargeFile,
   MassDeleteOutcome,
   NameIssue,
   NotSyncedEntry,
@@ -46,6 +47,9 @@ import type {
   SaveResult,
   Settings,
   Snapshot,
+  StorageFolder,
+  StorageOverview,
+  StorageServer,
   Timeline,
   TrafficHistory,
   TrafficSample,
@@ -336,6 +340,43 @@ export const deviceList = object({
   notSeenForLong: array(str),
   notSeenDays: num,
 }) satisfies Decoder<DeviceList>;
+
+export const storageOverview = object({
+  server: nullable(
+    object({
+      quota: num,
+      current: num,
+      free: num,
+      older: num,
+      olderSoon: num,
+      olderAllBy: nullable(num),
+      olderKept: num,
+      retentionDays: num,
+      keptStates: num,
+    }) satisfies Decoder<StorageServer>,
+  ),
+  reach: literal("server", "offline", "busy", "unsupported"),
+  folders: array(
+    object({
+      id: str,
+      name: str,
+      place: literal("here", "elsewhere", "deleted"),
+      current: num,
+      older: nullable(num),
+      daysLeft: nullable(num),
+    }) satisfies Decoder<StorageFolder>,
+  ),
+  moreFolders: num,
+  largest: array(
+    object({
+      folderId: str,
+      folderName: str,
+      path: str,
+      name: str,
+      size: num,
+    }) satisfies Decoder<LargeFile>,
+  ),
+}) satisfies Decoder<StorageOverview>;
 
 export const recoveryReminder = object({
   due: bool,

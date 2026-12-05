@@ -8,6 +8,7 @@ import type {
   ConflictGroup,
   Device,
   Folder,
+  LargeFile,
   Millis,
   NameIssue,
   NotSyncedEntry,
@@ -98,6 +99,22 @@ export function folders(): Folder[] {
       bytes: 31_600_000_000,
       fileCount: 4_870,
     },
+  ];
+}
+
+export function largestFiles(): LargeFile[] {
+  const file = (folderId: string, folderName: string, path: string, size: number): LargeFile => ({
+    folderId,
+    folderName,
+    path,
+    name: path.split("/").pop() ?? path,
+    size,
+  });
+  return [
+    file("f-photos", "Photos", "Videos/Wedding, the whole day.mp4", 14_800_000_000),
+    file("f-photos", "Photos", "Videos/Holiday drone.mov", 6_300_000_000),
+    file("f-projects", "Projects", "Client Northwind/Rough cut v3.mp4", 1_250_000_000),
+    file("f-main", "Documents", "Scans/Archive 2025.pdf", 96_000_000),
   ];
 }
 

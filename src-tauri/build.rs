@@ -88,6 +88,7 @@ const COMMANDS: &[&str] = &[
     "get_trash",
     "get_changes",
     "restore_trash",
+    "get_storage_overview",
     "list_devices",
     "rename_device",
     "get_safety_number",

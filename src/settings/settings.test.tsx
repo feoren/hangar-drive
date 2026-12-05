@@ -50,7 +50,7 @@ describe("settings (UX 11)", () => {
     ]);
     expect(accountFacts()).toEqual([
       ["Server", "drive.example.org"],
-      ["Speicherplatz", "41,2 GB von 100 GB belegt"],
+      ["Speicherplatz", "107 GB von 200 GB belegt"],
       ["Frühere Versionen", "30 Tage aufbewahrt"],
     ]);
     expect(text()).toContain("Version 0.1.0");

@@ -447,6 +447,12 @@
           "markdownDescription": "Enables the get_snapshot command without any pre-configured scope."
         },
         {
+          "description": "Enables the get_storage_overview command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-storage-overview",
+          "markdownDescription": "Enables the get_storage_overview command without any pre-configured scope."
+        },
+        {
           "description": "Enables the get_timeline command without any pre-configured scope.",
           "type": "string",
           "const": "allow-get-timeline",
@@ -1141,6 +1147,12 @@
           "type": "string",
           "const": "deny-get-snapshot",
           "markdownDescription": "Denies the get_snapshot command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_storage_overview command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-storage-overview",
+          "markdownDescription": "Denies the get_storage_overview command without any pre-configured scope."
         },
         {
           "description": "Denies the get_timeline command without any pre-configured scope.",

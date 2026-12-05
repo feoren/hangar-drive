@@ -14,7 +14,8 @@ use hangar_drive_sync::api::{
     GeneratedEntry, GeneratedFiles, InspectedLink, InviteCheck, InviteError, LinkProblem,
     NameError, NameIssue, NotSyncedEntry, NumberRows, PairError, PauseDuration, QrMatrix,
     RecoverError, RecoveryCodeView, RecoveryReminder, RenameError, RestoreOutcome,
-    ServerNumberView, SetupState, Snapshot, Timeline, TrashItem, VersionTree, Warning,
+    ServerNumberView, SetupState, Snapshot, StorageOverview, Timeline, TrashItem, VersionTree,
+    Warning,
 };
 use hangar_drive_sync::error::SyncError;
 use hangar_drive_sync::folder::ReanchorOutcome;
@@ -2734,6 +2735,16 @@ pub async fn restore_trash(
 }
 
 // ---------------------------------------------------------------------------------------------
+// Storage
+
+/// What takes space on the server and on this device; reads only (ADR 0001, amendment
+/// "storage overview": no device frees older versions early).
+#[tauri::command]
+pub async fn get_storage_overview(shell: State<'_, Shell>) -> Answer<StorageOverview> {
+    shell.engine(|core| core.storage_overview()).await
+}
+
+// ---------------------------------------------------------------------------------------------
 // Devices
 
 #[tauri::command]
@@ -3524,6 +3535,7 @@ macro_rules! command_handler {
             $crate::commands::get_trash,
             $crate::commands::get_changes,
             $crate::commands::restore_trash,
+            $crate::commands::get_storage_overview,
             $crate::commands::list_devices,
             $crate::commands::rename_device,
             $crate::commands::get_safety_number,
@@ -3645,6 +3657,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "get_trash",
     "get_changes",
     "restore_trash",
+    "get_storage_overview",
     "list_devices",
     "rename_device",
     "get_safety_number",

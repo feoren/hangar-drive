@@ -3394,6 +3394,155 @@ label.setting-text {
   flex-direction: column;
 }
 
+/* The storage overview (src/main/StorageDialog.tsx): the account's bar, the earlier versions with
+   when they come free, then the largest folders and files. Sizes line up at the end of each row. */
+.storage-account {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.storage-used {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px var(--space-2);
+  margin: 0;
+}
+
+.storage-figure {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.storage-free {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.storage-gauge {
+  height: 8px;
+  overflow: hidden;
+  border-radius: 4px;
+  /* The empty track keeps 3 : 1 against the dialog, so the bar reads without its fill (UX 12). */
+  background: color-mix(in srgb, var(--muted) 38%, transparent);
+}
+
+.storage-gauge-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width var(--panel-motion) var(--panel-ease);
+}
+
+.storage-gauge.is-full .storage-gauge-fill {
+  background: var(--warn);
+}
+
+.storage-older {
+  margin-top: var(--space-1);
+  padding: 12px 14px;
+  border-radius: var(--radius-m);
+  background: var(--panel);
+}
+
+.storage-older-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px var(--space-2);
+  margin: 0 0 4px;
+}
+
+.storage-note {
+  margin: 4px 0 0;
+  color: var(--muted);
+}
+
+.storage-older .disclosure p {
+  margin-top: 0;
+}
+
+.storage-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 10px 0;
+  border-top: var(--hairline) solid var(--border);
+}
+
+.storage-row:first-child {
+  border-top: none;
+}
+
+.storage-row > .icon {
+  color: var(--accent);
+}
+
+.storage-row.with-action {
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+}
+
+.storage-size {
+  /* One width for every row, so the bars of the rows share one track length. */
+  min-width: 4.5em;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-align: right;
+}
+
+.storage-bar {
+  display: flex;
+  height: 4px;
+  margin-top: 6px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--muted) 18%, transparent);
+}
+
+.storage-bar-current {
+  background: var(--accent);
+}
+
+.storage-bar-older {
+  background: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.storage-more {
+  margin: 4px 0 0;
+  color: var(--muted);
+}
+
+/* High contrast: the bars keep their fill as the system's highlight. */
+@media (forced-colors: active) {
+  .storage-gauge,
+  .storage-bar {
+    border: var(--hairline) solid CanvasText;
+  }
+
+  .storage-gauge-fill,
+  .storage-bar-current,
+  .storage-bar-older {
+    background: Highlight;
+  }
+}
+
+/* Narrow: the button of a large file goes under its name, the size stays on the right. */
+@media (max-width: 480px) {
+  .storage-row.with-action {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .storage-row.with-action > .button {
+    grid-column: 2 / -1;
+    justify-self: start;
+  }
+}
+
 /* Restore: timeline beside the tree, stacked in a narrow window. */
 .tabs {
   display: inline-flex;

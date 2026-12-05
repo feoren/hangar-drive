@@ -11,6 +11,7 @@ import type {
   Millis,
   NameIssue,
   GeneratedEntry,
+  LargeFile,
   NotSyncedEntry,
   NumberRows,
   QrMatrix,
@@ -83,6 +84,39 @@ export function folders(): Folder[] {
       excludedCount: 0,
       oldGitBytes: 0,
     },
+  ];
+}
+
+/**
+ * The largest files of the example folders, as the engine walks their current trees: one long
+ * name and one deep path, so the list can be judged at 320 px.
+ */
+export function largestFiles(): LargeFile[] {
+  const photo = (path: string, size: number): LargeFile => ({
+    folderId: "f-photos",
+    folderName: "Fotos",
+    path,
+    name: path.split("/").pop() ?? path,
+    size,
+  });
+  const main = (path: string, size: number): LargeFile => ({
+    folderId: "f-main",
+    folderName: "Hangar Drive",
+    path,
+    name: path.split("/").pop() ?? path,
+    size,
+  });
+  return [
+    photo("Videos/Hochzeit Anna und Ben, ganzer Tag in voller Länge.mp4", 14_800_000_000),
+    photo("Videos/Urlaub 2026 Drohne.mov", 6_300_000_000),
+    photo("Sicherung/Handy 2025-12.zip", 4_100_000_000),
+    main("Projekte/Kundenprojekt Nordwind/Abgabe/Rohschnitt final v3.mp4", 1_250_000_000),
+    photo("Videos/Geburtstag Mia.mp4", 980_000_000),
+    main("Werkzeuge/Installer/hangar-drive-setup.exe", 412_000_000),
+    photo("Urlaub/Panorama Dolomiten.tif", 388_000_000),
+    main("Projekte/Bericht Anhang.pdf", 96_000_000),
+    photo("Urlaub/Urlaub 014.jpg", 18_400_000),
+    main("Projekte/Bericht.docx", 2_100_000),
   ];
 }
 

@@ -168,6 +168,7 @@ describe("status", () => {
       { label: "Liste", role: "menuitemradio", checked: "true", keys: null },
       { label: "Kacheln", role: "menuitemradio", checked: "false", keys: null },
       { label: "Letzte Aktivitäten", role: "menuitem", checked: null, keys: null },
+      { label: "Speicherplatz", role: "menuitem", checked: null, keys: null },
     ]);
     expect(await entriesOf("Hilfe")).toEqual([
       { label: "Hilfe", role: "menuitem", checked: null, keys: "F1" },
@@ -328,7 +329,7 @@ describe("banners", () => {
     ["olderState", "„Hangar Drive“ ist angehalten", ["Fortsetzen …", "Jetzt noch mal prüfen"]],
     ["missingFolder", "„Fotos“ ist nicht mehr da", ["Ordner suchen", "Neu herunterladen"]],
     ["quotaFull", "Dein Speicher auf dem Server ist ganz voll", ["Fehlerbericht kopieren"]],
-    ["quota", "Dein Speicher auf dem Server ist voll", []],
+    ["quota", "Dein Speicher auf dem Server ist voll", ["Was belegt Platz?"]],
     ["serverDisk", "Dein Server hat keinen Platz mehr", ["Fehlerbericht kopieren"]],
     ["diskFull", "Auf diesem Computer ist der Speicher voll", ["Speicher anzeigen"]],
     ["serverLong", "Dein Server antwortet seit", ["Fehlerbericht kopieren", "Jetzt versuchen"]],
@@ -1230,8 +1231,8 @@ describe("quiet lines", () => {
     await renderApp("upToDate");
     expect(text()).not.toContain("auf deinem Server belegt");
     await renderApp("storage");
-    expect(text()).toContain("86,4 GB von 100 GB auf deinem Server belegt");
-    expect(text()).toContain("Alte Versionen belegen auf deinem Server gerade viel Platz.");
+    expect(text()).toContain("173 GB von 200 GB auf deinem Server belegt");
+    expect(text()).toContain("Frühere Versionen belegen auf deinem Server gerade viel Platz.");
     expect(text()).toContain("„Büro-PC“ hat heute sehr viel hochgeladen.");
     expect(text()).toContain("nur noch 14 Tage auf");
     expect(text()).toContain("Dein Speicher auf dem Server ist fast voll.");

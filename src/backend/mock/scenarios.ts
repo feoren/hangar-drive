@@ -17,6 +17,7 @@ import type {
   Snapshot,
   Settings,
   Storage,
+  StorageOverview,
   SyncSummary,
   Warning,
   ActivityEntry,
@@ -52,6 +53,10 @@ export interface MockState {
   updates: boolean;
   /** The directories this device excludes, per folder (`listExclusions`). */
   exclusions: Record<string, GeneratedEntry[]>;
+  /** Whether `getStorageOverview` has the server's numbers, and why not. */
+  storageReach: StorageOverview["reach"];
+  /** Earlier versions and trash on the server, spread over the folders by their size. */
+  olderBytes: number;
 }
 
 /** Links the deep link scenarios start with. */
@@ -78,6 +83,9 @@ export const SCENARIOS = [
   { id: "energySaver", label: "Energy saver on battery" },
   { id: "budget", label: "Upload budget reached" },
   { id: "storage", label: "Storage above 80 % and notices" },
+  { id: "storageOverview", label: "Storage overview: many folders, earlier versions" },
+  { id: "storageOffline", label: "Storage overview without the server" },
+  { id: "storageBusy", label: "Storage overview while the server is busy" },
   { id: "conflicts", label: "Two versions" },
   { id: "compare", label: "Two versions of texts and images to compare" },
   { id: "names", label: "Names Windows refuses" },
@@ -212,7 +220,8 @@ export function baseState(now: Millis): MockState {
     activity: fx.activity(now),
     warnings: [],
     notices: [],
-    storage: { used: 41_200_000_000, quota: 100_000_000_000 },
+    // The account holds the folders here and on the other devices (107 GB) and some padding.
+    storage: { used: 107_400_000_000, quota: 200_000_000_000 },
     account: { host: fx.HOST, retentionDays: 30, hasOtherDevices: true },
     remoteFolders: [{ id: "f-music", name: "Musik", size: 18_300_000_000 }],
     deletedFolders: [{ id: "f-old", name: "Altes Projekt", daysLeft: 12 }],
@@ -234,6 +243,8 @@ export function baseState(now: Millis): MockState {
     removedHeads: null,
     updates: true,
     exclusions: {},
+    storageReach: "server",
+    olderBytes: 6_800_000_000,
   };
 }
 
@@ -571,7 +582,7 @@ export function scenarioState(id: ScenarioId, now: Millis): MockState {
       state.sync.waitingBudget = 48;
       break;
     case "storage":
-      state.storage = { used: 86_400_000_000, quota: 100_000_000_000 };
+      state.storage = { used: 172_800_000_000, quota: 200_000_000_000 };
       state.notices = [
         { kind: "quota" },
         { kind: "retained" },
@@ -580,6 +591,21 @@ export function scenarioState(id: ScenarioId, now: Millis): MockState {
         { kind: "serverDisk" },
         { kind: "minCount", days: 14 },
       ];
+      break;
+    case "storageOverview":
+      mixedStatesState(state);
+      state.storage = { used: 401_000_000_000, quota: 500_000_000_000 };
+      state.olderBytes = 48_600_000_000;
+      // Only on the other devices; its size comes from the server.
+      state.remoteFolders = [{ id: "f-films", name: "Filme", size: 38_000_000_000 }];
+      break;
+    case "storageOffline":
+      state.sync.connection = { kind: "serverSilent", since: now - 5 * fx.MINUTE };
+      state.storageReach = "offline";
+      break;
+    case "storageBusy":
+      // The server answered, but refused the report for now: no report has come yet.
+      state.storageReach = "busy";
       break;
     case "conflicts":
       state.warnings = [conflictsBanner];

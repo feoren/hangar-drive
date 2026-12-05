@@ -367,6 +367,44 @@ const de = {
   "main.moreNotices.one": "Noch {count} weiterer Hinweis",
   "main.moreNotices.other": "Noch {count} weitere Hinweise",
   "main.storage": "{used} von {quota} auf deinem Server belegt",
+  "storage.title": "Speicherplatz",
+  "storage.open": "Was belegt Platz?",
+  "storage.used": "{used} von {quota} belegt",
+  "storage.free": "{free} frei",
+  "storage.meter": "{used} von {quota} belegt, {free} frei",
+  "storage.older": "Frühere Versionen und Papierkorb",
+  "storage.older.body.one":
+    "Diese zählen nicht zu deinem Speicher. Dein Server hebt sie {days} Tag auf und gibt den Platz danach von selbst frei.",
+  "storage.older.body.other":
+    "Diese zählen nicht zu deinem Speicher. Dein Server hebt sie {days} Tage auf und gibt den Platz danach von selbst frei.",
+  "storage.older.soon": "{size} davon werden in den nächsten 7 Tagen frei.",
+  "storage.older.allBy": "Bis {date} ist alles davon frei.",
+  "storage.older.allByRest": "Bis {date} ist alles andere frei.",
+  "storage.older.kept.one":
+    "{size} ohne festes Datum: Dein Server hält von jedem Ordner immer {count} Stand, den neuesten, und Stände nach verdächtigen Änderungen.",
+  "storage.older.kept.other":
+    "{size} ohne festes Datum: Dein Server hält immer die letzten {count} Stände jedes Ordners und Stände nach verdächtigen Änderungen.",
+  "storage.why": "Warum kann ich frühere Versionen nicht selbst löschen?",
+  "storage.why.body.one":
+    "Frühere Versionen retten deine Dateien, wenn ein Gerät sie verschlüsselt oder löscht, etwa durch Schadsoftware. Könntest du sie von einem Gerät aus löschen, könnte die Schadsoftware das auch. Deshalb gibt nur dein Server den Platz frei, nach {days} Tag. Zu deinem Speicher zählen sie nicht.",
+  "storage.why.body.other":
+    "Frühere Versionen retten deine Dateien, wenn ein Gerät sie verschlüsselt oder löscht, etwa durch Schadsoftware. Könntest du sie von einem Gerät aus löschen, könnte die Schadsoftware das auch. Deshalb gibt nur dein Server den Platz frei, nach {days} Tagen. Zu deinem Speicher zählen sie nicht.",
+  "storage.offline":
+    "Dein Server ist gerade nicht erreichbar. Die Größen unten stammen von diesem Gerät.",
+  "storage.busy": "Dein Server ist gerade ausgelastet. Die Größen unten stammen von diesem Gerät.",
+  "storage.unsupported":
+    "Dein Server zeigt noch nicht, was frühere Versionen belegen. Die Größen unten stammen von diesem Gerät.",
+  "storage.folders": "Ordner",
+  "storage.place.here": "Auf diesem Gerät",
+  "storage.place.elsewhere": "Auf deinen anderen Geräten",
+  "storage.place.deleted": "Gelöscht · {left}",
+  "storage.folder.older": "{size} frühere Versionen",
+  "storage.moreFolders.one": "Und {count} weiterer Ordner",
+  "storage.moreFolders.other": "Und {count} weitere Ordner",
+  "storage.largest": "Größte Dateien",
+  "storage.largest.empty": "Hier erscheinen die größten Dateien der Ordner auf diesem Gerät.",
+  "storage.versions": "Versionen",
+  "storage.versions.label": "Frühere Versionen von {name}",
   "main.empty.title": "Noch kein Ordner",
   "main.empty.body": "Füge einen hinzu, dann ist er auf allen deinen Geräten.",
   "main.activity.empty": "Hier erscheint, was sich in deinen Ordnern ändert.",
@@ -732,7 +770,7 @@ const de = {
   "budget.line.other":
     "{count} Dateien warten, weil heute schon sehr viel hochgeladen wurde. Die Dateien gehen spätestens morgen raus.",
   "notice.retained":
-    "Alte Versionen belegen auf deinem Server gerade viel Platz. Der Betreiber weiß Bescheid. Du musst nichts tun.",
+    "Frühere Versionen belegen auf deinem Server gerade viel Platz. Der Betreiber weiß Bescheid. Du musst nichts tun.",
   "notice.quota":
     "Dein Speicher auf dem Server ist fast voll. Lösch Dateien, die du nicht mehr brauchst, oder frag den Betreiber nach mehr Platz.",
   "notice.budgetAccount":
@@ -744,9 +782,9 @@ const de = {
   "notice.budgetDevice":
     "„{device}“ hat heute sehr viel hochgeladen. Warst du das nicht, schau unter Geräte nach.",
   "notice.minCount.one":
-    "Dein Server hebt alte Versionen jetzt nur noch {days} Tag auf, auch in Ordnern, die sich selten ändern. Der Betreiber weiß Bescheid.",
+    "Dein Server hebt frühere Versionen jetzt nur noch {days} Tag auf, auch in Ordnern, die sich selten ändern. Der Betreiber weiß Bescheid.",
   "notice.minCount.other":
-    "Dein Server hebt alte Versionen jetzt nur noch {days} Tage auf, auch in Ordnern, die sich selten ändern. Der Betreiber weiß Bescheid.",
+    "Dein Server hebt frühere Versionen jetzt nur noch {days} Tage auf, auch in Ordnern, die sich selten ändern. Der Betreiber weiß Bescheid.",
   "serverDisk.title": "Dein Server hat keinen Platz mehr",
   "serverDisk.body":
     "Neue Änderungen bleiben auf diesem Gerät, bis der Server wieder Platz hat. Das kann nur der Betreiber lösen. Sag ihm Bescheid.",
@@ -1520,6 +1558,44 @@ const en: Dictionary = {
   "main.moreNotices.one": "{count} more notice",
   "main.moreNotices.other": "{count} more notices",
   "main.storage": "{used} of {quota} used on your server",
+  "storage.title": "Storage",
+  "storage.open": "What takes up space?",
+  "storage.used": "{used} of {quota} used",
+  "storage.free": "{free} free",
+  "storage.meter": "{used} of {quota} used, {free} free",
+  "storage.older": "Earlier versions and trash",
+  "storage.older.body.one":
+    "They do not count against your storage. Your server keeps them for {days} day and then frees the space by itself.",
+  "storage.older.body.other":
+    "They do not count against your storage. Your server keeps them for {days} days and then frees the space by itself.",
+  "storage.older.soon": "{size} of it frees up in the next 7 days.",
+  "storage.older.allBy": "By {date}, all of it is free.",
+  "storage.older.allByRest": "By {date}, everything else is free.",
+  "storage.older.kept.one":
+    "{size} without a fixed date: your server always keeps {count} state of each folder, the latest, and states after suspicious changes.",
+  "storage.older.kept.other":
+    "{size} without a fixed date: your server always keeps the latest {count} states of each folder and states after suspicious changes.",
+  "storage.why": "Why can’t I delete earlier versions myself?",
+  "storage.why.body.one":
+    "Earlier versions save your files if a device encrypts or deletes them, for example through malware. If you could delete them from a device, so could the malware. That is why only your server frees the space, after {days} day. They do not count against your storage.",
+  "storage.why.body.other":
+    "Earlier versions save your files if a device encrypts or deletes them, for example through malware. If you could delete them from a device, so could the malware. That is why only your server frees the space, after {days} days. They do not count against your storage.",
+  "storage.offline":
+    "Your server cannot be reached right now. The sizes below come from this device.",
+  "storage.busy": "Your server is busy right now. The sizes below come from this device.",
+  "storage.unsupported":
+    "Your server does not show yet what earlier versions take up. The sizes below come from this device.",
+  "storage.folders": "Folders",
+  "storage.place.here": "On this device",
+  "storage.place.elsewhere": "On your other devices",
+  "storage.place.deleted": "Deleted · {left}",
+  "storage.folder.older": "{size} earlier versions",
+  "storage.moreFolders.one": "And {count} more folder",
+  "storage.moreFolders.other": "And {count} more folders",
+  "storage.largest": "Largest files",
+  "storage.largest.empty": "The largest files of the folders on this device appear here.",
+  "storage.versions": "Versions",
+  "storage.versions.label": "Earlier versions of {name}",
   "main.empty.title": "No folder yet",
   "main.empty.body": "Add one and it will be on all your devices.",
   "main.activity.empty": "Changes in your folders will appear here.",
@@ -1877,7 +1953,7 @@ const en: Dictionary = {
   "budget.line.other":
     "{count} files are waiting because a lot was uploaded today. They go out by tomorrow at the latest.",
   "notice.retained":
-    "Old versions take up a lot of space on your server right now. The operator has been told. You do not need to do anything.",
+    "Earlier versions take up a lot of space on your server right now. The operator has been told. You do not need to do anything.",
   "notice.quota":
     "Your storage on the server is almost full. Delete files you no longer need, or ask the operator for more space.",
   "notice.budgetAccount":
@@ -1889,9 +1965,9 @@ const en: Dictionary = {
   "notice.budgetDevice":
     "“{device}” uploaded a lot today. If that was not you, check under Devices.",
   "notice.minCount.one":
-    "Your server now keeps old versions for {days} day only, also in folders that rarely change. The operator has been told.",
+    "Your server now keeps earlier versions for {days} day only, also in folders that rarely change. The operator has been told.",
   "notice.minCount.other":
-    "Your server now keeps old versions for {days} days only, also in folders that rarely change. The operator has been told.",
+    "Your server now keeps earlier versions for {days} days only, also in folders that rarely change. The operator has been told.",
   "serverDisk.title": "Your server is out of space",
   "serverDisk.body":
     "New changes stay on this device until the server has room again. Only the operator can fix this. Let them know.",
@@ -2624,6 +2700,45 @@ const el: Dictionary = {
   "main.moreNotices.one": "{count} ακόμα ειδοποίηση",
   "main.moreNotices.other": "{count} ακόμα ειδοποιήσεις",
   "main.storage": "{used} από {quota} σε χρήση στον διακομιστή σου",
+  "storage.title": "Χώρος αποθήκευσης",
+  "storage.open": "Τι πιάνει χώρο;",
+  "storage.used": "{used} από {quota} σε χρήση",
+  "storage.free": "{free} ελεύθερα",
+  "storage.meter": "{used} από {quota} σε χρήση, {free} ελεύθερα",
+  "storage.older": "Προηγούμενες εκδόσεις και κάδος",
+  "storage.older.body.one":
+    "Δεν μετράνε στον χώρο σου. Ο διακομιστής σου τις κρατά {days} ημέρα και μετά ελευθερώνει τον χώρο μόνος του.",
+  "storage.older.body.other":
+    "Δεν μετράνε στον χώρο σου. Ο διακομιστής σου τις κρατά {days} ημέρες και μετά ελευθερώνει τον χώρο μόνος του.",
+  "storage.older.soon": "{size} από αυτά ελευθερώνονται τις επόμενες 7 ημέρες.",
+  "storage.older.allBy": "Έως {date} θα έχουν ελευθερωθεί όλα.",
+  "storage.older.allByRest": "Έως {date} θα έχουν ελευθερωθεί όλα τα υπόλοιπα.",
+  "storage.older.kept.one":
+    "{size} χωρίς σταθερή ημερομηνία: ο διακομιστής σου κρατά πάντα {count} κατάσταση από κάθε φάκελο, την πιο πρόσφατη, και καταστάσεις μετά από ύποπτες αλλαγές.",
+  "storage.older.kept.other":
+    "{size} χωρίς σταθερή ημερομηνία: ο διακομιστής σου κρατά πάντα τις τελευταίες {count} καταστάσεις κάθε φακέλου και καταστάσεις μετά από ύποπτες αλλαγές.",
+  "storage.why": "Γιατί δεν μπορώ να διαγράψω μόνος μου προηγούμενες εκδόσεις;",
+  "storage.why.body.one":
+    "Οι προηγούμενες εκδόσεις σώζουν τα αρχεία σου, αν μια συσκευή τα κρυπτογραφήσει ή τα διαγράψει, για παράδειγμα λόγω κακόβουλου λογισμικού. Αν μπορούσες να τις διαγράψεις από μια συσκευή, θα μπορούσε και το κακόβουλο λογισμικό. Γι’ αυτό μόνο ο διακομιστής σου ελευθερώνει τον χώρο, μετά από {days} ημέρα. Δεν μετράνε στον χώρο σου.",
+  "storage.why.body.other":
+    "Οι προηγούμενες εκδόσεις σώζουν τα αρχεία σου, αν μια συσκευή τα κρυπτογραφήσει ή τα διαγράψει, για παράδειγμα λόγω κακόβουλου λογισμικού. Αν μπορούσες να τις διαγράψεις από μια συσκευή, θα μπορούσε και το κακόβουλο λογισμικό. Γι’ αυτό μόνο ο διακομιστής σου ελευθερώνει τον χώρο, μετά από {days} ημέρες. Δεν μετράνε στον χώρο σου.",
+  "storage.offline":
+    "Ο διακομιστής σου δεν είναι διαθέσιμος αυτή τη στιγμή. Τα μεγέθη παρακάτω προέρχονται από αυτή τη συσκευή.",
+  "storage.busy":
+    "Ο διακομιστής σου είναι απασχολημένος αυτή τη στιγμή. Τα μεγέθη παρακάτω προέρχονται από αυτή τη συσκευή.",
+  "storage.unsupported":
+    "Ο διακομιστής σου δεν δείχνει ακόμη πόσο χώρο πιάνουν οι προηγούμενες εκδόσεις. Τα μεγέθη παρακάτω προέρχονται από αυτή τη συσκευή.",
+  "storage.folders": "Φάκελοι",
+  "storage.place.here": "Σε αυτή τη συσκευή",
+  "storage.place.elsewhere": "Στις άλλες συσκευές σου",
+  "storage.place.deleted": "Διαγράφηκε · {left}",
+  "storage.folder.older": "{size} προηγούμενες εκδόσεις",
+  "storage.moreFolders.one": "Και {count} ακόμη φάκελος",
+  "storage.moreFolders.other": "Και {count} ακόμη φάκελοι",
+  "storage.largest": "Μεγαλύτερα αρχεία",
+  "storage.largest.empty": "Εδώ εμφανίζονται τα μεγαλύτερα αρχεία των φακέλων σε αυτή τη συσκευή.",
+  "storage.versions": "Εκδόσεις",
+  "storage.versions.label": "Προηγούμενες εκδόσεις του {name}",
   "main.empty.title": "Δεν υπάρχει ακόμα φάκελος",
   "main.empty.body": "Πρόσθεσε έναν και θα υπάρχει σε όλες τις συσκευές σου.",
   "main.activity.empty": "Οι αλλαγές στους φακέλους σου θα εμφανίζονται εδώ.",
@@ -2984,7 +3099,7 @@ const el: Dictionary = {
   "budget.line.other":
     "{count} αρχεία περιμένουν, επειδή σήμερα ανέβηκαν πολλά. Θα σταλούν το αργότερο αύριο.",
   "notice.retained":
-    "Οι παλιές εκδόσεις πιάνουν αυτή τη στιγμή πολύ χώρο στον διακομιστή σου. Ο διαχειριστής ενημερώθηκε. Δεν χρειάζεται να κάνεις τίποτα.",
+    "Οι προηγούμενες εκδόσεις πιάνουν αυτή τη στιγμή πολύ χώρο στον διακομιστή σου. Ο διαχειριστής ενημερώθηκε. Δεν χρειάζεται να κάνεις τίποτα.",
   "notice.quota":
     "Ο αποθηκευτικός σου χώρος στον διακομιστή έχει σχεδόν γεμίσει. Διάγραψε αρχεία που δεν χρειάζεσαι πια ή ζήτα περισσότερο χώρο από τον διαχειριστή.",
   "notice.budgetAccount":
@@ -2996,9 +3111,9 @@ const el: Dictionary = {
   "notice.budgetDevice":
     "Η συσκευή «{device}» ανέβασε πολλά σήμερα. Αν δεν ήσουν εσύ, έλεγξε στις Συσκευές.",
   "notice.minCount.one":
-    "Ο διακομιστής σου κρατά πλέον τις παλιές εκδόσεις μόνο για {days} ημέρα, ακόμα και σε φακέλους που αλλάζουν σπάνια. Ο διαχειριστής ενημερώθηκε.",
+    "Ο διακομιστής σου κρατά πλέον τις προηγούμενες εκδόσεις μόνο για {days} ημέρα, ακόμα και σε φακέλους που αλλάζουν σπάνια. Ο διαχειριστής ενημερώθηκε.",
   "notice.minCount.other":
-    "Ο διακομιστής σου κρατά πλέον τις παλιές εκδόσεις μόνο για {days} ημέρες, ακόμα και σε φακέλους που αλλάζουν σπάνια. Ο διαχειριστής ενημερώθηκε.",
+    "Ο διακομιστής σου κρατά πλέον τις προηγούμενες εκδόσεις μόνο για {days} ημέρες, ακόμα και σε φακέλους που αλλάζουν σπάνια. Ο διαχειριστής ενημερώθηκε.",
   "serverDisk.title": "Ο διακομιστής σου δεν έχει άλλο χώρο",
   "serverDisk.body":
     "Οι νέες αλλαγές μένουν σε αυτή τη συσκευή μέχρι ο διακομιστής να έχει ξανά χώρο. Μόνο ο διαχειριστής μπορεί να το διορθώσει. Ενημέρωσέ τον.",
@@ -3755,6 +3870,53 @@ const es: Dictionary = {
   "main.moreNotices.many": "{count} de avisos más",
   "main.moreNotices.other": "{count} avisos más",
   "main.storage": "{used} de {quota} usados en tu servidor",
+  "storage.title": "Almacenamiento",
+  "storage.open": "¿Qué ocupa espacio?",
+  "storage.used": "{used} de {quota} usados",
+  "storage.free": "{free} libres",
+  "storage.meter": "{used} de {quota} usados, {free} libres",
+  "storage.older": "Versiones anteriores y papelera",
+  "storage.older.body.one":
+    "No cuentan para tu almacenamiento. Tu servidor las guarda {days} día y después libera el espacio por sí solo.",
+  "storage.older.body.many":
+    "No cuentan para tu almacenamiento. Tu servidor las guarda {days} de días y después libera el espacio por sí solo.",
+  "storage.older.body.other":
+    "No cuentan para tu almacenamiento. Tu servidor las guarda {days} días y después libera el espacio por sí solo.",
+  "storage.older.soon": "{size} de esto se libera en los próximos 7 días.",
+  "storage.older.allBy": "Para el {date} estará todo libre.",
+  "storage.older.allByRest": "Para el {date} estará libre todo lo demás.",
+  "storage.older.kept.one":
+    "{size} sin fecha fija: tu servidor siempre guarda {count} estado de cada carpeta, el más reciente, y los estados tras cambios sospechosos.",
+  "storage.older.kept.many":
+    "{size} sin fecha fija: tu servidor siempre guarda los últimos {count} de estados de cada carpeta y los estados tras cambios sospechosos.",
+  "storage.older.kept.other":
+    "{size} sin fecha fija: tu servidor siempre guarda los últimos {count} estados de cada carpeta y los estados tras cambios sospechosos.",
+  "storage.why": "¿Por qué no puedo borrar yo las versiones anteriores?",
+  "storage.why.body.one":
+    "Las versiones anteriores salvan tus archivos si un dispositivo los cifra o los borra, por ejemplo por malware. Si pudieras borrarlas desde un dispositivo, el malware también podría. Por eso solo tu servidor libera el espacio, pasado {days} día. No cuentan para tu almacenamiento.",
+  "storage.why.body.many":
+    "Las versiones anteriores salvan tus archivos si un dispositivo los cifra o los borra, por ejemplo por malware. Si pudieras borrarlas desde un dispositivo, el malware también podría. Por eso solo tu servidor libera el espacio, pasados {days} de días. No cuentan para tu almacenamiento.",
+  "storage.why.body.other":
+    "Las versiones anteriores salvan tus archivos si un dispositivo los cifra o los borra, por ejemplo por malware. Si pudieras borrarlas desde un dispositivo, el malware también podría. Por eso solo tu servidor libera el espacio, pasados {days} días. No cuentan para tu almacenamiento.",
+  "storage.offline":
+    "No se puede contactar con tu servidor ahora. Los tamaños de abajo vienen de este dispositivo.",
+  "storage.busy":
+    "Tu servidor está ocupado ahora. Los tamaños de abajo vienen de este dispositivo.",
+  "storage.unsupported":
+    "Tu servidor aún no muestra lo que ocupan las versiones anteriores. Los tamaños de abajo vienen de este dispositivo.",
+  "storage.folders": "Carpetas",
+  "storage.place.here": "En este dispositivo",
+  "storage.place.elsewhere": "En tus otros dispositivos",
+  "storage.place.deleted": "Eliminada · {left}",
+  "storage.folder.older": "{size} en versiones anteriores",
+  "storage.moreFolders.one": "Y {count} carpeta más",
+  "storage.moreFolders.many": "Y {count} de carpetas más",
+  "storage.moreFolders.other": "Y {count} carpetas más",
+  "storage.largest": "Archivos más grandes",
+  "storage.largest.empty":
+    "Aquí aparecen los archivos más grandes de las carpetas de este dispositivo.",
+  "storage.versions": "Versiones",
+  "storage.versions.label": "Versiones anteriores de {name}",
   "main.empty.title": "Todavía no hay ninguna carpeta",
   "main.empty.body": "Añade una y estará en todos tus dispositivos.",
   "main.activity.empty": "Aquí aparecerán los cambios en tus carpetas.",
@@ -4162,7 +4324,7 @@ const es: Dictionary = {
   "budget.line.other":
     "{count} archivos están esperando porque hoy se ha subido mucho. Se enviarán como muy tarde mañana.",
   "notice.retained":
-    "Las versiones antiguas ocupan ahora mucho espacio en tu servidor. Ya se ha avisado al administrador. No tienes que hacer nada.",
+    "Las versiones anteriores ocupan ahora mucho espacio en tu servidor. Ya se ha avisado al administrador. No tienes que hacer nada.",
   "notice.quota":
     "Tu almacenamiento en el servidor está casi lleno. Elimina los archivos que ya no necesites o pide más espacio al administrador.",
   "notice.budgetAccount":
@@ -4174,11 +4336,11 @@ const es: Dictionary = {
   "notice.budgetDevice":
     "«{device}» ha subido mucho hoy. Si no has sido tú, revísalo en Dispositivos.",
   "notice.minCount.one":
-    "Tu servidor ahora solo guarda las versiones antiguas durante {days} día, también en carpetas que cambian poco. Ya se ha avisado al administrador.",
+    "Tu servidor ahora solo guarda las versiones anteriores durante {days} día, también en carpetas que cambian poco. Ya se ha avisado al administrador.",
   "notice.minCount.many":
-    "Tu servidor ahora solo guarda las versiones antiguas durante {days} de días, también en carpetas que cambian poco. Ya se ha avisado al administrador.",
+    "Tu servidor ahora solo guarda las versiones anteriores durante {days} de días, también en carpetas que cambian poco. Ya se ha avisado al administrador.",
   "notice.minCount.other":
-    "Tu servidor ahora solo guarda las versiones antiguas durante {days} días, también en carpetas que cambian poco. Ya se ha avisado al administrador.",
+    "Tu servidor ahora solo guarda las versiones anteriores durante {days} días, también en carpetas que cambian poco. Ya se ha avisado al administrador.",
   "serverDisk.title": "Tu servidor se ha quedado sin espacio",
   "serverDisk.body":
     "Los cambios nuevos se quedan en este dispositivo hasta que el servidor vuelva a tener espacio. Solo el administrador puede solucionarlo. Avísale.",
@@ -4941,6 +5103,52 @@ const fr: Dictionary = {
   "main.moreNotices.many": "{count} d’autres avis",
   "main.moreNotices.other": "{count} autres avis",
   "main.storage": "{used} sur {quota} utilisés sur ton serveur",
+  "storage.title": "Stockage",
+  "storage.open": "Qu’est-ce qui prend de la place ?",
+  "storage.used": "{used} sur {quota} utilisés",
+  "storage.free": "{free} libres",
+  "storage.meter": "{used} sur {quota} utilisés, {free} libres",
+  "storage.older": "Versions précédentes et corbeille",
+  "storage.older.body.one":
+    "Elles ne comptent pas dans ton stockage. Ton serveur les garde {days} jour, puis libère la place tout seul.",
+  "storage.older.body.many":
+    "Elles ne comptent pas dans ton stockage. Ton serveur les garde {days} de jours, puis libère la place tout seul.",
+  "storage.older.body.other":
+    "Elles ne comptent pas dans ton stockage. Ton serveur les garde {days} jours, puis libère la place tout seul.",
+  "storage.older.soon": "{size} se libèrent dans les 7 prochains jours.",
+  "storage.older.allBy": "D’ici le {date}, tout sera libéré.",
+  "storage.older.allByRest": "D’ici le {date}, tout le reste sera libéré.",
+  "storage.older.kept.one":
+    "{size} sans date fixe : ton serveur garde toujours {count} état de chaque dossier, le plus récent, et les états après des changements suspects.",
+  "storage.older.kept.many":
+    "{size} sans date fixe : ton serveur garde toujours les {count} derniers états de chaque dossier et les états après des changements suspects.",
+  "storage.older.kept.other":
+    "{size} sans date fixe : ton serveur garde toujours les {count} derniers états de chaque dossier et les états après des changements suspects.",
+  "storage.why": "Pourquoi ne puis-je pas supprimer moi-même les versions précédentes ?",
+  "storage.why.body.one":
+    "Les versions précédentes sauvent tes fichiers si un appareil les chiffre ou les supprime, par exemple à cause d’un logiciel malveillant. Si tu pouvais les supprimer depuis un appareil, le logiciel malveillant le pourrait aussi. C’est pourquoi seul ton serveur libère la place, après {days} jour. Elles ne comptent pas dans ton stockage.",
+  "storage.why.body.many":
+    "Les versions précédentes sauvent tes fichiers si un appareil les chiffre ou les supprime, par exemple à cause d’un logiciel malveillant. Si tu pouvais les supprimer depuis un appareil, le logiciel malveillant le pourrait aussi. C’est pourquoi seul ton serveur libère la place, après {days} de jours. Elles ne comptent pas dans ton stockage.",
+  "storage.why.body.other":
+    "Les versions précédentes sauvent tes fichiers si un appareil les chiffre ou les supprime, par exemple à cause d’un logiciel malveillant. Si tu pouvais les supprimer depuis un appareil, le logiciel malveillant le pourrait aussi. C’est pourquoi seul ton serveur libère la place, après {days} jours. Elles ne comptent pas dans ton stockage.",
+  "storage.offline":
+    "Ton serveur est injoignable pour le moment. Les tailles ci-dessous viennent de cet appareil.",
+  "storage.busy":
+    "Ton serveur est occupé pour le moment. Les tailles ci-dessous viennent de cet appareil.",
+  "storage.unsupported":
+    "Ton serveur n’indique pas encore la place prise par les versions précédentes. Les tailles ci-dessous viennent de cet appareil.",
+  "storage.folders": "Dossiers",
+  "storage.place.here": "Sur cet appareil",
+  "storage.place.elsewhere": "Sur tes autres appareils",
+  "storage.place.deleted": "Supprimé · {left}",
+  "storage.folder.older": "{size} de versions précédentes",
+  "storage.moreFolders.one": "Et {count} autre dossier",
+  "storage.moreFolders.many": "Et {count} d’autres dossiers",
+  "storage.moreFolders.other": "Et {count} autres dossiers",
+  "storage.largest": "Fichiers les plus volumineux",
+  "storage.largest.empty": "Les plus gros fichiers des dossiers de cet appareil apparaissent ici.",
+  "storage.versions": "Versions",
+  "storage.versions.label": "Versions précédentes de {name}",
   "main.empty.title": "Aucun dossier pour l’instant",
   "main.empty.body": "Ajoutes-en un et il sera sur tous tes appareils.",
   "main.activity.empty": "Les modifications dans tes dossiers apparaîtront ici.",
@@ -5352,7 +5560,7 @@ const fr: Dictionary = {
   "budget.line.other":
     "{count} fichiers attendent, car beaucoup de données ont été envoyées aujourd’hui. Ils partiront au plus tard demain.",
   "notice.retained":
-    "Les anciennes versions occupent beaucoup de place sur ton serveur en ce moment. L’administrateur a été prévenu. Tu n’as rien à faire.",
+    "Les versions précédentes occupent beaucoup de place sur ton serveur en ce moment. L’administrateur a été prévenu. Tu n’as rien à faire.",
   "notice.quota":
     "Ton espace sur le serveur est presque plein. Supprime les fichiers dont tu n’as plus besoin ou demande plus d’espace à l’administrateur.",
   "notice.budgetAccount":
@@ -5364,11 +5572,11 @@ const fr: Dictionary = {
   "notice.budgetDevice":
     "« {device} » a beaucoup envoyé aujourd’hui. Si ce n’était pas toi, vérifie sous Appareils.",
   "notice.minCount.one":
-    "Ton serveur ne garde désormais les anciennes versions que {days} jour, même dans les dossiers qui changent rarement. L’administrateur a été prévenu.",
+    "Ton serveur ne garde désormais les versions précédentes que {days} jour, même dans les dossiers qui changent rarement. L’administrateur a été prévenu.",
   "notice.minCount.many":
-    "Ton serveur ne garde désormais les anciennes versions que {days} de jours, même dans les dossiers qui changent rarement. L’administrateur a été prévenu.",
+    "Ton serveur ne garde désormais les versions précédentes que {days} de jours, même dans les dossiers qui changent rarement. L’administrateur a été prévenu.",
   "notice.minCount.other":
-    "Ton serveur ne garde désormais les anciennes versions que {days} jours, même dans les dossiers qui changent rarement. L’administrateur a été prévenu.",
+    "Ton serveur ne garde désormais les versions précédentes que {days} jours, même dans les dossiers qui changent rarement. L’administrateur a été prévenu.",
   "serverDisk.title": "Ton serveur manque d’espace",
   "serverDisk.body":
     "Les nouvelles modifications restent sur cet appareil jusqu’à ce que le serveur ait à nouveau de la place. Seul l’administrateur peut régler cela. Préviens-le.",
@@ -6140,6 +6348,52 @@ const it: Dictionary = {
   "main.moreNotices.many": "Ancora {count} di avvisi",
   "main.moreNotices.other": "Ancora {count} avvisi",
   "main.storage": "{used} di {quota} usati sul tuo server",
+  "storage.title": "Spazio di archiviazione",
+  "storage.open": "Cosa occupa spazio?",
+  "storage.used": "{used} di {quota} usati",
+  "storage.free": "{free} liberi",
+  "storage.meter": "{used} di {quota} usati, {free} liberi",
+  "storage.older": "Versioni precedenti e cestino",
+  "storage.older.body.one":
+    "Non contano nel tuo spazio. Il tuo server le conserva per {days} giorno e poi libera lo spazio da solo.",
+  "storage.older.body.many":
+    "Non contano nel tuo spazio. Il tuo server le conserva per {days} di giorni e poi libera lo spazio da solo.",
+  "storage.older.body.other":
+    "Non contano nel tuo spazio. Il tuo server le conserva per {days} giorni e poi libera lo spazio da solo.",
+  "storage.older.soon": "{size} si liberano nei prossimi 7 giorni.",
+  "storage.older.allBy": "Entro il {date} sarà tutto libero.",
+  "storage.older.allByRest": "Entro il {date} sarà libero tutto il resto.",
+  "storage.older.kept.one":
+    "{size} senza una data fissa: il tuo server conserva sempre {count} stato di ogni cartella, il più recente, e gli stati dopo modifiche sospette.",
+  "storage.older.kept.many":
+    "{size} senza una data fissa: il tuo server conserva sempre gli ultimi {count} di stati di ogni cartella e gli stati dopo modifiche sospette.",
+  "storage.older.kept.other":
+    "{size} senza una data fissa: il tuo server conserva sempre gli ultimi {count} stati di ogni cartella e gli stati dopo modifiche sospette.",
+  "storage.why": "Perché non posso eliminare da solo le versioni precedenti?",
+  "storage.why.body.one":
+    "Le versioni precedenti salvano i tuoi file se un dispositivo li cifra o li elimina, per esempio a causa di un malware. Se potessi eliminarle da un dispositivo, potrebbe farlo anche il malware. Per questo solo il tuo server libera lo spazio, dopo {days} giorno. Non contano nel tuo spazio.",
+  "storage.why.body.many":
+    "Le versioni precedenti salvano i tuoi file se un dispositivo li cifra o li elimina, per esempio a causa di un malware. Se potessi eliminarle da un dispositivo, potrebbe farlo anche il malware. Per questo solo il tuo server libera lo spazio, dopo {days} di giorni. Non contano nel tuo spazio.",
+  "storage.why.body.other":
+    "Le versioni precedenti salvano i tuoi file se un dispositivo li cifra o li elimina, per esempio a causa di un malware. Se potessi eliminarle da un dispositivo, potrebbe farlo anche il malware. Per questo solo il tuo server libera lo spazio, dopo {days} giorni. Non contano nel tuo spazio.",
+  "storage.offline":
+    "Il tuo server non è raggiungibile in questo momento. Le dimensioni qui sotto vengono da questo dispositivo.",
+  "storage.busy":
+    "Il tuo server è occupato in questo momento. Le dimensioni qui sotto vengono da questo dispositivo.",
+  "storage.unsupported":
+    "Il tuo server non mostra ancora quanto occupano le versioni precedenti. Le dimensioni qui sotto vengono da questo dispositivo.",
+  "storage.folders": "Cartelle",
+  "storage.place.here": "Su questo dispositivo",
+  "storage.place.elsewhere": "Sugli altri tuoi dispositivi",
+  "storage.place.deleted": "Eliminata · {left}",
+  "storage.folder.older": "{size} di versioni precedenti",
+  "storage.moreFolders.one": "E {count} altra cartella",
+  "storage.moreFolders.many": "E {count} di altre cartelle",
+  "storage.moreFolders.other": "E altre {count} cartelle",
+  "storage.largest": "File più grandi",
+  "storage.largest.empty": "Qui compaiono i file più grandi delle cartelle su questo dispositivo.",
+  "storage.versions": "Versioni",
+  "storage.versions.label": "Versioni precedenti di {name}",
   "main.empty.title": "Ancora nessuna cartella",
   "main.empty.body": "Aggiungine una e sarà su tutti i tuoi dispositivi.",
   "main.activity.empty": "Qui compariranno le modifiche nelle tue cartelle.",
@@ -6550,7 +6804,7 @@ const it: Dictionary = {
   "budget.line.other":
     "{count} file sono in attesa perché oggi è stato caricato molto. Partiranno al più tardi domani.",
   "notice.retained":
-    "Le vecchie versioni occupano molto spazio sul tuo server in questo momento. Il gestore è stato avvisato. Non devi fare nulla.",
+    "Le versioni precedenti occupano molto spazio sul tuo server in questo momento. Il gestore è stato avvisato. Non devi fare nulla.",
   "notice.quota":
     "Il tuo spazio sul server è quasi pieno. Elimina i file che non ti servono più o chiedi più spazio al gestore.",
   "notice.budgetAccount":
@@ -6562,11 +6816,11 @@ const it: Dictionary = {
   "notice.budgetDevice":
     "«{device}» ha caricato molto oggi. Se non sei stato tu, controlla in Dispositivi.",
   "notice.minCount.one":
-    "Ora il tuo server conserva le vecchie versioni solo per {days} giorno, anche nelle cartelle che cambiano di rado. Il gestore è stato avvisato.",
+    "Ora il tuo server conserva le versioni precedenti solo per {days} giorno, anche nelle cartelle che cambiano di rado. Il gestore è stato avvisato.",
   "notice.minCount.many":
-    "Ora il tuo server conserva le vecchie versioni solo per {days} di giorni, anche nelle cartelle che cambiano di rado. Il gestore è stato avvisato.",
+    "Ora il tuo server conserva le versioni precedenti solo per {days} di giorni, anche nelle cartelle che cambiano di rado. Il gestore è stato avvisato.",
   "notice.minCount.other":
-    "Ora il tuo server conserva le vecchie versioni solo per {days} giorni, anche nelle cartelle che cambiano di rado. Il gestore è stato avvisato.",
+    "Ora il tuo server conserva le versioni precedenti solo per {days} giorni, anche nelle cartelle che cambiano di rado. Il gestore è stato avvisato.",
   "serverDisk.title": "Il tuo server ha finito lo spazio",
   "serverDisk.body":
     "Le nuove modifiche restano su questo dispositivo finché il server non ha di nuovo spazio. Solo il gestore può risolvere. Avvisalo.",
@@ -7332,6 +7586,36 @@ const ja: Dictionary = {
   "main.activity": "最近の動き",
   "main.moreNotices.other": "ほかに {count} 件のお知らせ",
   "main.storage": "サーバーで {quota} 中 {used} を使用",
+  "storage.title": "ストレージ",
+  "storage.open": "容量の内訳を見る",
+  "storage.used": "{quota} 中 {used} を使用",
+  "storage.free": "空き {free}",
+  "storage.meter": "{quota} 中 {used} を使用、空き {free}",
+  "storage.older": "以前の版とごみ箱",
+  "storage.older.body.other":
+    "ストレージ容量には含まれません。サーバーが {days} 日間保管し、その後自動で容量を解放します。",
+  "storage.older.soon": "このうち {size} は 7 日以内に解放されます。",
+  "storage.older.allBy": "{date} までにすべて解放されます。",
+  "storage.older.allByRest": "{date} までにそれ以外はすべて解放されます。",
+  "storage.older.kept.other":
+    "{size} は期限なし: サーバーは各フォルダーの最新 {count} 件の状態と、不審な変更後の状態を常に保管します。",
+  "storage.why": "以前の版を自分で削除できないのはなぜですか",
+  "storage.why.body.other":
+    "以前の版は、デバイスがマルウェアなどでファイルを暗号化または削除したときにファイルを救います。デバイスから削除できるなら、マルウェアにも削除できてしまいます。そのため容量を解放するのはサーバーだけで、{days} 日後に行われます。ストレージ容量には含まれません。",
+  "storage.offline": "現在サーバーに接続できません。下のサイズはこのデバイスの情報です。",
+  "storage.busy": "現在サーバーが混み合っています。下のサイズはこのデバイスの情報です。",
+  "storage.unsupported":
+    "このサーバーは以前の版の使用量をまだ表示できません。下のサイズはこのデバイスの情報です。",
+  "storage.folders": "フォルダー",
+  "storage.place.here": "このデバイス",
+  "storage.place.elsewhere": "ほかのデバイス",
+  "storage.place.deleted": "削除済み · {left}",
+  "storage.folder.older": "以前の版 {size}",
+  "storage.moreFolders.other": "ほかに {count} 個のフォルダー",
+  "storage.largest": "大きいファイル",
+  "storage.largest.empty": "このデバイス上のフォルダーで最も大きいファイルがここに表示されます。",
+  "storage.versions": "以前の版",
+  "storage.versions.label": "{name} の以前の版",
   "main.empty.title": "フォルダーはまだありません",
   "main.empty.body": "追加すると、すべてのデバイスに入ります。",
   "main.activity.empty": "フォルダー内の変更がここに表示されます。",
@@ -7641,7 +7925,7 @@ const ja: Dictionary = {
   "budget.line.other":
     "今日は多くのファイルをアップロードしたため、{count} 個のファイルが待機中です。遅くとも明日までに送られます。",
   "notice.retained":
-    "現在、古い版がサーバーの容量を多く使っています。管理者には通知済みです。特に操作は必要ありません。",
+    "現在、以前の版がサーバーの容量を多く使っています。管理者には通知済みです。特に操作は必要ありません。",
   "notice.quota":
     "サーバーの保存容量がほぼいっぱいです。不要なファイルを削除するか、管理者に容量を増やすよう依頼してください。",
   "notice.budgetAccount":
@@ -7653,7 +7937,7 @@ const ja: Dictionary = {
   "notice.budgetDevice":
     "「{device}」が今日多くのファイルをアップロードしました。心当たりがない場合は「デバイス」を確認してください。",
   "notice.minCount.other":
-    "サーバーは現在、古い版を {days} 日間しか保持しません。変更の少ないフォルダーも同様です。管理者には通知済みです。",
+    "サーバーは現在、以前の版を {days} 日間しか保持しません。変更の少ないフォルダーも同様です。管理者には通知済みです。",
   "serverDisk.title": "サーバーの空き容量がありません",
   "serverDisk.body":
     "新しい変更は、サーバーに空きができるまでこのデバイスに残ります。解決できるのは管理者だけです。管理者に知らせてください。",
@@ -8388,6 +8672,58 @@ const pl: Dictionary = {
   "main.moreNotices.many": "Jeszcze {count} komunikatów",
   "main.moreNotices.other": "Jeszcze {count} komunikatu",
   "main.storage": "Zajęte na twoim serwerze: {used} z {quota}",
+  "storage.title": "Miejsce na dane",
+  "storage.open": "Co zajmuje miejsce?",
+  "storage.used": "Zajęte: {used} z {quota}",
+  "storage.free": "Wolne: {free}",
+  "storage.meter": "Zajęte: {used} z {quota}, wolne: {free}",
+  "storage.older": "Wcześniejsze wersje i kosz",
+  "storage.older.body.one":
+    "Nie liczą się do twojego miejsca. Twój serwer przechowuje je przez {days} dzień, a potem sam zwalnia miejsce.",
+  "storage.older.body.few":
+    "Nie liczą się do twojego miejsca. Twój serwer przechowuje je przez {days} dni, a potem sam zwalnia miejsce.",
+  "storage.older.body.many":
+    "Nie liczą się do twojego miejsca. Twój serwer przechowuje je przez {days} dni, a potem sam zwalnia miejsce.",
+  "storage.older.body.other":
+    "Nie liczą się do twojego miejsca. Twój serwer przechowuje je przez {days} dnia, a potem sam zwalnia miejsce.",
+  "storage.older.soon": "{size} z tego zwolni się w ciągu najbliższych 7 dni.",
+  "storage.older.allBy": "Do {date} zwolni się wszystko.",
+  "storage.older.allByRest": "Do {date} zwolni się cała reszta.",
+  "storage.older.kept.one":
+    "{size} bez stałej daty: twój serwer zawsze trzyma {count} stan każdego folderu, najnowszy, i stany po podejrzanych zmianach.",
+  "storage.older.kept.few":
+    "{size} bez stałej daty: twój serwer zawsze trzyma ostatnie {count} stany każdego folderu i stany po podejrzanych zmianach.",
+  "storage.older.kept.many":
+    "{size} bez stałej daty: twój serwer zawsze trzyma ostatnich {count} stanów każdego folderu i stany po podejrzanych zmianach.",
+  "storage.older.kept.other":
+    "{size} bez stałej daty: twój serwer zawsze trzyma ostatnie {count} stanu każdego folderu i stany po podejrzanych zmianach.",
+  "storage.why": "Dlaczego nie mogę sam usunąć wcześniejszych wersji?",
+  "storage.why.body.one":
+    "Wcześniejsze wersje ratują twoje pliki, gdy urządzenie je zaszyfruje albo usunie, na przykład przez złośliwe oprogramowanie. Gdybyś mógł je usunąć z urządzenia, mogłoby to zrobić też złośliwe oprogramowanie. Dlatego miejsce zwalnia tylko twój serwer, po {days} dniu. Nie liczą się do twojego miejsca.",
+  "storage.why.body.few":
+    "Wcześniejsze wersje ratują twoje pliki, gdy urządzenie je zaszyfruje albo usunie, na przykład przez złośliwe oprogramowanie. Gdybyś mógł je usunąć z urządzenia, mogłoby to zrobić też złośliwe oprogramowanie. Dlatego miejsce zwalnia tylko twój serwer, po {days} dniach. Nie liczą się do twojego miejsca.",
+  "storage.why.body.many":
+    "Wcześniejsze wersje ratują twoje pliki, gdy urządzenie je zaszyfruje albo usunie, na przykład przez złośliwe oprogramowanie. Gdybyś mógł je usunąć z urządzenia, mogłoby to zrobić też złośliwe oprogramowanie. Dlatego miejsce zwalnia tylko twój serwer, po {days} dniach. Nie liczą się do twojego miejsca.",
+  "storage.why.body.other":
+    "Wcześniejsze wersje ratują twoje pliki, gdy urządzenie je zaszyfruje albo usunie, na przykład przez złośliwe oprogramowanie. Gdybyś mógł je usunąć z urządzenia, mogłoby to zrobić też złośliwe oprogramowanie. Dlatego miejsce zwalnia tylko twój serwer, po {days} dnia. Nie liczą się do twojego miejsca.",
+  "storage.offline":
+    "Twój serwer jest teraz nieosiągalny. Rozmiary poniżej pochodzą z tego urządzenia.",
+  "storage.busy": "Twój serwer jest teraz zajęty. Rozmiary poniżej pochodzą z tego urządzenia.",
+  "storage.unsupported":
+    "Twój serwer nie pokazuje jeszcze, ile zajmują wcześniejsze wersje. Rozmiary poniżej pochodzą z tego urządzenia.",
+  "storage.folders": "Foldery",
+  "storage.place.here": "Na tym urządzeniu",
+  "storage.place.elsewhere": "Na twoich innych urządzeniach",
+  "storage.place.deleted": "Usunięty · {left}",
+  "storage.folder.older": "{size} we wcześniejszych wersjach",
+  "storage.moreFolders.one": "I jeszcze {count} folder",
+  "storage.moreFolders.few": "I jeszcze {count} foldery",
+  "storage.moreFolders.many": "I jeszcze {count} folderów",
+  "storage.moreFolders.other": "I jeszcze {count} folderu",
+  "storage.largest": "Największe pliki",
+  "storage.largest.empty": "Tutaj pojawią się największe pliki z folderów na tym urządzeniu.",
+  "storage.versions": "Wersje",
+  "storage.versions.label": "Wcześniejsze wersje pliku {name}",
   "main.empty.title": "Nie ma jeszcze folderu",
   "main.empty.body": "Dodaj jeden, a będzie na wszystkich twoich urządzeniach.",
   "main.activity.empty": "Tutaj pojawią się zmiany w twoich folderach.",
@@ -8847,7 +9183,7 @@ const pl: Dictionary = {
   "budget.line.other":
     "{count} pliku czeka, bo dziś przesłano już bardzo dużo. Zostaną wysłane najpóźniej jutro.",
   "notice.retained":
-    "Stare wersje zajmują teraz dużo miejsca na twoim serwerze. Administrator już o tym wie. Nie musisz nic robić.",
+    "Wcześniejsze wersje zajmują teraz dużo miejsca na twoim serwerze. Administrator już o tym wie. Nie musisz nic robić.",
   "notice.quota":
     "Twoje miejsce na serwerze jest prawie pełne. Usuń pliki, których już nie potrzebujesz, albo poproś administratora o więcej miejsca.",
   "notice.budgetAccount":
@@ -8859,13 +9195,13 @@ const pl: Dictionary = {
   "notice.budgetDevice":
     "Urządzenie „{device}” przesłało dziś bardzo dużo. Jeśli to nie ty, sprawdź w sekcji Urządzenia.",
   "notice.minCount.one":
-    "Twój serwer przechowuje teraz stare wersje tylko przez {days} dzień, także w folderach, które rzadko się zmieniają. Administrator już o tym wie.",
+    "Twój serwer przechowuje teraz wcześniejsze wersje tylko przez {days} dzień, także w folderach, które rzadko się zmieniają. Administrator już o tym wie.",
   "notice.minCount.few":
-    "Twój serwer przechowuje teraz stare wersje tylko przez {days} dni, także w folderach, które rzadko się zmieniają. Administrator już o tym wie.",
+    "Twój serwer przechowuje teraz wcześniejsze wersje tylko przez {days} dni, także w folderach, które rzadko się zmieniają. Administrator już o tym wie.",
   "notice.minCount.many":
-    "Twój serwer przechowuje teraz stare wersje tylko przez {days} dni, także w folderach, które rzadko się zmieniają. Administrator już o tym wie.",
+    "Twój serwer przechowuje teraz wcześniejsze wersje tylko przez {days} dni, także w folderach, które rzadko się zmieniają. Administrator już o tym wie.",
   "notice.minCount.other":
-    "Twój serwer przechowuje teraz stare wersje tylko przez {days} dnia, także w folderach, które rzadko się zmieniają. Administrator już o tym wie.",
+    "Twój serwer przechowuje teraz wcześniejsze wersje tylko przez {days} dnia, także w folderach, które rzadko się zmieniają. Administrator już o tym wie.",
   "serverDisk.title": "Na twoim serwerze brakuje miejsca",
   "serverDisk.body":
     "Nowe zmiany zostają na tym urządzeniu, dopóki na serwerze znów nie będzie miejsca. Naprawić to może tylko administrator. Daj mu znać.",
@@ -9660,6 +9996,51 @@ const pt: Dictionary = {
   "main.moreNotices.many": "Mais {count} de avisos",
   "main.moreNotices.other": "Mais {count} avisos",
   "main.storage": "{used} de {quota} usados no seu servidor",
+  "storage.title": "Armazenamento",
+  "storage.open": "O que ocupa espaço?",
+  "storage.used": "{used} de {quota} usados",
+  "storage.free": "{free} livres",
+  "storage.meter": "{used} de {quota} usados, {free} livres",
+  "storage.older": "Versões anteriores e lixeira",
+  "storage.older.body.one":
+    "Não contam no seu armazenamento. Seu servidor as guarda por {days} dia e depois libera o espaço sozinho.",
+  "storage.older.body.many":
+    "Não contam no seu armazenamento. Seu servidor as guarda por {days} de dias e depois libera o espaço sozinho.",
+  "storage.older.body.other":
+    "Não contam no seu armazenamento. Seu servidor as guarda por {days} dias e depois libera o espaço sozinho.",
+  "storage.older.soon": "{size} disso é liberado nos próximos 7 dias.",
+  "storage.older.allBy": "Até {date}, tudo estará livre.",
+  "storage.older.allByRest": "Até {date}, todo o resto estará livre.",
+  "storage.older.kept.one":
+    "{size} sem data fixa: seu servidor sempre guarda {count} estado de cada pasta, o mais recente, e os estados após mudanças suspeitas.",
+  "storage.older.kept.many":
+    "{size} sem data fixa: seu servidor sempre guarda os últimos {count} de estados de cada pasta e os estados após mudanças suspeitas.",
+  "storage.older.kept.other":
+    "{size} sem data fixa: seu servidor sempre guarda os últimos {count} estados de cada pasta e os estados após mudanças suspeitas.",
+  "storage.why": "Por que não posso apagar eu mesmo as versões anteriores?",
+  "storage.why.body.one":
+    "As versões anteriores salvam seus arquivos se um dispositivo os criptografar ou apagar, por exemplo por malware. Se você pudesse apagá-las de um dispositivo, o malware também poderia. Por isso só o seu servidor libera o espaço, depois de {days} dia. Elas não contam no seu armazenamento.",
+  "storage.why.body.many":
+    "As versões anteriores salvam seus arquivos se um dispositivo os criptografar ou apagar, por exemplo por malware. Se você pudesse apagá-las de um dispositivo, o malware também poderia. Por isso só o seu servidor libera o espaço, depois de {days} de dias. Elas não contam no seu armazenamento.",
+  "storage.why.body.other":
+    "As versões anteriores salvam seus arquivos se um dispositivo os criptografar ou apagar, por exemplo por malware. Se você pudesse apagá-las de um dispositivo, o malware também poderia. Por isso só o seu servidor libera o espaço, depois de {days} dias. Elas não contam no seu armazenamento.",
+  "storage.offline":
+    "Não é possível alcançar seu servidor agora. Os tamanhos abaixo vêm deste dispositivo.",
+  "storage.busy": "Seu servidor está ocupado agora. Os tamanhos abaixo vêm deste dispositivo.",
+  "storage.unsupported":
+    "Seu servidor ainda não mostra quanto as versões anteriores ocupam. Os tamanhos abaixo vêm deste dispositivo.",
+  "storage.folders": "Pastas",
+  "storage.place.here": "Neste dispositivo",
+  "storage.place.elsewhere": "Nos seus outros dispositivos",
+  "storage.place.deleted": "Excluída · {left}",
+  "storage.folder.older": "{size} em versões anteriores",
+  "storage.moreFolders.one": "E mais {count} pasta",
+  "storage.moreFolders.many": "E mais {count} de pastas",
+  "storage.moreFolders.other": "E mais {count} pastas",
+  "storage.largest": "Maiores arquivos",
+  "storage.largest.empty": "Aqui aparecem os maiores arquivos das pastas deste dispositivo.",
+  "storage.versions": "Versões",
+  "storage.versions.label": "Versões anteriores de {name}",
   "main.empty.title": "Nenhuma pasta ainda",
   "main.empty.body": "Adicione uma e ela vai estar em todos os seus dispositivos.",
   "main.activity.empty": "As alterações nas suas pastas aparecem aqui.",
@@ -10071,7 +10452,7 @@ const pt: Dictionary = {
   "budget.line.other":
     "{count} arquivos estão esperando porque muita coisa foi enviada hoje. Eles vão ser enviados até amanhã, no máximo.",
   "notice.retained":
-    "Versões antigas estão ocupando muito espaço no seu servidor agora. O administrador já foi avisado. Você não precisa fazer nada.",
+    "Versões anteriores estão ocupando muito espaço no seu servidor agora. O administrador já foi avisado. Você não precisa fazer nada.",
   "notice.quota":
     "Seu espaço no servidor está quase cheio. Exclua arquivos de que você não precisa mais ou peça mais espaço ao administrador.",
   "notice.budgetAccount":
@@ -10083,11 +10464,11 @@ const pt: Dictionary = {
   "notice.budgetDevice":
     "“{device}” enviou muita coisa hoje. Se não foi você, confira em Dispositivos.",
   "notice.minCount.one":
-    "Seu servidor agora guarda versões antigas por apenas {days} dia, também em pastas que mudam pouco. O administrador já foi avisado.",
+    "Seu servidor agora guarda versões anteriores por apenas {days} dia, também em pastas que mudam pouco. O administrador já foi avisado.",
   "notice.minCount.many":
-    "Seu servidor agora guarda versões antigas por apenas {days} de dias, também em pastas que mudam pouco. O administrador já foi avisado.",
+    "Seu servidor agora guarda versões anteriores por apenas {days} de dias, também em pastas que mudam pouco. O administrador já foi avisado.",
   "notice.minCount.other":
-    "Seu servidor agora guarda versões antigas por apenas {days} dias, também em pastas que mudam pouco. O administrador já foi avisado.",
+    "Seu servidor agora guarda versões anteriores por apenas {days} dias, também em pastas que mudam pouco. O administrador já foi avisado.",
   "serverDisk.title": "Seu servidor está sem espaço",
   "serverDisk.body":
     "As novas alterações ficam neste dispositivo até o servidor ter espaço de novo. Só o administrador pode resolver isso. Avise-o.",
@@ -10865,6 +11246,57 @@ const ru: Dictionary = {
   "main.moreNotices.many": "Ещё {count} сообщений",
   "main.moreNotices.other": "Ещё {count} сообщения",
   "main.storage": "Занято на твоём сервере: {used} из {quota}",
+  "storage.title": "Хранилище",
+  "storage.open": "Что занимает место?",
+  "storage.used": "Занято: {used} из {quota}",
+  "storage.free": "Свободно: {free}",
+  "storage.meter": "Занято: {used} из {quota}, свободно: {free}",
+  "storage.older": "Предыдущие версии и корзина",
+  "storage.older.body.one":
+    "Не учитываются в твоём хранилище. Твой сервер хранит их {days} день, а потом сам освобождает место.",
+  "storage.older.body.few":
+    "Не учитываются в твоём хранилище. Твой сервер хранит их {days} дня, а потом сам освобождает место.",
+  "storage.older.body.many":
+    "Не учитываются в твоём хранилище. Твой сервер хранит их {days} дней, а потом сам освобождает место.",
+  "storage.older.body.other":
+    "Не учитываются в твоём хранилище. Твой сервер хранит их {days} дня, а потом сам освобождает место.",
+  "storage.older.soon": "{size} из этого освободится в ближайшие 7 дней.",
+  "storage.older.allBy": "К {date} освободится всё.",
+  "storage.older.allByRest": "К {date} освободится всё остальное.",
+  "storage.older.kept.one":
+    "{size} без точной даты: твой сервер всегда хранит {count} состояние каждой папки, самое новое, и состояния после подозрительных изменений.",
+  "storage.older.kept.few":
+    "{size} без точной даты: твой сервер всегда хранит последние {count} состояния каждой папки и состояния после подозрительных изменений.",
+  "storage.older.kept.many":
+    "{size} без точной даты: твой сервер всегда хранит последние {count} состояний каждой папки и состояния после подозрительных изменений.",
+  "storage.older.kept.other":
+    "{size} без точной даты: твой сервер всегда хранит последние {count} состояния каждой папки и состояния после подозрительных изменений.",
+  "storage.why": "Почему я не могу сам удалить предыдущие версии?",
+  "storage.why.body.one":
+    "Предыдущие версии спасают твои файлы, если устройство их зашифрует или удалит, например из-за вредоносной программы. Если бы ты мог удалить их с устройства, то смогла бы и вредоносная программа. Поэтому место освобождает только твой сервер, через {days} день. В твоём хранилище они не учитываются.",
+  "storage.why.body.few":
+    "Предыдущие версии спасают твои файлы, если устройство их зашифрует или удалит, например из-за вредоносной программы. Если бы ты мог удалить их с устройства, то смогла бы и вредоносная программа. Поэтому место освобождает только твой сервер, через {days} дня. В твоём хранилище они не учитываются.",
+  "storage.why.body.many":
+    "Предыдущие версии спасают твои файлы, если устройство их зашифрует или удалит, например из-за вредоносной программы. Если бы ты мог удалить их с устройства, то смогла бы и вредоносная программа. Поэтому место освобождает только твой сервер, через {days} дней. В твоём хранилище они не учитываются.",
+  "storage.why.body.other":
+    "Предыдущие версии спасают твои файлы, если устройство их зашифрует или удалит, например из-за вредоносной программы. Если бы ты мог удалить их с устройства, то смогла бы и вредоносная программа. Поэтому место освобождает только твой сервер, через {days} дня. В твоём хранилище они не учитываются.",
+  "storage.offline": "Твой сервер сейчас недоступен. Размеры ниже взяты с этого устройства.",
+  "storage.busy": "Твой сервер сейчас занят. Размеры ниже взяты с этого устройства.",
+  "storage.unsupported":
+    "Твой сервер пока не показывает, сколько занимают предыдущие версии. Размеры ниже взяты с этого устройства.",
+  "storage.folders": "Папки",
+  "storage.place.here": "На этом устройстве",
+  "storage.place.elsewhere": "На твоих других устройствах",
+  "storage.place.deleted": "Удалена · {left}",
+  "storage.folder.older": "{size} в предыдущих версиях",
+  "storage.moreFolders.one": "И ещё {count} папка",
+  "storage.moreFolders.few": "И ещё {count} папки",
+  "storage.moreFolders.many": "И ещё {count} папок",
+  "storage.moreFolders.other": "И ещё {count} папки",
+  "storage.largest": "Самые большие файлы",
+  "storage.largest.empty": "Здесь появятся самые большие файлы из папок на этом устройстве.",
+  "storage.versions": "Версии",
+  "storage.versions.label": "Предыдущие версии файла {name}",
   "main.empty.title": "Пока нет ни одной папки",
   "main.empty.body": "Добавь папку, и она появится на всех твоих устройствах.",
   "main.activity.empty": "Здесь будут видны изменения в твоих папках.",
@@ -11321,7 +11753,7 @@ const ru: Dictionary = {
   "budget.line.other":
     "{count} файла ждут, потому что сегодня отправлено уже очень много. Они уйдут не позже завтрашнего дня.",
   "notice.retained":
-    "Старые версии сейчас занимают много места на твоём сервере. Администратор уже в курсе. Тебе ничего не нужно делать.",
+    "Предыдущие версии сейчас занимают много места на твоём сервере. Администратор уже в курсе. Тебе ничего не нужно делать.",
   "notice.quota":
     "Твоё место на сервере почти закончилось. Удали файлы, которые больше не нужны, или попроси у администратора больше места.",
   "notice.budgetAccount":
@@ -11333,13 +11765,13 @@ const ru: Dictionary = {
   "notice.budgetDevice":
     "Устройство «{device}» сегодня отправило очень много. Если это не ты, проверь в разделе Устройства.",
   "notice.minCount.one":
-    "Теперь твой сервер хранит старые версии только {days} день, в том числе в редко меняющихся папках. Администратор уже в курсе.",
+    "Теперь твой сервер хранит предыдущие версии только {days} день, в том числе в редко меняющихся папках. Администратор уже в курсе.",
   "notice.minCount.few":
-    "Теперь твой сервер хранит старые версии только {days} дня, в том числе в редко меняющихся папках. Администратор уже в курсе.",
+    "Теперь твой сервер хранит предыдущие версии только {days} дня, в том числе в редко меняющихся папках. Администратор уже в курсе.",
   "notice.minCount.many":
-    "Теперь твой сервер хранит старые версии только {days} дней, в том числе в редко меняющихся папках. Администратор уже в курсе.",
+    "Теперь твой сервер хранит предыдущие версии только {days} дней, в том числе в редко меняющихся папках. Администратор уже в курсе.",
   "notice.minCount.other":
-    "Теперь твой сервер хранит старые версии только {days} дня, в том числе в редко меняющихся папках. Администратор уже в курсе.",
+    "Теперь твой сервер хранит предыдущие версии только {days} дня, в том числе в редко меняющихся папках. Администратор уже в курсе.",
   "serverDisk.title": "На твоём сервере закончилось место",
   "serverDisk.body":
     "Новые изменения остаются на этом устройстве, пока на сервере снова не появится место. Исправить это может только администратор. Сообщи ему.",
@@ -12123,6 +12555,43 @@ const tr: Dictionary = {
   "main.moreNotices.one": "{count} bildirim daha",
   "main.moreNotices.other": "{count} bildirim daha",
   "main.storage": "Sunucunda {used} / {quota} kullanılıyor",
+  "storage.title": "Depolama",
+  "storage.open": "Yeri ne kaplıyor?",
+  "storage.used": "{used} / {quota} kullanılıyor",
+  "storage.free": "{free} boş",
+  "storage.meter": "{used} / {quota} kullanılıyor, {free} boş",
+  "storage.older": "Önceki sürümler ve çöp kutusu",
+  "storage.older.body.one":
+    "Depolama alanına sayılmaz. Sunucun bunları {days} gün saklar ve sonra yeri kendiliğinden boşaltır.",
+  "storage.older.body.other":
+    "Depolama alanına sayılmaz. Sunucun bunları {days} gün saklar ve sonra yeri kendiliğinden boşaltır.",
+  "storage.older.soon": "Bunun {size} kadarı önümüzdeki 7 gün içinde boşalır.",
+  "storage.older.allBy": "{date} tarihine kadar hepsi boşalır.",
+  "storage.older.allByRest": "{date} tarihine kadar geri kalan her şey boşalır.",
+  "storage.older.kept.one":
+    "{size} için sabit bir tarih yok: sunucun her klasörün son {count} durumunu ve şüpheli değişikliklerden sonraki durumları her zaman saklar.",
+  "storage.older.kept.other":
+    "{size} için sabit bir tarih yok: sunucun her klasörün son {count} durumunu ve şüpheli değişikliklerden sonraki durumları her zaman saklar.",
+  "storage.why": "Önceki sürümleri neden kendim silemiyorum?",
+  "storage.why.body.one":
+    "Önceki sürümler, bir cihaz dosyalarını şifrelediğinde ya da sildiğinde, örneğin kötü amaçlı yazılım yüzünden, dosyalarını kurtarır. Onları bir cihazdan silebilseydin, kötü amaçlı yazılım da silebilirdi. Bu yüzden yeri yalnızca sunucun boşaltır, {days} gün sonra. Depolama alanına sayılmazlar.",
+  "storage.why.body.other":
+    "Önceki sürümler, bir cihaz dosyalarını şifrelediğinde ya da sildiğinde, örneğin kötü amaçlı yazılım yüzünden, dosyalarını kurtarır. Onları bir cihazdan silebilseydin, kötü amaçlı yazılım da silebilirdi. Bu yüzden yeri yalnızca sunucun boşaltır, {days} gün sonra. Depolama alanına sayılmazlar.",
+  "storage.offline": "Sunucuna şu anda ulaşılamıyor. Aşağıdaki boyutlar bu cihazdan geliyor.",
+  "storage.busy": "Sunucun şu anda meşgul. Aşağıdaki boyutlar bu cihazdan geliyor.",
+  "storage.unsupported":
+    "Sunucun önceki sürümlerin ne kadar yer kapladığını henüz göstermiyor. Aşağıdaki boyutlar bu cihazdan geliyor.",
+  "storage.folders": "Klasörler",
+  "storage.place.here": "Bu cihazda",
+  "storage.place.elsewhere": "Diğer cihazlarında",
+  "storage.place.deleted": "Silindi · {left}",
+  "storage.folder.older": "{size} önceki sürümler",
+  "storage.moreFolders.one": "Ve {count} klasör daha",
+  "storage.moreFolders.other": "Ve {count} klasör daha",
+  "storage.largest": "En büyük dosyalar",
+  "storage.largest.empty": "Bu cihazdaki klasörlerin en büyük dosyaları burada görünür.",
+  "storage.versions": "Sürümler",
+  "storage.versions.label": "{name} için önceki sürümler",
   "main.empty.title": "Henüz klasör yok",
   "main.empty.body": "Bir klasör ekle, tüm cihazlarında olsun.",
   "main.activity.empty": "Klasörlerindeki değişiklikler burada görünecek.",
@@ -12480,7 +12949,7 @@ const tr: Dictionary = {
   "budget.line.other":
     "Bugün çok şey yüklendiği için {count} dosya bekliyor. En geç yarın gönderilirler.",
   "notice.retained":
-    "Eski sürümler şu an sunucunda çok yer kaplıyor. Yöneticiye haber verildi. Senin bir şey yapmana gerek yok.",
+    "Önceki sürümler şu an sunucunda çok yer kaplıyor. Yöneticiye haber verildi. Senin bir şey yapmana gerek yok.",
   "notice.quota":
     "Sunucudaki alanın neredeyse doldu. Artık gerekmeyen dosyaları sil veya yöneticiden daha fazla alan iste.",
   "notice.budgetAccount":
@@ -12491,9 +12960,9 @@ const tr: Dictionary = {
     "Sunucunda hesabının daha eski bir durumu vardı. {app} her şeyi yeniden okudu, eksik bir şey yok.",
   "notice.budgetDevice": "“{device}” bugün çok şey yükledi. Bu sen değilsen Cihazlar bölümüne bak.",
   "notice.minCount.one":
-    "Sunucun eski sürümleri artık yalnızca {days} gün saklıyor, seyrek değişen klasörlerde de. Yöneticiye haber verildi.",
+    "Sunucun önceki sürümleri artık yalnızca {days} gün saklıyor, seyrek değişen klasörlerde de. Yöneticiye haber verildi.",
   "notice.minCount.other":
-    "Sunucun eski sürümleri artık yalnızca {days} gün saklıyor, seyrek değişen klasörlerde de. Yöneticiye haber verildi.",
+    "Sunucun önceki sürümleri artık yalnızca {days} gün saklıyor, seyrek değişen klasörlerde de. Yöneticiye haber verildi.",
   "serverDisk.title": "Sunucunda yer kalmadı",
   "serverDisk.body":
     "Sunucuda yeniden yer açılana kadar yeni değişiklikler bu cihazda kalır. Bunu yalnızca yönetici düzeltebilir. Ona haber ver.",
@@ -13199,6 +13668,34 @@ const zh: Dictionary = {
   "main.activity": "最近动态",
   "main.moreNotices.other": "另有 {count} 条提示",
   "main.storage": "服务器已用 {used}，共 {quota}",
+  "storage.title": "存储空间",
+  "storage.open": "什么占用了空间？",
+  "storage.used": "已用 {used}，共 {quota}",
+  "storage.free": "可用 {free}",
+  "storage.meter": "已用 {used}，共 {quota}，可用 {free}",
+  "storage.older": "早期版本和回收站",
+  "storage.older.body.other": "不计入存储空间。服务器会保留 {days} 天，之后自动释放空间。",
+  "storage.older.soon": "其中 {size} 将在未来 7 天内释放。",
+  "storage.older.allBy": "到 {date} 将全部释放。",
+  "storage.older.allByRest": "到 {date} 其余部分将全部释放。",
+  "storage.older.kept.other":
+    "{size} 没有固定日期：服务器始终保留每个文件夹最近的 {count} 个状态，以及可疑更改后的状态。",
+  "storage.why": "为什么不能自行删除早期版本？",
+  "storage.why.body.other":
+    "当设备（例如因恶意软件）加密或删除文件时，早期版本可以挽救这些文件。如果能从设备上删除它们，恶意软件也能做到。因此只有服务器会在 {days} 天后释放空间。它们不计入存储空间。",
+  "storage.offline": "暂时无法连接服务器。下方的大小来自此设备。",
+  "storage.busy": "服务器当前繁忙。下方的大小来自此设备。",
+  "storage.unsupported": "服务器尚不显示早期版本占用的空间。下方的大小来自此设备。",
+  "storage.folders": "文件夹",
+  "storage.place.here": "在此设备上",
+  "storage.place.elsewhere": "在其他设备上",
+  "storage.place.deleted": "已删除 · {left}",
+  "storage.folder.older": "早期版本 {size}",
+  "storage.moreFolders.other": "另外还有 {count} 个文件夹",
+  "storage.largest": "最大的文件",
+  "storage.largest.empty": "此设备上文件夹中最大的文件会显示在这里。",
+  "storage.versions": "版本",
+  "storage.versions.label": "{name} 的早期版本",
   "main.empty.title": "还没有文件夹",
   "main.empty.body": "添加一个，它就会出现在所有设备上。",
   "main.activity.empty": "文件夹中的更改会显示在这里。",
@@ -13484,7 +13981,7 @@ const zh: Dictionary = {
   "quotaFull.body":
     "由于没有剩余空间，目前连删除也无法进行。现在只有管理员能腾出空间。请把错误报告发给管理员。本机上的文件保持不变。",
   "budget.line.other": "今天上传的内容很多，{count} 个文件正在等待。最迟明天发送。",
-  "notice.retained": "旧版本目前占用了服务器上大量空间。已通知管理员，无需进行任何操作。",
+  "notice.retained": "早期版本目前占用了服务器上大量空间。已通知管理员，无需进行任何操作。",
   "notice.quota": "服务器上的存储空间快满了。请删除不再需要的文件，或向管理员申请更多空间。",
   "notice.budgetAccount":
     "账户中的设备今天上传了大量内容。之后的更改会在服务器的每日上限允许时发送。如果不是自己操作的，请在“设备”中检查。",
@@ -13493,7 +13990,7 @@ const zh: Dictionary = {
     "你的服务器上是账户的较早状态。{app} 已重新读取全部内容，没有缺少任何东西。",
   "notice.budgetDevice": "“{device}”今天上传了大量内容。如果不是自己操作的，请在“设备”中检查。",
   "notice.minCount.other":
-    "服务器现在只保留 {days} 天内的旧版本，很少变动的文件夹也是如此。已通知管理员。",
+    "服务器现在只保留 {days} 天内的早期版本，很少变动的文件夹也是如此。已通知管理员。",
   "serverDisk.title": "服务器空间不足",
   "serverDisk.body":
     "新的更改会先留在此设备上，直到服务器再次有空间。只有管理员能解决此问题，请告知管理员。",

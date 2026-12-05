@@ -158,6 +158,28 @@ describe("tauri backend", () => {
     });
   });
 
+  it("decodes the storage overview with and without the server's numbers", async () => {
+    for (const scenario of ["upToDate", "storageOffline", "storageBusy"] as const) {
+      const overview = await new MockBackend({ scenario }).getStorageOverview();
+      const { backend, calls } = backendWith({
+        get_storage_overview: JSON.parse(JSON.stringify(overview)),
+      });
+      await expect(backend.getStorageOverview()).resolves.toEqual(overview);
+      expect(calls).toEqual([{ command: "get_storage_overview", args: {} }]);
+    }
+    const busy = await new MockBackend({ scenario: "storageBusy" }).getStorageOverview();
+    expect(busy.reach).toBe("busy");
+    expect(busy.server).toBeNull();
+    const overview = await new MockBackend().getStorageOverview();
+    const odd = backendWith({
+      get_storage_overview: {
+        ...overview,
+        folders: [{ ...overview.folders[0], place: "somewhere" }],
+      },
+    });
+    await expect(odd.backend.getStorageOverview()).rejects.toMatchObject({ code: "badResponse" });
+  });
+
   it("sends the cursor of the recent changes and decodes their page", async () => {
     const page = await new MockBackend().getChanges("f-main", null);
     const { backend, calls } = backendWith({ get_changes: JSON.parse(JSON.stringify(page)) });

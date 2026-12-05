@@ -91,6 +91,7 @@ import {
 } from "./listRules";
 import type { OpenDialog } from "./openDialog";
 import { StatusHeader, StatusHeading } from "./StatusHeader";
+import { StorageDialog } from "./StorageDialog";
 import { TrafficBar } from "./TrafficBar";
 import { useFolderSelection } from "./useFolderSelection";
 
@@ -377,6 +378,14 @@ export function MainWindow({
             open({ kind: "activity" });
           },
         },
+        {
+          type: "action",
+          id: "storage",
+          label: t("storage.title"),
+          run: () => {
+            open({ kind: "storage" });
+          },
+        },
       ],
     },
     {
@@ -649,7 +658,16 @@ export function MainWindow({
                   {t("main.storage", {
                     used: formatSize(language, storage.used),
                     quota: formatSize(language, storage.quota),
-                  })}
+                  })}{" "}
+                  <button
+                    type="button"
+                    className="link-button inline"
+                    onClick={() => {
+                      open({ kind: "storage" });
+                    }}
+                  >
+                    {t("storage.open")}
+                  </button>
                 </p>
               )}
               {snapshot.notices.map((notice, index) => (
@@ -740,6 +758,8 @@ function DialogHost({
       return <DevicesDialog onClose={onClose} />;
     case "activity":
       return <ActivityDialog open={open} onClose={onClose} />;
+    case "storage":
+      return <StorageDialog open={open} onClose={onClose} />;
     case "settings":
       return <SettingsDialog onClose={onClose} />;
     case "help":
