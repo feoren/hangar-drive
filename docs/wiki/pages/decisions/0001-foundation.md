@@ -2,11 +2,11 @@
 title: "ADR 0001: Foundation: scope, sync model, server and encryption"
 type: decision
 tags: [scope, sync, server, backup, e2e, crypto, architecture, merge, restore, quota, performance]
-sources: ["[[sync-prior-art-research]]", "[[threat-model-and-crypto-design]]", "[[unix-inode-reuse-measurement]]", "[[tauri-nsis-uninstall-code-reading]]", "[[merge-collision-benchmark]]", "[[transfer-responsiveness-measurement]]", "[[sync-throughput-measurement]]", "[[sync-throughput-follow-up-measurement]]", "[[command-latency-measurement]]", "[[upload-group-commit-measurement]]", "[[cfapi-explorer-research]]", "[[shell-verb-appliesto-docs]]"]
+sources: ["[[sync-prior-art-research]]", "[[threat-model-and-crypto-design]]", "[[unix-inode-reuse-measurement]]", "[[tauri-nsis-uninstall-code-reading]]", "[[merge-collision-benchmark]]", "[[transfer-responsiveness-measurement]]", "[[sync-throughput-measurement]]", "[[sync-throughput-follow-up-measurement]]", "[[command-latency-measurement]]", "[[upload-group-commit-measurement]]", "[[cfapi-explorer-research]]", "[[shell-verb-appliesto-docs]]", "[[stepwise-planning-measurement]]", "[[stepwise-planning-remeasurement]]", "[[scan-ids-and-job-memory-measurement]]"]
 status: accepted
 superseded_by:
 created: 2026-11-26
-updated: 2026-12-03
+updated: 2026-12-04
 ---
 
 # ADR 0001: Foundation
@@ -229,7 +229,9 @@ publishes a merge commit.
   above the cursor, in order. The cursor a device stores is the sequence of its frontier.
 - **Item IDs in directory nodes:** the merge matches items by their stable item ID, so every
   directory node entry carries the item ID: 16 random bytes chosen by the device that first adds
-  the item. The format outline in [[threat-model-and-crypto-design]] (section 8.4) does not show
+  the item (the new items of a scan since the amendment "large folders planned in steps": 64
+  bits stretched from a random seed, a counter of 32 bits and 32 bits stretched from the seed;
+  see there). The format outline in [[threat-model-and-crypto-design]] (section 8.4) does not show
   this field yet; adding it is a conclusion of this ADR.
 
 #### File contents are never merged
@@ -6296,3 +6298,275 @@ nothing), `src/main/oldGit.test.tsx` (menu entry with size, "no" keeps it).
 **Open.** The space a real repository adds is still not measured. The release notes of the
 version that ships this (telling owners to update every device, then set the minimum and remove
 the old data) are the owner's call.
+
+## Amendment 2026-12-03: large folders planned in steps
+
+**Context.** After the amendment "the window never waits for the engine" the walk and the
+hashing of a large folder stop for a waiting command, but the whole-tree work after a scan still
+ran in one piece on the engine thread: the plan (0.3 to 0.65 s at 184,000 files), the encoding of
+the merged tree (0.9 to 2.7 s, two index reads per file) and the first upload part of a new plan
+(the check for stale contents, the ask which objects the server lacks and the queue in read
+order, 0.4 to 2.6 s). At 140,000 to 180,000 items a pause, a resume or a snapshot waited 3 to 8 s
+([[stepwise-planning-measurement]]: longest wait 8,110 ms). Goal: no command waits much longer
+than 100 ms on the engine thread, with the plan's result unchanged and every protection (mass
+delete guard, check for suspicious changes, held changes, the delete delay) as before.
+
+**Options.**
+
+1. **A plan made in steps on the engine thread**: keep the merge's state, stop at the budget or
+   for a command, and drop it on any change. Rejected for the merge: `merge3` walks the three
+   trees in several passes with maps between them; making each pass resumable means a second,
+   hand-written state machine for the most delicate code of the engine, for 0.3 to 0.65 s. Taken
+   for the encoding, which is a simple bottom-up loop over directories.
+2. **The merge on a helper thread from copies (chosen for the merge).** The planner is a pure
+   function of the three trees and a few small sets; a copy of a tree of 185,840 items takes
+   33 ms. The engine takes the result only while the inputs it was made from are still the
+   folder's.
+3. **Incremental planning** (amendment "sync throughput and several engines", step 3): plan only
+   what changed since the last plan. Rejected for now: it changes what the planner decides from,
+   needs its own proof of equality with the plan of the whole trees, and does not help the first
+   sync of a folder, where every item is new. Still the way to bound the steady state of a large
+   folder.
+4. Trees shared between threads (`Arc` with copy on write) instead of copies: rejected, the copy
+   is 33 ms and the engine stays the one owner of its state.
+
+**Decision (done).**
+
+- **The merge runs on a planning thread** (`crates/hangar-drive-sync/src/plan_job.rs`,
+  `PlanJob`, `PlanRequest`). The request holds owned copies of the remote, synced and local
+  trees, the delayed, restored and held back items, the exclusions, the label words, the device
+  name and the date. New item IDs (conflict copies, kind changes) come from `SeededIds`: a
+  32-byte seed the engine draws from its generator, stretched by SHA-256 with a label and a
+  counter, never `ROOT`. The plan is thus a function of its request: on the thread it equals the
+  plan made at once from the same request. A panic on the thread is caught and becomes a failed
+  plan (`SyncError::Invalid`); a thread that cannot start plans on the engine thread.
+- **The engine thread waits in slices of 5 ms** (`PLAN_WAIT_SLICE`) and keeps the job when the
+  budget is spent or a command waits (`FolderSync::plan_in_steps`, `PendingPlan`,
+  `PlanStage::Merge`). The kept plan is keyed like a pending publish (`PendingKey`: the editions
+  of the three trees, the server's head and root, the writable generation) and dropped when any
+  of them changed; also by every change the person stores outside a round (`FolderSync::save`),
+  a folder that does not run (`release_transfers`), a new place (`discard_partials`),
+  `forget_disk` and a re-anchor (`drop_pending_work` in place of `drop_pending_scan`). A
+  dropped job's thread finishes alone and its result goes. A plan is never taken from inputs
+  that are no longer the folder's.
+- **The guards run on the engine thread when the merge is taken**, as in `plan_round`: the mass
+  delete guard (when it holds deletes, a second merge on the thread with the first merge's
+  delayed deletes and the held ones, as before), the incoming delete guard, the conflict copies
+  for the report. The suspicious-change check runs before the plan in every round as before,
+  and the sets a plan holds back (`plan_sets`: restored, suspended, delayed) are taken when the
+  plan starts; time passing while it is kept only keeps a delete delayed one round longer.
+- **The encoding goes on across rounds** (`codec::Encoding::step`, `PlanStage::Encode`): it stops
+  after 64 entries (`ENCODE_STEP_ENTRIES`) or a directory node when the budget is spent, or when a
+  command waits once it has encoded for the scan's share in the round (`SCAN_YIELD_MS`), so it gets
+  on while commands keep coming. `codec::encode` runs the same steps without a stop. The encoding
+  now records the generation of each chunk list it read (`Encoded::chunk_generations`), so the
+  upload's check for stale contents no longer reads every list again (0.45 s at 184,000 files).
+- **A kept plan is finished before the next scan** (`round_inner`): a scan that changes the
+  local tree would drop it, and during a long preparation, where nearly every round ends a
+  scan, no plan would ever finish and nothing would go up. What the watcher reports meanwhile
+  waits in the scan scope for the round after the plan. The executor checks every operation on
+  the disk itself, so a file the person changed while the plan was kept is never overwritten or
+  deleted; the next scan reads it and the next plan sends it. The round's stop after its scan
+  for a waiting command is skipped while a plan is kept: no scan ran, and the plan stops for the
+  command itself.
+- **The first upload part of a new plan goes on across rounds too** (`FolderSync::build_job`,
+  `JobBuild`, `QueueBuild`): the ask in queries of the protocol's size (`MAX_MISSING_QUERY`),
+  then the queue in read order in slices of 512 items, stopping between them when the upload
+  phase is spent or a command waits. A job made in parts is kept for the same root, generation
+  and candidates and dropped once a publish is done; one made across rounds asks once more
+  before the upload reports done (`asked_round` 0), since the server may have dropped uploads
+  meanwhile. The ask before an upload reports done goes on across rounds the same way
+  (`UploadJob::check`). The queue's order is unchanged: chunks the disk cannot produce first,
+  then by path and chunk index, sealed objects last.
+- **The end of a scan builds the local tree as its changes** against the old one instead of a
+  second tree of every item (0.3 to 0.7 s at 184,000 items, now 0.1 to 0.3 s): an item whose
+  node is unchanged is not inserted again.
+
+**What stayed in one piece after the first step.** The identification of a fresh scan's items
+with its hash jobs (0.5 to 1.3 s at 184,000 items), the end of a scan (building the local tree
+and storing it in one transaction) and the index entries of uploaded objects
+(`codec::remember_uploaded`: 27.5 s for 185,841 objects, one row at a time, on the engine thread
+in the commit). The second step below takes all three apart. Still in one piece: the hourly
+cache pruning (it encodes two trees) and the pull, re-anchoring and restores, as before.
+
+**Second step (done, same day).**
+
+- **The identification runs on a thread of its own** (`crates/hangar-drive-sync/src/identify.rs`,
+  `identify`, `IdentifyRequest`, `Identified`; `FolderSync::begin_identify`, `identify_step`,
+  `finish_identify`, `ScanStage::Identify`). The engine thread first does what needs the disk or
+  changes the folder's state: held directories leave the scan, a file ID found at two paths is
+  read again (now with sorted pairs instead of a map of lists), the entries that cannot sync
+  are noted. The thread gets copies of the three trees, the file IDs, the partial hashes, the
+  rehash set and the walk's entries and returns the items, the moves, the hash jobs and the
+  findings by item. The engine takes the result while the pending scan's key (`ScanKey`: the
+  three trees' editions and the generation) is unchanged, and while the hold of large transfers
+  and the rehash set are the ones it began with; otherwise the scan starts afresh with its paths
+  reported again (`IdentifyEnd::Stale`). The person's change drops it as any kept scan. Then the
+  engine notes the findings, and asks the index for the chunk lists of changed files in slices
+  of 256 (`COMPARE_STEP_FILES`), stopping between two.
+- **New item IDs of a scan have a common prefix** (`identify::ScanIds`): 64 bits stretched by
+  SHA-256 from a seed the engine draws, then a counter of 32 bits, then 32 bits stretched from
+  the seed and the counter (the last part since the review fixes below); never the root, never
+  an ID a tree holds. One scan's new items are next to each other and in the order they are
+  made in the index, whose rows are ordered by item ID. With IDs at random a piece of 4,096 new
+  items touched a page per row: 300 to 470 ms a piece while uploads ran, 52 to 89 ms with the
+  prefix ([[stepwise-planning-measurement]]). Two scans share a prefix with a chance of 2^-64.
+- **The end of a scan builds the new local tree on a thread**
+  (`crates/hangar-drive-sync/src/rebuild.rs`, `build`, `BuildRequest`, `Built`;
+  `FolderSync::begin_end`, `end_step`, `finish_end`, `ScanStage::End`, `Ending`) from a copy of the
+  old tree, and names the new items that may be **stored ahead** of it: those whose directory is in
+  the stored tree or stored ahead before them (parents first), and whose name no item of the old
+  tree holds in that directory (comparison key without case). The engine stores them in transactions
+  of 4,096 (`SAVE_STEP_ITEMS`, with their file IDs), at least one a round, and takes the tree once
+  all are stored; the save after the scan writes the rest (changed and removed items, the meta
+  data). The tree marks the rows stored ahead as saved (`Tree::mark_saved`). **Crash safety:** after
+  any piece the index holds the old tree plus new leaves and subtrees: no item without its
+  directory, no two items of one name in a directory; the full scan after a restart takes it as the
+  disk at the last scan. Only a tree with nothing unsaved gets rows stored ahead. **A dropped end**
+  (a change of the person, a changed key, a write error) leaves its stored rows to
+  `FolderSync::stray_rows`, which the next write removes, before any new piece is stored, so a scan
+  made afresh never meets them.
+- **Small folders keep the order of a round**: below 20,000 items (`THREAD_ITEMS`) the plan, the
+  identification and the new tree are made at once, without a thread (`Job::ready`). Before, a
+  command that waited from a round's start left even a tiny folder's plan for the next round
+  when the thread was not through within its first wait slice of 5 ms, which happened under load
+  (`a_waiting_command_stops_a_large_download_between_chunks` in `tests/large_transfers.rs`
+  failed once in WSL). A command that comes while a large scan hashes goes before its end
+  (the copies of the trees take 50 ms at 184,000 items, more under load).
+- **Index entries of uploads** are written per round, for the objects that landed in it
+  (`FolderSync::remember_landed`, `FolderSync::remembered`, kept by the cache pruning, dropped
+  once a publish is done); the commit writes only the rest. `Store::put_uploaded` and
+  `Store::mark_committed_all` write a batch in one transaction with prepared statements:
+  185,841 entries 2.9 to 3.1 s instead of 27.5 s, a round's 200 in 28 to 33 ms; all contents
+  marked committed 175 to 198 ms. An entry written before its commit is what the commit did as
+  well: it wrote them before it sent.
+- `plan_job::Job<T>` is the thread job of all three, with `JobGate` for tests that need a job
+  still at work (the plan's threads have a gate of their own, `FolderSettings::plan_gate`); a gate
+  that can close (`JobGate::closed`) exists only in tests and with the `test-support` feature.
+
+**Tests.** `plan_job.rs`: `a_plan_made_on_the_thread_equals_the_plan_made_at_once` (with
+conflict copies that need new IDs; equal to `plan` with the same IDs),
+`seeded_ids_are_distinct_and_never_the_root`, `a_job_reports_running_until_its_plan_is_made`,
+`a_dropped_job_lets_its_thread_finish_alone`. `codec.rs`:
+`an_encoding_stopped_at_every_point_equals_the_encoding_at_once` (also fresh, with objects known
+to the index), `an_encoding_stops_at_its_deadline_and_goes_on` (2 ms deadline, 20,000 files: the
+small form of the large measurement). `folder.rs`:
+`a_queue_made_in_steps_equals_the_queue_made_at_once`. `tests/engine_budget.rs`:
+`a_waiting_command_stops_the_plan_and_the_next_passes_go_on_with_it` (nothing sent while the
+plan is kept; the folder gets up to date with a command in every pass),
+`a_persons_change_drops_a_kept_plan_and_nothing_is_lost`,
+`files_changed_while_a_plan_is_kept_go_up_as_they_are_now` (a second device gets the new bytes,
+a file deleted meanwhile is gone there). Checked by mutation: a kept plan never taken up again
+fails the first, a pause that keeps the plan fails the second, the plan in one piece fails all
+three. The large measurement: `command_latency` in `tests/throughput_bench.rs` and
+`measure_the_whole_tree_steps_of_a_large_first_sync` in `tests/perf_paths.rs` (both
+`#[ignore]`).
+
+**Measured** ([[stepwise-planning-measurement]], a command a second, 184,000 files):
+
+| | Before | After (two runs) |
+| --- | --- | --- |
+| Median wait | 16 ms | 26 ms, 28 ms |
+| p90 | 734 ms | 610 ms, 962 ms |
+| Longest wait | 8,110 ms (plan and encoding) | 1,138 ms, 1,929 ms (identification) |
+| Commands over 1 s | 5 of 51 | 2 of 60, 8 of 82 |
+| Preparation | 75 s | 69 s, 99 s (other builds ran) |
+
+**Tests of the second step.** `identify.rs`: `the_order_of_the_walk_does_not_change_the_items`,
+`a_scans_new_ids_share_a_prefix_and_end_in_bits_no_other_id_tells`. `rebuild.rs`:
+`only_new_items_that_fit_the_stored_tree_go_ahead`. `tests/engine_budget.rs`:
+`items_identified_on_their_thread_across_passes_are_the_items_identified_at_once` (the thread
+held by a gate across passes; the folder ends exactly as one identified in one round, a second
+device reads the bytes), `a_persons_change_drops_a_kept_identification_and_nothing_is_lost`,
+`an_app_that_ends_while_a_scan_stores_its_tree_leaves_a_valid_index` (the app ends between two
+pieces: the stored local tree has every item below its directory and no name twice, and the
+restart syncs every file once), `a_dropped_scan_end_leaves_nothing_of_its_tree_in_the_index`.
+`perf_paths.rs` measures the batch writes and the pieces.
+
+**Measured, second step** ([[stepwise-planning-measurement]], [[stepwise-planning-remeasurement]], a
+command a second, 184,000 files, two runs on a machine under parallel load, the second by the
+acceptance review): median 26 and 31 ms, p90 68 and 95 ms, longest 225 and 386 ms in two runs; none
+of 363 and 1 of 220 commands over 250 ms, 16 and 21 over 100 ms, none over 1 s (before the second
+step: longest 1,138 and 1,929 ms).
+
+**Review fixes (2026-12-04).** The security and the acceptance review of the two steps found
+the following; each fix has a test that fails without it (checked by undoing the fix).
+
+- **Objects the server dropped are sealed again** (security M1). Nodes and manifests written to
+  the index as landed (`remember_landed`) but never committed are dropped by the server after
+  24 h (`PENDING_MS`). The upload queue then held an object with neither a sealed blob nor a
+  source on the disk, stopped as if the disk had changed, scanned the whole folder and met the
+  same object again, without end. Now such objects (`FolderSync::lost_objects`: queued, no chunk,
+  not sealed now) leave the index (`Store::forget_uploaded`) and the round ends as a changed
+  disk; the next plan seals them again.
+  Test: `an_upload_whose_objects_the_server_dropped_after_a_day_goes_up_after_a_restart`.
+- **Rows stored ahead carry the check for suspicious changes** (security M2). The end of a scan
+  judges the scan's files (`suspicious_verdicts`) before the new tree is built, and the files it
+  flags or holds already (`held_back` of `BuildRequest`) are not stored ahead; they wait for the
+  save after the scan with their verdict. Before, an app that ended between two pieces left a
+  file that looks encrypted in the index without its hold, and the restart sent it.
+  Tests: `a_file_that_looks_encrypted_stays_held_when_the_app_ends_while_its_scan_stores_its_tree`,
+  `a_held_back_file_waits_for_the_save_after_the_scan`.
+- **A change of the person takes a dropped end's rows out in its own write** (security N1):
+  `FolderSync::save` outside a round drops the kept work first and removes its stray rows in the
+  same transaction. Test:
+  `a_persons_change_takes_the_rows_of_a_dropped_scan_end_out_in_its_own_write`.
+- **At most one thread at work per folder and kind** (security N2, `plan_job::JobLane`): a dropped
+  job keeps its kind's lane until its thread is through; a job started meanwhile waits for the lane,
+  and one dropped before its turn ends without working, its copies with it. At 1,000,000 files (100
+  a directory, names of 24 characters) a copy of a tree takes 303 MiB (314 bytes an item), the file
+  IDs 33 MiB and the walk of every file 189 MiB (`tests/perf_memory.rs`, release build,
+  [[scan-ids-and-job-memory-measurement]]): a plan's thread holds about 0.9 GiB, an identification's
+  or a new tree's about 1.1 GiB. At most two jobs **of one kind** per folder (the one at work, the
+  one that waits) hold them at a time; the lanes of the plan, the identification and the new tree
+  are separate and may all be busy at once, so a folder holds up to six such sets: about 6.2 GiB
+  at 1,000,000 files (2 x 0.9 + 2 x 1.1 + 2 x 1.1 GiB). In the usual course far fewer run: the
+  identification and the new tree of one scan follow each other, and a kept plan is finished
+  before the next scan; the six need dropped jobs of every kind still at work. One lane for all
+  three kinds would bound it at two sets, but a dropped plan's thread (0.6 s at 184,000 files)
+  would then hold back the next scan's identification, which the latency measurement does not
+  cover; not done. Tests: `a_dropped_job_keeps_its_lane_until_its_thread_is_through`,
+  `a_job_dropped_before_it_began_never_works`.
+- **The lower half of a scan's IDs is no plain counter** (security N3): 32 bits of it are stretched
+  from the seed, so an ID does not tell the next one. The review asked for all 64 lower bits
+  stretched; measured at 184,000 items on an idle disk, that scatters the pieces of the stored tree
+  again: 269 and 274 ms a piece of 4,096 (longest 449 and 634 ms), against 8 and 10 ms with a
+  counter and 11 ms with the counter of 32 bits before 32 stretched bits
+  (`measure_the_whole_tree_steps_of_a_large_first_sync`, [[scan-ids-and-job-memory-measurement]]).
+  Test: `a_scans_new_ids_share_a_prefix_and_end_in_bits_no_other_id_tells`.
+- **A plan is kept only in a round with a budget** (acceptance N1): a round without one (an
+  undo, a restore) plans at once and drops a kept plan, so it never waits for a plan of before.
+  Test: `an_undo_while_a_plan_is_kept_scans_first_and_lets_the_plan_go`.
+- **A kept plan dropped again and again does not starve the scan** (acceptance N2): a plan
+  dropped for a changed key in a round that did not scan ends the round, so the next one scans;
+  from the second drop in a row on (`PLAN_DROPS_AT_ONCE`) the plan is made at once. Before,
+  another device that committed in every pass kept this device from ever scanning. Test:
+  `a_plan_dropped_by_another_devices_commits_in_every_pass_still_lets_a_file_go_up`.
+- **A continued upload job stops after a slice** (acceptance N3): the queue's step looks at its
+  stop also in a round that asked the server nothing. Test:
+  `a_continued_upload_job_stops_after_a_slice_of_its_queue`.
+- **The IDs of uploads are kept when their plaintexts do not fit** (acceptance N5):
+  `Store::put_uploaded` commits the IDs in one transaction and the plaintexts of the cache in a
+  second one whose failure is no error; a full volume may roll back the whole transaction a
+  statement fails in (SQLite's `SQLITE_FULL`). Tests:
+  `a_full_index_keeps_the_ids_of_an_upload_without_its_plaintexts`,
+  `forgotten_uploads_leave_only_their_ids`, `batch_writes_store_what_single_writes_store`.
+- **Tests that were missing** (acceptance N4):
+  `an_identification_made_before_a_hold_switched_on_is_dropped_and_nothing_is_lost`
+  (`IdentifyEnd::Stale`: every file goes up exactly once),
+  `landed_objects_are_in_the_index_before_the_commit_and_the_next_plan_seals_none_again`.
+- **A scan that fails part way keeps the files it was told of** (follow-up of the acceptance
+  review): a thread that failed or a piece the index refused ends the round with an error, and
+  the paths the scan took are gone with it; the engine makes the next scan of a failed round a
+  full one (finding E2E-2), so those files go up in the next rounds, not with the hourly scan.
+  No change was needed. Test: `a_piece_the_index_refuses_leaves_the_reported_paths_for_the_next_scan`
+  (fails once the full scan after a failed round is taken out).
+
+**Open.** Waits of 100 to 386 ms remain at the end of a large scan: the copies of the trees
+for the new one and taking it (dropping the old tree), which grow with the folder and with the
+machine's load. While a first sync of 40,000 files uploads, commands waited a median of 244 ms
+and up to 8.7 s (measured before the second step, cause not measured). The steady state of a
+large folder, where incremental planning would also save the copies and the merge.
+
+**Evidence.** [[stepwise-planning-measurement]], [[stepwise-planning-remeasurement]],
+[[scan-ids-and-job-memory-measurement]].
