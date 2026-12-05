@@ -19,6 +19,7 @@
 //! | `GET /api/v1/account/feed?after=N` | | [`FeedPage`] |
 //! | `GET /api/v1/account/events` (SSE) | | [`SequenceEvent`] per event |
 //! | `GET /api/v1/account/devices` | | [`DevicesSeen`] |
+//! | `GET /api/v1/account/usage` | | [`AccountUsage`] |
 //! | `PUT /api/v1/pairing/{pairing id}` | | [`PairingReservation`] |
 //! | `POST /api/v1/pairing/{pairing id}` | [`PairingRequest`] | `204` |
 //! | `GET /api/v1/pairing/{pairing id}` | | [`PairingRequest`] |
@@ -78,6 +79,9 @@ pub const FEED_PATH: &str = "/api/v1/account/feed";
 pub const EVENTS_PATH: &str = "/api/v1/account/events";
 /// `GET`: when the server last saw each current device of the account ([`DevicesSeen`]).
 pub const DEVICES_PATH: &str = "/api/v1/account/devices";
+/// `GET`: what the account's folders take on the server and when retained bytes leave the
+/// retention window ([`AccountUsage`]).
+pub const USAGE_PATH: &str = "/api/v1/account/usage";
 
 /// Path of this device's wrapped secret of `epoch`.
 pub fn epoch_key_path(epoch: Epoch) -> String {
@@ -279,6 +283,60 @@ pub struct DevicesSeen {
     pub devices: Vec<DeviceSeen>,
 }
 
+/// Milliseconds of one day, the step of [`FreeStep::by_ms`].
+pub const FREE_STEP_MS: u64 = 86_400_000;
+/// Steps one folder's [`FolderUsage::frees`] holds at most; later ones are merged into the last.
+pub const MAX_FREE_STEPS: usize = 400;
+
+/// Retained bytes of a folder that leave the retention window by the end of one UTC day.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FreeStep {
+    /// The end of the day (Unix milliseconds, a multiple of [`FREE_STEP_MS`]).
+    pub by_ms: u64,
+    /// Padded bytes.
+    pub bytes: u64,
+}
+
+/// One folder of [`AccountUsage`], named by its ID only: the server knows no names.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FolderUsage {
+    /// The folder.
+    pub folder: FolderId,
+    /// Padded bytes of its current tree; 0 for a retired folder, whose bytes are all retained.
+    pub live_bytes: u64,
+    /// Padded bytes the server keeps that its current tree does not hold (older versions and
+    /// deleted files, or the whole tree of a retired folder). Uploads no commit declared yet are
+    /// not part of it. Always the sum of [`Self::frees`] and [`Self::kept_bytes`].
+    pub retained_bytes: u64,
+    /// Whether the folder was deleted on all devices and can still be brought back.
+    pub retired: bool,
+    /// When retained bytes leave the retention window, earliest first, at most
+    /// [`MAX_FREE_STEPS`]. Bytes whose window has ended but that the next garbage collection
+    /// has not removed yet are in the step of the current day.
+    pub frees: Vec<FreeStep>,
+    /// Retained bytes without a date: held by the minimum count (one of the folder's newest
+    /// heads still holds them) or by an anomaly pin. They leave once enough newer heads come or
+    /// the pin ends.
+    pub kept_bytes: u64,
+}
+
+/// The reply of [`USAGE_PATH`]: the session's own account as the server counts it (ADR 0001,
+/// amendment 2026-12-03 "storage overview"). Only for the display; no rule of the client may
+/// depend on it, since a malicious server can make it up.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct AccountUsage {
+    /// The account quota; it limits live bytes only.
+    pub quota_bytes: u64,
+    /// Padded live bytes of all folders that are not retired.
+    pub live_bytes: u64,
+    /// The operator's retention window.
+    pub retention_days: u32,
+    /// The minimum count of heads kept per folder regardless of age.
+    pub min_commits: u32,
+    /// Every folder of the account that holds bytes on the server, in no particular order.
+    pub folders: Vec<FolderUsage>,
+}
+
 // ------------------------------------------------------------------------------------------
 // Device log, epochs, records
 // ------------------------------------------------------------------------------------------
@@ -388,6 +446,8 @@ pub enum ApiCall {
     Events,
     /// `GET /api/v1/account/devices`: when the server last saw each device of the account.
     GetDevices,
+    /// `GET /api/v1/account/usage`: the account's storage as the server counts it.
+    GetUsage,
     /// `PUT /api/v1/pairing/{pairing id}`: the inviting device reserves the slot before it
     /// shows the offer; a new device can post only into a reserved, empty slot.
     ReservePairing,
@@ -1182,6 +1242,45 @@ mod tests {
     }
 
     #[test]
+    fn usage_travels_per_folder_with_its_free_steps() {
+        assert_eq!(USAGE_PATH, "/api/v1/account/usage");
+        let reply = AccountUsage {
+            quota_bytes: 1000,
+            live_bytes: 300,
+            retention_days: 30,
+            min_commits: 10,
+            folders: vec![FolderUsage {
+                folder: folder(),
+                live_bytes: 300,
+                retained_bytes: 70,
+                retired: false,
+                frees: vec![FreeStep {
+                    by_ms: 2 * FREE_STEP_MS,
+                    bytes: 50,
+                }],
+                kept_bytes: 20,
+            }],
+        };
+        let value = serde_json::to_value(&reply).unwrap();
+        assert_eq!(value["folders"][0]["frees"][0]["by_ms"], 172_800_000);
+        assert_eq!(
+            serde_json::from_value::<AccountUsage>(value).unwrap(),
+            reply
+        );
+        // A newer server may add fields; an older app still reads the reply.
+        let newer = json!({ "quota_bytes": 1, "live_bytes": 0, "retention_days": 30,
+            "min_commits": 10, "folders": [], "note": 1 });
+        assert_eq!(
+            serde_json::from_value::<AccountUsage>(newer)
+                .unwrap()
+                .quota_bytes,
+            1
+        );
+        assert!(SessionScope::Device.allows(ApiCall::GetUsage));
+        assert!(!SessionScope::for_device(true).allows(ApiCall::GetUsage));
+    }
+
+    #[test]
     fn record_keys_match_their_kind() {
         assert!(RecordKey::new(RecordKind::FolderKeys, None).is_none());
         assert!(RecordKey::new(RecordKind::Folders, Some(folder())).is_none());
@@ -1416,6 +1515,7 @@ mod tests {
             ApiCall::GetFeed,
             ApiCall::Events,
             ApiCall::GetDevices,
+            ApiCall::GetUsage,
             ApiCall::ReservePairing,
             ApiCall::GetPairing,
             ApiCall::ClosePairing,

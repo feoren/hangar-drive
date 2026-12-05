@@ -49,6 +49,12 @@ pub struct App {
     pub heavy_accounts: UploadSlots,
     /// Uploads in flight per account (finding M5).
     pub uploads: UploadSlots,
+    /// Storage reports being made on the whole server (`service::usage::report`): each reads
+    /// every retained object of its account, so only [`crate::service::usage::REPORTS_AT_ONCE`]
+    /// run at once and the rest of the server keeps its connections and threads.
+    pub reports: Arc<tokio::sync::Semaphore>,
+    /// Storage reports being made per account: one at a time.
+    pub report_accounts: UploadSlots,
     /// Bytes uploads in flight may still write to the staging area (finding M5).
     pub staging: StagingBytes,
     /// When the disk reserve warning was last logged ([`Throttle`], token review).
@@ -88,6 +94,9 @@ pub struct Hooks {
     /// Awaited by a batch of upload rows right before its commit, with the number of rows it
     /// keeps; `false` fails the commit as a failed disk write would.
     pub upload_batch: Option<BatchHook>,
+    /// Awaited by a storage report once it holds its slots and before it reads
+    /// (`service::usage::report`).
+    pub usage_report: Option<Hook>,
 }
 
 /// [`Hooks::upload_row`]: the object ID of the row, and what happens to it.
@@ -375,6 +384,30 @@ impl OwnedUploadSlot {
 impl Drop for OwnedUploadSlot {
     fn drop(&mut self) {
         self.app.uploads.release(self.account_pk);
+    }
+}
+
+/// An account's slot in [`App::report_accounts`] that owns its app, so it can move into the
+/// task that makes the report and stay taken until that task ends, even when the request is
+/// dropped (`service::usage::report`, security re-check N1).
+pub struct OwnedReportSlot {
+    app: AppState,
+    account_pk: i64,
+}
+
+impl OwnedReportSlot {
+    /// The account's one report slot, or `None` while another report of it runs.
+    pub fn take(app: &AppState, account_pk: i64) -> Option<Self> {
+        app.report_accounts.acquire(account_pk, 1).then(|| Self {
+            app: app.clone(),
+            account_pk,
+        })
+    }
+}
+
+impl Drop for OwnedReportSlot {
+    fn drop(&mut self) {
+        self.app.report_accounts.release(self.account_pk);
     }
 }
 

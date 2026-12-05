@@ -38,6 +38,7 @@ fn method_router(handler: Handler, filter: MethodFilter) -> MethodRouter<AppStat
         Handler::Feed => on(filter, h::feed_page),
         Handler::Events => on(filter, h::events),
         Handler::Devices => on(filter, h::devices),
+        Handler::Usage => on(filter, h::usage),
         Handler::ReservePairing => on(filter, h::reserve_pairing),
         Handler::PostPairing => on(filter, h::post_pairing),
         Handler::GetPairing => on(filter, h::get_pairing),

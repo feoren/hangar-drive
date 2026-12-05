@@ -27,14 +27,26 @@
 //!   on `objects` (migration `0004_device_uploads.sql`); budgets and the allowance are kept per minute, so no
 //!   request sums over every upload of a day. A minute counts while it started within the
 //!   window, so a byte leaves a rolling window at most a minute early.
+//! - **The report** (`GET /account/usage`, ADR 0001, amendment 2026-12-03 "storage overview"):
+//!   per folder its live bytes, its retained bytes and when they leave the retention window, by
+//!   the rules of `service::retention`, read only. Retained bytes that one of the folder's
+//!   newest heads up to the minimum count holds, or an anomaly pin, have no date ([`report`]).
 
-use hangar_drive_protocol::ids::DeviceId;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use hangar_drive_protocol::api::{
+    AccountUsage, FolderUsage, FreeStep, FREE_STEP_MS, MAX_FREE_STEPS,
+};
+use hangar_drive_protocol::ids::{DeviceId, FolderId};
 use hangar_drive_protocol::object::ObjectType;
 
-use crate::app::App;
+use crate::app::{App, AppState, OwnedReportSlot};
 use crate::config::Limits;
 use crate::db::{i64_of, u64_of};
-use crate::error::ApiResult;
+use crate::error::{ApiError, ApiResult, RETRY_SOON_S};
+use crate::service::sessions::Session;
 
 pub const BUDGET_WINDOW_MS: u64 = 86_400_000;
 /// Width of one budget and allowance counter.
@@ -355,6 +367,328 @@ pub async fn folder_removals(
     )
 }
 
+/// What holds a group of a folder's retained bytes, for [`free_steps`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hold {
+    /// Until the retention window ends at this time; `None` when it has ended already and the
+    /// next garbage collection removes them.
+    Window(Option<u64>),
+    /// Without a date: the minimum count or an anomaly pin.
+    Kept,
+}
+
+/// The end of the UTC day that holds `ms`, or `ms` itself when it is such an end.
+fn day_end(ms: u64) -> u64 {
+    ms.div_ceil(FREE_STEP_MS).saturating_mul(FREE_STEP_MS)
+}
+
+/// A folder's free steps and kept bytes from its groups of retained bytes: one step per day,
+/// earliest first; bytes whose window has ended count to the current day. Beyond
+/// [`MAX_FREE_STEPS`] steps the rest is merged into the last, so the reply stays bounded
+/// whatever retention the operator sets.
+pub fn free_steps(groups: &[(Hold, u64)], now_ms: u64) -> (Vec<FreeStep>, u64) {
+    let mut days: BTreeMap<u64, u64> = BTreeMap::new();
+    let mut kept = 0u64;
+    for (hold, bytes) in groups {
+        match hold {
+            Hold::Kept => kept = kept.saturating_add(*bytes),
+            Hold::Window(end) => {
+                let day = day_end(end.unwrap_or(now_ms).max(now_ms));
+                let slot = days.entry(day).or_default();
+                *slot = slot.saturating_add(*bytes);
+            }
+        }
+    }
+    let mut steps: Vec<FreeStep> = days
+        .into_iter()
+        .filter(|(_, bytes)| *bytes > 0)
+        .map(|(by_ms, bytes)| FreeStep { by_ms, bytes })
+        .collect();
+    if steps.len() > MAX_FREE_STEPS {
+        let tail = steps.split_off(MAX_FREE_STEPS - 1);
+        let bytes = tail
+            .iter()
+            .fold(0u64, |sum, step| sum.saturating_add(step.bytes));
+        let by_ms = tail.last().map_or(0, |step| step.by_ms);
+        steps.push(FreeStep { by_ms, bytes });
+    }
+    (steps, kept)
+}
+
+/// One group of a folder's retained objects with what can hold them (module docs).
+struct Group {
+    folder_pk: i64,
+    /// The highest sequence of a head that dropped them; `None` for objects that only a side
+    /// commit added.
+    last_drop: Option<u64>,
+    /// The latest time a side commit that added them was superseded.
+    side_ms: Option<u64>,
+    /// An admitted anomaly pin holds them.
+    pinned: bool,
+    bytes: u64,
+}
+
+/// What holds one group of a folder whose newest head has sequence `seq`: a pin, or one of the
+/// newest `min` heads (the minimum count keeps them for as long as they stay that new), else
+/// the latest window of a head or side commit that held them.
+fn hold_of(
+    group: &Group,
+    seq: u64,
+    min: u64,
+    window: u64,
+    superseded: &BTreeMap<(i64, u64), u64>,
+) -> Hold {
+    if group.pinned {
+        return Hold::Kept;
+    }
+    // The last head that held them is the one before the head that dropped them.
+    let holder = group.last_drop.map(|drop| drop.saturating_sub(1));
+    if holder.is_some_and(|h| h > 0 && h.saturating_add(min) > seq) {
+        return Hold::Kept;
+    }
+    let head_end = holder
+        .and_then(|h| superseded.get(&(group.folder_pk, h)))
+        .map(|at| at.saturating_add(window));
+    let side_end = group.side_ms.map(|at| at.saturating_add(window));
+    Hold::Window(head_end.max(side_end))
+}
+
+/// Whether an admitted pin of the object's folder holds the object `o`, as SQL over `o.pk`
+/// and `o.folder_pk`; a macro, so the queries stay literal strings.
+macro_rules! pinned_sql {
+    () => {
+        "EXISTS (SELECT 1 FROM pins p JOIN refs r ON r.object_pk = o.pk \
+         WHERE p.folder_pk = o.folder_pk AND p.lapsed_ms IS NULL \
+           AND r.added_seq <= p.seq AND (r.dropped_seq IS NULL OR r.dropped_seq > p.seq))"
+    };
+}
+
+/// Storage reports the whole server makes at once ([`App::reports`]).
+pub const REPORTS_AT_ONCE: usize = 2;
+/// How long a report waits for one of the server's slots before it is refused.
+const REPORT_WAIT: Duration = Duration::from_secs(10);
+
+/// One row per folder of the account: its key, ID, newest sequence, when it was retired and
+/// its live bytes.
+type FolderRow = (i64, Vec<u8>, i64, Option<i64>, i64);
+
+/// A retired folder's retained bytes: whether an anomaly pin holds them, and how many.
+type RetiredGroup = (bool, u64);
+
+/// `rows` by the folder each belongs to, so a folder's share is found once and not by a scan
+/// over every row of the account per folder (security review M1).
+fn by_folder<T>(rows: impl IntoIterator<Item = (i64, T)>) -> BTreeMap<i64, Vec<T>> {
+    let mut out: BTreeMap<i64, Vec<T>> = BTreeMap::new();
+    for (folder_pk, row) in rows {
+        out.entry(folder_pk).or_default().push(row);
+    }
+    out
+}
+
+/// `GET /account/usage`: the session's own account as the server counts it, read only (module
+/// docs). The account comes from the session alone, and the reply names folders by ID only.
+///
+/// Each report reads every retained object of the account (security review M1), so an account
+/// makes one at a time, a second is refused at once, and the server makes at most
+/// [`REPORTS_AT_ONCE`]; a report that waits longer than [`REPORT_WAIT`] for its turn is
+/// refused. The connection goes back to the pool before the folders are tallied, and the tally
+/// runs on a blocking thread, since an account with a long history has many groups. Reports are
+/// not cached: the rate limit and these slots bound the work, and a cached report would show a
+/// folder the person just removed or filled as it was.
+///
+/// The reads run in a task of their own that holds both slots (security re-check N1): a client
+/// that goes away drops the request, but SQLite finishes the statement under way and keeps its
+/// pooled connection until then, so slots tied to the request would be free while the work goes
+/// on, and an account that cuts its reports off could take several connections from everyone.
+pub async fn report(app: &AppState, session: &Session) -> ApiResult<AccountUsage> {
+    let account_pk = session.account_pk;
+    let Some(own) = OwnedReportSlot::take(app, account_pk) else {
+        return Err(ApiError::rate_limited(Some(RETRY_SOON_S)));
+    };
+    let permit = tokio::time::timeout(REPORT_WAIT, app.reports.clone().acquire_owned())
+        .await
+        .map_err(|_| ApiError::rate_limited(None))?
+        .map_err(|e| ApiError::internal(&e))?;
+    let app = Arc::clone(app);
+    tokio::spawn(async move {
+        let _own = own;
+        let _permit = permit;
+        if let Some(hook) = &app.hooks.usage_report {
+            hook().await;
+        }
+        make_report(&app, account_pk).await
+    })
+    .await
+    .map_err(|e| ApiError::internal(&e))?
+}
+
+/// The report of the account (see [`report`]), made while its slots are held.
+async fn make_report(app: &App, account_pk: i64) -> ApiResult<AccountUsage> {
+    let now = app.now_ms();
+    let limits = app.limits;
+    let mut conn = app.db.acquire().await?;
+    let live_all = live(&mut conn, account_pk).await?;
+    let folders: Vec<FolderRow> = sqlx::query_as(
+        "SELECT pk, id, seq, retired_ms, live_data_bytes + live_dir_bytes FROM folders \
+         WHERE account_pk = ?",
+    )
+    .bind(account_pk)
+    .fetch_all(&mut *conn)
+    .await?;
+    // When each head was superseded: its window ends W later.
+    let heads: Vec<(i64, i64, i64)> = sqlx::query_as(
+        "SELECT c.folder_pk, c.seq, c.superseded_ms FROM commits c \
+         JOIN folders f ON f.pk = c.folder_pk \
+         WHERE f.account_pk = ? AND c.role = 'head' AND c.superseded_ms IS NOT NULL",
+    )
+    .bind(account_pk)
+    .fetch_all(&mut *conn)
+    .await?;
+    let superseded: BTreeMap<(i64, u64), u64> = heads
+        .into_iter()
+        .map(|(folder, seq, at)| ((folder, u64_of(seq)), u64_of(at)))
+        .collect();
+    // Declared objects of folders that are not retired and that no current tree holds, grouped
+    // by what can hold them, so the reply costs one row per head and not one per object.
+    // Uploads no commit declared yet are not retained data.
+    type GroupRow = (i64, Option<i64>, Option<i64>, i64, i64);
+    let rows: Vec<GroupRow> = sqlx::query_as(concat!(
+        "SELECT d.folder_pk, d.last_drop, d.side_ms, d.pinned, SUM(d.size) FROM ( \
+           SELECT o.folder_pk AS folder_pk, o.size AS size, \
+             (SELECT MAX(r.dropped_seq) FROM refs r WHERE r.object_pk = o.pk) AS last_drop, \
+             (SELECT MAX(c.superseded_ms) FROM side_refs s JOIN commits c ON c.pk = s.commit_pk \
+                WHERE s.object_pk = o.pk) AS side_ms, ",
+        pinned_sql!(),
+        " AS pinned \
+           FROM objects o JOIN folders f ON f.pk = o.folder_pk \
+           WHERE f.account_pk = ? AND f.retired_ms IS NULL AND o.declared = 1 \
+             AND NOT EXISTS (SELECT 1 FROM refs r WHERE r.object_pk = o.pk AND r.dropped_seq IS NULL) \
+         ) d GROUP BY d.folder_pk, d.last_drop, d.side_ms, d.pinned"
+    ))
+    .bind(account_pk)
+    .fetch_all(&mut *conn)
+    .await?;
+    let groups = by_folder(rows.into_iter().map(
+        |(folder_pk, last_drop, side_ms, pinned, bytes)| {
+            let group = Group {
+                folder_pk,
+                last_drop: last_drop.map(u64_of),
+                side_ms: side_ms.map(u64_of),
+                pinned: pinned != 0,
+                bytes: u64_of(bytes),
+            };
+            (folder_pk, group)
+        },
+    ));
+    // A retired folder's whole tree is retained until the window after its retirement ends.
+    let retired_rows: Vec<(i64, i64, i64)> = sqlx::query_as(concat!(
+        "SELECT d.folder_pk, d.pinned, SUM(d.size) FROM ( \
+           SELECT o.folder_pk AS folder_pk, o.size AS size, ",
+        pinned_sql!(),
+        " AS pinned \
+           FROM objects o JOIN folders f ON f.pk = o.folder_pk \
+           WHERE f.account_pk = ? AND f.retired_ms IS NOT NULL AND o.declared = 1 \
+         ) d GROUP BY d.folder_pk, d.pinned"
+    ))
+    .bind(account_pk)
+    .fetch_all(&mut *conn)
+    .await?;
+    drop(conn);
+    let retired = by_folder(
+        retired_rows
+            .into_iter()
+            .map(|(folder_pk, pinned, bytes)| (folder_pk, (pinned != 0, u64_of(bytes)))),
+    );
+    let tables = Tables {
+        folders,
+        superseded,
+        groups,
+        retired,
+    };
+    let window = limits.retention_ms;
+    let min = u64::from(limits.min_commits);
+    let out = tokio::task::spawn_blocking(move || folder_usages(tables, window, min, now))
+        .await
+        .map_err(|e| ApiError::internal(&e))?;
+    Ok(AccountUsage {
+        quota_bytes: limits.quota,
+        live_bytes: live_all.all(),
+        retention_days: u32::try_from(window / FREE_STEP_MS).unwrap_or(u32::MAX),
+        min_commits: limits.min_commits,
+        folders: out,
+    })
+}
+
+/// What [`report`] read, with the groups of retained bytes by folder.
+struct Tables {
+    folders: Vec<FolderRow>,
+    /// When each head was superseded, by folder and sequence.
+    superseded: BTreeMap<(i64, u64), u64>,
+    /// Retained groups of folders that are not retired.
+    groups: BTreeMap<i64, Vec<Group>>,
+    /// Retained bytes of retired folders.
+    retired: BTreeMap<i64, Vec<RetiredGroup>>,
+}
+
+/// Each folder's live and retained bytes and when they come free, for a retention window of
+/// `window` ms and a minimum count of `min` heads; folders that hold nothing are left out.
+fn folder_usages(tables: Tables, window: u64, min: u64, now: u64) -> Vec<FolderUsage> {
+    let Tables {
+        folders,
+        superseded,
+        groups,
+        retired,
+    } = tables;
+    let mut out = Vec::new();
+    for (folder_pk, id, seq, retired_ms, live_bytes) in folders {
+        let Some(folder) = FolderId::from_slice(&id) else {
+            continue;
+        };
+        let held: Vec<(Hold, u64)> = match retired_ms {
+            Some(at) => retired
+                .get(&folder_pk)
+                .into_iter()
+                .flatten()
+                .map(|(pinned, bytes)| {
+                    let hold = if *pinned {
+                        Hold::Kept
+                    } else {
+                        Hold::Window(Some(u64_of(at).saturating_add(window)))
+                    };
+                    (hold, *bytes)
+                })
+                .collect(),
+            None => groups
+                .get(&folder_pk)
+                .into_iter()
+                .flatten()
+                .map(|g| (hold_of(g, u64_of(seq), min, window, &superseded), g.bytes))
+                .collect(),
+        };
+        let retained = held
+            .iter()
+            .fold(0u64, |sum, (_, bytes)| sum.saturating_add(*bytes));
+        let live_bytes = if retired_ms.is_some() {
+            0
+        } else {
+            u64_of(live_bytes)
+        };
+        if live_bytes == 0 && retained == 0 {
+            continue;
+        }
+        let (frees, kept_bytes) = free_steps(&held, now);
+        out.push(FolderUsage {
+            folder,
+            live_bytes,
+            retained_bytes: retained,
+            retired: retired_ms.is_some(),
+            frees,
+            kept_bytes,
+        });
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -437,5 +771,169 @@ mod tests {
                 dir: 100
             }
         ));
+    }
+
+    #[test]
+    fn free_steps_are_one_per_day_and_ended_windows_count_to_today() {
+        let day = FREE_STEP_MS;
+        let now = 10 * day + 5;
+        let (steps, kept) = free_steps(
+            &[
+                (Hold::Window(Some(12 * day + 1)), 30),
+                (Hold::Window(Some(12 * day + 9)), 20),
+                (Hold::Window(Some(3 * day)), 7),
+                (Hold::Window(None), 3),
+                (Hold::Kept, 40),
+                (Hold::Window(Some(20 * day)), 0),
+            ],
+            now,
+        );
+        assert_eq!(
+            steps,
+            [
+                FreeStep {
+                    by_ms: 11 * day,
+                    bytes: 10
+                },
+                FreeStep {
+                    by_ms: 13 * day,
+                    bytes: 50
+                },
+            ]
+        );
+        assert_eq!(kept, 40);
+    }
+
+    #[test]
+    fn free_steps_stay_bounded_and_keep_every_byte() {
+        let day = FREE_STEP_MS;
+        let last = MAX_FREE_STEPS as u64 + 50;
+        let groups: Vec<(Hold, u64)> = (1..=last)
+            .map(|d| (Hold::Window(Some(d * day)), 1))
+            .collect();
+        let (steps, _) = free_steps(&groups, 0);
+        assert_eq!(steps.len(), MAX_FREE_STEPS);
+        assert_eq!(steps.iter().map(|s| s.bytes).sum::<u64>(), last);
+        assert_eq!(steps.last().map(|s| s.by_ms), Some(last * day));
+        assert!(steps.windows(2).all(|w| w[0].by_ms < w[1].by_ms));
+    }
+
+    #[test]
+    fn rows_are_grouped_by_their_folder_in_their_order() {
+        let grouped = by_folder([(2, "b1"), (1, "a1"), (2, "b2"), (3, "c1"), (1, "a2")]);
+        assert_eq!(
+            grouped.into_iter().collect::<Vec<_>>(),
+            [
+                (1, vec!["a1", "a2"]),
+                (2, vec!["b1", "b2"]),
+                (3, vec!["c1"]),
+            ]
+        );
+        assert!(by_folder::<u8>([]).is_empty());
+    }
+
+    #[test]
+    fn each_folder_counts_only_its_own_groups() {
+        let day = FREE_STEP_MS;
+        let window = 30 * day;
+        let now = 100 * day;
+        let id = |n: u8| FolderId::from_bytes([n; 16]);
+        let group = |folder_pk, bytes| Group {
+            folder_pk,
+            last_drop: None,
+            side_ms: Some(now),
+            pinned: false,
+            bytes,
+        };
+        let tables = Tables {
+            folders: vec![
+                (1, id(1).as_bytes().to_vec(), 5, None, 1_000),
+                (2, id(2).as_bytes().to_vec(), 5, None, 2_000),
+                (3, id(3).as_bytes().to_vec(), 5, Some(i64_of(now)), 3_000),
+                // Holds nothing: left out.
+                (4, id(4).as_bytes().to_vec(), 5, None, 0),
+            ],
+            superseded: BTreeMap::new(),
+            groups: by_folder([(1, group(1, 10)), (2, group(2, 20)), (1, group(1, 5))]),
+            retired: by_folder([(3, (false, 70)), (3, (true, 8))]),
+        };
+        let out = folder_usages(tables, window, 10, now);
+        let summary: Vec<(FolderId, u64, u64, u64, bool)> = out
+            .iter()
+            .map(|f| {
+                (
+                    f.folder,
+                    f.live_bytes,
+                    f.retained_bytes,
+                    f.kept_bytes,
+                    f.retired,
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                (id(1), 1_000, 15, 0, false),
+                (id(2), 2_000, 20, 0, false),
+                // A retired folder's live bytes are no longer live; its pinned share is kept.
+                (id(3), 0, 78, 8, true),
+            ]
+        );
+        assert_eq!(
+            out[2].frees,
+            [FreeStep {
+                by_ms: day_end(now + window),
+                bytes: 70
+            }]
+        );
+    }
+
+    #[test]
+    fn the_newest_heads_and_pins_keep_bytes_without_a_date() {
+        let window = 30 * FREE_STEP_MS;
+        let superseded: BTreeMap<(i64, u64), u64> =
+            [((1, 4), 1_000), ((1, 8), 2_000)].into_iter().collect();
+        let group = |last_drop, side_ms, pinned| Group {
+            folder_pk: 1,
+            last_drop,
+            side_ms,
+            pinned,
+            bytes: 1,
+        };
+        // Dropped by head 5: head 4 held them last, superseded at 1000.
+        assert_eq!(
+            hold_of(&group(Some(5), None, false), 20, 10, window, &superseded),
+            Hold::Window(Some(1_000 + window))
+        );
+        // Head 8 is one of the 10 newest of 12: the minimum count keeps it.
+        assert_eq!(
+            hold_of(&group(Some(9), None, false), 12, 10, window, &superseded),
+            Hold::Kept
+        );
+        assert_eq!(
+            hold_of(&group(Some(5), None, true), 20, 10, window, &superseded),
+            Hold::Kept
+        );
+        // A later side commit holds them longer.
+        assert_eq!(
+            hold_of(
+                &group(Some(5), Some(5_000), false),
+                20,
+                10,
+                window,
+                &superseded
+            ),
+            Hold::Window(Some(5_000 + window))
+        );
+        // Only a side commit added them.
+        assert_eq!(
+            hold_of(&group(None, Some(7), false), 20, 10, window, &superseded),
+            Hold::Window(Some(7 + window))
+        );
+        // A holder whose window is gone: the next collection removes them.
+        assert_eq!(
+            hold_of(&group(Some(3), None, false), 20, 10, window, &superseded),
+            Hold::Window(None)
+        );
     }
 }

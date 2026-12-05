@@ -255,6 +255,13 @@ pub async fn devices(State(app): State<AppState>, Authed(s): Authed) -> ApiResul
     Ok(Json(devices::list(&app, &s).await?).into_response())
 }
 
+/// `GET /account/usage`: the storage of the session's own account. The service takes the app
+/// itself, not a borrow: its reads run detached from this request and keep its slots until they
+/// end, also when the client goes away (security re-check N1).
+pub async fn usage(State(app): State<AppState>, Authed(s): Authed) -> ApiResult<Response> {
+    Ok(Json(crate::service::usage::report(&app, &s).await?).into_response())
+}
+
 /// SSE keepalive comments; below the 60 s read timeouts of common proxies.
 pub const KEEPALIVE: Duration = Duration::from_secs(25);
 /// How often a stream checks that its session still exists (removed device, expiry).

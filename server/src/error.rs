@@ -24,8 +24,9 @@ pub struct ApiError {
     /// HTTP status other than the code's own (only 405 for a known path with another method).
     pub status: Option<StatusCode>,
     /// With `rate_limited`: seconds until the refusal clears, for `Retry-After` (the rest of a
-    /// rate limit's window, 1 for a busy upload slot, [`RETRY_SOON_S`] for a folder removal).
-    /// `None` for refusals without an end in sight (a busy heavy slot), which answer
+    /// rate limit's window, 1 for a busy upload slot, [`RETRY_SOON_S`] for a folder removal or
+    /// an account's storage report under way). `None` for refusals without an end in sight (a
+    /// busy heavy slot, every storage report slot of the server taken), which answer
     /// [`DEFAULT_RETRY_AFTER_S`].
     pub retry_after_s: Option<u64>,
 }
@@ -33,7 +34,8 @@ pub struct ApiError {
 /// `Retry-After` of a `rate_limited` reply whose cause has no window that ends.
 pub const DEFAULT_RETRY_AFTER_S: u64 = 60;
 /// `Retry-After` of a refusal that clears within moments: a folder whose directory is being
-/// removed, an upload that raced a folder removal.
+/// removed, an upload that raced a folder removal, a second storage report of an account while
+/// its first runs.
 pub const RETRY_SOON_S: u64 = 2;
 
 impl ApiError {

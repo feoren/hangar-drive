@@ -258,6 +258,10 @@ pub async fn open_app(
         heavy_waiting: Default::default(),
         heavy_accounts: UploadSlots::default(),
         uploads: UploadSlots::default(),
+        reports: Arc::new(tokio::sync::Semaphore::new(
+            crate::service::usage::REPORTS_AT_ONCE,
+        )),
+        report_accounts: UploadSlots::default(),
         staging: StagingBytes::default(),
         disk_warning: Default::default(),
         min_client_version: config.min_client_version,

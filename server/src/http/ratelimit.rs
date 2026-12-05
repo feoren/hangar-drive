@@ -141,6 +141,8 @@ pub enum Scope {
     LogAppendAccount,
     /// Rotations without a removal per account (a flood of them would fill the log).
     LogRotateAccount,
+    /// Storage reports per account: each one reads every retained object of the account.
+    UsageAccount,
 }
 
 impl Scope {
@@ -245,6 +247,13 @@ impl Scope {
             Scope::LogRotateAccount => Rule {
                 limit: 1,
                 window_s: 3600,
+            },
+            // The overview asks once when it opens and keeps the answer a minute; a dozen a
+            // minute is several devices with the overview open, and bounds the reads a device
+            // can make the server do over every retained object of the account.
+            Scope::UsageAccount => Rule {
+                limit: 12,
+                window_s: 60,
             },
         }
     }
@@ -606,6 +615,7 @@ pub fn check_session(
             limiter.check(Scope::PairingAccount, account, None, now_s)
         }
         Handler::PutObject => limiter.check(Scope::UploadAccount, account, None, now_s),
+        Handler::Usage => limiter.check(Scope::UsageAccount, account, None, now_s),
         // A device, or an account, whose commits keep failing waits before it may send the
         // next large body.
         Handler::Commit => {
@@ -853,6 +863,20 @@ mod tests {
 
     fn commit(rl: &RateLimiter, account: &[u8], device: &[u8], now_s: u64) -> bool {
         check_session(rl, Handler::Commit, account, device, now_s).is_ok()
+    }
+
+    #[test]
+    fn storage_reports_are_limited_per_account() {
+        let rl = RateLimiter::new();
+        let limit = Scope::UsageAccount.rule().limit;
+        let report = |device: &[u8]| check_session(&rl, Handler::Usage, b"acct", device, 0).is_ok();
+        let passed = (0..limit + 3).filter(|i| report(&[*i as u8])).count();
+        assert_eq!(passed, limit as usize, "across all devices of the account");
+        assert!(check_session(&rl, Handler::Usage, b"other", b"dev", 0).is_ok());
+        assert!(
+            check_session(&rl, Handler::Feed, b"acct", b"dev", 0).is_ok(),
+            "the other calls stay open"
+        );
     }
 
     #[test]

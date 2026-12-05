@@ -34,6 +34,7 @@ pub enum Handler {
     Feed,
     Events,
     Devices,
+    Usage,
     ReservePairing,
     PostPairing,
     GetPairing,
@@ -147,6 +148,12 @@ pub fn routes() -> Vec<Route> {
             Handler::Devices,
         ),
         route(
+            Method::GET,
+            "/api/v1/account/usage",
+            Call(ApiCall::GetUsage),
+            Handler::Usage,
+        ),
+        route(
             Method::PUT,
             "/api/v1/pairing/{pairing}",
             Call(ApiCall::ReservePairing),
@@ -257,6 +264,7 @@ mod tests {
             (FEED_PATH.to_owned(), "/api/v1/account/feed"),
             (EVENTS_PATH.to_owned(), "/api/v1/account/events"),
             (DEVICES_PATH.to_owned(), "/api/v1/account/devices"),
+            (USAGE_PATH.to_owned(), "/api/v1/account/usage"),
             (commit_path(&f), "/api/v1/folders/{folder}/commit"),
             (commits_path(&f), "/api/v1/folders/{folder}/commits"),
             (retire_path(&f), "/api/v1/folders/{folder}/retire"),

@@ -507,7 +507,12 @@ for the rest of those 10 minutes, and so does the whole account after 60, so no 
 the database busy for the others with commits that never pass. While another commit or record
 write waits for one of the `HANGAR_DRIVE_HEAVY_REQUESTS` slots, a large body that arrives slower
 than 64 KiB/s on average is cut off and its device tries again; without such a wait a slow
-connection only has to finish within two minutes.
+connection only has to finish within two minutes. The storage overview of the app reads the
+account's storage report at most once a minute; the server answers it 12 times per minute and
+account, since each report reads every retained object of the account. An account gets one
+report at a time and the whole server makes two at once: a second report of the same account
+is refused at once, and a report that finds the server's two in use waits up to 10 seconds
+before it is refused.
 
 A refused call answers `429` with `Retry-After` set to the seconds until the limit that refused
 it has room again, so devices wait exactly as long as needed.
