@@ -6,10 +6,21 @@
 //! 1. and 2. **live and window:** the trees of every head from the oldest one whose window still
 //!    runs (superseded less than W ago) up to the current head, which is one range of the
 //!    folder sequence; what side commits uploaded less than W ago add to their base; uploads
-//!    without a commit younger than 24 hours. A side commit does not hold its base tree: the
-//!    base is a head and is retained by its own rules (finding H1: otherwise a side commit on an
-//!    old base, sent shortly before each window ends, would keep that base's tree for ever
-//!    without any budget). A side commit is restorable while its base is retained.
+//!    without a commit of a device still making progress (below). A side commit does not hold
+//!    its base tree: the base is a head and is retained by its own rules (finding H1: otherwise
+//!    a side commit on an old base, sent shortly before each window ends, would keep that
+//!    base's tree for ever without any budget). A side commit is restorable while its base is
+//!    retained.
+//!    **Uploads without a commit** stay while their device makes progress: an upload younger
+//!    than a day ([`PENDING_MS`]), and an older one while its device stored an upload, named or
+//!    not, within the last [`IDLE_MS`] (25 hours), up to the age limit M
+//!    (`Limits::pending_max_ms`) after its own upload (security check 2026-12-04: a file whose
+//!    upload took longer than a day lost its first chunks before its commit could name them and
+//!    started over, so on a slow line it never finished). A device that stores nothing for 25
+//!    hours loses its uploads; another device's progress keeps none of them, nor does a device
+//!    with the same ID in another account; rows without an uploader (from before migration
+//!    0004) keep the day; M bounds how long progress can keep them (M = 1 is the former rule),
+//!    and they count against the device's quota and budgets as before.
 //! 3. **pins:** the standing pins of the account, oldest first; each is admitted while the bytes
 //!    only admitted pins retain stay within P = Q + H, and lapses for good otherwise.
 //! 4. **minimum count:** of every folder that is not retired, the newest heads up to the minimum
@@ -45,8 +56,16 @@ use crate::service::notices::{
 use crate::service::usage::{self, BUDGET_WINDOW_MS};
 use crate::store::ObjectKey;
 
-/// An upload without a commit is deleted this long after it arrived.
+/// An upload without a commit is kept at least this long after it arrived, and longer only
+/// while its device makes progress ([`IDLE_MS`]), up to `Limits::pending_max_ms` (module docs).
+/// A row without an uploader, and every row with an age limit of one day, goes after this.
 pub const PENDING_MS: u64 = 86_400_000;
+/// A device makes progress while it stored an upload this recently: the device budget's rolling
+/// window ([`BUDGET_WINDOW_MS`]) plus an hour (acceptance review 2026-12-05). A device that
+/// spends its budget in one burst may upload again only once that window has passed; with
+/// exactly a day, a collection step between the budget's end and the device's next upload took
+/// every part. The hour covers the device's retry after `Retry-After` and that step.
+pub const IDLE_MS: u64 = BUDGET_WINDOW_MS + 3_600_000;
 /// A file without a database row is removed by the sweep once it is this old.
 const ORPHAN_FILE_AGE: Duration = Duration::from_secs(3600);
 /// The first file sweep after a start waits this long (throughput review 2026-11-28): the
@@ -83,8 +102,9 @@ impl Outcome {
 pub enum Mode {
     /// The rules of the ADR.
     Normal,
-    /// The operator's immediate purge: keep only live trees and young uploads; delete every
-    /// other commit (bodies included), every pin and every retired folder.
+    /// The operator's immediate purge: keep only live trees and the uploads without a commit
+    /// that the keep rule still holds (module docs, up to the age limit M); delete every other
+    /// commit (bodies included), every pin and every retired folder.
     PurgeRetained,
 }
 
@@ -134,6 +154,8 @@ pub async fn account_step(app: &App, account_pk: i64, mode: Mode) -> ApiResult<O
     let now = app.now_ms();
     let limits = app.limits;
     let window_start = now.saturating_sub(limits.retention_ms);
+    let young_since = now.saturating_sub(PENDING_MS);
+    let idle_since = now.saturating_sub(IDLE_MS);
     let mut outcome = Outcome::default();
     let mut pushed: Vec<Pushed> = Vec::new();
     let mut tx = begin_write(&app.db).await?;
@@ -252,13 +274,20 @@ pub async fn account_step(app: &App, account_pk: i64, mode: Mode) -> ApiResult<O
         .execute(&mut *tx)
         .await?;
     }
-    // Young uploads without a commit.
+    // Uploads without a commit: younger than a day, or of a device that made progress within
+    // `IDLE_MS` and younger than the age limit (module docs). `declared IN (0, 1)` lets the
+    // activity lookup use `objects_pending` (folder, declared, uploaded_ms) as a range.
     sqlx::query(
         "INSERT OR IGNORE INTO gc_keep (object_pk) SELECT o.pk FROM objects o JOIN folders f ON f.pk = o.folder_pk \
-         WHERE f.account_pk = ? AND o.declared = 0 AND o.uploaded_ms > ?",
+         WHERE f.account_pk = ? AND o.declared = 0 AND (o.uploaded_ms > ? OR (o.uploaded_ms > ? AND o.uploader IN \
+           (SELECT a.uploader FROM objects a JOIN folders af ON af.pk = a.folder_pk \
+            WHERE af.account_pk = ? AND a.declared IN (0, 1) AND a.uploaded_ms > ? AND a.uploader IS NOT NULL)))",
     )
     .bind(account_pk)
-    .bind(i64_of(now.saturating_sub(PENDING_MS)))
+    .bind(i64_of(young_since))
+    .bind(i64_of(now.saturating_sub(limits.pending_max_ms)))
+    .bind(account_pk)
+    .bind(i64_of(idle_since))
     .execute(&mut *tx)
     .await?;
 

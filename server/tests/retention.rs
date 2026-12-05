@@ -11,6 +11,7 @@ use hangar_drive_protocol::ids::*;
 use hangar_drive_protocol::object::ObjectType;
 use hangar_drive_server::config::Limits;
 use hangar_drive_server::service::admin;
+use hangar_drive_server::service::retention::IDLE_MS;
 
 /// A chunk of 4142 bytes on the wire (4000 bytes of plaintext).
 fn chunk() -> Obj {
@@ -241,7 +242,8 @@ async fn superseded_trees_stay_for_the_window_and_uploads_without_commit_for_a_d
         200
     );
 
-    server.clock.advance_ms(DAY_MS - 60_000);
+    // The upload without a commit goes once its device stored nothing for `IDLE_MS`.
+    server.clock.advance_ms(IDLE_MS - 60_000);
     assert_eq!(
         server.gc().await.deleted_objects,
         0,
@@ -265,7 +267,7 @@ async fn superseded_trees_stay_for_the_window_and_uploads_without_commit_for_a_d
         "in the window"
     );
 
-    server.clock.advance_ms(29 * DAY_MS - 120_000);
+    server.clock.advance_ms(30 * DAY_MS - IDLE_MS - 120_000);
     assert_eq!(
         server.gc().await.deleted_objects,
         0,
@@ -290,6 +292,397 @@ async fn superseded_trees_stay_for_the_window_and_uploads_without_commit_for_a_d
     assert_eq!(page.commits.len(), 2);
     // A further step deletes nothing more.
     assert_eq!(server.gc().await, Default::default());
+    server.stop().await.unwrap();
+}
+
+/// Security check 2026-12-04: a single file whose upload took longer than a day lost its first
+/// chunks to the collection before its commit could name them, so it started over and, on a
+/// slow line, never finished.
+#[tokio::test]
+async fn an_upload_longer_than_a_day_keeps_its_parts_while_its_device_makes_progress() {
+    let mut server = TestServer::with(
+        "slow-upload",
+        Options {
+            limits: small(1 << 30, 1 << 20),
+            ..Options::default()
+        },
+    )
+    .await;
+    let mut a = Device::new();
+    let account = Account::create(&server, &a, &[]).await;
+    let mut folder = Folder::new();
+    let parts: Vec<Obj> = (0..4).map(|_| chunk()).collect();
+    for (i, part) in parts.iter().enumerate() {
+        if i > 0 {
+            server.clock.advance_ms(20 * 3_600_000);
+            assert_eq!(
+                server.gc().await.deleted_objects,
+                0,
+                "part {i}: the parts so far stay while the device uploads"
+            );
+        }
+        let ca = account.sign_in(&server, &a).await;
+        assert_eq!(upload(&ca, &folder.id, part).await.status, 201);
+    }
+    // Sixty hours after the first part, the commit names every part.
+    let ca = account.sign_in(&server, &a).await;
+    let refs: Vec<&Obj> = parts.iter().collect();
+    let reply = folder.commit(&ca, &account, &mut a, &refs, &[]).await;
+    assert_eq!(reply.status, 200, "{:?}", reply.value());
+    server.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_idle_devices_uploads_go_after_25_hours_and_another_devices_progress_keeps_none() {
+    let mut server = TestServer::with(
+        "idle-upload",
+        Options {
+            limits: small(1 << 30, 1 << 20),
+            ..Options::default()
+        },
+    )
+    .await;
+    let a = Device::new();
+    let b = Device::new();
+    let mut account = Account::create(&server, &a, &[]).await;
+    let ca = account.sign_in(&server, &a).await;
+    assert_eq!(account.add(&ca, &a, &b).await.status, 200);
+    let cb = account.sign_in(&server, &b).await;
+    let folder = Folder::new();
+    let (a1, a2, b1) = (chunk(), chunk(), chunk());
+    assert_eq!(upload(&ca, &folder.id, &a1).await.status, 201);
+    assert_eq!(upload(&cb, &folder.id, &b1).await.status, 201);
+    server.clock.advance_ms(20 * 3_600_000);
+    let ca = account.sign_in(&server, &a).await;
+    assert_eq!(upload(&ca, &folder.id, &a2).await.status, 201);
+    server.clock.advance_ms(IDLE_MS - 20 * 3_600_000 - 60_000);
+    assert_eq!(
+        server.gc().await.deleted_objects,
+        0,
+        "a minute before B's 25 hours"
+    );
+    server.clock.advance_ms(2 * 60_000);
+    let outcome = server.gc().await;
+    assert_eq!(
+        outcome.deleted_objects, 1,
+        "B made no progress for 25 hours; A's progress keeps only A's parts"
+    );
+    let ca = account.sign_in(&server, &a).await;
+    assert_eq!(
+        ca.get(&object_path(&folder.id, &b1.id)).await.code(),
+        ErrorCode::NotFound
+    );
+    assert_eq!(ca.get(&object_path(&folder.id, &a1.id)).await.status, 200);
+    // A stops as well: 25 hours after its last upload, nothing of it is kept.
+    server.clock.advance_ms(20 * 3_600_000);
+    assert_eq!(server.gc().await.deleted_objects, 2);
+    server.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_upload_without_a_commit_goes_at_its_age_limit_even_while_its_device_uploads() {
+    let mut limits = small(1 << 30, 1 << 20);
+    limits.pending_max_ms = 3 * DAY_MS;
+    let mut server = TestServer::with(
+        "upload-age-limit",
+        Options {
+            limits,
+            ..Options::default()
+        },
+    )
+    .await;
+    let a = Device::new();
+    let account = Account::create(&server, &a, &[]).await;
+    let folder = Folder::new();
+    let first = chunk();
+    let ca = account.sign_in(&server, &a).await;
+    assert_eq!(upload(&ca, &folder.id, &first).await.status, 201);
+    // A new part every 12 hours, up to a minute before the limit: the device makes progress
+    // all the time.
+    let mut deleted = 0;
+    for step in 0..6 {
+        let hours_ms = 12 * 3_600_000;
+        server.clock.advance_ms(if step == 5 {
+            hours_ms - 60_000
+        } else {
+            hours_ms
+        });
+        let ca = account.sign_in(&server, &a).await;
+        assert_eq!(upload(&ca, &folder.id, &chunk()).await.status, 201);
+        deleted += server.gc().await.deleted_objects;
+    }
+    assert_eq!(deleted, 0, "within the age limit nothing goes");
+    server.clock.advance_ms(2 * 60_000);
+    let ca = account.sign_in(&server, &a).await;
+    assert_eq!(upload(&ca, &folder.id, &chunk()).await.status, 201);
+    assert_eq!(
+        server.gc().await.deleted_objects,
+        1,
+        "only the first part, now older than the limit"
+    );
+    assert_eq!(
+        ca.get(&object_path(&folder.id, &first.id)).await.code(),
+        ErrorCode::NotFound
+    );
+    server.stop().await.unwrap();
+}
+
+/// Sets the uploader column of an object row, as rows from before migration 0004 (`None`) or a
+/// device ID another account also holds would have it.
+async fn set_uploader(server: &TestServer, object: &Obj, uploader: Option<&DeviceId>) {
+    sqlx::query("UPDATE objects SET uploader = ? WHERE object_id = ?")
+        .bind(uploader.map(|d| d.as_bytes().to_vec()))
+        .bind(object.id.as_bytes().as_slice())
+        .execute(&server.app.db)
+        .await
+        .unwrap();
+}
+
+/// Limits under which a device may upload two chunks per rolling day.
+fn two_chunks_a_day() -> Limits {
+    let mut limits = small(1 << 30, 1 << 20);
+    limits.device_budget = 2 * chunk().size();
+    limits
+}
+
+/// Acceptance review 2026-12-05: a device that spends its budget in one burst may upload again
+/// only once the budget's rolling day has passed. With a keep rule of exactly a day, the
+/// collection could run in between and take every part.
+#[tokio::test]
+async fn a_device_the_budget_holds_back_for_a_day_keeps_its_parts() {
+    let mut server = TestServer::with(
+        "budget-pause",
+        Options {
+            limits: two_chunks_a_day(),
+            ..Options::default()
+        },
+    )
+    .await;
+    let mut a = Device::new();
+    let account = Account::create(&server, &a, &[]).await;
+    let mut folder = Folder::new();
+    let parts: Vec<Obj> = (0..3).map(|_| chunk()).collect();
+    let ca = account.sign_in(&server, &a).await;
+    assert_eq!(upload(&ca, &folder.id, &parts[0]).await.status, 201);
+    assert_eq!(upload(&ca, &folder.id, &parts[1]).await.status, 201);
+    // The budget holds the device back; it tries again every five minutes (the race at the
+    // budget's end to the minute is the next test), and the hourly collection runs at times the
+    // device does not choose.
+    let mut tries = 0;
+    loop {
+        server.clock.advance_ms(5 * 60_000);
+        tries += 1;
+        assert!(
+            tries <= 2 * 24 * 12,
+            "the budget never let the device go on"
+        );
+        let ca = account.sign_in(&server, &a).await;
+        let reply = upload(&ca, &folder.id, &parts[2]).await;
+        if reply.status == 201 {
+            break;
+        }
+        assert_eq!(reply.code(), ErrorCode::BudgetExceeded);
+        if tries % 12 == 11 {
+            assert_eq!(server.gc().await.deleted_objects, 0, "try {tries}");
+        }
+    }
+    let ca = account.sign_in(&server, &a).await;
+    let refs: Vec<&Obj> = parts.iter().collect();
+    let reply = folder.commit(&ca, &account, &mut a, &refs, &[]).await;
+    assert_eq!(reply.status, 200, "{:?}", reply.value());
+    server.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_collection_between_the_budget_end_and_the_retry_keeps_the_parts() {
+    let mut server = TestServer::with(
+        "budget-race",
+        Options {
+            limits: two_chunks_a_day(),
+            ..Options::default()
+        },
+    )
+    .await;
+    let mut a = Device::new();
+    let account = Account::create(&server, &a, &[]).await;
+    let mut folder = Folder::new();
+    let parts: Vec<Obj> = (0..3).map(|_| chunk()).collect();
+    let ca = account.sign_in(&server, &a).await;
+    assert_eq!(upload(&ca, &folder.id, &parts[0]).await.status, 201);
+    assert_eq!(upload(&ca, &folder.id, &parts[1]).await.status, 201);
+    assert_eq!(
+        upload(&ca, &folder.id, &parts[2]).await.code(),
+        ErrorCode::BudgetExceeded
+    );
+    // The budget frees after a day; the collection runs 30 s later, the device's retry 30 s
+    // after that.
+    server.clock.advance_ms(DAY_MS + 30_000);
+    let deleted = server.gc().await.deleted_objects;
+    server.clock.advance_ms(30_000);
+    let ca = account.sign_in(&server, &a).await;
+    assert_eq!(upload(&ca, &folder.id, &parts[2]).await.status, 201);
+    let refs: Vec<&Obj> = parts.iter().collect();
+    let reply = folder.commit(&ca, &account, &mut a, &refs, &[]).await;
+    assert_eq!(
+        deleted, 0,
+        "the collection took the parts of a device the budget held back"
+    );
+    assert_eq!(reply.status, 200, "{:?}", reply.value());
+    server.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn with_an_age_limit_of_one_day_an_upload_goes_after_a_day_as_before() {
+    let mut limits = small(1 << 30, 1 << 20);
+    limits.pending_max_ms = DAY_MS;
+    let mut server = TestServer::with(
+        "upload-one-day",
+        Options {
+            limits,
+            ..Options::default()
+        },
+    )
+    .await;
+    let a = Device::new();
+    let account = Account::create(&server, &a, &[]).await;
+    let folder = Folder::new();
+    let ca = account.sign_in(&server, &a).await;
+    assert_eq!(upload(&ca, &folder.id, &chunk()).await.status, 201);
+    server.clock.advance_ms(20 * 3_600_000);
+    let ca = account.sign_in(&server, &a).await;
+    assert_eq!(upload(&ca, &folder.id, &chunk()).await.status, 201);
+    server.clock.advance_ms(4 * 3_600_000 - 60_000);
+    assert_eq!(server.gc().await.deleted_objects, 0);
+    server.clock.advance_ms(2 * 60_000);
+    assert_eq!(
+        server.gc().await.deleted_objects,
+        1,
+        "the device's progress keeps nothing beyond a day"
+    );
+    server.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_named_upload_counts_as_progress() {
+    let mut server = TestServer::with(
+        "named-progress",
+        Options {
+            limits: small(1 << 30, 1 << 20),
+            ..Options::default()
+        },
+    )
+    .await;
+    let mut a = Device::new();
+    let account = Account::create(&server, &a, &[]).await;
+    let mut folder = Folder::new();
+    let (waiting, named) = (chunk(), chunk());
+    let ca = account.sign_in(&server, &a).await;
+    assert_eq!(upload(&ca, &folder.id, &waiting).await.status, 201);
+    // Twenty hours later the device uploads and commits another file: its newest upload is
+    // named at once and is its only progress.
+    server.clock.advance_ms(20 * 3_600_000);
+    let ca = account.sign_in(&server, &a).await;
+    assert_eq!(upload(&ca, &folder.id, &named).await.status, 201);
+    assert_eq!(
+        folder
+            .commit(&ca, &account, &mut a, &[&named], &[])
+            .await
+            .status,
+        200
+    );
+    // 26 hours after the first upload, 6 after the named one.
+    server.clock.advance_ms(6 * 3_600_000);
+    assert_eq!(
+        server.gc().await.deleted_objects,
+        0,
+        "a named upload is progress as well"
+    );
+    let ca = account.sign_in(&server, &a).await;
+    assert_eq!(
+        folder
+            .commit(&ca, &account, &mut a, &[&waiting], &[])
+            .await
+            .status,
+        200
+    );
+    server.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_upload_without_an_uploader_keeps_the_rule_of_one_day() {
+    let mut server = TestServer::with(
+        "upload-no-uploader",
+        Options {
+            limits: small(1 << 30, 1 << 20),
+            ..Options::default()
+        },
+    )
+    .await;
+    let a = Device::new();
+    let account = Account::create(&server, &a, &[]).await;
+    let folder = Folder::new();
+    let (old, own) = (chunk(), chunk());
+    let ca = account.sign_in(&server, &a).await;
+    assert_eq!(upload(&ca, &folder.id, &old).await.status, 201);
+    assert_eq!(upload(&ca, &folder.id, &own).await.status, 201);
+    // A row from before migration 0004 names no uploader.
+    set_uploader(&server, &old, None).await;
+    server.clock.advance_ms(20 * 3_600_000);
+    let ca = account.sign_in(&server, &a).await;
+    assert_eq!(upload(&ca, &folder.id, &chunk()).await.status, 201);
+    server.clock.advance_ms(4 * 3_600_000 + 60_000);
+    assert_eq!(
+        server.gc().await.deleted_objects,
+        1,
+        "only the row without an uploader"
+    );
+    let ca = account.sign_in(&server, &a).await;
+    assert_eq!(
+        ca.get(&object_path(&folder.id, &old.id)).await.code(),
+        ErrorCode::NotFound
+    );
+    assert_eq!(ca.get(&object_path(&folder.id, &own.id)).await.status, 200);
+    server.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn progress_in_one_account_keeps_nothing_in_another() {
+    let mut server = TestServer::with(
+        "upload-other-account",
+        Options {
+            limits: small(1 << 30, 1 << 20),
+            ..Options::default()
+        },
+    )
+    .await;
+    let a = Device::new();
+    let b = Device::new();
+    let x = Account::create(&server, &a, &[]).await;
+    let y = Account::create(&server, &b, &[]).await;
+    let (fx, fy) = (Folder::new(), Folder::new());
+    let (x1, y1) = (chunk(), chunk());
+    let ca = x.sign_in(&server, &a).await;
+    let cb = y.sign_in(&server, &b).await;
+    assert_eq!(upload(&ca, &fx.id, &x1).await.status, 201);
+    assert_eq!(upload(&cb, &fy.id, &y1).await.status, 201);
+    // Devices choose their IDs, so another account may hold the same one.
+    set_uploader(&server, &y1, Some(&a.id)).await;
+    server.clock.advance_ms(20 * 3_600_000);
+    let ca = x.sign_in(&server, &a).await;
+    assert_eq!(upload(&ca, &fx.id, &chunk()).await.status, 201);
+    server.clock.advance_ms(IDLE_MS - 20 * 3_600_000 + 60_000);
+    assert_eq!(
+        server.gc().await.deleted_objects,
+        1,
+        "only the upload in the account without progress"
+    );
+    let cb = y.sign_in(&server, &b).await;
+    assert_eq!(
+        cb.get(&object_path(&fy.id, &y1.id)).await.code(),
+        ErrorCode::NotFound
+    );
+    let ca = x.sign_in(&server, &a).await;
+    assert_eq!(ca.get(&object_path(&fx.id, &x1.id)).await.status, 200);
     server.stop().await.unwrap();
 }
 

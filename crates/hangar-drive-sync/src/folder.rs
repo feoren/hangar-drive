@@ -104,7 +104,7 @@ pub const HISTORY_CACHE_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 const TOO_LARGE_RETRY_MS: i64 = 60 * 1000;
 /// Bytes an upload sends before it commits the files that are complete so far (an intermediate
 /// commit, [`FolderSettings::stage_bytes`]): other devices see a large first upload grow, and the
-/// server's collection, which deletes uploads no commit names after a day
+/// server's collection, which deletes uploads no commit names
 /// (`server/src/service/retention.rs`), never takes what went up before.
 pub const STAGE_BYTES: u64 = 256 * 1024 * 1024;
 /// Objects an upload sends before an intermediate commit, for many small files
@@ -1011,7 +1011,8 @@ struct UploadJob {
     /// Bytes and objects sent since the last intermediate commit.
     since_stage: (u64, usize),
     /// The round whose ask covered every candidate; in any other round the upload asks again
-    /// before it reports done, since the server deletes uploads no commit names after a day.
+    /// before it reports done, since the server deletes uploads no commit names once this
+    /// device stored nothing for 25 hours, and after an age limit even while it uploads.
     asked_round: u64,
     /// The ask before the upload reports done, made in queries across rounds: the last
     /// candidate asked about and what the server lacks so far.
@@ -6530,8 +6531,9 @@ impl FolderSync {
     /// candidates it lacks, a later round goes on with the queue (after asking whether the
     /// server kept what the last round sent), and before the upload reports done the server is
     /// asked about every candidate again unless that ask was in this round, since it deletes
-    /// uploads no commit names after a day. With `stage`, it stops with
-    /// [`UploadStep::StageDue`] once enough went up for an intermediate commit.
+    /// uploads no commit names once this device stored nothing for 25 hours, and after an age
+    /// limit even while it uploads (older servers: a day after the upload). With `stage`, it
+    /// stops with [`UploadStep::StageDue`] once enough went up for an intermediate commit.
     fn upload_part(
         &mut self,
         cx: &mut Ctx<'_>,

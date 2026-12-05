@@ -49,6 +49,8 @@ pub const ANOMALY_MIN_OBJECTS_VAR: &str = "HANGAR_DRIVE_ANOMALY_MIN_OBJECTS";
 pub const ANOMALY_PERCENT_VAR: &str = "HANGAR_DRIVE_ANOMALY_PERCENT";
 /// Bytes of sealed account records one account may store.
 pub const RECORD_CAP_VAR: &str = "HANGAR_DRIVE_RECORD_CAP";
+/// Days an upload no commit names yet is kept at most while its device makes progress (M).
+pub const PENDING_UPLOAD_DAYS_VAR: &str = "HANGAR_DRIVE_PENDING_UPLOAD_DAYS";
 /// Requests with large bodies (commits, records) the server works on at once.
 pub const HEAVY_REQUESTS_VAR: &str = "HANGAR_DRIVE_HEAVY_REQUESTS";
 /// Uploads one account may have in flight at once.
@@ -87,6 +89,12 @@ pub const DEFAULT_ANOMALY_PERCENT: u32 = 30;
 /// The burst threshold never goes below this many file objects (finding L4).
 pub const MIN_BURST_OBJECTS: u64 = 20;
 pub const DEFAULT_RECORD_CAP: u64 = 64 * MIB;
+/// A week (security check 2026-12-04): a file of a full quota at the default device budget of
+/// half the account budget takes two days, and 7 days carry about 75 GB over 1 Mbit/s, while
+/// the disk bound grows by one account budget per day (`B × (W + M)`, docs/self-hosting.md).
+pub const DEFAULT_PENDING_UPLOAD_DAYS: u32 = 7;
+/// At most a year: beyond that an upload is better restarted than kept.
+pub const MAX_PENDING_UPLOAD_DAYS: u32 = 365;
 pub const DEFAULT_HEAVY_REQUESTS: u32 = 4;
 /// At most half the database's connections (security review of the server image, LOW): a
 /// commit holds its connection while it waits for its write turn (`db::begin_write_on`), so
@@ -133,12 +141,24 @@ pub struct Limits {
     pub anomaly_percent: u32,
     /// R: bytes of sealed records per account.
     pub record_cap: u64,
+    /// M: how long an upload no commit names is kept at most, from its own upload, while its
+    /// device keeps storing uploads (`service::retention`). At least a day.
+    pub pending_max_ms: u64,
 }
 
 impl Limits {
     /// P = Q + H.
     pub fn pin_cap(&self) -> u64 {
         self.quota.saturating_add(self.headroom)
+    }
+
+    /// About the largest single file one device can upload: its uncommitted chunks stay at
+    /// most M days, and the device budget lets it store that much per day, so
+    /// `min(Q, M × device budget)` (ADR 0001, amendment "uploads longer than a day").
+    pub fn largest_upload(&self) -> u64 {
+        (self.pending_max_ms / DAY_MS)
+            .saturating_mul(self.device_budget)
+            .min(self.quota)
     }
 
     /// The defaults for a quota (ADR 0001, section 5): headroom 1% and at least 64 MiB, the
@@ -157,6 +177,7 @@ impl Limits {
             anomaly_min_objects: DEFAULT_ANOMALY_MIN_OBJECTS,
             anomaly_percent: DEFAULT_ANOMALY_PERCENT,
             record_cap: DEFAULT_RECORD_CAP,
+            pending_max_ms: u64::from(DEFAULT_PENDING_UPLOAD_DAYS) * DAY_MS,
         }
     }
 
@@ -435,6 +456,12 @@ impl Config {
         if let Some(cap) = size(RECORD_CAP_VAR)? {
             limits.record_cap = cap;
         }
+        limits.pending_max_ms = u64::from(number(
+            PENDING_UPLOAD_DAYS_VAR,
+            DEFAULT_PENDING_UPLOAD_DAYS,
+            1,
+            MAX_PENDING_UPLOAD_DAYS,
+        )?) * DAY_MS;
         let concurrency = Concurrency {
             heavy_requests: number(
                 HEAVY_REQUESTS_VAR,
@@ -640,6 +667,7 @@ mod tests {
         assert_eq!(l.account_budget, l.quota);
         assert_eq!(l.device_budget, l.account_budget / 2);
         assert_eq!(l.pin_cap(), l.quota + l.headroom);
+        assert_eq!(l.pending_max_ms, 7 * DAY_MS);
         assert!(config.trusted_proxies.is_empty() && config.tls.is_none());
     }
 
@@ -765,6 +793,7 @@ mod tests {
             (BIND_VAR, "0.0.0.0"),
             (GC_INTERVAL_VAR, "5"),
             (SHUTDOWN_GRACE_VAR, "3"),
+            (PENDING_UPLOAD_DAYS_VAR, "14"),
         ])
         .unwrap();
         assert_eq!(config.port, 9000);
@@ -778,10 +807,23 @@ mod tests {
         assert_eq!(l.account_budget, 5 * GIB);
         assert_eq!(l.device_budget, 2 * GIB);
         assert_eq!(l.disk_reserve, 2 * GIB);
+        assert_eq!(l.pending_max_ms, 14 * DAY_MS);
         assert_eq!(config.trusted_proxies.len(), 3);
         assert_eq!(config.bind, IpAddr::V4(Ipv4Addr::UNSPECIFIED));
         assert_eq!(config.gc_interval, Duration::from_secs(300));
         assert_eq!(config.shutdown_grace, Duration::from_secs(3));
+    }
+
+    #[test]
+    fn the_largest_upload_is_the_smaller_of_the_quota_and_m_device_budgets() {
+        let mut l = Limits::for_quota(100 * GIB);
+        // Seven days of half the quota a day carry a whole quota.
+        assert_eq!(l.largest_upload(), 100 * GIB);
+        l.pending_max_ms = DAY_MS;
+        assert_eq!(l.largest_upload(), 50 * GIB);
+        l.device_budget = 10 * GIB;
+        l.pending_max_ms = 3 * DAY_MS;
+        assert_eq!(l.largest_upload(), 30 * GIB);
     }
 
     #[test]
@@ -825,6 +867,13 @@ mod tests {
             config(&[(RETENTION_DAYS_VAR, "0")]),
             Err(ConfigError::InvalidNumber(RETENTION_DAYS_VAR, _))
         ));
+        // At least a day, so an upload is never deleted sooner than before.
+        for value in ["0", "366"] {
+            assert!(matches!(
+                config(&[(PENDING_UPLOAD_DAYS_VAR, value)]),
+                Err(ConfigError::InvalidNumber(PENDING_UPLOAD_DAYS_VAR, _))
+            ));
+        }
         assert!(matches!(
             config(&[(TRUSTED_PROXIES_VAR, "10.0.0.0/33")]),
             Err(ConfigError::InvalidProxy(_))

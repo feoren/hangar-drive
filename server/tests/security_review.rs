@@ -491,7 +491,10 @@ async fn m4_uncommitted_bytes_are_a_running_counter() {
         200
     );
     assert_eq!(pending().await, (i64::try_from(left.size()).unwrap(), 0));
-    server.clock.advance_ms(DAY_MS + 1);
+    // The upload without a commit goes once its device stored nothing for `IDLE_MS`.
+    server
+        .clock
+        .advance_ms(hangar_drive_server::service::retention::IDLE_MS + 1);
     server.gc().await;
     assert_eq!(pending().await, (0, 0), "the upload without a commit went");
     server.stop().await.unwrap();

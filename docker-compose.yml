@@ -37,6 +37,9 @@ services:
       HANGAR_DRIVE_DEVICE_BUDGET: ${HANGAR_DRIVE_DEVICE_BUDGET:-}
       HANGAR_DRIVE_DISK_RESERVE: ${HANGAR_DRIVE_DISK_RESERVE:-1GiB}
       HANGAR_DRIVE_RECORD_CAP: ${HANGAR_DRIVE_RECORD_CAP:-}
+      # Days an upload not yet part of a version is kept at most while its device keeps
+      # uploading (1 to 365); raise it for very large files over slow connections.
+      HANGAR_DRIVE_PENDING_UPLOAD_DAYS: ${HANGAR_DRIVE_PENDING_UPLOAD_DAYS:-7}
       # Commits and record writes worked on at once, 1 to 4; their bodies are held in memory
       # (up to 80 MiB each), so this and mem_limit below go together.
       HANGAR_DRIVE_HEAVY_REQUESTS: ${HANGAR_DRIVE_HEAVY_REQUESTS:-4}

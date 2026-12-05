@@ -191,8 +191,9 @@ pub async fn purge_folder(app: &App, account: &AccountId, folder: &FolderId) -> 
     Ok(())
 }
 
-/// Deletes every retained byte of an account at once: only the live trees and young uploads
-/// stay; other commit bodies, pins and retired folders go.
+/// Deletes every retained byte of an account at once: only the live trees and the uploads
+/// without a commit that the keep rule still holds stay (`retention`, up to the age limit M);
+/// other commit bodies, pins and retired folders go.
 pub async fn purge_retained(app: &App, account: &AccountId) -> ApiResult<Outcome> {
     let pk = account_pk(app, account).await?;
     retention::account_step(app, pk, Mode::PurgeRetained).await

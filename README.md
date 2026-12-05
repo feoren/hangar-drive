@@ -58,7 +58,9 @@ planned is listed below.
 - **A fast first sync.** Each device sends up to four uploads at once. A large first upload is
   committed in steps, so your other devices see the folder grow instead of waiting for the end.
 - **Interrupted uploads resume.** Objects the server already holds are never sent again, and the
-  server keeps uploads that are not yet part of a version for 24 hours.
+  server keeps uploads that are not yet part of a version for 25 hours after the device's last
+  upload, and up to a week while it keeps uploading, so a very large file over a slow connection
+  still finishes.
 - **You see what is happening.** Each folder shows its size and number of files. While data moves,
   the header shows upload and download rates of the last minute, with the totals since start in
   its tooltip. The window stays responsive during a long first sync.

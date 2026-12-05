@@ -459,6 +459,7 @@ Every setting is an environment variable. Sizes take bytes or a binary suffix (`
 | `HANGAR_DRIVE_ACCOUNT_BUDGET` | Q | Bytes an account may make live per 24 hours (B) |
 | `HANGAR_DRIVE_DEVICE_BUDGET` | half the account budget | Bytes one device may make live per 24 hours; at most the account budget |
 | `HANGAR_DRIVE_DISK_RESERVE` | `1GiB` | Below this much free disk space, uploads are refused |
+| `HANGAR_DRIVE_PENDING_UPLOAD_DAYS` | `7` | Uploads not yet part of a version stay while their device keeps uploading, up to this many days after each upload, from `1` to `365` (M); a device that uploads nothing for 25 hours (the device budget's day plus an hour, so a device the budget holds back keeps them) loses them. The largest single file a device can upload is about `min(Q, M × device budget)`; the server warns at start when that is below the quota. Uploads that were cancelled or left behind also take the device's share of the quota for up to M days. Raise it if single files take longer than this to upload; `1` keeps every such upload a day at most |
 | `HANGAR_DRIVE_TRUSTED_PROXIES` | empty | Comma-separated addresses of reverse proxies (CIDR ranges are accepted; prefer the exact address); must be empty with TLS in the server |
 | `HANGAR_DRIVE_RECORD_CAP` | `64MiB` | Bytes of encrypted account records (folder keys, folder list, device names) per account (R) |
 | `HANGAR_DRIVE_HEAVY_REQUESTS` | `4` | Commits and record writes worked on at once, from `1` to `4`; their bodies are held in memory, and a waiting commit holds one of the server's 8 database connections, so at most half of them go to commits |
@@ -519,15 +520,18 @@ it has room again, so devices wait exactly as long as needed.
 
 ## Disk sizing
 
-With quota Q, headroom H, account budget B per day, retention W days, minimum count cap C and
-record cap R, one account can keep at most
+With quota Q, headroom H, account budget B per day, retention W days, the days M an upload not
+yet part of a version is kept at most, minimum count cap C and record cap R, one account can
+keep at most
 
 ```
-3 × (Q + H) + B × (W + 1) + C + R
+3 × (Q + H) + B × (W + M) + C + R
 ```
 
 bytes stored, plus a few hundred bytes per version for the version history. With the defaults
-(B = Q, W = 30, C = Q, R = 64 MiB) that is about `35 × Q`. Every byte a device makes
+(B = Q, W = 30, M = 7, C = Q, R = 64 MiB) that is about `41 × Q`; each day of M adds one
+account budget, so `HANGAR_DRIVE_PENDING_UPLOAD_DAYS=1` brings it back to about `35 × Q` at the
+price that a single file must finish its upload within a day. Every byte a device makes
 reachable again, also through a side commit of a merge, counts against the budget B, so no
 device can keep old data stored beyond this bound by declaring it again before the window
 ends. This is a worst case for an attacker on a

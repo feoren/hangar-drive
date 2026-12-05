@@ -143,6 +143,7 @@ async fn serve(config: Config) -> Result<()> {
         account_budget = l.account_budget,
         device_budget = l.device_budget,
         disk_reserve = l.disk_reserve,
+        pending_upload_days = l.pending_max_ms / 86_400_000,
         uploads_per_minute = config.uploads_per_minute,
         trusted_proxies = %trusted_list(&config),
         public_url = config.public_url.as_deref().unwrap_or_default(),
@@ -151,6 +152,19 @@ async fn serve(config: Config) -> Result<()> {
             .map_or_else(|| "none".to_owned(), |v| v.to_string()),
         "server ready"
     );
+    // Uncommitted chunks of one file stay at most M days, and the device budget caps what a
+    // device stores per day (ADR 0001, amendment "uploads longer than a day").
+    if l.largest_upload() < l.quota {
+        tracing::warn!(
+            largest_upload = l.largest_upload(),
+            quota = l.quota,
+            device_budget = l.device_budget,
+            pending_upload_days = l.pending_max_ms / 86_400_000,
+            "operator warning: a single file larger than HANGAR_DRIVE_PENDING_UPLOAD_DAYS times \
+             the device budget can never finish its upload; raise either to allow files up to \
+             the quota"
+        );
+    }
     // What the operator of a host without a terminal (a NAS) would otherwise ask `status` for.
     match accounts::count(&server.app.db).await {
         Ok(count) => tracing::info!(
