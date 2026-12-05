@@ -443,7 +443,9 @@ fn a_start_with_a_directory_a_link_or_an_unreadable_file_keeps_the_stored_rules(
         );
         // The restart finds something else in the file's place.
         std::fs::remove_file(&path).unwrap();
-        let mut _held = None;
+        // Holds the file open without sharing on Windows; Unix locks it by its mode instead.
+        #[cfg_attr(not(windows), allow(unused_mut))]
+        let mut _held: Option<std::fs::File> = None;
         let mut linked_target = None;
         match case {
             "directory" => std::fs::create_dir(&path).unwrap(),
