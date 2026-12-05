@@ -62,6 +62,10 @@ pub struct Stored {
     /// as none, so a damaged entry costs only itself.
     #[serde(deserialize_with = "lenient_location")]
     pub folder_location: Option<PathBuf>,
+    /// Generated directories (`node_modules`, a Python environment) are excluded on this device
+    /// without a question, named in a quiet notice with "sync again"; off asks every time. A
+    /// file from before this setting reads as on.
+    pub auto_exclude_generated: bool,
 }
 
 impl Default for Stored {
@@ -76,6 +80,7 @@ impl Default for Stored {
             auto_update_check: true,
             recovery_reminded_ms: None,
             folder_location: None,
+            auto_exclude_generated: true,
         }
     }
 }
@@ -275,6 +280,7 @@ mod tests {
             auto_update_check: false,
             recovery_reminded_ms: Some(1_795_651_200_000),
             folder_location: Some(dir.join("Sync")),
+            auto_exclude_generated: false,
         };
         stored.save(&path).unwrap();
         assert_eq!(Stored::load(&path), stored);
@@ -295,6 +301,11 @@ mod tests {
         assert!(Stored::load(&path).auto_update_check);
         std::fs::write(&path, b"{\"autoUpdateCheck\": false}").unwrap();
         assert!(!Stored::load(&path).auto_update_check);
+        // A file from before the setting for generated folders excludes them without a
+        // question; one that says no asks every time.
+        assert!(Stored::load(&path).auto_exclude_generated);
+        std::fs::write(&path, b"{\"autoExcludeGenerated\": false}").unwrap();
+        assert!(!Stored::load(&path).auto_exclude_generated);
         // A file from before the reminder of the recovery sheet has never reminded.
         assert_eq!(Stored::load(&path).recovery_reminded_ms, None);
         // A file from before the place for new folders uses the default.

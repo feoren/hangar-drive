@@ -495,6 +495,240 @@ fn shell_open_url(url: &str) -> std::io::Result<()> {
     }
 }
 
+/// Opens the text file `path` (a folder's ignore file, which [`crate::ignore_list::prepare`]
+/// checked) in the person's text editor, always as an argument list, never through the type of
+/// the file itself. `check` runs once more right before the editor starts (security review N3),
+/// so a file swapped for a link or a program since the first check is not opened.
+///
+/// - **Windows:** the program the system registers to open `.txt` files
+///   ([`windows_text_editor`]), Notepad from the system directory where there is none.
+/// - **macOS:** `open -t`, the default text editor whatever Launch Services takes the file for.
+/// - **Linux:** the default application for `text/plain` (`xdg-mime query default`), started
+///   with `gio launch` (security review N2): `xdg-open` decides by content and could hand a file
+///   from another device to a program for another type. Without such an application the folder
+///   is shown in the file manager instead.
+pub fn open_text_file(
+    path: &Path,
+    check: impl Fn(&Path) -> std::io::Result<()> + Send + 'static,
+) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        let path = path.to_path_buf();
+        // COM wants its own single-threaded apartment for the association lookup.
+        std::thread::Builder::new()
+            .name("hangar-drive-open-text".into())
+            .spawn(move || {
+                check_reveal(&path, true)?;
+                let notepad = editor_or_notepad(None, system_root());
+                let editor = editor_or_notepad(windows_text_editor(), system_root());
+                check(&path)?;
+                match Command::new(&editor).arg(plain(&path)).spawn() {
+                    Ok(_) => Ok(()),
+                    // The program of a packaged editor may refuse a direct start; the system's
+                    // Notepad, an argument list as well, takes over.
+                    Err(_) if editor != notepad => {
+                        Command::new(notepad).arg(plain(&path)).spawn().map(drop)
+                    }
+                    Err(e) => Err(e),
+                }
+            })?
+            .join()
+            .map_err(|_| std::io::Error::other("the editor thread failed"))?
+    }
+    #[cfg(not(windows))]
+    {
+        use std::process::Stdio;
+        check_reveal(path, true)?;
+        let (program, args) = if cfg!(target_os = "macos") {
+            open_text_argv(path)
+        } else {
+            match linux_text_editor() {
+                Some(desktop) => gio_launch_argv(&desktop, path),
+                None => {
+                    let folder = path.parent().unwrap_or(path);
+                    return reveal(folder, false);
+                }
+            }
+        };
+        check(path)?;
+        let mut child = Command::new(program)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        // The opener ends at once; reaped so no zombie remains.
+        std::thread::Builder::new()
+            .name("hangar-drive-open-text".into())
+            .spawn(move || {
+                let _ = child.wait();
+            })?;
+        Ok(())
+    }
+}
+
+/// The command line of [`open_text_file`] on macOS: `open -t`, which opens the file in the
+/// default text editor whatever Launch Services takes it for.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn open_text_argv(path: &Path) -> (&'static str, Vec<OsString>) {
+    ("open", vec!["-t".into(), path.as_os_str().to_owned()])
+}
+
+/// The command line that starts the application of the desktop entry `desktop` with `path`:
+/// `gio launch`, which runs the entry's own command line with the file and never looks at the
+/// file's content.
+#[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
+pub fn gio_launch_argv(desktop: &Path, path: &Path) -> (&'static str, Vec<OsString>) {
+    (
+        "gio",
+        vec![
+            "launch".into(),
+            desktop.as_os_str().to_owned(),
+            path.as_os_str().to_owned(),
+        ],
+    )
+}
+
+/// Whether `id` is the plain name of a desktop entry (`org.gnome.TextEditor.desktop`), as
+/// `xdg-mime` prints it: no path, nothing hidden, only the characters such names use.
+#[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
+pub fn desktop_id_ok(id: &str) -> bool {
+    id.len() <= 255
+        && id.ends_with(".desktop")
+        && id.len() > ".desktop".len()
+        && !id.starts_with('.')
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+}
+
+/// Where the desktop entry `id` may lie, in the order of the XDG base directory specification:
+/// the data home first (`XDG_DATA_HOME`, else `~/.local/share`), then each of `XDG_DATA_DIRS`
+/// (else `/usr/local/share` and `/usr/share`), each with `applications/<id>`. Relative
+/// directories are left out, as the specification says.
+#[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
+pub fn desktop_candidates(
+    id: &str,
+    data_home: Option<&str>,
+    home: Option<&str>,
+    data_dirs: Option<&str>,
+) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    match data_home.filter(|d| !d.is_empty()) {
+        Some(d) => dirs.push(PathBuf::from(d)),
+        None => dirs.extend(home.map(|h| Path::new(h).join(".local").join("share"))),
+    }
+    let system = data_dirs
+        .filter(|d| !d.is_empty())
+        .unwrap_or("/usr/local/share:/usr/share");
+    dirs.extend(
+        system
+            .split(':')
+            .filter(|d| !d.is_empty())
+            .map(PathBuf::from),
+    );
+    dirs.into_iter()
+        .filter(|d| d.is_absolute())
+        .map(|d| d.join("applications").join(id))
+        .collect()
+}
+
+/// The desktop entry of the default application for `text/plain`, if there is one that is a
+/// regular file (`xdg-mime query default text/plain`, an argument list).
+#[cfg(all(unix, not(target_os = "macos")))]
+fn linux_text_editor() -> Option<PathBuf> {
+    let out = Command::new("xdg-mime")
+        .args(["query", "default", "text/plain"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8(out.stdout).ok()?;
+    let id = text.lines().next()?.trim();
+    if !desktop_id_ok(id) {
+        return None;
+    }
+    let var = |name: &str| std::env::var(name).ok();
+    desktop_candidates(
+        id,
+        var("XDG_DATA_HOME").as_deref(),
+        var("HOME").as_deref(),
+        var("XDG_DATA_DIRS").as_deref(),
+    )
+    .into_iter()
+    .find(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file()))
+}
+
+#[cfg(target_os = "macos")]
+fn linux_text_editor() -> Option<PathBuf> {
+    None
+}
+
+/// The Windows directory, `C:\Windows` where the variable is missing.
+#[cfg(windows)]
+fn system_root() -> PathBuf {
+    std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
+}
+
+/// `found` where it is an existing `.exe`, else Notepad of the system directory `root`.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn editor_or_notepad(found: Option<PathBuf>, root: PathBuf) -> PathBuf {
+    found
+        .filter(|p| {
+            p.is_absolute()
+                && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+                && std::fs::metadata(p).is_ok_and(|m| m.is_file())
+        })
+        .unwrap_or_else(|| root.join("System32").join("notepad.exe"))
+}
+
+/// The program Windows registers to open `.txt` files (`AssocQueryStringW` with
+/// `ASSOCSTR_EXECUTABLE`), started by [`open_text_file`] with the file as its argument instead of
+/// letting the shell pick a program for the file itself (security review N3). `None` where the
+/// system names none.
+#[cfg(windows)]
+fn windows_text_editor() -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::Com::{
+        CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED,
+    };
+    use windows_sys::Win32::UI::Shell::{AssocQueryStringW, ASSOCF_NONE, ASSOCSTR_EXECUTABLE};
+    let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain(Some(0)).collect() };
+    let (ending, verb) = (wide(".txt"), wide("open"));
+    let mut buffer = vec![0u16; 1024];
+    let mut len = buffer.len() as u32;
+    // SAFETY: called once on this thread with no reserved pointer; a successful call is balanced
+    // by `CoUninitialize` below on the same thread.
+    let init = unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) };
+    // SAFETY: both strings are NUL-terminated and outlive the call; `buffer` holds `len` UTF-16
+    // units and the call writes at most that many, NUL included, and sets `len` to what it wrote.
+    let result = unsafe {
+        AssocQueryStringW(
+            ASSOCF_NONE,
+            ASSOCSTR_EXECUTABLE,
+            ending.as_ptr(),
+            verb.as_ptr(),
+            buffer.as_mut_ptr(),
+            &mut len,
+        )
+    };
+    if init >= 0 {
+        // SAFETY: balances the successful `CoInitializeEx` above on this thread.
+        unsafe { CoUninitialize() };
+    }
+    if result != 0 {
+        return None;
+    }
+    let end = buffer.iter().position(|c| *c == 0).unwrap_or(buffer.len());
+    let path = PathBuf::from(OsString::from_wide(&buffer[..end]));
+    (!path.as_os_str().is_empty()).then_some(path)
+}
+
 /// The system's storage settings (ux-concept 8.5); nothing where the system has none to open.
 pub fn open_storage_settings() -> std::io::Result<()> {
     if cfg!(windows) {
@@ -569,6 +803,109 @@ mod tests {
         // A file is never "opened", only shown selected.
         let here = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
         assert!(check_reveal(&here, false).is_err());
+    }
+
+    // The ignore file goes to a text editor as one argument: macOS `open -t`, so Launch
+    // Services never hands it to a program for another type; Linux `gio launch` of the default
+    // text editor's desktop entry, never `xdg-open` of the file (security review N2).
+    #[test]
+    fn the_ignore_file_opens_as_text() {
+        let file = Path::new("/Users/a/Hangar Drive/Docs/.hangarignore");
+        assert_eq!(
+            open_text_argv(file),
+            (
+                "open",
+                vec![OsString::from("-t"), file.as_os_str().to_owned()]
+            )
+        );
+        let desktop = Path::new("/usr/share/applications/org.gnome.TextEditor.desktop");
+        assert_eq!(
+            gio_launch_argv(desktop, file),
+            (
+                "gio",
+                vec![
+                    OsString::from("launch"),
+                    desktop.as_os_str().to_owned(),
+                    file.as_os_str().to_owned()
+                ]
+            )
+        );
+    }
+
+    #[test]
+    fn only_a_plain_desktop_entry_name_is_taken() {
+        for id in [
+            "org.gnome.TextEditor.desktop",
+            "kate.desktop",
+            "gedit_2-x.desktop",
+        ] {
+            assert!(desktop_id_ok(id), "{id}");
+        }
+        for id in [
+            "",
+            ".desktop",
+            "../evil.desktop",
+            "/usr/bin/sh.desktop",
+            "kate",
+            "a b.desktop",
+            ".hidden.desktop",
+            "kate.desktop\nrm",
+        ] {
+            assert!(!desktop_id_ok(id), "{id:?}");
+        }
+    }
+
+    // Unix paths: on Windows "/home/a" has no drive and is not absolute.
+    #[cfg(unix)]
+    #[test]
+    fn desktop_entries_are_looked_for_in_the_xdg_order() {
+        let id = "kate.desktop";
+        assert_eq!(
+            desktop_candidates(id, None, Some("/home/a"), None),
+            vec![
+                PathBuf::from("/home/a/.local/share/applications/kate.desktop"),
+                PathBuf::from("/usr/local/share/applications/kate.desktop"),
+                PathBuf::from("/usr/share/applications/kate.desktop"),
+            ]
+        );
+        assert_eq!(
+            desktop_candidates(id, Some("/data"), Some("/home/a"), Some("/opt/x:relative:")),
+            vec![
+                PathBuf::from("/data/applications/kate.desktop"),
+                PathBuf::from("/opt/x/applications/kate.desktop"),
+            ]
+        );
+    }
+
+    // Windows: the registered `.txt` program only where it is an existing `.exe`; Notepad of
+    // the system directory otherwise (security review N3).
+    #[test]
+    fn an_editor_that_is_no_program_falls_back_to_notepad() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let notepad = root.join("System32").join("notepad.exe");
+        assert_eq!(editor_or_notepad(None, root.clone()), notepad);
+        assert_eq!(
+            editor_or_notepad(Some(root.join("Cargo.toml")), root.clone()),
+            notepad
+        );
+        assert_eq!(
+            editor_or_notepad(Some(PathBuf::from("missing.exe")), root.clone()),
+            notepad
+        );
+        let program = std::env::current_exe().unwrap();
+        if program.extension().is_some_and(|e| e == "exe") {
+            assert_eq!(editor_or_notepad(Some(program.clone()), root), program);
+        }
+    }
+
+    // What this system registers for `.txt` (printed with `--nocapture`); a manual check of
+    // the lookup, never fails on a system without one.
+    #[cfg(windows)]
+    #[test]
+    fn the_registered_text_editor_is_found() {
+        let found = windows_text_editor();
+        println!("registered .txt editor: {found:?}");
+        println!("would start: {:?}", editor_or_notepad(found, system_root()));
     }
 
     #[test]

@@ -119,6 +119,9 @@ const COMMANDS: &[&str] = &[
     "set_folder_view",
     "set_show_traffic",
     "set_auto_update_check",
+    "set_auto_exclude_generated",
+    "edit_ignore_file",
+    "resolve_ignore_change",
     "set_folder_groups",
     "get_folder_location",
     "choose_folder_location",
@@ -272,6 +275,11 @@ const TEXT_KEYS: &[&str] = &[
     "oldGit.confirm",
     "size.units",
     "size.decimal",
+    // A change of the ignore file another device made (security review M1).
+    "ignoreHeld.ask",
+    "ignoreHeld.askBody.",
+    "ignoreHeld.askEverything",
+    "ignoreHeld.confirm",
     "devices.lookAlike.question",
     "devices.lookAlike.yes",
     // The Explorer's context menu, written into the registry (src/explorer).

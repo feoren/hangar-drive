@@ -2763,3 +2763,95 @@ fn an_identification_made_before_a_hold_switched_on_is_dropped_and_nothing_is_lo
         .iter()
         .any(|p| p == "big.bin"));
 }
+
+/// A plan begun on its thread under the old rules of the ignore file is never taken under new
+/// ones (ADR 0001, amendments "large folders planned in steps" and "ignore file per folder"): a
+/// rule that matches only what the server holds changes none of the trees, so the rules are
+/// part of the plan's key. The plan is dropped once the gate opens, and the entry the new rule
+/// names never comes down. Before, the kept plan of the old rules was taken.
+#[test]
+fn a_plan_begun_under_old_ignore_rules_is_not_taken_under_new_ones() {
+    const DIRS: usize = 30;
+    let (world, mut a, folder, fs, _) = folder_of_directories(DIRS);
+    let id = folder.to_string();
+    sync_to_the_end(&world, &mut a);
+    let mut b = world.device(2, &SharedKeychain::default(), &MemStore::new());
+    pair(&world, &mut a, &mut b);
+    b.add_account_folder(&id, "mem:/b/Docs").unwrap();
+    for _ in 0..10 {
+        world.clock.advance(20_000);
+        a.tick();
+        b.tick();
+    }
+    // Another device puts build output on the server.
+    let b_disk = world.disk("mem:/b/Docs");
+    assert!(b_disk.user_mkdir(&p(&["build"])));
+    assert!(b_disk.user_write(&p(&["build", "out.bin"]), b"generated"));
+    for _ in 0..3 {
+        world.clock.advance(20_000);
+        b.tick();
+    }
+    // This device plans the download on a held thread.
+    let gate = JobGate::closed();
+    a.set_plan_gate(gate.clone());
+    a.set_thread_items(0);
+    let slot = a_command_in_every_pass(&fs, &a);
+    let mut passes = 0;
+    while !a.plan_pending(&id) {
+        world.clock.advance(1_000);
+        tick_with_a_command(&mut a, &slot);
+        passes += 1;
+        assert!(passes < 2_000, "the round never got to its plan");
+    }
+    // The person writes a rule for it; the next pass takes the rule in and lets the plan of
+    // the old rules go, though no tree changed.
+    assert!(fs.user_write(&p(&[".hangarignore"]), b"build/\n"));
+    world.clock.advance(1_000);
+    tick_with_a_command(&mut a, &slot);
+    assert!(!a.plan_pending(&id), "the plan of the old rules was kept");
+    fs.set_call_hook(None);
+    drop(slot.lock().unwrap().take());
+    gate.open();
+    for _ in 0..20 {
+        world.clock.advance(20_000);
+        a.tick();
+    }
+    assert!(
+        fs.read_all(&p(&["build", "out.bin"])).is_none(),
+        "the plan of the old rules brought it down"
+    );
+    assert!(fs.read_all(&p(&["build"])).is_none());
+}
+
+/// A scan kept across passes, walked and identified under the old rules of the ignore file, is
+/// not taken under new ones (ADR 0001, amendments "large folders planned in steps" and "ignore
+/// file per folder"): the next pass starts the scan again, and what the new rule names is never
+/// read nor goes up. Before, the kept scan went on hashing the files its walk had found under
+/// the old rules.
+#[test]
+fn a_scan_kept_under_old_ignore_rules_starts_again_under_new_ones() {
+    const DIRS: usize = 30;
+    let (world, mut core, folder, fs, lists) = folder_of_directories(DIRS);
+    let id = folder.to_string();
+    // A file the scan hashes late cannot be read: reading it is a failure the scan counts.
+    fs.set_locked(&p(&["d29", "f0.txt"]), true);
+    // The first reads are the root marker's; the tenth falls into the hashing.
+    let waiting = raise_at(&fs, &core, &lists, FsCall::Read, 10);
+    core.tick();
+    assert!(core.scan_pending(&id), "the scan waits");
+    drop(waiting.lock().unwrap().take());
+    // The person ignores that directory while the scan waits.
+    assert!(fs.user_write(&p(&[".hangarignore"]), b"d29/\n"));
+    sync_to_the_end(&world, &mut core);
+    assert_eq!(
+        core.hash_failures(&id),
+        0,
+        "the kept scan of the old rules read a file of the new rule"
+    );
+    let head = paths_at_head(&mut core, &folder);
+    assert!(head.iter().any(|p| p == "d28/f0.txt"));
+    assert!(
+        !head.iter().any(|p| p.starts_with("d29")),
+        "an entry of the new rule went up: {head:?}"
+    );
+}

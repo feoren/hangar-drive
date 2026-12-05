@@ -35,6 +35,8 @@ use hangar_drive_protocol::name::{is_ignored, is_ignored_path, RESERVED_ROOT_DIR
 use hangar_drive_protocol::object::ObjectType;
 use serde::{Deserialize, Serialize};
 
+mod ignore;
+pub use ignore::{matches_everything, HeldIgnore, IgnoreChange, IgnoreNotice, IGNORE_REAPPLY_MS};
 mod pull;
 
 pub use pull::MAX_PULL_COMMITS;
@@ -219,6 +221,16 @@ pub struct FolderSettings {
     /// on a thread of its own ([`THREAD_ITEMS`]); below, it does so at once. Tests set 0 to
     /// take the thread for any folder.
     pub thread_items: usize,
+    /// Generated directories the scan finds ([`crate::exclusions`]) are excluded on this device
+    /// without a question, and the window names them in a quiet notice with "sync again". Off:
+    /// every finding is a question. The app turns it on by default (its settings); off here, so
+    /// direct callers keep the question.
+    pub auto_exclude_generated: bool,
+    /// Every folder gets its ignore file with the defaults once
+    /// ([`crate::ignore_file::default_content`], `FolderSync::seed_ignore_file`). The app turns
+    /// it on (the engine's settings); off here, so tests of other behavior see only their own
+    /// files.
+    pub make_ignore_file: bool,
 }
 
 impl Default for FolderSettings {
@@ -251,6 +263,8 @@ impl Default for FolderSettings {
             plan_gate: crate::plan_job::JobGate::default(),
             save_step_items: SAVE_STEP_ITEMS,
             thread_items: THREAD_ITEMS,
+            auto_exclude_generated: false,
+            make_ignore_file: false,
         }
     }
 }
@@ -624,6 +638,21 @@ pub struct FolderMeta {
     /// round that brought the disk to a plan; an index of an older version loads it as false.
     #[serde(default)]
     pub fresh_index: bool,
+    /// The text of the folder's ignore file in effect ([`crate::ignore_file`]): the last one
+    /// read that compiled, so the rules hold the same after a restart before the disk is read.
+    /// `None`: no rules.
+    #[serde(default)]
+    pub ignore_rules: Option<String>,
+    /// The ignore file was made for this folder once, or found on the disk or the server
+    /// (`FolderSync::seed_ignore_file`): it is never made again, so one the person deleted stays
+    /// deleted. An index of an older version loads it as false, so a folder that synced before
+    /// gets the file once after the update.
+    #[serde(default)]
+    pub ignore_file_seeded: bool,
+    /// The changes of the ignore file the window names or asks about (security review M1,
+    /// [`IgnoreChange`]).
+    #[serde(default)]
+    pub ignore_change: IgnoreChange,
 }
 
 /// A local change propagated or a remote change applied in a round.
@@ -982,6 +1011,8 @@ pub struct FolderSync {
     round_commits: u32,
     /// The running round stopped at its budget somewhere ([`RoundReport::more`]). Not stored.
     cut: bool,
+    /// The ignore file's rules in effect ([`ignore::IgnoreState`]).
+    ignore: ignore::IgnoreState,
 }
 
 /// The objects one upload still has to send, kept across rounds, so a round cut at its budget
@@ -1308,6 +1339,8 @@ const PLAN_WAIT_SLICE: std::time::Duration = std::time::Duration::from_millis(5)
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PendingKey {
     trees: (u64, u64, u64),
+    /// The rules of the ignore file it was planned under (`IgnoreState::epoch`).
+    rules: u64,
     frontier: Option<CommitId>,
     remote_root: Option<ObjectId>,
     generation: Option<u32>,
@@ -1353,12 +1386,14 @@ struct PendingScan {
 }
 
 /// What a pending scan was made from: the three trees (their editions change with every insert
-/// and remove) and the writable generation its hashes use. The person's actions store outside a
-/// round and drop the pending scan ([`FolderSync::save`]), as does a folder the engine lets go
-/// ([`FolderSync::release_transfers`]).
+/// and remove), the rules of the ignore file, and the writable generation its hashes use. The
+/// person's actions store outside a round and drop the pending scan ([`FolderSync::save`]), as
+/// does a folder the engine lets go ([`FolderSync::release_transfers`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ScanKey {
     trees: (u64, u64, u64),
+    /// The rules of the ignore file its walk and identification use (`IgnoreState::epoch`).
+    rules: u64,
     generation: Option<u32>,
 }
 
@@ -2454,7 +2489,7 @@ fn holds_only_ignored(fs: &dyn FileSystem, path: &[String], excluded: &ExcludedP
                 }
                 let mut child = path.to_vec();
                 child.push(name);
-                if excluded.covers(&child) {
+                if excluded.covers_entry(&child, entry.stat.kind == EntryType::Directory) {
                     return true;
                 }
                 if entry.stat.kind != EntryType::Directory {
@@ -2472,12 +2507,49 @@ impl FsDisk<'_> {
     /// below one either, so a local `.git` or an excluded `node_modules` is never created,
     /// written, renamed, deleted or parked.
     fn refuse(&self, path: &[String]) -> Result<(), ActionError> {
-        if is_ignored_path(path) || self.excluded.covers(path) {
+        self.refuse_entry(path, false)
+    }
+
+    /// [`Self::refuse`] for an entry known to be a directory (`is_dir`), which a pattern of the
+    /// ignore file for directories only also reaches.
+    fn refuse_entry(&self, path: &[String], is_dir: bool) -> Result<(), ActionError> {
+        if is_ignored_path(path) || self.excluded.covers_entry(path, is_dir) {
             return Err(ActionError::CannotSync(
                 "the name is reserved on this device".into(),
             ));
         }
         Ok(())
+    }
+
+    /// [`Self::refuse`] for an entry whose kind is read from the disk at `probe` (the entry
+    /// itself, or where it is parked), for the operations that do not say it: a rename, a park
+    /// and an unpark.
+    fn refuse_at(&self, path: &[String], probe: &[String]) -> Result<(), ActionError> {
+        if refused_at(self.fs, &self.excluded, path, probe) {
+            return Err(ActionError::CannotSync(
+                "the name is reserved on this device".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Whether a disk operation on `path` is refused: an ignored name, or a place `excluded` covers
+/// as the kind of entry the disk holds at `probe`. A kind that cannot be read is refused when
+/// either kind would be, so a pattern for directories only (`cache/`) also stops the rename of a
+/// directory, which a check as a file would let through.
+fn refused_at(
+    fs: &dyn FileSystem,
+    excluded: &ExcludedPaths,
+    path: &[String],
+    probe: &[String],
+) -> bool {
+    if is_ignored_path(path) {
+        return true;
+    }
+    match fs.stat(probe) {
+        Ok(Some(stat)) => excluded.covers_entry(path, stat.kind == EntryType::Directory),
+        _ => excluded.covers_entry(path, false) || excluded.covers_entry(path, true),
     }
 }
 
@@ -2533,7 +2605,7 @@ impl DiskActions for FsDisk<'_> {
     }
 
     fn create_dir(&mut self, path: &[String]) -> Result<(), ActionError> {
-        self.refuse(path)?;
+        self.refuse_entry(path, true)?;
         self.fs
             .create_dir(path)
             .map_err(|e| self.taken(path, action_error(e)))
@@ -2569,8 +2641,8 @@ impl DiskActions for FsDisk<'_> {
     }
 
     fn rename(&mut self, from: &[String], to: &[String]) -> Result<(), ActionError> {
-        self.refuse(from)?;
-        self.refuse(to)?;
+        self.refuse_at(from, from)?;
+        self.refuse_at(to, from)?;
         self.fs
             .rename(from, to)
             .map_err(|e| self.taken(to, action_error(e)))
@@ -2596,7 +2668,7 @@ impl DiskActions for FsDisk<'_> {
     }
 
     fn remove_dir(&mut self, path: &[String]) -> Result<(), ActionError> {
-        self.refuse(path)?;
+        self.refuse_entry(path, true)?;
         match self.fs.remove_dir(path) {
             // Another device deleted the directory, and what keeps it on this disk is only what
             // this device never syncs (a `.git`, `desktop.ini`): it stays on the disk untouched,
@@ -2608,7 +2680,7 @@ impl DiskActions for FsDisk<'_> {
     }
 
     fn park(&mut self, item: &ItemId, path: &[String]) -> Result<(), ActionError> {
-        self.refuse(path)?;
+        self.refuse_at(path, path)?;
         self.ensure_park_dir();
         self.fs
             .rename(path, &Self::park_path(item))
@@ -2616,7 +2688,7 @@ impl DiskActions for FsDisk<'_> {
     }
 
     fn unpark(&mut self, item: &ItemId, path: &[String]) -> Result<(), ActionError> {
-        self.refuse(path)?;
+        self.refuse_at(path, &Self::park_path(item))?;
         self.fs
             .rename(&Self::park_path(item), path)
             .map_err(|e| self.taken(path, action_error(e)))
@@ -2724,6 +2796,7 @@ impl FolderSync {
             commits_sent: 0,
             round_commits: 0,
             cut: false,
+            ignore: ignore::IgnoreState::default(),
         }
     }
 
@@ -2751,7 +2824,8 @@ impl FolderSync {
         // reaches it in between (security review of the `.git` exclusion, N1).
         // The same holds for a directory this device excludes.
         let mut local = Tree::from_nodes(stored.local);
-        let rule = meta.exclusions.rule();
+        let ignore = ignore::IgnoreState::of(meta.ignore_rules.as_deref());
+        let rule = meta.exclusions.rule().with_file(ignore.rules());
         let dropped = ignored_items(&local, &rule);
         remove_ignored(&mut local, &rule);
         let mut file_ids: BTreeMap<ItemId, u128> = stored.file_ids.into_iter().collect();
@@ -2818,6 +2892,7 @@ impl FolderSync {
             commits_sent: 0,
             round_commits: 0,
             cut: false,
+            ignore,
         }))
     }
 
@@ -3130,6 +3205,7 @@ impl FolderSync {
         match self.meta.state {
             FolderState::Active => {
                 !self.quiet
+                    || self.ignore.due().is_some_and(|at| now >= at)
                     || self.pull_due
                     || self.meta.full_next
                     || self.pending.is_some()
@@ -3155,6 +3231,12 @@ impl FolderSync {
     /// When a held publish of this folder is due ([`RoundReport::held_until`]).
     pub fn hold_until(&self) -> Option<i64> {
         self.hold_until
+    }
+
+    /// When a change of the ignore file that waits for its minute is due
+    /// ([`ignore::IGNORE_REAPPLY_MS`]).
+    pub fn ignore_due(&self) -> Option<i64> {
+        self.ignore.due()
     }
 
     /// Whether the folder is active and its last round ended in sync with nothing changed
@@ -3539,6 +3621,7 @@ impl FolderSync {
             report.waiting_keys = true;
             return Ok(report);
         }
+        self.refresh_ignore_rules(cx.fs, cx.clock.now_ms());
         let began = std::time::Instant::now();
         // A plan made in steps is finished before the next scan: a scan that changed the local
         // tree would drop it, and during a long preparation, where nearly every round ends a
@@ -3552,6 +3635,11 @@ impl FolderSync {
         } else {
             self.scan(cx)?
         };
+        // What the scan found generated is settled at once, so the window never asks about a
+        // directory that is excluded without a question or that the ignore file covers.
+        if !planning {
+            self.settle_findings(cx.settings.auto_exclude_generated, cx.clock.now_ms());
+        }
         self.save(cx.store)?;
         // A scan stopped part way: the round ends here, and the next one goes on with it.
         if scanned == ScanEnd::Suspended || self.meta.state != FolderState::Active {
@@ -3597,6 +3685,11 @@ impl FolderSync {
             report.removed_heads = self.meta.removed_heads.clone();
             self.save(cx.store)?;
             return Ok(report);
+        }
+        // With the server's tree known, so a folder joined here takes the account's file.
+        if cx.settings.make_ignore_file {
+            self.seed_ignore_file(cx.fs, cx.clock.now_ms());
+            self.settle_findings(cx.settings.auto_exclude_generated, cx.clock.now_ms());
         }
         // A delta this device could not check, or a barrier that kept the empty diff: the
         // server's live set may not match the tree, so it is repaired now with the same tree
@@ -3728,8 +3821,12 @@ impl FolderSync {
         // index with a file whose parent it did not hold (fault simulation, seed 4385). After a
         // publish they are taken over already, and taking them again changes nothing.
         self.take_rekeys(&rekey_recs(&p));
+        self.note_ignore_download(&p, *cx.account.device());
         self.save(cx.store)?;
         self.apply_plan(cx, p, &mut report)?;
+        // A new version of the ignore file that came down holds from now on, or waits for the
+        // person (`folder::ignore`).
+        self.refresh_ignore_rules(cx.fs, cx.clock.now_ms());
         // After this round's plan, so what was held stays carried in it, and the next scan
         // reads it as an ordinary directory that joins the server's. The index is no longer new
         // once a round brought the disk to a plan that knew the server's tree.
@@ -4211,11 +4308,16 @@ impl FolderSync {
         delay: i64,
     ) -> (BTreeSet<ItemId>, BTreeSet<ItemId>, BTreeSet<ItemId>) {
         // A held delete whose item is back on the disk (or gone from the base) is no question
-        // any more.
+        // any more, nor is one this device ignores now (the ignore file came or changed, a
+        // directory was excluded): its delete never goes out, the base's version is carried.
         let (synced, local) = (&self.synced, &self.local);
         self.meta
             .held
             .retain(|id| synced.contains(id) && !local.contains(id));
+        if !self.meta.held.is_empty() {
+            let ignored = ignored_items(&self.synced, &self.excluded());
+            self.meta.held.retain(|id| !ignored.contains(id));
+        }
         // An item to restore is never delayed: delayed items are left untouched on the disk, so
         // a file the person's "get the server's state back" just put in the recycle bin (a
         // delete seen a moment ago) would only come back once the delay is over.
@@ -4870,7 +4972,7 @@ impl FolderSync {
                     }
                     let mut path = dir.clone();
                     path.push(name);
-                    if excluded_paths.covers(&path) {
+                    if excluded_paths.covers_entry(&path, entry.stat.kind == EntryType::Directory) {
                         continue;
                     }
                     match entry.stat.kind {
@@ -4973,7 +5075,7 @@ impl FolderSync {
                         }
                         let mut path = dir.clone();
                         path.push(node.name.clone());
-                        if excluded_paths.covers(&path) {
+                        if excluded_paths.covers_entry(&path, node.is_dir()) {
                             continue;
                         }
                         let file_id = self.file_ids.get(child).copied();
@@ -5921,6 +6023,7 @@ impl FolderSync {
                 self.synced.edition(),
                 self.remote.edition(),
             ),
+            rules: self.ignore.epoch(),
             generation: cx.account.newest_generation(&self.folder).map(|g| g.0),
         }
     }
@@ -6275,6 +6378,7 @@ impl FolderSync {
                 self.synced.edition(),
                 self.remote.edition(),
             ),
+            rules: self.ignore.epoch(),
             frontier: self.view.frontier().map(|f| f.commit),
             remote_root: self.meta.remote_root,
             generation: cx.account.newest_generation(&self.folder).map(|g| g.0),
@@ -8813,10 +8917,10 @@ impl FolderSync {
 
     // -- Generated directories --------------------------------------------------------------
 
-    /// The directories this device leaves out now ([`crate::exclusions`]): every exclusion and
-    /// every finding held for its answer.
+    /// What this device leaves out now ([`crate::exclusions`]): every exclusion, every finding
+    /// held for its answer, and what the folder's ignore file matches ([`crate::ignore_file`]).
     pub fn excluded(&self) -> Excluded {
-        self.meta.exclusions.rule()
+        self.meta.exclusions.rule().with_file(self.ignore.rules())
     }
 
     /// This folder's exclusions, open findings and answers.
@@ -9777,6 +9881,43 @@ mod tests {
         );
         // A clock that went back is no walk.
         assert_eq!(budget.hash_until(1_000, -5), 1_250);
+    }
+
+    /// A rename, park or unpark is checked as the kind of entry the disk holds (security review
+    /// N4): a pattern for directories only reaches a directory there too, and a file of the
+    /// same name stays free.
+    #[test]
+    fn renames_and_parks_are_refused_for_the_kind_the_disk_holds() {
+        use super::refused_at;
+        use crate::exclusions::Excluded;
+        use crate::ignore_file::IgnoreRules;
+        use std::sync::Arc;
+        let fs = crate::memory::MemFs::new(true);
+        let p = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+        assert!(fs.user_mkdir(&p(&["cache"])));
+        assert!(fs.user_mkdir(&p(&["docs"])));
+        assert!(fs.user_write(&p(&["docs", "cache"]), b"a file"));
+        let rules = IgnoreRules::parse("cache/\n").map(Arc::new);
+        let excluded = Excluded::none()
+            .with_file(rules)
+            .paths_in(&crate::tree::Tree::new());
+        assert!(refused_at(&fs, &excluded, &p(&["cache"]), &p(&["cache"])));
+        // The directory moved to a new name below: still the directory that is read.
+        assert!(refused_at(
+            &fs,
+            &excluded,
+            &p(&["docs", "cache"]),
+            &p(&["cache"])
+        ));
+        assert!(!refused_at(
+            &fs,
+            &excluded,
+            &p(&["docs", "cache"]),
+            &p(&["docs", "cache"])
+        ));
+        // Nothing to read: refused when either kind would be.
+        assert!(refused_at(&fs, &excluded, &p(&["cache"]), &p(&["gone"])));
+        assert!(!refused_at(&fs, &excluded, &p(&["other"]), &p(&["gone"])));
     }
 
     fn entry(name: Option<&str>, kind: EntryType) -> crate::ports::ListEntry {

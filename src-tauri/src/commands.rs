@@ -147,6 +147,7 @@ pub struct SettingsView {
     show_traffic: bool,
     folder_groups: Vec<crate::settings::FolderGroup>,
     auto_update_check: bool,
+    auto_exclude_generated: bool,
 }
 
 /// Where new folders go, as the settings show it (`folder_location::FolderLocation`).
@@ -1560,6 +1561,101 @@ pub async fn open_folder(
         Ok(())
     })
     .await
+}
+
+/// "Edit ignore list": opens the folder's ignore file in the person's text editor, made with
+/// the defaults when it is missing ([`crate::ignore_list`]). Only the folder is named; the path
+/// is always the one file at its root.
+#[tauri::command]
+pub async fn edit_ignore_file(shell: State<'_, Shell>, folder_id: String) -> Answer<()> {
+    let snapshot = window_snapshot(&shell).await?;
+    let root = folder_path(&snapshot, Some(&folder_id))
+        .ok_or_else(|| CommandError::invalid("unknown folder"))?;
+    blocking(move || {
+        let file = crate::ignore_list::prepare(&root)?;
+        crate::platform::open_text_file(&file, crate::ignore_list::recheck)?;
+        Ok(())
+    })
+    .await
+}
+
+/// How `resolveIgnoreChange` ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum IgnoreAnswer {
+    /// The new ignore list holds here.
+    Accepted,
+    /// The list in effect was written back into the file, for every device.
+    Kept,
+    /// "Take over" was declined in the native dialog; the change still waits.
+    Declined,
+    /// The change moved on since the window showed it; nothing changed.
+    Stale,
+}
+
+/// The decision on a change of a folder's ignore file that another device made and that waits
+/// here (security review M1). "Take over" asks once more in a native dialog with the folder and
+/// the number of files the backend counted, and applies exactly the change that number was read
+/// from; "keep the old list" writes the rules in effect back into the file and asks nothing,
+/// since it only undoes a change nobody here made.
+#[tauri::command]
+pub async fn resolve_ignore_change(
+    app: AppHandle,
+    shell: State<'_, Shell>,
+    warning_id: String,
+    accept: bool,
+) -> Answer<IgnoreAnswer> {
+    decide_ignore_change(&shell, &Native(&app), warning_id, accept).await
+}
+
+async fn decide_ignore_change(
+    shell: &Shell,
+    asker: &impl Ask,
+    warning_id: String,
+    accept: bool,
+) -> Answer<IgnoreAnswer> {
+    let probe = warning_id.clone();
+    let (folder, folder_name, count, everything, revision) = shell
+        .engine(move |core| {
+            let snapshot = core.snapshot();
+            let (folder, name, count, everything) = snapshot
+                .warnings
+                .iter()
+                .find_map(|w| match w {
+                    Warning::IgnoreHeld {
+                        id,
+                        folder_id,
+                        folder_name,
+                        count,
+                        everything,
+                        ..
+                    } if *id == probe => {
+                        Some((folder_id.clone(), folder_name.clone(), *count, *everything))
+                    }
+                    _ => None,
+                })
+                .ok_or(SyncError::Invalid("unknown warning"))?;
+            let revision = core
+                .ignore_held_revision(&folder)?
+                .ok_or(SyncError::Invalid("unknown warning"))?;
+            Ok((folder, name, count, everything, revision))
+        })
+        .await?;
+    if accept {
+        let confirm =
+            crate::confirm::ignore_held(shell.language(), &folder_name, count, everything);
+        if !asker.ask(shell, confirm).await? {
+            return Ok(IgnoreAnswer::Declined);
+        }
+    }
+    let applied = shell
+        .engine(move |core| core.resolve_ignore_change(&folder, accept, revision))
+        .await?;
+    Ok(match (applied, accept) {
+        (false, _) => IgnoreAnswer::Stale,
+        (true, true) => IgnoreAnswer::Accepted,
+        (true, false) => IgnoreAnswer::Kept,
+    })
 }
 
 /// Runs file system and shell work (canonicalizing, the file manager, writing a file) on a
@@ -3163,6 +3259,7 @@ fn settings_view(shell: &Shell, autostart: bool) -> SettingsView {
         show_traffic: settings.show_traffic,
         folder_groups: settings.folder_groups.clone(),
         auto_update_check: settings.auto_update_check,
+        auto_exclude_generated: settings.auto_exclude_generated,
     }
 }
 
@@ -3240,6 +3337,18 @@ pub async fn set_show_traffic(shell: State<'_, Shell>, on: bool) -> Answer<()> {
 #[tauri::command]
 pub async fn set_auto_update_check(shell: State<'_, Shell>, on: bool) -> Answer<()> {
     lock(&shell.settings).auto_update_check = on;
+    shell.save_settings_off_thread().await
+}
+
+/// Whether generated directories are excluded on this device without a question, kept across
+/// restarts. Nothing is deleted either way: an excluded directory stays on this disk and on the
+/// server, and the notice offers "sync again".
+#[tauri::command]
+pub async fn set_auto_exclude_generated(shell: State<'_, Shell>, on: bool) -> Answer<()> {
+    shell
+        .engine(move |core| core.set_auto_exclude_generated(on))
+        .await?;
+    lock(&shell.settings).auto_exclude_generated = on;
     shell.save_settings_off_thread().await
 }
 
@@ -3566,6 +3675,9 @@ macro_rules! command_handler {
             $crate::commands::set_folder_view,
             $crate::commands::set_show_traffic,
             $crate::commands::set_auto_update_check,
+            $crate::commands::set_auto_exclude_generated,
+            $crate::commands::edit_ignore_file,
+            $crate::commands::resolve_ignore_change,
             $crate::commands::set_folder_groups,
             $crate::commands::get_folder_location,
             $crate::commands::choose_folder_location,
@@ -3688,6 +3800,9 @@ pub const COMMAND_NAMES: &[&str] = &[
     "set_folder_view",
     "set_show_traffic",
     "set_auto_update_check",
+    "set_auto_exclude_generated",
+    "edit_ignore_file",
+    "resolve_ignore_change",
     "set_folder_groups",
     "get_folder_location",
     "choose_folder_location",
@@ -5914,6 +6029,11 @@ mod tests {
                 "resolve_suspicious",
                 "decide_suspicious",
                 "core.resolve_suspicious(",
+            ),
+            (
+                "resolve_ignore_change",
+                "decide_ignore_change",
+                "core.resolve_ignore_change(",
             ),
             (
                 "add_account_folder",

@@ -63,6 +63,8 @@ describe("tauri backend", () => {
       folderGroups: [],
       // A shell from before the update setting looks for updates on its own.
       autoUpdateCheck: true,
+      // A shell from before that setting excludes generated folders without a question.
+      autoExcludeGenerated: true,
     });
     const grid = backendWith({
       get_settings: { autostart: true, language: "system", folderView: "grid" },
@@ -838,6 +840,30 @@ describe("tauri backend after the security review (L2, M2)", () => {
     });
     await backend.setAutoUpdateCheck(false);
     expect(calls.at(-1)).toEqual({ command: "set_auto_update_check", args: { on: false } });
+    const ignore = backendWith({ set_auto_exclude_generated: null, edit_ignore_file: null });
+    await ignore.backend.setAutoExcludeGenerated(false);
+    expect(ignore.calls.at(-1)).toEqual({
+      command: "set_auto_exclude_generated",
+      args: { on: false },
+    });
+    // Only the folder is named; the shell knows the one file it opens.
+    await ignore.backend.editIgnoreFile("f-main");
+    expect(ignore.calls.at(-1)).toEqual({
+      command: "edit_ignore_file",
+      args: { folderId: "f-main" },
+    });
+    const held = backendWith({ resolve_ignore_change: { kind: "kept" } });
+    await expect(held.backend.resolveIgnoreChange("ignoreHeld-f-main", false)).resolves.toEqual({
+      kind: "kept",
+    });
+    expect(held.calls.at(-1)).toEqual({
+      command: "resolve_ignore_change",
+      args: { warningId: "ignoreHeld-f-main", accept: false },
+    });
+    const oddAnswer = backendWith({ resolve_ignore_change: { kind: "maybe" } });
+    await expect(oddAnswer.backend.resolveIgnoreChange("w", true)).rejects.toMatchObject({
+      code: "badResponse",
+    });
     const none = backendWith({ check_update: { kind: "upToDate" } });
     await expect(none.backend.checkUpdate()).resolves.toEqual({ kind: "upToDate" });
     const odd = backendWith({ check_update: { kind: "available" } });

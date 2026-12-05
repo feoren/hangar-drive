@@ -387,6 +387,48 @@ export type Warning =
       readonly folderId: FolderId;
       readonly folderName: string;
       readonly entries: readonly GeneratedEntry[];
+    }
+  /**
+   * Generated directories this device excluded without a question (the setting "exclude generated
+   * folders automatically"), named once with "sync again"; `dismissSuspect` acknowledges them.
+   * Information only: nothing is deleted anywhere.
+   */
+  | {
+      readonly kind: "generatedExcluded";
+      readonly id: string;
+      readonly folderId: FolderId;
+      readonly folderName: string;
+      readonly entries: readonly GeneratedEntry[];
+    }
+  /**
+   * The folder's ignore list changed (security review M1): `ignored` files that synced are no
+   * longer synced, `freed` ignored ones sync again; both 0 for a change of another device that
+   * decides only about files to come. `device` names the device that wrote it when exactly one
+   * other device did. Named until `dismissSuspect` acknowledges it.
+   */
+  | {
+      readonly kind: "ignoreChanged";
+      readonly id: string;
+      readonly folderId: FolderId;
+      readonly folderName: string;
+      readonly device: string | null;
+      readonly ignored: number;
+      readonly freed: number;
+    }
+  /**
+   * A change of the ignore list another device made waits here: it would stop syncing `count`
+   * files, or practically everything. The previous list applies until `resolveIgnoreChange`.
+   */
+  | {
+      readonly kind: "ignoreHeld";
+      readonly id: string;
+      readonly folderId: FolderId;
+      readonly folderName: string;
+      readonly device: string | null;
+      /** When `device` was added to the account (security review L5); null without a device. */
+      readonly deviceAdded: Millis | null;
+      readonly count: number;
+      readonly everything: boolean;
     };
 
 export type WarningKind = Warning["kind"];
@@ -1018,6 +1060,11 @@ export interface Settings {
   readonly folderGroups: readonly FolderGroup[];
   /** The window looks for a new version on its own; installing always asks first. */
   readonly autoUpdateCheck: boolean;
+  /**
+   * Generated directories (`node_modules`, a Python environment) are excluded on this device
+   * without a question and named in a quiet notice; off asks every time.
+   */
+  readonly autoExcludeGenerated: boolean;
 }
 
 /**
@@ -1122,6 +1169,14 @@ export type RecoveryCheck = "confirmed" | "wrong" | "declined";
 /** How `resolveMassDelete` ended; "declined" when "delete" was declined natively. */
 export type MassDeleteOutcome =
   { readonly kind: "resolved"; readonly count: number } | { readonly kind: "declined" };
+
+/**
+ * How `resolveIgnoreChange` ended: "declined" when "apply" was declined natively, "stale" when
+ * the change moved on since the banner showed it (nothing changed).
+ */
+export type IgnoreAnswer = {
+  readonly kind: "accepted" | "kept" | "declined" | "stale";
+};
 
 /** How `acceptRemovedHeads` ended; "declined" leaves the folder stopped. */
 export type HeadsAnswer =
@@ -1356,6 +1411,16 @@ export interface Backend {
 
   // Everyday (6)
   openFolder(folderId: FolderId | null, path?: string): Promise<void>;
+  /**
+   * Opens the folder's ignore list (`.hangarignore` at its root) in the text editor; the shell
+   * makes it with the defaults when it is missing and opens nothing else.
+   */
+  editIgnoreFile(folderId: FolderId): Promise<void>;
+  /**
+   * The decision on a held change of the ignore list (`ignoreHeld`): `accept` asks natively and
+   * applies it here; otherwise the previous list goes back into the file, for every device.
+   */
+  resolveIgnoreChange(warningId: string, accept: boolean): Promise<IgnoreAnswer>;
   pause(duration: PauseDuration): Promise<void>;
   resume(): Promise<void>;
   /** Runs a pass now and lets the large files go that wait (`waitingReason`), once. */
@@ -1533,6 +1598,7 @@ export interface Backend {
   setFolderView(view: FolderView): Promise<void>;
   setShowTraffic(on: boolean): Promise<void>;
   setAutoUpdateCheck(on: boolean): Promise<void>;
+  setAutoExcludeGenerated(on: boolean): Promise<void>;
   /** The whole list; the shell drops what breaks a rule. */
   setFolderGroups(groups: readonly FolderGroup[]): Promise<void>;
   /** Where new folders go now; a chosen place that is gone reads as "unreachable". */

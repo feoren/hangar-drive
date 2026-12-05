@@ -1019,3 +1019,65 @@ fn generated_directories_are_counted_off_the_engine_thread() {
         .expect("the count thread");
     assert_eq!(counts[0].files, None);
 }
+
+/// With "exclude generated folders automatically", a finding is no question: the snapshot names
+/// it in a quiet notice that the person acknowledges, and the exclusion stays. Turned on while a
+/// question is open, the question is answered the same way.
+#[test]
+fn generated_directories_are_excluded_without_a_question_and_named_once() {
+    use hangar_drive_sync::api::Warning;
+    let shared = MemServer::new_shared();
+    let disks: Disks = Rc::default();
+    let clock = ManualClock::at(1_795_651_200_000);
+    let mut a = core(&shared, &disks, &clock, 1);
+    set_up(&mut a);
+    a.add_folder("mem:/a/Docs", "Docs").unwrap();
+    let fs = disk(&disks, "mem:/a/Docs");
+    let project = |root: &str| {
+        assert!(fs.user_mkdir(&p(&[root])));
+        assert!(fs.user_write(&p(&[root, "package.json"]), b"{}"));
+        assert!(fs.user_mkdir(&p(&[root, "node_modules"])));
+        assert!(fs.user_write(&p(&[root, "node_modules", "a.js"]), b"1"));
+    };
+    let asked = |a: &EngineCore| {
+        a.snapshot()
+            .warnings
+            .iter()
+            .any(|w| matches!(w, Warning::Generated { .. }))
+    };
+    let notice = |a: &EngineCore| {
+        a.snapshot().warnings.into_iter().find_map(|w| match w {
+            Warning::GeneratedExcluded { id, entries, .. } => Some((id, entries)),
+            _ => None,
+        })
+    };
+    project("web");
+    a.tick();
+    a.tick();
+    assert!(asked(&a), "off: the usual question");
+    // Turned on: the open question is answered, and named in the notice instead.
+    a.set_auto_exclude_generated(true).unwrap();
+    assert!(!asked(&a));
+    let (id, entries) = notice(&a).expect("the notice");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].path, "web/node_modules");
+    // A new project is excluded in the next round without a question.
+    project("app");
+    a.tick();
+    a.tick();
+    assert!(!asked(&a));
+    let (_, entries) = notice(&a).expect("the notice");
+    assert_eq!(entries.len(), 2);
+    // Seen: the notice goes, the exclusions stay.
+    a.dismiss_warning(&id).unwrap();
+    assert!(notice(&a).is_none());
+    let folder = a.snapshot().folders[0].id.clone();
+    assert_eq!(a.list_exclusions(&folder).unwrap().len(), 2);
+    // Turned off: the next one is a question again.
+    a.set_auto_exclude_generated(false).unwrap();
+    project("lib");
+    a.tick();
+    a.tick();
+    assert!(asked(&a));
+    assert!(notice(&a).is_none());
+}

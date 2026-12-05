@@ -287,6 +287,13 @@ export class TauriBackend implements Backend {
   async openFolder(folderId: FolderId | null, path?: string) {
     await this.run("openFolder", { folderId, path: path ?? null });
   }
+  async editIgnoreFile(folderId: FolderId) {
+    await this.run("editIgnoreFile", { folderId });
+  }
+
+  resolveIgnoreChange(warningId: string, accept: boolean) {
+    return this.call("resolveIgnoreChange", { warningId, accept }, d.ignoreAnswer);
+  }
   async pause(duration: PauseDuration) {
     await this.run("pause", { duration });
   }
@@ -540,6 +547,9 @@ export class TauriBackend implements Backend {
   }
   async setAutoUpdateCheck(on: boolean) {
     await this.saveSetting("setAutoUpdateCheck", { on });
+  }
+  async setAutoExcludeGenerated(on: boolean) {
+    await this.saveSetting("setAutoExcludeGenerated", { on });
   }
   async setFolderGroups(groups: readonly FolderGroup[]) {
     await this.saveSetting("setFolderGroups", { groups });

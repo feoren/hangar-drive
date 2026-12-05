@@ -523,6 +523,27 @@ pub fn reset_folder(language: &str, folder_name: &str, vanishing: u64) -> Confir
     )
 }
 
+/// "Take over the new ignore list?" for a change another device made that waits here (security
+/// review M1), with the folder and the number of files it takes off the sync, or that it takes
+/// practically everything.
+pub fn ignore_held(language: &str, folder_name: &str, count: u64, everything: bool) -> Confirm {
+    let params = Params::from([
+        ("folder", folder_name.to_owned()),
+        ("count", count.to_string()),
+    ]);
+    let body = if everything {
+        filled(language, "ignoreHeld.askEverything", &params)
+    } else {
+        counted(language, "ignoreHeld.askBody", count, &params)
+    };
+    question(
+        language,
+        &[filled(language, "ignoreHeld.ask", &params), body],
+        "ignoreHeld.confirm",
+        "common.cancel",
+    )
+}
+
 /// "Sync {path} again?" when at least `copies` files there differ from the server's: they
 /// stay twice, as conflict copies (ADR 0001, amendment "generated directories excluded per
 /// device"). Asked only when there are such files.

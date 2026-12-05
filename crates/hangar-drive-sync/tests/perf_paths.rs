@@ -665,3 +665,75 @@ fn measure_atomic_writes_of_small_files() {
         plain / n as f64
     );
 }
+
+/// What the folder's ignore file costs the planner: `ignored_items` (run several times per
+/// round) on a tree of about 160,000 items, without the file, with the default patterns (names
+/// only) and with patterns that need the walk from the root down. Most of the
+/// tree is projects with sources; one in ten has a `node_modules` with 40 files.
+#[test]
+#[ignore]
+fn measure_ignored_items_with_the_ignore_file() {
+    use std::sync::Arc;
+
+    use hangar_drive_sync::exclusions::Excluded;
+    use hangar_drive_sync::ignore_file::IgnoreRules;
+    use hangar_drive_sync::ignored::ignored_items;
+    let mut tree = Tree::new();
+    let mut next = 1u128;
+    let mut id = || {
+        next += 1;
+        ItemId::from_bytes(next.to_be_bytes())
+    };
+    let version = FileVersion {
+        size: 1024,
+        mtime_ms: 1_795_651_200_000,
+        executable: false,
+        content: ContentKey([7; 32]),
+    };
+    for p in 0..2000 {
+        let project = id();
+        tree.insert(project, Node::dir(ROOT, format!("project-{p}")));
+        for d in 0..4 {
+            let dir = id();
+            tree.insert(dir, Node::dir(project, format!("src-{d}")));
+            for f in 0..18 {
+                tree.insert(id(), Node::file(dir, format!("file-{f}.rs"), version));
+            }
+        }
+        if p % 10 == 0 {
+            let modules = id();
+            tree.insert(modules, Node::dir(project, "node_modules"));
+            for f in 0..40 {
+                tree.insert(id(), Node::file(modules, format!("m-{f}.js"), version));
+            }
+        }
+    }
+    let items = tree.iter().count();
+    let none = Excluded::none();
+    let with = Excluded::none().with_file(Some(Arc::new(IgnoreRules::defaults())));
+    // A pattern on a path and a `!` line: the walk from the root down.
+    let walked = IgnoreRules::parse(
+        "node_modules/
+*.log
+/project-1/src-0/
+!keep.log
+",
+    )
+    .map(Arc::new);
+    let walked = Excluded::none().with_file(walked);
+    for (label, rule) in [
+        ("without the file", &none),
+        ("with the defaults", &with),
+        ("with a path pattern and a `!` line", &walked),
+    ] {
+        let start = Instant::now();
+        let mut ignored = 0;
+        for _ in 0..5 {
+            ignored = ignored_items(&tree, rule).len();
+        }
+        println!(
+            "{items} items, {label}: {:.1} ms per call, {ignored} ignored",
+            ms(start) / 5.0
+        );
+    }
+}

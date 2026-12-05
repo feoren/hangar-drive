@@ -31,6 +31,7 @@ use hangar_drive_protocol::name::{is_ignored, CaseKeys};
 use serde::{Deserialize, Serialize};
 
 use crate::api::GeneratedFiles;
+use crate::ignore_file::IgnoreRules;
 use crate::names::case_keys;
 use crate::ports::{DirLister, EntryType, FsError, ListEntry};
 use crate::tree::{Tree, ROOT};
@@ -345,6 +346,10 @@ pub struct Exclusion {
     /// Since when no tree holds the directory above it ([`DANGLING_MS`]).
     #[serde(default)]
     pub dangling_since: Option<i64>,
+    /// Excluded without a question ([`Exclusions::exclude_open`]) and not yet acknowledged: the
+    /// window names it in a quiet notice with "sync again" until the person has seen it.
+    #[serde(default)]
+    pub notice: bool,
 }
 
 /// The per device rule of one folder, stored with its local metadata.
@@ -441,12 +446,49 @@ impl Exclusions {
                     since_ms: now_ms,
                     path: Vec::new(),
                     dangling_since: None,
+                    notice: false,
                 });
             } else {
                 self.keep(f.place.clone());
             }
         }
         Ok(answered)
+    }
+
+    /// Excludes every open finding that never synced ([`Finding::held`]) without a question (the
+    /// setting "exclude generated folders automatically"), each marked for the window's quiet
+    /// notice ([`Exclusion::notice`]). A finding the folder synced already stays a question:
+    /// its signal may come from another device, and a cache tag that device puts into a
+    /// directory of the person's own work must never take it off this device's sync unasked
+    /// (security review M2). Returns how many; a list that would pass [`MAX_EXCLUDED`] changes
+    /// nothing, and the findings stay open as questions.
+    pub fn exclude_open(&mut self, now_ms: i64) -> Result<usize, ExclusionsFull> {
+        let keys: Vec<String> = self
+            .open
+            .iter()
+            .filter(|f| f.held)
+            .map(|f| f.place.key())
+            .collect();
+        if keys.is_empty() {
+            return Ok(0);
+        }
+        let answered = self.answer(&keys, true, now_ms)?;
+        for e in &mut self.excluded {
+            if answered.iter().any(|f| f.place == e.place) {
+                e.notice = true;
+            }
+        }
+        Ok(answered.len())
+    }
+
+    /// The person has seen the quiet notice: no exclusion is named in it any more.
+    pub fn acknowledge(&mut self) -> bool {
+        let mut changed = false;
+        for e in self.excluded.iter_mut().filter(|e| e.notice) {
+            e.notice = false;
+            changed = true;
+        }
+        changed
     }
 
     /// Remembers a kept place within [`MAX_KEPT`].
@@ -554,6 +596,8 @@ pub struct Excluded {
     /// Parent, name, its case keys and, for an exclusion, its last known path
     /// ([`Exclusion::path`]).
     places: Vec<(ItemId, String, CaseKeys, Option<Vec<String>>)>,
+    /// The rules of the folder's ignore file ([`crate::ignore_file`]), matched by path.
+    file: Option<Arc<IgnoreRules>>,
 }
 
 impl Excluded {
@@ -584,17 +628,30 @@ impl Excluded {
                 .into_iter()
                 .map(|p| (p.parent, p.name.clone(), case_keys(&p.name), None))
                 .collect(),
+            file: None,
         }
+    }
+
+    /// The same rule with the folder's ignore file as well.
+    pub fn with_file(mut self, file: Option<Arc<IgnoreRules>>) -> Self {
+        self.file = file.filter(|f| !f.is_empty());
+        self
+    }
+
+    /// The rules of the ignore file this rule holds, if any.
+    pub fn file(&self) -> Option<&IgnoreRules> {
+        self.file.as_deref()
     }
 
     /// Whether nothing is excluded.
     pub fn is_empty(&self) -> bool {
-        self.places.is_empty()
+        self.places.is_empty() && self.file.is_none()
     }
 
-    /// A hash of the places, for caches of what the rule leaves out of a tree: one place
-    /// swapped for another changes it, where the count of places would stay the same. The case
-    /// keys follow from the names and are left out.
+    /// A hash of the places and the ignore file's rules, for caches of what the rule leaves
+    /// out of a tree: one place swapped for another changes it, where the count of places would
+    /// stay the same, and so does a rule of the ignore file that matches only what the server
+    /// holds. The case keys follow from the names and are left out.
     pub fn fingerprint(&self) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::hash::DefaultHasher::new();
@@ -602,6 +659,10 @@ impl Excluded {
         for (parent, name, _, path) in &self.places {
             (parent, name, path).hash(&mut hasher);
         }
+        self.file
+            .as_deref()
+            .map(IgnoreRules::digest)
+            .hash(&mut hasher);
         hasher.finish()
     }
 
@@ -618,7 +679,10 @@ impl Excluded {
     /// (the scan's walk, the executor's last guard, the watcher's reports). An exclusion whose
     /// parent `tree` does not hold counts at its last known path.
     pub fn paths_in(&self, tree: &Tree) -> ExcludedPaths {
-        let mut out = ExcludedPaths::default();
+        let mut out = ExcludedPaths {
+            file: self.file.clone(),
+            ..ExcludedPaths::default()
+        };
         for (parent, name, _, last) in &self.places {
             let place = Place {
                 parent: *parent,
@@ -637,10 +701,11 @@ impl Excluded {
     }
 }
 
-/// Excluded directories as paths below the root.
+/// Excluded directories as paths below the root, with the folder's ignore file.
 #[derive(Debug, Clone, Default)]
 pub struct ExcludedPaths {
     paths: Vec<Vec<(String, CaseKeys)>>,
+    file: Option<Arc<IgnoreRules>>,
 }
 
 impl ExcludedPaths {
@@ -658,24 +723,45 @@ impl ExcludedPaths {
         }
     }
 
-    /// Adds every path of `other`.
+    /// Adds every path of `other`, and its ignore file where this has none.
     pub fn extend(&mut self, other: ExcludedPaths) {
         for p in other.paths {
             if !self.paths.contains(&p) {
                 self.paths.push(p);
             }
         }
+        if self.file.is_none() {
+            self.file = other.file;
+        }
     }
 
     /// Whether nothing is excluded.
     pub fn is_empty(&self) -> bool {
-        self.paths.is_empty()
+        self.paths.is_empty() && self.file.is_none()
+    }
+
+    /// Whether `path` is an excluded directory or lies below one, or the ignore file covers it
+    /// as a file or below a directory it matches. Where the caller knows the entry is a
+    /// directory, [`Self::covers_entry`] also finds a pattern for directories only (`build/`);
+    /// the scan must, so it leaves out exactly what the trees leave out ([`crate::ignored`]).
+    pub fn covers(&self, path: &[String]) -> bool {
+        self.covers_entry(path, false)
+    }
+
+    /// [`Self::covers`] for an entry whose kind is known: `is_dir` tells whether `path` itself
+    /// is a directory.
+    pub fn covers_entry(&self, path: &[String], is_dir: bool) -> bool {
+        self.covers_place(path)
+            || self
+                .file
+                .as_deref()
+                .is_some_and(|file| file.covers(path, is_dir))
     }
 
     /// Whether `path` is an excluded directory or lies below one. The case keys of a component
     /// of `path` are computed at most once, and only where its exact name differs; the executor
     /// asks for every operation and the watcher for every reported path.
-    pub fn covers(&self, path: &[String]) -> bool {
+    fn covers_place(&self, path: &[String]) -> bool {
         if self.paths.is_empty() {
             return false;
         }
@@ -831,6 +917,7 @@ mod tests {
                         since_ms: 0,
                         path: p(&["web", name]),
                         dangling_since: None,
+                        notice: false,
                     })
                     .collect(),
                 ..Exclusions::default()
@@ -844,6 +931,18 @@ mod tests {
         assert_ne!(before, rule(&["node_modules", "dist"]).fingerprint());
         assert_ne!(before, rule(&["node_modules"]).fingerprint());
         assert_ne!(Excluded::none().fingerprint(), before);
+        // A rule of the ignore file changes it too, also one that no place shares.
+        let file = |text: &str| IgnoreRules::parse(text).map(Arc::new);
+        let with = |text: &str| rule(&["node_modules", "target"]).with_file(file(text));
+        assert_ne!(with("build/\n").fingerprint(), before);
+        assert_ne!(
+            with("build/\n").fingerprint(),
+            with("dist/\n").fingerprint()
+        );
+        assert_eq!(
+            with("build/\n").fingerprint(),
+            with("build/\n").fingerprint()
+        );
     }
 
     #[test]
@@ -1250,6 +1349,7 @@ mod tests {
                 since_ms: 0,
                 path: Vec::new(),
                 dangling_since: None,
+                notice: false,
             });
         }
         ex.note(place(ROOT, "one-more"), GeneratedKind::CacheTag, true);
@@ -1318,6 +1418,7 @@ mod tests {
                     since_ms: 5,
                     path: p(&["web", "node_modules"]),
                     dangling_since: None,
+                    notice: false,
                 }],
                 ..Exclusions::default()
             })

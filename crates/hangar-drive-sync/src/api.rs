@@ -601,6 +601,60 @@ pub enum Warning {
         /// The open findings; the answer names exactly these.
         entries: Vec<GeneratedEntry>,
     },
+    /// Generated directories this device excluded without a question (the setting "exclude
+    /// generated folders automatically"), named once with "sync again" for each; `dismissSuspect`
+    /// acknowledges them. Information only: nothing is deleted anywhere.
+    #[serde(rename_all = "camelCase")]
+    GeneratedExcluded {
+        /// Warning ID.
+        id: String,
+        /// The folder.
+        folder_id: String,
+        /// Its name.
+        folder_name: String,
+        /// The exclusions not acknowledged yet; "sync again" takes their IDs.
+        entries: Vec<GeneratedEntry>,
+    },
+    /// The folder's ignore file changed: files that synced are no longer synced, or ignored ones
+    /// sync again (security review M1). Named until `dismissSuspect` acknowledges it.
+    #[serde(rename_all = "camelCase")]
+    IgnoreChanged {
+        /// Warning ID.
+        id: String,
+        /// The folder.
+        folder_id: String,
+        /// Its name.
+        folder_name: String,
+        /// The device that wrote it, when exactly one other device did; `None` for this device
+        /// or several.
+        device: Option<String>,
+        /// Files no longer synced.
+        ignored: u64,
+        /// Files that sync again, joined with this disk (a file that differs is kept as a
+        /// conflict copy).
+        freed: u64,
+    },
+    /// A change of the ignore file another device made waits on this device: it would take many
+    /// files off the sync, or one of its patterns matches practically everything. The old rules
+    /// hold until `resolveIgnoreChange` answers it.
+    #[serde(rename_all = "camelCase")]
+    IgnoreHeld {
+        /// Warning ID.
+        id: String,
+        /// The folder.
+        folder_id: String,
+        /// Its name.
+        folder_name: String,
+        /// The device that wrote it, when the verified timeline names exactly one.
+        device: Option<String>,
+        /// When that device was added to the account, from the verified device log (security
+        /// review L5); `None` without a device.
+        device_added: Option<Millis>,
+        /// Files it would take off the sync.
+        count: u64,
+        /// One of its patterns matches practically everything.
+        everything: bool,
+    },
 }
 
 /// What the question before syncing an excluded directory again names, and the state it is of.

@@ -861,6 +861,7 @@ describe("folders", () => {
       "Papierkorb",
       "Pausieren",
       "Ordnernummer anzeigen",
+      "Ignorier-Liste bearbeiten",
       "Auf diesem Gerät nicht mehr synchronisieren",
       "Auf allen Geräten löschen",
     ]);

@@ -25,6 +25,7 @@ const PRIORITY = [
   "suspect",
   "massDelete",
   "incomingDelete",
+  "ignoreHeld",
   "removedHeads",
   "removed",
   "removalReported",
@@ -42,9 +43,11 @@ const PRIORITY = [
   "serverLong",
   "recoveryPending",
   "foldersUnreadable",
+  "ignoreChanged",
   "conflicts",
   "names",
   "generated",
+  "generatedExcluded",
   "recoveryReminder",
 ] as const satisfies readonly ShownWarningKind[];
 
@@ -69,6 +72,8 @@ const QUIET: ReadonlySet<ShownWarningKind> = new Set([
   "conflicts",
   "names",
   "generated",
+  "generatedExcluded",
+  "ignoreChanged",
   "recoveryPending",
   "foldersUnreadable",
   "recoveryReminder",

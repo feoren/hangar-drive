@@ -659,6 +659,49 @@ const de = {
   "excluded.body":
     "Diese Ordner werden auf diesem Gerät nicht synchronisiert. Auf deinen anderen Geräten und auf dem Server bleiben sie, wie sie sind.",
   "excluded.include": "Wieder synchronisieren",
+  "folder.menu.ignoreFile": "Ignorier-Liste bearbeiten",
+  "ignoreFile.hint":
+    "Die Ignorier-Liste ist in deinem Texteditor offen. Was zu einer Zeile passt, synchronisiert keines deiner Geräte; was schon auf dem Server liegt, bleibt dort. Sobald du speicherst, gilt sie.",
+  "generatedExcluded.title.one": "{count} erzeugter Ordner in „{folder}“ ausgenommen",
+  "generatedExcluded.title.other": "{count} erzeugte Ordner in „{folder}“ ausgenommen",
+  "generatedExcluded.body":
+    "Auf diesem Gerät nicht synchronisiert: {names}. Programme legen sie bei Bedarf neu an. Auf deinen anderen Geräten und auf dem Server bleibt alles, wie es ist.",
+  "generatedExcluded.bodyMany":
+    "Auf diesem Gerät nicht synchronisiert, darunter {names}. Programme legen sie bei Bedarf neu an. Auf deinen anderen Geräten und auf dem Server bleibt alles, wie es ist.",
+  "generatedExcluded.ok": "Verstanden",
+  "ignoreChanged.title": "Ignorier-Liste von „{folder}“ geändert",
+  "ignoreChanged.ignored.one":
+    "{count} Datei wird ab jetzt nicht mehr synchronisiert; was auf dem Server liegt, bleibt dort.",
+  "ignoreChanged.ignored.other":
+    "{count} Dateien werden ab jetzt nicht mehr synchronisiert; was auf dem Server liegt, bleibt dort.",
+  "ignoreChanged.freed.one":
+    "{count} Datei wird wieder synchronisiert. Wo sich zwei Fassungen unterscheiden, bleiben beide erhalten.",
+  "ignoreChanged.freed.other":
+    "{count} Dateien werden wieder synchronisiert. Wo sich zwei Fassungen unterscheiden, bleiben beide erhalten.",
+  "ignoreChanged.device": "Geändert auf „{device}“.",
+  "ignoreChanged.rules":
+    "Für Dateien, die es schon gibt, ändert sich nichts. Neue Dateien, die zur Liste passen, werden nicht synchronisiert.",
+  "ignoreChanged.open": "Ignorier-Liste öffnen",
+  "ignoreChanged.ok": "Verstanden",
+  "ignoreHeld.title": "Neue Ignorier-Liste für „{folder}“ wartet",
+  "ignoreHeld.body.one":
+    "Damit würde {count} Datei auf diesem Gerät nicht mehr synchronisiert. Bis du entscheidest, gilt die bisherige Liste.",
+  "ignoreHeld.body.other":
+    "Damit würden {count} Dateien auf diesem Gerät nicht mehr synchronisiert. Bis du entscheidest, gilt die bisherige Liste.",
+  "ignoreHeld.everything":
+    "Damit würde praktisch nichts in diesem Ordner mehr synchronisiert. Bis du entscheidest, gilt die bisherige Liste.",
+  "ignoreHeld.keep": "Bisherige behalten",
+  "ignoreHeld.accept": "Übernehmen",
+  "ignoreHeld.kept": "Die bisherige Ignorier-Liste gilt wieder, auf allen deinen Geräten.",
+  "ignoreHeld.accepted": "Die neue Ignorier-Liste gilt jetzt auf diesem Gerät.",
+  "ignoreHeld.ask": "Neue Ignorier-Liste für „{folder}“ übernehmen?",
+  "ignoreHeld.askBody.one":
+    "{count} Datei wird dann auf diesem Gerät nicht mehr synchronisiert. Was auf dem Server liegt, bleibt dort.",
+  "ignoreHeld.askBody.other":
+    "{count} Dateien werden dann auf diesem Gerät nicht mehr synchronisiert. Was auf dem Server liegt, bleibt dort.",
+  "ignoreHeld.askEverything":
+    "Dann wird praktisch nichts in diesem Ordner mehr auf diesem Gerät synchronisiert. Was auf dem Server liegt, bleibt dort.",
+  "ignoreHeld.confirm": "Übernehmen",
   "excluded.included": "„{path}“ wird wieder synchronisiert.",
   "excluded.empty": "Hier ist kein Ordner ausgenommen.",
   "generated.allAnswered": "Alles beantwortet.",
@@ -1104,6 +1147,9 @@ const de = {
   "settings.autostart": "Beim Anmelden starten",
   "settings.autostartHelp": "Dann bleiben deine Ordner aktuell, ohne dass du daran denken musst.",
   "settings.showTraffic": "Netzwerkanzeige in der Kopfzeile",
+  "settings.autoExcludeGenerated": "Erzeugte Ordner automatisch ausnehmen",
+  "settings.autoExcludeGeneratedHelp":
+    "Etwa node_modules oder Python-Umgebungen, nur auf diesem Gerät. Aus: Du wirst jedes Mal gefragt.",
   "settings.autostart.offTitle": "{app} nicht mehr beim Anmelden starten?",
   "settings.autostart.offBody":
     "Dann bleiben deine Ordner nur aktuell, solange du {app} selbst öffnest.",
@@ -1846,6 +1892,49 @@ const en: Dictionary = {
   "excluded.body":
     "These folders are not synced on this device. On your other devices and on the server they stay as they are.",
   "excluded.include": "Sync again",
+  "folder.menu.ignoreFile": "Edit ignore list",
+  "ignoreFile.hint":
+    "The ignore list is open in your text editor. Whatever matches a line is not synced by any of your devices; what is on the server already stays there. It applies as soon as you save.",
+  "generatedExcluded.title.one": "{count} generated folder in “{folder}” excluded",
+  "generatedExcluded.title.other": "{count} generated folders in “{folder}” excluded",
+  "generatedExcluded.body":
+    "Not synced on this device: {names}. Programs create them again when needed. On your other devices and on the server everything stays as it is.",
+  "generatedExcluded.bodyMany":
+    "Not synced on this device, among them {names}. Programs create them again when needed. On your other devices and on the server everything stays as it is.",
+  "generatedExcluded.ok": "Got it",
+  "ignoreChanged.title": "Ignore list of “{folder}” changed",
+  "ignoreChanged.ignored.one":
+    "{count} file is no longer synced from now on; what is on the server stays there.",
+  "ignoreChanged.ignored.other":
+    "{count} files are no longer synced from now on; what is on the server stays there.",
+  "ignoreChanged.freed.one":
+    "{count} file is synced again. Where two versions differ, both are kept.",
+  "ignoreChanged.freed.other":
+    "{count} files are synced again. Where two versions differ, both are kept.",
+  "ignoreChanged.device": "Changed on “{device}”.",
+  "ignoreChanged.rules":
+    "Nothing changes for the files that are there. New files that match the list are not synced.",
+  "ignoreChanged.open": "Open ignore list",
+  "ignoreChanged.ok": "Got it",
+  "ignoreHeld.title": "New ignore list for “{folder}” is waiting",
+  "ignoreHeld.body.one":
+    "It would stop syncing {count} file on this device. Until you decide, the previous one applies.",
+  "ignoreHeld.body.other":
+    "It would stop syncing {count} files on this device. Until you decide, the previous one applies.",
+  "ignoreHeld.everything":
+    "It would stop syncing practically everything in this folder. Until you decide, the previous one applies.",
+  "ignoreHeld.keep": "Keep previous",
+  "ignoreHeld.accept": "Apply",
+  "ignoreHeld.kept": "The previous ignore list applies again, on all your devices.",
+  "ignoreHeld.accepted": "The new ignore list now applies on this device.",
+  "ignoreHeld.ask": "Apply the new ignore list for “{folder}”?",
+  "ignoreHeld.askBody.one":
+    "{count} file will then no longer be synced on this device. What is on the server stays there.",
+  "ignoreHeld.askBody.other":
+    "{count} files will then no longer be synced on this device. What is on the server stays there.",
+  "ignoreHeld.askEverything":
+    "Then practically nothing in this folder is synced on this device any more. What is on the server stays there.",
+  "ignoreHeld.confirm": "Apply",
   "excluded.included": "“{path}” is synced again.",
   "excluded.empty": "No folder is excluded here.",
   "generated.allAnswered": "All answered.",
@@ -2277,6 +2366,9 @@ const en: Dictionary = {
   "settings.autostart": "Start at sign-in",
   "settings.autostartHelp": "Keeps your folders up to date without you having to think of it.",
   "settings.showTraffic": "Network activity in the header",
+  "settings.autoExcludeGenerated": "Exclude generated folders automatically",
+  "settings.autoExcludeGeneratedHelp":
+    "Such as node_modules or Python environments, on this device only. Off: you are asked every time.",
   "settings.autostart.offTitle": "Stop starting {app} at sign-in?",
   "settings.autostart.offBody":
     "Your folders then stay up to date only while you open {app} yourself.",
@@ -2991,6 +3083,49 @@ const el: Dictionary = {
   "excluded.body":
     "Αυτοί οι φάκελοι δεν συγχρονίζονται σε αυτή τη συσκευή. Στις άλλες συσκευές σου και στον διακομιστή μένουν ως έχουν.",
   "excluded.include": "Ξανά συγχρονισμός",
+  "folder.menu.ignoreFile": "Επεξεργασία λίστας παράβλεψης",
+  "ignoreFile.hint":
+    "Η λίστα παράβλεψης είναι ανοιχτή στον επεξεργαστή κειμένου σου. Ό,τι ταιριάζει με μια γραμμή δεν συγχρονίζεται σε καμία συσκευή σου. Ό,τι υπάρχει ήδη στον διακομιστή μένει εκεί. Ισχύει μόλις την αποθηκεύσεις.",
+  "generatedExcluded.title.one": "{count} παραγόμενος φάκελος στο «{folder}» εξαιρέθηκε",
+  "generatedExcluded.title.other": "{count} παραγόμενοι φάκελοι στο «{folder}» εξαιρέθηκαν",
+  "generatedExcluded.body":
+    "Δεν συγχρονίζονται σε αυτή τη συσκευή: {names}. Τα προγράμματα τους δημιουργούν ξανά όταν χρειάζεται. Στις άλλες συσκευές σου και στον διακομιστή όλα μένουν ως έχουν.",
+  "generatedExcluded.bodyMany":
+    "Δεν συγχρονίζονται σε αυτή τη συσκευή, ανάμεσά τους {names}. Τα προγράμματα τους δημιουργούν ξανά όταν χρειάζεται. Στις άλλες συσκευές σου και στον διακομιστή όλα μένουν ως έχουν.",
+  "generatedExcluded.ok": "Εντάξει",
+  "ignoreChanged.title": "Η λίστα παράβλεψης του «{folder}» άλλαξε",
+  "ignoreChanged.ignored.one":
+    "{count} αρχείο δεν συγχρονίζεται πλέον. Ό,τι υπάρχει στον διακομιστή μένει εκεί.",
+  "ignoreChanged.ignored.other":
+    "{count} αρχεία δεν συγχρονίζονται πλέον. Ό,τι υπάρχει στον διακομιστή μένει εκεί.",
+  "ignoreChanged.freed.one":
+    "{count} αρχείο συγχρονίζεται ξανά. Όπου δύο εκδόσεις διαφέρουν, κρατιούνται και οι δύο.",
+  "ignoreChanged.freed.other":
+    "{count} αρχεία συγχρονίζονται ξανά. Όπου δύο εκδόσεις διαφέρουν, κρατιούνται και οι δύο.",
+  "ignoreChanged.device": "Άλλαξε στη συσκευή «{device}».",
+  "ignoreChanged.rules":
+    "Για τα αρχεία που υπάρχουν ήδη δεν αλλάζει τίποτα. Νέα αρχεία που ταιριάζουν με τη λίστα δεν συγχρονίζονται.",
+  "ignoreChanged.open": "Άνοιγμα λίστας παράβλεψης",
+  "ignoreChanged.ok": "Εντάξει",
+  "ignoreHeld.title": "Νέα λίστα παράβλεψης για το «{folder}» σε αναμονή",
+  "ignoreHeld.body.one":
+    "Θα σταματούσε τον συγχρονισμό {count} αρχείου σε αυτή τη συσκευή. Μέχρι να αποφασίσεις, ισχύει η προηγούμενη.",
+  "ignoreHeld.body.other":
+    "Θα σταματούσε τον συγχρονισμό {count} αρχείων σε αυτή τη συσκευή. Μέχρι να αποφασίσεις, ισχύει η προηγούμενη.",
+  "ignoreHeld.everything":
+    "Θα σταματούσε τον συγχρονισμό σχεδόν όλων σε αυτόν τον φάκελο. Μέχρι να αποφασίσεις, ισχύει η προηγούμενη.",
+  "ignoreHeld.keep": "Διατήρηση προηγούμενης",
+  "ignoreHeld.accept": "Εφαρμογή",
+  "ignoreHeld.kept": "Η προηγούμενη λίστα παράβλεψης ισχύει ξανά, σε όλες τις συσκευές σου.",
+  "ignoreHeld.accepted": "Η νέα λίστα παράβλεψης ισχύει τώρα σε αυτή τη συσκευή.",
+  "ignoreHeld.ask": "Εφαρμογή της νέας λίστας παράβλεψης για το «{folder}»;",
+  "ignoreHeld.askBody.one":
+    "Τότε {count} αρχείο δεν θα συγχρονίζεται πλέον σε αυτή τη συσκευή. Ό,τι υπάρχει στον διακομιστή μένει εκεί.",
+  "ignoreHeld.askBody.other":
+    "Τότε {count} αρχεία δεν θα συγχρονίζονται πλέον σε αυτή τη συσκευή. Ό,τι υπάρχει στον διακομιστή μένει εκεί.",
+  "ignoreHeld.askEverything":
+    "Τότε σχεδόν τίποτα σε αυτόν τον φάκελο δεν θα συγχρονίζεται πλέον σε αυτή τη συσκευή. Ό,τι υπάρχει στον διακομιστή μένει εκεί.",
+  "ignoreHeld.confirm": "Εφαρμογή",
   "excluded.included": "Το «{path}» συγχρονίζεται ξανά.",
   "excluded.empty": "Κανένας φάκελος δεν εξαιρείται εδώ.",
   "generated.allAnswered": "Όλα απαντήθηκαν.",
@@ -3435,6 +3570,9 @@ const el: Dictionary = {
   "settings.autostartHelp":
     "Κρατά τους φακέλους σου ενημερωμένους χωρίς να χρειάζεται να το σκέφτεσαι.",
   "settings.showTraffic": "Δραστηριότητα δικτύου στην κεφαλίδα",
+  "settings.autoExcludeGenerated": "Αυτόματη εξαίρεση παραγόμενων φακέλων",
+  "settings.autoExcludeGeneratedHelp":
+    "Όπως node_modules ή περιβάλλοντα Python, μόνο σε αυτή τη συσκευή. Ανενεργό: θα ερωτάσαι κάθε φορά.",
   "settings.autostart.offTitle": "Να μην ξεκινά πλέον το {app} κατά τη σύνδεση;",
   "settings.autostart.offBody":
     "Τότε οι φάκελοί σου μένουν ενημερωμένοι μόνο όσο ανοίγεις μόνος σου το {app}.",
@@ -4199,6 +4337,58 @@ const es: Dictionary = {
   "excluded.body":
     "Estas carpetas no se sincronizan en este dispositivo. En tus otros dispositivos y en el servidor quedan como están.",
   "excluded.include": "Volver a sincronizar",
+  "folder.menu.ignoreFile": "Editar lista de exclusión",
+  "ignoreFile.hint":
+    "La lista de exclusión está abierta en tu editor de texto. Lo que coincida con una línea no se sincroniza en ninguno de tus dispositivos; lo que ya está en el servidor se queda allí. Se aplica en cuanto guardas.",
+  "generatedExcluded.title.one": "{count} carpeta generada excluida en «{folder}»",
+  "generatedExcluded.title.many": "{count} de carpetas generadas excluidas en «{folder}»",
+  "generatedExcluded.title.other": "{count} carpetas generadas excluidas en «{folder}»",
+  "generatedExcluded.body":
+    "No se sincronizan en este dispositivo: {names}. Los programas las vuelven a crear cuando hace falta. En tus otros dispositivos y en el servidor todo queda como está.",
+  "generatedExcluded.bodyMany":
+    "No se sincronizan en este dispositivo, entre ellas {names}. Los programas las vuelven a crear cuando hace falta. En tus otros dispositivos y en el servidor todo queda como está.",
+  "generatedExcluded.ok": "Entendido",
+  "ignoreChanged.title": "La lista de exclusión de «{folder}» ha cambiado",
+  "ignoreChanged.ignored.one":
+    "{count} archivo deja de sincronizarse; lo que está en el servidor se queda allí.",
+  "ignoreChanged.ignored.many":
+    "{count} de archivos dejan de sincronizarse; lo que está en el servidor se queda allí.",
+  "ignoreChanged.ignored.other":
+    "{count} archivos dejan de sincronizarse; lo que está en el servidor se queda allí.",
+  "ignoreChanged.freed.one":
+    "{count} archivo vuelve a sincronizarse. Donde dos versiones difieren, se conservan ambas.",
+  "ignoreChanged.freed.many":
+    "{count} de archivos vuelven a sincronizarse. Donde dos versiones difieren, se conservan ambas.",
+  "ignoreChanged.freed.other":
+    "{count} archivos vuelven a sincronizarse. Donde dos versiones difieren, se conservan ambas.",
+  "ignoreChanged.device": "Cambiada en «{device}».",
+  "ignoreChanged.rules":
+    "Para los archivos que ya existen no cambia nada. Los archivos nuevos que coincidan con la lista no se sincronizan.",
+  "ignoreChanged.open": "Abrir lista de exclusión",
+  "ignoreChanged.ok": "Entendido",
+  "ignoreHeld.title": "Una nueva lista de exclusión para «{folder}» está esperando",
+  "ignoreHeld.body.one":
+    "Dejaría de sincronizar {count} archivo en este dispositivo. Hasta que decidas, se aplica la anterior.",
+  "ignoreHeld.body.many":
+    "Dejaría de sincronizar {count} de archivos en este dispositivo. Hasta que decidas, se aplica la anterior.",
+  "ignoreHeld.body.other":
+    "Dejaría de sincronizar {count} archivos en este dispositivo. Hasta que decidas, se aplica la anterior.",
+  "ignoreHeld.everything":
+    "Dejaría de sincronizar prácticamente todo en esta carpeta. Hasta que decidas, se aplica la anterior.",
+  "ignoreHeld.keep": "Mantener la anterior",
+  "ignoreHeld.accept": "Aplicar",
+  "ignoreHeld.kept": "La lista de exclusión anterior vuelve a aplicarse en todos tus dispositivos.",
+  "ignoreHeld.accepted": "La nueva lista de exclusión ya se aplica en este dispositivo.",
+  "ignoreHeld.ask": "¿Aplicar la nueva lista de exclusión para «{folder}»?",
+  "ignoreHeld.askBody.one":
+    "Entonces {count} archivo dejará de sincronizarse en este dispositivo. Lo que está en el servidor se queda allí.",
+  "ignoreHeld.askBody.many":
+    "Entonces {count} de archivos dejarán de sincronizarse en este dispositivo. Lo que está en el servidor se queda allí.",
+  "ignoreHeld.askBody.other":
+    "Entonces {count} archivos dejarán de sincronizarse en este dispositivo. Lo que está en el servidor se queda allí.",
+  "ignoreHeld.askEverything":
+    "Entonces prácticamente nada de esta carpeta se sincronizará en este dispositivo. Lo que está en el servidor se queda allí.",
+  "ignoreHeld.confirm": "Aplicar",
   "excluded.included": "«{path}» se vuelve a sincronizar.",
   "excluded.empty": "Aquí no hay ninguna carpeta excluida.",
   "generated.allAnswered": "Todo respondido.",
@@ -4675,6 +4865,9 @@ const es: Dictionary = {
   "settings.autostart": "Iniciar al iniciar sesión",
   "settings.autostartHelp": "Mantiene tus carpetas al día sin que tengas que acordarte.",
   "settings.showTraffic": "Actividad de red en la cabecera",
+  "settings.autoExcludeGenerated": "Excluir carpetas generadas automáticamente",
+  "settings.autoExcludeGeneratedHelp":
+    "Como node_modules o entornos de Python, solo en este dispositivo. Desactivado: se te pregunta cada vez.",
   "settings.autostart.offTitle": "¿Dejar de iniciar {app} al iniciar sesión?",
   "settings.autostart.offBody":
     "Así tus carpetas solo estarán al día mientras abras {app} tú mismo.",
@@ -5431,6 +5624,58 @@ const fr: Dictionary = {
   "excluded.body":
     "Ces dossiers ne sont pas synchronisés sur cet appareil. Sur tes autres appareils et sur le serveur, ils restent tels quels.",
   "excluded.include": "Synchroniser à nouveau",
+  "folder.menu.ignoreFile": "Modifier la liste d’exclusion",
+  "ignoreFile.hint":
+    "La liste d’exclusion est ouverte dans ton éditeur de texte. Ce qui correspond à une ligne n’est synchronisé sur aucun de tes appareils. Ce qui est déjà sur le serveur y reste. Elle s’applique dès que tu enregistres.",
+  "generatedExcluded.title.one": "{count} dossier généré exclu dans « {folder} »",
+  "generatedExcluded.title.many": "{count} de dossiers générés exclus dans « {folder} »",
+  "generatedExcluded.title.other": "{count} dossiers générés exclus dans « {folder} »",
+  "generatedExcluded.body":
+    "Non synchronisés sur cet appareil : {names}. Des programmes les recréent au besoin. Sur tes autres appareils et sur le serveur, rien ne change.",
+  "generatedExcluded.bodyMany":
+    "Non synchronisés sur cet appareil, dont {names}. Des programmes les recréent au besoin. Sur tes autres appareils et sur le serveur, rien ne change.",
+  "generatedExcluded.ok": "Compris",
+  "ignoreChanged.title": "La liste d’exclusion de « {folder} » a changé",
+  "ignoreChanged.ignored.one":
+    "{count} fichier n’est plus synchronisé ; ce qui est sur le serveur y reste.",
+  "ignoreChanged.ignored.many":
+    "{count} de fichiers ne sont plus synchronisés ; ce qui est sur le serveur y reste.",
+  "ignoreChanged.ignored.other":
+    "{count} fichiers ne sont plus synchronisés ; ce qui est sur le serveur y reste.",
+  "ignoreChanged.freed.one":
+    "{count} fichier est de nouveau synchronisé. Là où deux versions diffèrent, les deux sont conservées.",
+  "ignoreChanged.freed.many":
+    "{count} de fichiers sont de nouveau synchronisés. Là où deux versions diffèrent, les deux sont conservées.",
+  "ignoreChanged.freed.other":
+    "{count} fichiers sont de nouveau synchronisés. Là où deux versions diffèrent, les deux sont conservées.",
+  "ignoreChanged.device": "Modifiée sur « {device} ».",
+  "ignoreChanged.rules":
+    "Rien ne change pour les fichiers qui existent déjà. Les nouveaux fichiers qui correspondent à la liste ne sont pas synchronisés.",
+  "ignoreChanged.open": "Ouvrir la liste d’exclusion",
+  "ignoreChanged.ok": "Compris",
+  "ignoreHeld.title": "Une nouvelle liste d’exclusion pour « {folder} » attend",
+  "ignoreHeld.body.one":
+    "Elle arrêterait la synchronisation de {count} fichier sur cet appareil. Tant que tu n’as pas décidé, l’ancienne s’applique.",
+  "ignoreHeld.body.many":
+    "Elle arrêterait la synchronisation de {count} de fichiers sur cet appareil. Tant que tu n’as pas décidé, l’ancienne s’applique.",
+  "ignoreHeld.body.other":
+    "Elle arrêterait la synchronisation de {count} fichiers sur cet appareil. Tant que tu n’as pas décidé, l’ancienne s’applique.",
+  "ignoreHeld.everything":
+    "Elle arrêterait la synchronisation de presque tout ce dossier. Tant que tu n’as pas décidé, l’ancienne s’applique.",
+  "ignoreHeld.keep": "Garder l’ancienne",
+  "ignoreHeld.accept": "Appliquer",
+  "ignoreHeld.kept": "L’ancienne liste d’exclusion s’applique de nouveau, sur tous tes appareils.",
+  "ignoreHeld.accepted": "La nouvelle liste d’exclusion s’applique maintenant sur cet appareil.",
+  "ignoreHeld.ask": "Appliquer la nouvelle liste d’exclusion pour « {folder} » ?",
+  "ignoreHeld.askBody.one":
+    "{count} fichier ne sera alors plus synchronisé sur cet appareil. Ce qui est sur le serveur y reste.",
+  "ignoreHeld.askBody.many":
+    "{count} de fichiers ne seront alors plus synchronisés sur cet appareil. Ce qui est sur le serveur y reste.",
+  "ignoreHeld.askBody.other":
+    "{count} fichiers ne seront alors plus synchronisés sur cet appareil. Ce qui est sur le serveur y reste.",
+  "ignoreHeld.askEverything":
+    "Presque rien de ce dossier ne sera alors plus synchronisé sur cet appareil. Ce qui est sur le serveur y reste.",
+  "ignoreHeld.confirm": "Appliquer",
   "excluded.included": "« {path} » est de nouveau synchronisé.",
   "excluded.empty": "Aucun dossier n’est exclu ici.",
   "generated.allAnswered": "Tu as répondu pour tous les dossiers.",
@@ -5912,6 +6157,9 @@ const fr: Dictionary = {
   "settings.autostart": "Démarrer à l’ouverture de session",
   "settings.autostartHelp": "Garde tes dossiers à jour sans que tu aies à y penser.",
   "settings.showTraffic": "Activité réseau dans l’en-tête",
+  "settings.autoExcludeGenerated": "Exclure automatiquement les dossiers générés",
+  "settings.autoExcludeGeneratedHelp":
+    "Comme node_modules ou les environnements Python, sur cet appareil uniquement. Désactivé : la question est posée à chaque fois.",
   "settings.autostart.offTitle": "Ne plus démarrer {app} à l’ouverture de session ?",
   "settings.autostart.offBody":
     "Tes dossiers ne restent alors à jour que lorsque tu ouvres {app} toi-même.",
@@ -6676,6 +6924,58 @@ const it: Dictionary = {
   "excluded.body":
     "Queste cartelle non vengono sincronizzate su questo dispositivo. Sugli altri tuoi dispositivi e sul server restano come sono.",
   "excluded.include": "Sincronizza di nuovo",
+  "folder.menu.ignoreFile": "Modifica elenco da ignorare",
+  "ignoreFile.hint":
+    "L’elenco da ignorare è aperto nel tuo editor di testo. Ciò che corrisponde a una riga non viene sincronizzato su nessuno dei tuoi dispositivi; ciò che è già sul server resta lì. Vale appena salvi.",
+  "generatedExcluded.title.one": "{count} cartella generata esclusa in «{folder}»",
+  "generatedExcluded.title.many": "{count} di cartelle generate escluse in «{folder}»",
+  "generatedExcluded.title.other": "{count} cartelle generate escluse in «{folder}»",
+  "generatedExcluded.body":
+    "Non sincronizzate su questo dispositivo: {names}. I programmi le ricreano quando servono. Sugli altri tuoi dispositivi e sul server tutto resta com’è.",
+  "generatedExcluded.bodyMany":
+    "Non sincronizzate su questo dispositivo, tra cui {names}. I programmi le ricreano quando servono. Sugli altri tuoi dispositivi e sul server tutto resta com’è.",
+  "generatedExcluded.ok": "Ho capito",
+  "ignoreChanged.title": "L’elenco da ignorare di «{folder}» è cambiato",
+  "ignoreChanged.ignored.one":
+    "{count} file non viene più sincronizzato; ciò che è sul server resta lì.",
+  "ignoreChanged.ignored.many":
+    "{count} di file non vengono più sincronizzati; ciò che è sul server resta lì.",
+  "ignoreChanged.ignored.other":
+    "{count} file non vengono più sincronizzati; ciò che è sul server resta lì.",
+  "ignoreChanged.freed.one":
+    "{count} file viene di nuovo sincronizzato. Dove due versioni differiscono, si conservano entrambe.",
+  "ignoreChanged.freed.many":
+    "{count} di file vengono di nuovo sincronizzati. Dove due versioni differiscono, si conservano entrambe.",
+  "ignoreChanged.freed.other":
+    "{count} file vengono di nuovo sincronizzati. Dove due versioni differiscono, si conservano entrambe.",
+  "ignoreChanged.device": "Modificato su «{device}».",
+  "ignoreChanged.rules":
+    "Per i file che esistono già non cambia nulla. I nuovi file che corrispondono all’elenco non vengono sincronizzati.",
+  "ignoreChanged.open": "Apri elenco da ignorare",
+  "ignoreChanged.ok": "Ho capito",
+  "ignoreHeld.title": "Un nuovo elenco da ignorare per «{folder}» è in attesa",
+  "ignoreHeld.body.one":
+    "Smetterebbe di sincronizzare {count} file su questo dispositivo. Finché non decidi, vale quello precedente.",
+  "ignoreHeld.body.many":
+    "Smetterebbe di sincronizzare {count} di file su questo dispositivo. Finché non decidi, vale quello precedente.",
+  "ignoreHeld.body.other":
+    "Smetterebbe di sincronizzare {count} file su questo dispositivo. Finché non decidi, vale quello precedente.",
+  "ignoreHeld.everything":
+    "Smetterebbe di sincronizzare praticamente tutto in questa cartella. Finché non decidi, vale quello precedente.",
+  "ignoreHeld.keep": "Mantieni il precedente",
+  "ignoreHeld.accept": "Applica",
+  "ignoreHeld.kept": "L’elenco da ignorare precedente vale di nuovo, su tutti i tuoi dispositivi.",
+  "ignoreHeld.accepted": "Il nuovo elenco da ignorare ora vale su questo dispositivo.",
+  "ignoreHeld.ask": "Applicare il nuovo elenco da ignorare per «{folder}»?",
+  "ignoreHeld.askBody.one":
+    "{count} file non verrà più sincronizzato su questo dispositivo. Ciò che è sul server resta lì.",
+  "ignoreHeld.askBody.many":
+    "{count} di file non verranno più sincronizzati su questo dispositivo. Ciò che è sul server resta lì.",
+  "ignoreHeld.askBody.other":
+    "{count} file non verranno più sincronizzati su questo dispositivo. Ciò che è sul server resta lì.",
+  "ignoreHeld.askEverything":
+    "Allora praticamente nulla di questa cartella verrà più sincronizzato su questo dispositivo. Ciò che è sul server resta lì.",
+  "ignoreHeld.confirm": "Applica",
   "excluded.included": "«{path}» viene di nuovo sincronizzata.",
   "excluded.empty": "Qui nessuna cartella è esclusa.",
   "generated.allAnswered": "Tutto risposto.",
@@ -7161,6 +7461,9 @@ const it: Dictionary = {
   "settings.autostart": "Avvia all’accesso",
   "settings.autostartHelp": "Tiene aggiornate le tue cartelle senza che tu ci debba pensare.",
   "settings.showTraffic": "Attività di rete nell’intestazione",
+  "settings.autoExcludeGenerated": "Escludi automaticamente le cartelle generate",
+  "settings.autoExcludeGeneratedHelp":
+    "Come node_modules o ambienti Python, solo su questo dispositivo. Disattivato: ti viene chiesto ogni volta.",
   "settings.autostart.offTitle": "Non avviare più {app} all’accesso?",
   "settings.autostart.offBody":
     "Le tue cartelle restano aggiornate solo quando apri {app} tu stesso.",
@@ -7837,6 +8140,40 @@ const ja: Dictionary = {
   "excluded.body":
     "これらのフォルダーはこのデバイスでは同期されません。ほかのデバイスとサーバーではそのまま残ります。",
   "excluded.include": "再び同期",
+  "folder.menu.ignoreFile": "無視リストを編集",
+  "ignoreFile.hint":
+    "無視リストがテキストエディターで開いています。いずれかの行に一致するものは、どのデバイスでも同期されません。サーバーにすでにあるものはそのまま残ります。保存するとすぐに適用されます。",
+  "generatedExcluded.title.other": "「{folder}」の生成されたフォルダー {count} 個を除外しました",
+  "generatedExcluded.body":
+    "このデバイスで同期しないもの：{names}。これらは必要に応じてプログラムが再作成します。ほかのデバイスとサーバーでは何も変わりません。",
+  "generatedExcluded.bodyMany":
+    "このデバイスで同期しないもの（{names} など）。これらは必要に応じてプログラムが再作成します。ほかのデバイスとサーバーでは何も変わりません。",
+  "generatedExcluded.ok": "了解",
+  "ignoreChanged.title": "「{folder}」の無視リストが変更されました",
+  "ignoreChanged.ignored.other":
+    "{count} 個のファイルは今後同期されません。サーバーにあるものはそのまま残ります。",
+  "ignoreChanged.freed.other":
+    "{count} 個のファイルが再び同期されます。2 つの版が異なる場合は、両方とも残ります。",
+  "ignoreChanged.device": "「{device}」で変更されました。",
+  "ignoreChanged.rules":
+    "既存のファイルについては何も変わりません。リストに一致する新しいファイルは同期されません。",
+  "ignoreChanged.open": "無視リストを開く",
+  "ignoreChanged.ok": "了解",
+  "ignoreHeld.title": "「{folder}」の新しい無視リストが待機中です",
+  "ignoreHeld.body.other":
+    "適用すると、このデバイスで {count} 個のファイルが同期されなくなります。決めるまでは以前のリストが適用されます。",
+  "ignoreHeld.everything":
+    "適用すると、このフォルダーのほぼすべてが同期されなくなります。決めるまでは以前のリストが適用されます。",
+  "ignoreHeld.keep": "以前のリストを残す",
+  "ignoreHeld.accept": "適用",
+  "ignoreHeld.kept": "以前の無視リストが、すべてのデバイスで再び適用されます。",
+  "ignoreHeld.accepted": "新しい無視リストがこのデバイスで適用されました。",
+  "ignoreHeld.ask": "「{folder}」の新しい無視リストを適用しますか？",
+  "ignoreHeld.askBody.other":
+    "このデバイスでは {count} 個のファイルが同期されなくなります。サーバーにあるものはそのまま残ります。",
+  "ignoreHeld.askEverything":
+    "このデバイスでは、このフォルダーのほぼすべてが同期されなくなります。サーバーにあるものはそのまま残ります。",
+  "ignoreHeld.confirm": "適用",
   "excluded.included": "「{path}」を再び同期します。",
   "excluded.empty": "ここで除外しているフォルダーはありません。",
   "generated.allAnswered": "すべて回答しました。",
@@ -8231,6 +8568,9 @@ const ja: Dictionary = {
   "settings.autostart": "サインイン時に起動",
   "settings.autostartHelp": "意識しなくてもフォルダーが常に最新の状態になります。",
   "settings.showTraffic": "ヘッダーにネットワークの状況を表示",
+  "settings.autoExcludeGenerated": "生成されたフォルダーを自動で除外",
+  "settings.autoExcludeGeneratedHelp":
+    "node_modules や Python 環境など。このデバイスのみです。オフにすると毎回確認します。",
   "settings.autostart.offTitle": "サインイン時に {app} を起動しないようにしますか？",
   "settings.autostart.offBody":
     "その場合、フォルダーが最新になるのは自分で {app} を開いている間だけです。",
@@ -9037,6 +9377,68 @@ const pl: Dictionary = {
   "excluded.body":
     "Te foldery nie są synchronizowane na tym urządzeniu. Na innych urządzeniach i na serwerze zostają bez zmian.",
   "excluded.include": "Synchronizuj ponownie",
+  "folder.menu.ignoreFile": "Edytuj listę ignorowanych",
+  "ignoreFile.hint":
+    "Lista ignorowanych jest otwarta w edytorze tekstu. To, co pasuje do którejś linii, nie jest synchronizowane na żadnym z twoich urządzeń; to, co już jest na serwerze, tam zostaje. Obowiązuje od razu po zapisaniu.",
+  "generatedExcluded.title.one": "Wykluczono {count} generowany folder w „{folder}”",
+  "generatedExcluded.title.few": "Wykluczono {count} generowane foldery w „{folder}”",
+  "generatedExcluded.title.many": "Wykluczono {count} generowanych folderów w „{folder}”",
+  "generatedExcluded.title.other": "Wykluczono {count} generowanego folderu w „{folder}”",
+  "generatedExcluded.body":
+    "Niesynchronizowane na tym urządzeniu: {names}. Programy tworzą je ponownie w razie potrzeby. Na innych urządzeniach i na serwerze wszystko zostaje bez zmian.",
+  "generatedExcluded.bodyMany":
+    "Niesynchronizowane na tym urządzeniu, w tym {names}. Programy tworzą je ponownie w razie potrzeby. Na innych urządzeniach i na serwerze wszystko zostaje bez zmian.",
+  "generatedExcluded.ok": "Rozumiem",
+  "ignoreChanged.title": "Lista ignorowanych folderu „{folder}” się zmieniła",
+  "ignoreChanged.ignored.one":
+    "{count} plik nie będzie już synchronizowany; to, co jest na serwerze, tam zostaje.",
+  "ignoreChanged.ignored.few":
+    "{count} pliki nie będą już synchronizowane; to, co jest na serwerze, tam zostaje.",
+  "ignoreChanged.ignored.many":
+    "{count} plików nie będzie już synchronizowanych; to, co jest na serwerze, tam zostaje.",
+  "ignoreChanged.ignored.other":
+    "{count} pliku nie będzie już synchronizowane; to, co jest na serwerze, tam zostaje.",
+  "ignoreChanged.freed.one":
+    "{count} plik jest znowu synchronizowany. Gdzie dwie wersje się różnią, zostają obie.",
+  "ignoreChanged.freed.few":
+    "{count} pliki są znowu synchronizowane. Gdzie dwie wersje się różnią, zostają obie.",
+  "ignoreChanged.freed.many":
+    "{count} plików jest znowu synchronizowanych. Gdzie dwie wersje się różnią, zostają obie.",
+  "ignoreChanged.freed.other":
+    "{count} pliku jest znowu synchronizowane. Gdzie dwie wersje się różnią, zostają obie.",
+  "ignoreChanged.device": "Zmieniono na urządzeniu „{device}”.",
+  "ignoreChanged.rules":
+    "Dla plików, które już są, nic się nie zmienia. Nowe pliki pasujące do listy nie są synchronizowane.",
+  "ignoreChanged.open": "Otwórz listę ignorowanych",
+  "ignoreChanged.ok": "Rozumiem",
+  "ignoreHeld.title": "Nowa lista ignorowanych dla „{folder}” czeka",
+  "ignoreHeld.body.one":
+    "Wyłączyłaby synchronizację {count} pliku na tym urządzeniu. Dopóki nie zdecydujesz, obowiązuje poprzednia.",
+  "ignoreHeld.body.few":
+    "Wyłączyłaby synchronizację {count} plików na tym urządzeniu. Dopóki nie zdecydujesz, obowiązuje poprzednia.",
+  "ignoreHeld.body.many":
+    "Wyłączyłaby synchronizację {count} plików na tym urządzeniu. Dopóki nie zdecydujesz, obowiązuje poprzednia.",
+  "ignoreHeld.body.other":
+    "Wyłączyłaby synchronizację {count} pliku na tym urządzeniu. Dopóki nie zdecydujesz, obowiązuje poprzednia.",
+  "ignoreHeld.everything":
+    "Wyłączyłaby synchronizację niemal wszystkiego w tym folderze. Dopóki nie zdecydujesz, obowiązuje poprzednia.",
+  "ignoreHeld.keep": "Zachowaj poprzednią",
+  "ignoreHeld.accept": "Zastosuj",
+  "ignoreHeld.kept":
+    "Poprzednia lista ignorowanych znowu obowiązuje na wszystkich twoich urządzeniach.",
+  "ignoreHeld.accepted": "Nowa lista ignorowanych obowiązuje teraz na tym urządzeniu.",
+  "ignoreHeld.ask": "Zastosować nową listę ignorowanych dla „{folder}”?",
+  "ignoreHeld.askBody.one":
+    "{count} plik nie będzie wtedy synchronizowany na tym urządzeniu. To, co jest na serwerze, tam zostaje.",
+  "ignoreHeld.askBody.few":
+    "{count} pliki nie będą wtedy synchronizowane na tym urządzeniu. To, co jest na serwerze, tam zostaje.",
+  "ignoreHeld.askBody.many":
+    "{count} plików nie będzie wtedy synchronizowanych na tym urządzeniu. To, co jest na serwerze, tam zostaje.",
+  "ignoreHeld.askBody.other":
+    "{count} pliku nie będzie wtedy synchronizowane na tym urządzeniu. To, co jest na serwerze, tam zostaje.",
+  "ignoreHeld.askEverything":
+    "Wtedy niemal nic z tego folderu nie będzie synchronizowane na tym urządzeniu. To, co jest na serwerze, tam zostaje.",
+  "ignoreHeld.confirm": "Zastosuj",
   "excluded.included": "„{path}” jest znowu synchronizowany.",
   "excluded.empty": "Nie wykluczono tu żadnego folderu.",
   "generated.allAnswered": "Odpowiedziano na wszystko.",
@@ -9560,6 +9962,9 @@ const pl: Dictionary = {
   "settings.autostart": "Uruchamiaj po zalogowaniu",
   "settings.autostartHelp": "Twoje foldery są aktualne, a ty nie musisz o tym pamiętać.",
   "settings.showTraffic": "Aktywność sieci w nagłówku",
+  "settings.autoExcludeGenerated": "Automatycznie wykluczaj generowane foldery",
+  "settings.autoExcludeGeneratedHelp":
+    "Np. node_modules lub środowiska Pythona, tylko na tym urządzeniu. Wyłączone: pytanie za każdym razem.",
   "settings.autostart.offTitle": "Nie uruchamiać już {app} po zalogowaniu?",
   "settings.autostart.offBody":
     "Wtedy twoje foldery są aktualne tylko wtedy, gdy sam otworzysz {app}.",
@@ -10324,6 +10729,58 @@ const pt: Dictionary = {
   "excluded.body":
     "Estas pastas não são sincronizadas neste dispositivo. Nos seus outros dispositivos e no servidor elas ficam como estão.",
   "excluded.include": "Sincronizar de novo",
+  "folder.menu.ignoreFile": "Editar lista de ignorados",
+  "ignoreFile.hint":
+    "A lista de ignorados está aberta no seu editor de texto. O que corresponder a uma linha não é sincronizado em nenhum dos seus dispositivos; o que já está no servidor fica lá. Vale assim que você salvar.",
+  "generatedExcluded.title.one": "{count} pasta gerada deixada de fora em “{folder}”",
+  "generatedExcluded.title.many": "{count} de pastas geradas deixadas de fora em “{folder}”",
+  "generatedExcluded.title.other": "{count} pastas geradas deixadas de fora em “{folder}”",
+  "generatedExcluded.body":
+    "Não sincronizadas neste dispositivo: {names}. Programas as criam de novo quando preciso. Nos seus outros dispositivos e no servidor tudo fica como está.",
+  "generatedExcluded.bodyMany":
+    "Não sincronizadas neste dispositivo, entre elas {names}. Programas as criam de novo quando preciso. Nos seus outros dispositivos e no servidor tudo fica como está.",
+  "generatedExcluded.ok": "Entendi",
+  "ignoreChanged.title": "A lista de ignorados de “{folder}” mudou",
+  "ignoreChanged.ignored.one":
+    "{count} arquivo deixa de ser sincronizado; o que está no servidor fica lá.",
+  "ignoreChanged.ignored.many":
+    "{count} de arquivos deixam de ser sincronizados; o que está no servidor fica lá.",
+  "ignoreChanged.ignored.other":
+    "{count} arquivos deixam de ser sincronizados; o que está no servidor fica lá.",
+  "ignoreChanged.freed.one":
+    "{count} arquivo volta a ser sincronizado. Onde duas versões diferem, as duas são mantidas.",
+  "ignoreChanged.freed.many":
+    "{count} de arquivos voltam a ser sincronizados. Onde duas versões diferem, as duas são mantidas.",
+  "ignoreChanged.freed.other":
+    "{count} arquivos voltam a ser sincronizados. Onde duas versões diferem, as duas são mantidas.",
+  "ignoreChanged.device": "Alterada em “{device}”.",
+  "ignoreChanged.rules":
+    "Para os arquivos que já existem, nada muda. Arquivos novos que correspondam à lista não são sincronizados.",
+  "ignoreChanged.open": "Abrir lista de ignorados",
+  "ignoreChanged.ok": "Entendi",
+  "ignoreHeld.title": "Uma nova lista de ignorados para “{folder}” está esperando",
+  "ignoreHeld.body.one":
+    "Ela deixaria de sincronizar {count} arquivo neste dispositivo. Até você decidir, vale a anterior.",
+  "ignoreHeld.body.many":
+    "Ela deixaria de sincronizar {count} de arquivos neste dispositivo. Até você decidir, vale a anterior.",
+  "ignoreHeld.body.other":
+    "Ela deixaria de sincronizar {count} arquivos neste dispositivo. Até você decidir, vale a anterior.",
+  "ignoreHeld.everything":
+    "Ela deixaria de sincronizar praticamente tudo nesta pasta. Até você decidir, vale a anterior.",
+  "ignoreHeld.keep": "Manter a anterior",
+  "ignoreHeld.accept": "Aplicar",
+  "ignoreHeld.kept": "A lista de ignorados anterior vale de novo, em todos os seus dispositivos.",
+  "ignoreHeld.accepted": "A nova lista de ignorados agora vale neste dispositivo.",
+  "ignoreHeld.ask": "Aplicar a nova lista de ignorados para “{folder}”?",
+  "ignoreHeld.askBody.one":
+    "{count} arquivo deixará de ser sincronizado neste dispositivo. O que está no servidor fica lá.",
+  "ignoreHeld.askBody.many":
+    "{count} de arquivos deixarão de ser sincronizados neste dispositivo. O que está no servidor fica lá.",
+  "ignoreHeld.askBody.other":
+    "{count} arquivos deixarão de ser sincronizados neste dispositivo. O que está no servidor fica lá.",
+  "ignoreHeld.askEverything":
+    "Então praticamente nada desta pasta será sincronizado neste dispositivo. O que está no servidor fica lá.",
+  "ignoreHeld.confirm": "Aplicar",
   "excluded.included": "“{path}” volta a ser sincronizada.",
   "excluded.empty": "Nenhuma pasta está deixada de fora aqui.",
   "generated.allAnswered": "Tudo respondido.",
@@ -10808,6 +11265,9 @@ const pt: Dictionary = {
   "settings.autostart": "Iniciar ao entrar no sistema",
   "settings.autostartHelp": "Mantém suas pastas em dia sem que você precise lembrar disso.",
   "settings.showTraffic": "Atividade de rede no cabeçalho",
+  "settings.autoExcludeGenerated": "Deixar pastas geradas de fora automaticamente",
+  "settings.autoExcludeGeneratedHelp":
+    "Como node_modules ou ambientes Python, só neste dispositivo. Desligado: você é perguntado toda vez.",
   "settings.autostart.offTitle": "Deixar de iniciar o {app} ao entrar no sistema?",
   "settings.autostart.offBody":
     "Assim, suas pastas só ficam em dia enquanto você mesmo abrir o {app}.",
@@ -11608,6 +12068,67 @@ const ru: Dictionary = {
   "excluded.body":
     "Эти папки не синхронизируются на этом устройстве. На других твоих устройствах и на сервере они остаются как есть.",
   "excluded.include": "Снова синхронизировать",
+  "folder.menu.ignoreFile": "Изменить список исключений",
+  "ignoreFile.hint":
+    "Список исключений открыт в текстовом редакторе. То, что подходит под строку, не синхронизируется ни на одном твоём устройстве; то, что уже есть на сервере, остаётся там. Действует сразу после сохранения.",
+  "generatedExcluded.title.one": "Исключена {count} создаваемая папка в «{folder}»",
+  "generatedExcluded.title.few": "Исключены {count} создаваемые папки в «{folder}»",
+  "generatedExcluded.title.many": "Исключено {count} создаваемых папок в «{folder}»",
+  "generatedExcluded.title.other": "Исключено {count} создаваемой папки в «{folder}»",
+  "generatedExcluded.body":
+    "Не синхронизируются на этом устройстве: {names}. Программы создают их заново, когда нужно. На других твоих устройствах и на сервере всё останется как есть.",
+  "generatedExcluded.bodyMany":
+    "Не синхронизируются на этом устройстве, в том числе {names}. Программы создают их заново, когда нужно. На других твоих устройствах и на сервере всё останется как есть.",
+  "generatedExcluded.ok": "Понятно",
+  "ignoreChanged.title": "Список исключений папки «{folder}» изменён",
+  "ignoreChanged.ignored.one":
+    "{count} файл больше не синхронизируется; то, что есть на сервере, там и остаётся.",
+  "ignoreChanged.ignored.few":
+    "{count} файла больше не синхронизируются; то, что есть на сервере, там и остаётся.",
+  "ignoreChanged.ignored.many":
+    "{count} файлов больше не синхронизируются; то, что есть на сервере, там и остаётся.",
+  "ignoreChanged.ignored.other":
+    "{count} файла больше не синхронизируются; то, что есть на сервере, там и остаётся.",
+  "ignoreChanged.freed.one":
+    "{count} файл снова синхронизируется. Где две версии различаются, сохраняются обе.",
+  "ignoreChanged.freed.few":
+    "{count} файла снова синхронизируются. Где две версии различаются, сохраняются обе.",
+  "ignoreChanged.freed.many":
+    "{count} файлов снова синхронизируются. Где две версии различаются, сохраняются обе.",
+  "ignoreChanged.freed.other":
+    "{count} файла снова синхронизируются. Где две версии различаются, сохраняются обе.",
+  "ignoreChanged.device": "Изменён на устройстве «{device}».",
+  "ignoreChanged.rules":
+    "Для уже существующих файлов ничего не меняется. Новые файлы, подходящие под список, не синхронизируются.",
+  "ignoreChanged.open": "Открыть список исключений",
+  "ignoreChanged.ok": "Понятно",
+  "ignoreHeld.title": "Новый список исключений для «{folder}» ждёт решения",
+  "ignoreHeld.body.one":
+    "Он остановил бы синхронизацию {count} файла на этом устройстве. Пока ты не решишь, действует прежний.",
+  "ignoreHeld.body.few":
+    "Он остановил бы синхронизацию {count} файлов на этом устройстве. Пока ты не решишь, действует прежний.",
+  "ignoreHeld.body.many":
+    "Он остановил бы синхронизацию {count} файлов на этом устройстве. Пока ты не решишь, действует прежний.",
+  "ignoreHeld.body.other":
+    "Он остановил бы синхронизацию {count} файла на этом устройстве. Пока ты не решишь, действует прежний.",
+  "ignoreHeld.everything":
+    "Он остановил бы синхронизацию почти всего в этой папке. Пока ты не решишь, действует прежний.",
+  "ignoreHeld.keep": "Оставить прежний",
+  "ignoreHeld.accept": "Применить",
+  "ignoreHeld.kept": "Прежний список исключений снова действует на всех твоих устройствах.",
+  "ignoreHeld.accepted": "Новый список исключений теперь действует на этом устройстве.",
+  "ignoreHeld.ask": "Применить новый список исключений для «{folder}»?",
+  "ignoreHeld.askBody.one":
+    "Тогда {count} файл больше не будет синхронизироваться на этом устройстве. То, что есть на сервере, там и остаётся.",
+  "ignoreHeld.askBody.few":
+    "Тогда {count} файла больше не будут синхронизироваться на этом устройстве. То, что есть на сервере, там и остаётся.",
+  "ignoreHeld.askBody.many":
+    "Тогда {count} файлов больше не будут синхронизироваться на этом устройстве. То, что есть на сервере, там и остаётся.",
+  "ignoreHeld.askBody.other":
+    "Тогда {count} файла больше не будут синхронизироваться на этом устройстве. То, что есть на сервере, там и остаётся.",
+  "ignoreHeld.askEverything":
+    "Тогда почти ничего из этой папки не будет синхронизироваться на этом устройстве. То, что есть на сервере, там и остаётся.",
+  "ignoreHeld.confirm": "Применить",
   "excluded.included": "«{path}» снова синхронизируется.",
   "excluded.empty": "Здесь нет исключённых папок.",
   "generated.allAnswered": "Ответ дан по всем папкам.",
@@ -12129,6 +12650,9 @@ const ru: Dictionary = {
   "settings.autostart": "Запускать при входе в систему",
   "settings.autostartHelp": "Твои папки остаются актуальными, и тебе не нужно об этом думать.",
   "settings.showTraffic": "Сетевая активность в заголовке",
+  "settings.autoExcludeGenerated": "Автоматически исключать создаваемые папки",
+  "settings.autoExcludeGeneratedHelp":
+    "Например, node_modules или окружения Python, только на этом устройстве. Выключено: вопрос каждый раз.",
   "settings.autostart.offTitle": "Больше не запускать {app} при входе в систему?",
   "settings.autostart.offBody":
     "Тогда твои папки будут актуальны, только пока ты сам открываешь {app}.",
@@ -12842,6 +13366,47 @@ const tr: Dictionary = {
   "excluded.body":
     "Bu klasörler bu cihazda eşitlenmez. Diğer cihazlarında ve sunucuda oldukları gibi kalırlar.",
   "excluded.include": "Yeniden eşitle",
+  "folder.menu.ignoreFile": "Yok sayma listesini düzenle",
+  "ignoreFile.hint":
+    "Yok sayma listesi metin düzenleyicinde açık. Bir satırla eşleşen şey hiçbir cihazında eşitlenmez; sunucuda zaten olan orada kalır. Kaydettiğin anda geçerli olur.",
+  "generatedExcluded.title.one": "“{folder}” içinde {count} üretilen klasör hariç tutuldu",
+  "generatedExcluded.title.other": "“{folder}” içinde {count} üretilen klasör hariç tutuldu",
+  "generatedExcluded.body":
+    "Bu cihazda eşitlenmeyenler: {names}. Programlar bunları gerektiğinde yeniden oluşturur. Diğer cihazlarında ve sunucuda her şey olduğu gibi kalır.",
+  "generatedExcluded.bodyMany":
+    "Bu cihazda eşitlenmeyenler, aralarında {names}. Programlar bunları gerektiğinde yeniden oluşturur. Diğer cihazlarında ve sunucuda her şey olduğu gibi kalır.",
+  "generatedExcluded.ok": "Anladım",
+  "ignoreChanged.title": "“{folder}” yok sayma listesi değişti",
+  "ignoreChanged.ignored.one": "{count} dosya artık eşitlenmiyor; sunucuda olan orada kalır.",
+  "ignoreChanged.ignored.other": "{count} dosya artık eşitlenmiyor; sunucuda olan orada kalır.",
+  "ignoreChanged.freed.one":
+    "{count} dosya yeniden eşitleniyor. İki sürüm farklıysa ikisi de korunur.",
+  "ignoreChanged.freed.other":
+    "{count} dosya yeniden eşitleniyor. İki sürüm farklıysa ikisi de korunur.",
+  "ignoreChanged.device": "“{device}” üzerinde değiştirildi.",
+  "ignoreChanged.rules":
+    "Var olan dosyalar için hiçbir şey değişmez. Listeyle eşleşen yeni dosyalar eşitlenmez.",
+  "ignoreChanged.open": "Yok sayma listesini aç",
+  "ignoreChanged.ok": "Anladım",
+  "ignoreHeld.title": "“{folder}” için yeni yok sayma listesi bekliyor",
+  "ignoreHeld.body.one":
+    "Bu cihazda {count} dosyanın eşitlenmesini durdururdu. Sen karar verene kadar önceki geçerli.",
+  "ignoreHeld.body.other":
+    "Bu cihazda {count} dosyanın eşitlenmesini durdururdu. Sen karar verene kadar önceki geçerli.",
+  "ignoreHeld.everything":
+    "Bu klasördeki neredeyse her şeyin eşitlenmesini durdururdu. Sen karar verene kadar önceki geçerli.",
+  "ignoreHeld.keep": "Öncekini koru",
+  "ignoreHeld.accept": "Uygula",
+  "ignoreHeld.kept": "Önceki yok sayma listesi tüm cihazlarında yeniden geçerli.",
+  "ignoreHeld.accepted": "Yeni yok sayma listesi artık bu cihazda geçerli.",
+  "ignoreHeld.ask": "“{folder}” için yeni yok sayma listesi uygulansın mı?",
+  "ignoreHeld.askBody.one":
+    "O zaman bu cihazda {count} dosya artık eşitlenmez. Sunucuda olan orada kalır.",
+  "ignoreHeld.askBody.other":
+    "O zaman bu cihazda {count} dosya artık eşitlenmez. Sunucuda olan orada kalır.",
+  "ignoreHeld.askEverything":
+    "O zaman bu klasördeki neredeyse hiçbir şey bu cihazda eşitlenmez. Sunucuda olan orada kalır.",
+  "ignoreHeld.confirm": "Uygula",
   "excluded.included": "“{path}” yeniden eşitleniyor.",
   "excluded.empty": "Burada hariç tutulan klasör yok.",
   "generated.allAnswered": "Hepsi yanıtlandı.",
@@ -13274,6 +13839,9 @@ const tr: Dictionary = {
   "settings.autostart": "Oturum açınca başlat",
   "settings.autostartHelp": "Sen hiç düşünmeden klasörlerin güncel kalır.",
   "settings.showTraffic": "Başlıkta ağ etkinliği",
+  "settings.autoExcludeGenerated": "Üretilen klasörleri otomatik olarak hariç tut",
+  "settings.autoExcludeGeneratedHelp":
+    "node_modules ya da Python ortamları gibi, yalnızca bu cihazda. Kapalı: her seferinde sorulur.",
   "settings.autostart.offTitle": "{app} oturum açınca artık başlatılmasın mı?",
   "settings.autostart.offBody":
     "O zaman klasörlerin yalnızca {app} uygulamasını kendin açtığında güncel kalır.",
@@ -13904,6 +14472,35 @@ const zh: Dictionary = {
   "excluded.title": "在此设备上已排除",
   "excluded.body": "这些文件夹不会在此设备上同步。在其他设备和服务器上它们保持原样。",
   "excluded.include": "重新同步",
+  "folder.menu.ignoreFile": "编辑忽略列表",
+  "ignoreFile.hint":
+    "忽略列表已在文本编辑器中打开。与任一行匹配的内容不会在你的任何设备上同步；服务器上已有的内容保持不变。保存后立即生效。",
+  "generatedExcluded.title.other": "已排除“{folder}”中 {count} 个生成的文件夹",
+  "generatedExcluded.body":
+    "此设备上不同步：{names}。程序会在需要时重新创建它们。其他设备和服务器上的一切保持不变。",
+  "generatedExcluded.bodyMany":
+    "此设备上不同步，其中包括 {names}。程序会在需要时重新创建它们。其他设备和服务器上的一切保持不变。",
+  "generatedExcluded.ok": "知道了",
+  "ignoreChanged.title": "“{folder}”的忽略列表已更改",
+  "ignoreChanged.ignored.other": "{count} 个文件今后不再同步；服务器上已有的内容保持不变。",
+  "ignoreChanged.freed.other": "{count} 个文件重新开始同步。两个版本不同时，两者都会保留。",
+  "ignoreChanged.device": "在“{device}”上更改。",
+  "ignoreChanged.rules": "现有文件不受影响。与列表匹配的新文件不会同步。",
+  "ignoreChanged.open": "打开忽略列表",
+  "ignoreChanged.ok": "知道了",
+  "ignoreHeld.title": "“{folder}”的新忽略列表正在等待",
+  "ignoreHeld.body.other":
+    "它会让此设备上的 {count} 个文件停止同步。在你决定之前，仍使用之前的列表。",
+  "ignoreHeld.everything": "它会让此文件夹中几乎所有内容停止同步。在你决定之前，仍使用之前的列表。",
+  "ignoreHeld.keep": "保留之前的",
+  "ignoreHeld.accept": "应用",
+  "ignoreHeld.kept": "之前的忽略列表已在你的所有设备上重新生效。",
+  "ignoreHeld.accepted": "新的忽略列表现已在此设备上生效。",
+  "ignoreHeld.ask": "为“{folder}”应用新的忽略列表？",
+  "ignoreHeld.askBody.other": "此设备上将有 {count} 个文件不再同步。服务器上已有的内容保持不变。",
+  "ignoreHeld.askEverything":
+    "此设备将几乎不再同步此文件夹中的任何内容。服务器上已有的内容保持不变。",
+  "ignoreHeld.confirm": "应用",
   "excluded.included": "“{path}”将重新同步。",
   "excluded.empty": "此处没有排除的文件夹。",
   "generated.allAnswered": "已全部回答。",
@@ -14257,6 +14854,9 @@ const zh: Dictionary = {
   "settings.autostart": "登录时启动",
   "settings.autostartHelp": "无需操心，文件夹始终保持最新。",
   "settings.showTraffic": "在标题栏显示网络活动",
+  "settings.autoExcludeGenerated": "自动排除生成的文件夹",
+  "settings.autoExcludeGeneratedHelp":
+    "例如 node_modules 或 Python 环境，仅限此设备。关闭时每次都会询问。",
   "settings.autostart.offTitle": "登录时不再启动 {app}？",
   "settings.autostart.offBody": "这样只有在你自己打开 {app} 时，文件夹才会保持最新。",
   "settings.autostart.offConfirm": "不再启动",

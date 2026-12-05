@@ -18,6 +18,7 @@ import type {
   HeadsAnswer,
   JoinOutcome,
   MassDeleteOutcome,
+  IgnoreAnswer,
   RecoveryCheck,
   AccountFolder,
   ActivityEntry,
@@ -1134,6 +1135,35 @@ export class MockBackend implements Backend {
     await this.call(`openFolder:${folderId ?? "default"}${path ? `:${path}` : ""}`);
   }
 
+  async editIgnoreFile(folderId: FolderId): Promise<void> {
+    await this.call(`editIgnoreFile:${folderId}`);
+  }
+
+  async resolveIgnoreChange(warningId: string, accept: boolean): Promise<IgnoreAnswer> {
+    await this.call(`resolveIgnoreChange:${accept ? "accept" : "keep"}`);
+    if (accept && this.controls.nativeConfirm === "no") return { kind: "declined" };
+    const warning = this.state.warnings.find((item) => item.id === warningId);
+    if (warning?.kind !== "ignoreHeld") return { kind: "stale" };
+    this.removeWarning(warningId);
+    // As the engine: a change taken over is named like any change of the list.
+    if (accept) {
+      this.state.warnings = [
+        ...this.state.warnings,
+        {
+          kind: "ignoreChanged",
+          id: `ignoreChanged-${warning.folderId}`,
+          folderId: warning.folderId,
+          folderName: warning.folderName,
+          device: warning.device,
+          ignored: warning.count,
+          freed: 0,
+        },
+      ];
+    }
+    this.emitSnapshot();
+    return { kind: accept ? "accepted" : "kept" };
+  }
+
   async pause(duration: PauseDuration): Promise<void> {
     await this.call(`pause:${duration}`);
     this.state.sync.pause = { until: pauseUntil(duration, this.now()) };
@@ -1368,6 +1398,12 @@ export class MockBackend implements Backend {
     this.state.folders = this.state.folders.map((folder) =>
       folder.id === folderId ? { ...folder, excludedCount: left.length } : folder,
     );
+    // As the engine: the quiet notice names only what is still excluded.
+    this.state.warnings = this.state.warnings.flatMap((warning) => {
+      if (warning.kind !== "generatedExcluded" || warning.folderId !== folderId) return [warning];
+      const entries = warning.entries.filter((entry) => entry.id !== entryId);
+      return entries.length > 0 ? [{ ...warning, entries }] : [];
+    });
     this.emitSnapshot();
     return true;
   }
@@ -2208,6 +2244,35 @@ export class MockBackend implements Backend {
   async setAutoUpdateCheck(on: boolean): Promise<void> {
     await this.call(`setAutoUpdateCheck:${String(on)}`);
     this.state.settings = { ...this.state.settings, autoUpdateCheck: on };
+  }
+
+  async setAutoExcludeGenerated(on: boolean): Promise<void> {
+    await this.call(`setAutoExcludeGenerated:${String(on)}`);
+    this.state.settings = { ...this.state.settings, autoExcludeGenerated: on };
+    if (!on) return;
+    // As the engine: every open question is answered "exclude" and named in the notice. The
+    // engine does so only for directories that never synced (security review M2); the mock's
+    // findings are all of that kind.
+    for (const warning of this.state.warnings) {
+      if (warning.kind !== "generated") continue;
+      const excluded = this.state.exclusions[warning.folderId] ?? [];
+      const all = [...excluded, ...warning.entries];
+      this.state.exclusions = { ...this.state.exclusions, [warning.folderId]: all };
+      this.state.folders = this.state.folders.map((folder) =>
+        folder.id === warning.folderId ? { ...folder, excludedCount: all.length } : folder,
+      );
+      this.state.warnings = [
+        ...this.state.warnings.filter((w) => w.id !== warning.id),
+        {
+          kind: "generatedExcluded",
+          id: `generatedExcluded-${warning.folderId}`,
+          folderId: warning.folderId,
+          folderName: warning.folderName,
+          entries: warning.entries,
+        },
+      ];
+    }
+    this.emitSnapshot();
   }
 
   async getFolderLocation(): Promise<FolderLocation> {

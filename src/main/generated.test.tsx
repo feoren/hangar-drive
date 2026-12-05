@@ -185,3 +185,125 @@ describe("generated directories", () => {
     );
   });
 });
+
+// Excluded without a question (the default setting) and the folder's ignore list (ADR 0001,
+// amendment "ignore file per folder").
+describe("generated directories excluded without a question", () => {
+  it("names them in a calm notice that Got it acknowledges, and the exclusions stay", async () => {
+    const { mock } = await renderApp("generatedExcluded");
+    const shown = banner();
+    expect(shown?.textContent).toContain("2 erzeugte Ordner in „Hangar Drive“ ausgenommen");
+    expect(shown?.textContent).toContain("web/node_modules");
+    expect(shown?.className).not.toContain("danger");
+    expect(shown?.className).not.toContain("attention");
+    // Two of them: each is decided on its own in the list.
+    await click("Ansehen");
+    expect(dialogTitle()).toBe("Auf diesem Gerät ausgenommen");
+    expect(all(".plain-item")).toHaveLength(2);
+    await click(button("Wieder synchronisieren: target"));
+    expect(mock.calls).toContain("includeExcluded:f-main:x-target");
+    await click("Schließen");
+    // One left: the notice names only it, in the singular.
+    expect(banner()?.textContent).toContain("1 erzeugter Ordner in „Hangar Drive“ ausgenommen");
+    expect(banner()?.textContent).toContain("web/node_modules");
+    expect(banner()?.textContent).not.toContain("target");
+    await click("Verstanden");
+    expect(mock.calls).toContain("dismissSuspect");
+    expect(banner()).toBeNull();
+    await click("Aktionen für „Hangar Drive“");
+    expect(all('[role="menuitem"]').map((item) => item.textContent)).toContain(
+      "1 ausgenommener Ordner",
+    );
+  });
+
+  it("syncs a single directory again from the notice", async () => {
+    const { mock } = await renderApp("generatedExcluded");
+    await click("Ansehen");
+    await click(button("Wieder synchronisieren: target"));
+    await click("Schließen");
+    await click("Wieder synchronisieren");
+    expect(mock.calls).toContain("includeExcluded:f-main:x-web-modules");
+    expect(document.body.textContent).toContain("„web/node_modules“ wird wieder synchronisiert.");
+    expect(banner()).toBeNull();
+  });
+
+  it("opens the ignore list from the row menu and says what it does", async () => {
+    const { mock } = await renderApp();
+    await click("Aktionen für „Hangar Drive“");
+    await click("Ignorier-Liste bearbeiten");
+    expect(mock.calls).toContain("editIgnoreFile:f-main");
+    expect(document.body.textContent).toContain(
+      "Die Ignorier-Liste ist in deinem Texteditor offen.",
+    );
+    // The next look into the menu ends the line, as it does every action's.
+    await click("Aktionen für „Hangar Drive“");
+    expect(document.body.textContent).not.toContain("Die Ignorier-Liste ist in deinem");
+  });
+
+  it("shows why the ignore list did not open", async () => {
+    const { mock } = await renderApp();
+    mock.controls.failNext = "unexpected";
+    await click("Aktionen für „Hangar Drive“");
+    await click("Ignorier-Liste bearbeiten");
+    expect(document.querySelector(".folder-row .feedback-error")?.textContent).toBeTruthy();
+    expect(document.body.textContent).not.toContain("Die Ignorier-Liste ist in deinem");
+  });
+});
+
+// Security review M1: a change of the ignore list is never silent, and one from another device
+// that would take much off the sync waits for the person.
+describe("changes of the ignore list", () => {
+  it("names what changed and where, and Got it only acknowledges", async () => {
+    const { mock } = await renderApp("ignoreChanged");
+    const shown = banner();
+    expect(shown?.textContent).toContain("Ignorier-Liste von „Hangar Drive“ geändert");
+    expect(shown?.textContent).toContain("12 Dateien werden ab jetzt nicht mehr synchronisiert");
+    expect(shown?.textContent).toContain("3 Dateien werden wieder synchronisiert");
+    expect(shown?.textContent).toContain("Geändert auf „Büro-PC“.");
+    // Calm: nothing is lost, the tray stays quiet.
+    expect(shown?.className).not.toContain("attention");
+    expect(shown?.className).not.toContain("danger");
+    await click("Ignorier-Liste öffnen");
+    expect(mock.calls).toContain("editIgnoreFile:f-main");
+    await click("Verstanden");
+    expect(mock.calls).toContain("dismissSuspect");
+    expect(banner()).toBeNull();
+  });
+
+  // Review R1: a change of another device that takes no file now still decides about new ones.
+  it("names a change of another device that takes no file now", async () => {
+    await renderApp("ignoreChangedRules");
+    const shown = banner();
+    expect(shown?.textContent).toContain("Ignorier-Liste von „Hangar Drive“ geändert");
+    expect(shown?.textContent).toContain(
+      "Für Dateien, die es schon gibt, ändert sich nichts. Neue Dateien, die zur Liste passen, werden nicht synchronisiert.",
+    );
+    expect(shown?.textContent).toContain("Geändert auf „Büro-PC“.");
+  });
+
+  it("keeps the previous list as the calm first answer", async () => {
+    const { mock } = await renderApp("ignoreHeld");
+    const shown = banner();
+    expect(shown?.textContent).toContain("Neue Ignorier-Liste für „Hangar Drive“ wartet");
+    expect(shown?.textContent).toContain("1.284 Dateien");
+    expect(shown?.textContent).toContain("Geändert auf „Büro-PC“.");
+    expect(shown?.className).toContain("attention");
+    await click("Bisherige behalten");
+    expect(mock.calls).toContain("resolveIgnoreChange:keep");
+    expect(document.body.textContent).toContain("Die bisherige Ignorier-Liste gilt wieder");
+    expect(banner()).toBeNull();
+  });
+
+  it("applies the new list only after the native question, and names it then", async () => {
+    const { mock } = await renderApp("ignoreHeld");
+    mock.controls.nativeConfirm = "no";
+    await click("Übernehmen");
+    expect(mock.calls).toContain("resolveIgnoreChange:accept");
+    expect(banner()?.textContent).toContain("wartet");
+    mock.controls.nativeConfirm = "yes";
+    await click("Übernehmen");
+    await flush();
+    expect(document.body.textContent).toContain("Die neue Ignorier-Liste gilt jetzt");
+    expect(banner()?.textContent).toContain("Ignorier-Liste von „Hangar Drive“ geändert");
+  });
+});

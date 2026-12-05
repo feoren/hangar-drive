@@ -45,6 +45,9 @@
 //! | `listExclusions`, `answerGenerated`, `includeExcluded` | same names, after the `generated` warning ([`exclusions`]) |
 //! | `countGenerated` | `generated_count`, whose job the app runs off the engine thread ([`exclusions::FileCountJob`]) |
 //! | `removeOldGit` | `old_git_preview` before the app's native confirmation, then `remove_old_git` bound to it ([`old_git`]) |
+//! | `setAutoExcludeGenerated` | `set_auto_exclude_generated`; the `generatedExcluded` warning names what was excluded without a question, `dismissSuspect` acknowledges it |
+//! | `editIgnoreFile` | `folder_path`, then the app opens the folder's [`ignore_file::IGNORE_FILE`] (made with [`ignore_file::default_content`] when missing) |
+//! | `resolveIgnoreChange` | `ignore_held_revision`, `resolve_ignore_change`; the `ignoreHeld` warning names a change of another device that waits, `ignoreChanged` one in effect (`dismissSuspect` acknowledges it) |
 //! | `listMassDelete`, `resolveMassDelete` | same names (folder ID from the warning) |
 //! | `listIncomingDelete`, `resolveIncomingDelete` | same names, with `incoming_delete_revision` read before the app's native confirmation |
 //! | `resolveSuspicious` | `resolve_suspicious`, with `suspicious_revision` read before the app's native confirmation (folder ID from the warning) |
@@ -84,6 +87,7 @@ pub mod exclusions;
 pub mod folder;
 pub mod http;
 pub mod identify;
+pub mod ignore_file;
 pub mod ignored;
 pub mod index;
 pub mod interrupt;

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-auto-exclude-generated"
+description = "Enables the set_auto_exclude_generated command without any pre-configured scope."
+commands.allow = ["set_auto_exclude_generated"]
+
+[[permission]]
+identifier = "deny-set-auto-exclude-generated"
+description = "Denies the set_auto_exclude_generated command without any pre-configured scope."
+commands.deny = ["set_auto_exclude_generated"]

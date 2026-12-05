@@ -351,6 +351,12 @@
           "markdownDescription": "Enables the dismiss_suspect command without any pre-configured scope."
         },
         {
+          "description": "Enables the edit_ignore_file command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-edit-ignore-file",
+          "markdownDescription": "Enables the edit_ignore_file command without any pre-configured scope."
+        },
+        {
           "description": "Enables the find_before_device command without any pre-configured scope.",
           "type": "string",
           "const": "allow-find-before-device",
@@ -717,6 +723,12 @@
           "markdownDescription": "Enables the reset_folder_location command without any pre-configured scope."
         },
         {
+          "description": "Enables the resolve_ignore_change command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-resolve-ignore-change",
+          "markdownDescription": "Enables the resolve_ignore_change command without any pre-configured scope."
+        },
+        {
           "description": "Enables the resolve_incoming_delete command without any pre-configured scope.",
           "type": "string",
           "const": "allow-resolve-incoming-delete",
@@ -793,6 +805,12 @@
           "type": "string",
           "const": "allow-scan-with-camera",
           "markdownDescription": "Enables the scan_with_camera command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the set_auto_exclude_generated command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-auto-exclude-generated",
+          "markdownDescription": "Enables the set_auto_exclude_generated command without any pre-configured scope."
         },
         {
           "description": "Enables the set_auto_update_check command without any pre-configured scope.",
@@ -1051,6 +1069,12 @@
           "type": "string",
           "const": "deny-dismiss-suspect",
           "markdownDescription": "Denies the dismiss_suspect command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the edit_ignore_file command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-edit-ignore-file",
+          "markdownDescription": "Denies the edit_ignore_file command without any pre-configured scope."
         },
         {
           "description": "Denies the find_before_device command without any pre-configured scope.",
@@ -1419,6 +1443,12 @@
           "markdownDescription": "Denies the reset_folder_location command without any pre-configured scope."
         },
         {
+          "description": "Denies the resolve_ignore_change command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-resolve-ignore-change",
+          "markdownDescription": "Denies the resolve_ignore_change command without any pre-configured scope."
+        },
+        {
           "description": "Denies the resolve_incoming_delete command without any pre-configured scope.",
           "type": "string",
           "const": "deny-resolve-incoming-delete",
@@ -1495,6 +1525,12 @@
           "type": "string",
           "const": "deny-scan-with-camera",
           "markdownDescription": "Denies the scan_with_camera command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_auto_exclude_generated command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-auto-exclude-generated",
+          "markdownDescription": "Denies the set_auto_exclude_generated command without any pre-configured scope."
         },
         {
           "description": "Denies the set_auto_update_check command without any pre-configured scope.",

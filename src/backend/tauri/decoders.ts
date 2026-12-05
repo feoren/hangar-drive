@@ -26,6 +26,7 @@ import type {
   GeneratedEntry,
   GeneratedFiles,
   HeadsAnswer,
+  IgnoreAnswer,
   InspectedLink,
   InviteCheck,
   JoinOutcome,
@@ -189,6 +190,24 @@ const warningVariants = {
   conflicts: { id: str, count: num },
   names: { id: str, count: num },
   generated: { id: str, folderId: str, folderName: str, entries: array(generatedEntry) },
+  generatedExcluded: { id: str, folderId: str, folderName: str, entries: array(generatedEntry) },
+  ignoreChanged: {
+    id: str,
+    folderId: str,
+    folderName: str,
+    device: nullable(str),
+    ignored: num,
+    freed: num,
+  },
+  ignoreHeld: {
+    id: str,
+    folderId: str,
+    folderName: str,
+    device: nullable(str),
+    deviceAdded: nullable(num),
+    count: num,
+    everything: bool,
+  },
 };
 
 /**
@@ -560,6 +579,7 @@ export const settings = object({
   showTraffic: orDefault(bool, true),
   folderGroups: orDefault(array(object({ id: str, name: str, folders: array(str) })), []),
   autoUpdateCheck: orDefault(bool, true),
+  autoExcludeGenerated: orDefault(bool, true),
 }) satisfies Decoder<Settings>;
 
 export const folderLocation = union("kind", {
@@ -626,6 +646,13 @@ export const massDeleteOutcome = union("kind", {
   resolved: { count: num },
   declined: {},
 }) satisfies Decoder<MassDeleteOutcome>;
+
+export const ignoreAnswer = union("kind", {
+  accepted: {},
+  kept: {},
+  declined: {},
+  stale: {},
+}) satisfies Decoder<IgnoreAnswer>;
 
 export const undoToken = object({ undoToken: str });
 

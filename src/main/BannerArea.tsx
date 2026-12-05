@@ -4,11 +4,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 import type { FocusRequest, HeadsRequest } from "../App";
-import { formatList, formatSince, formatSize } from "../format";
+import { formatDate, formatList, formatSince, formatSize } from "../format";
 import { shownWarnings, tone, withRecoveryReminder, type ShownWarning } from "../domain/warnings";
 import { useLanguage, useT, type Translate } from "../i18n";
 import { errorCode } from "../backend/errors";
-import type { Backend, UpdateOutcome } from "../backend/types";
+import type { Backend, Folder, FolderId, UpdateOutcome } from "../backend/types";
 import { deleteBody, deleteTitle } from "../problems/MassDeleteDialog";
 import { headsBody } from "../problems/RemovedHeadsDialog";
 import { suspectTitle } from "../problems/SuspectDialog";
@@ -66,6 +66,8 @@ function content(
   list: (items: readonly string[]) => string,
   confirmReminder: () => Promise<void>,
   intents: Intents,
+  folderOf: (id: FolderId) => Folder | undefined,
+  date: (ms: number) => string,
 ): BannerContent {
   const app = t("app.name");
   /** Runs `call` with the banner hidden until it fails or `took` says it changed nothing. */
@@ -550,6 +552,141 @@ function content(
         ],
       };
     }
+    // Generated directories excluded without a question (the default setting): a calm notice
+    // that names them once. "Got it" only acknowledges, the exclusions stay. One directory is synced
+    // again from here (the shell asks natively when copies would stay); several open the list
+    // of exclusions, where each is decided on its own.
+    case "generatedExcluded": {
+      const count = warning.entries.length;
+      const named = warning.entries.slice(0, GENERATED_IN_BANNER).map((entry) => entry.path);
+      const folder = folderOf(warning.folderId);
+      const [only] = warning.entries;
+      const again: BannerButton | null =
+        count === 1 && only !== undefined
+          ? {
+              label: t("excluded.include"),
+              onClick: async () => {
+                if (!(await backend.includeExcluded(warning.folderId, only.id))) return null;
+                return t("excluded.included", { path: only.path });
+              },
+            }
+          : folder === undefined
+            ? null
+            : {
+                label: t("generated.view"),
+                onClick: () => {
+                  open({ kind: "excluded", folder });
+                },
+              };
+      return {
+        title: t("generatedExcluded.title", { count, folder: warning.folderName }),
+        body:
+          count > GENERATED_IN_BANNER
+            ? t("generatedExcluded.bodyMany", { names: list(named) })
+            : t("generatedExcluded.body", { names: list(named) }),
+        buttons: [
+          {
+            label: t("generatedExcluded.ok"),
+            primary: true,
+            settles: true,
+            onClick: async () => {
+              await settle(() => backend.dismissSuspect(warning.id));
+              return null;
+            },
+          },
+          ...(again === null ? [] : [again]),
+        ],
+      };
+    }
+    // The folder's ignore list changed (security review M1): never silent, since the file comes
+    // from every device of the account. It says what changed for this device and where it was
+    // changed; "Got it" only acknowledges.
+    case "ignoreChanged": {
+      // A change of another device that takes no file here now still decides about the files
+      // to come, so it is named too (review R1).
+      const none = warning.ignored === 0 && warning.freed === 0;
+      const parts = [
+        warning.ignored > 0 ? t("ignoreChanged.ignored", { count: warning.ignored }) : null,
+        warning.freed > 0 ? t("ignoreChanged.freed", { count: warning.freed }) : null,
+        none ? t("ignoreChanged.rules") : null,
+        warning.device === null ? null : t("ignoreChanged.device", { device: warning.device }),
+      ].filter((part): part is string => part !== null);
+      return {
+        title: t("ignoreChanged.title", { folder: warning.folderName }),
+        body: parts.join(" "),
+        buttons: [
+          {
+            label: t("ignoreChanged.ok"),
+            primary: true,
+            settles: true,
+            onClick: async () => {
+              await settle(() => backend.dismissSuspect(warning.id));
+              return null;
+            },
+          },
+          {
+            label: t("ignoreChanged.open"),
+            onClick: async () => {
+              await backend.editIgnoreFile(warning.folderId);
+              return t("ignoreFile.hint");
+            },
+          },
+        ],
+      };
+    }
+    // A change of the ignore list another device made waits here (security review M1): the
+    // previous list applies until the person decides. Keeping it is the primary button, since it
+    // loses nothing; "Apply" asks once more natively with the number the backend counted.
+    case "ignoreHeld": {
+      const device =
+        warning.device === null
+          ? null
+          : warning.deviceAdded === null
+            ? t("ignoreChanged.device", { device: warning.device })
+            : `${t("ignoreChanged.device", { device: warning.device })} ${t(
+                "incoming.deviceSince",
+                { device: warning.device, date: date(warning.deviceAdded) },
+              )}`;
+      const what = warning.everything
+        ? t("ignoreHeld.everything")
+        : t("ignoreHeld.body", { count: warning.count });
+      return {
+        title: t("ignoreHeld.title", { folder: warning.folderName }),
+        body: device === null ? what : `${what} ${device}`,
+        buttons: [
+          {
+            label: t("ignoreHeld.keep"),
+            primary: true,
+            settles: true,
+            onClick: async () => {
+              const answer = await settle(
+                () => backend.resolveIgnoreChange(warning.id, false),
+                (result) => result.kind === "kept",
+              );
+              return answer.kind === "kept" ? t("ignoreHeld.kept") : null;
+            },
+          },
+          {
+            label: t("ignoreHeld.accept"),
+            settles: true,
+            onClick: async () => {
+              const answer = await settle(
+                () => backend.resolveIgnoreChange(warning.id, true),
+                (result) => result.kind === "accepted",
+              );
+              return answer.kind === "accepted" ? t("ignoreHeld.accepted") : null;
+            },
+          },
+          {
+            label: t("ignoreChanged.open"),
+            onClick: async () => {
+              await backend.editIgnoreFile(warning.folderId);
+              return t("ignoreFile.hint");
+            },
+          },
+        ],
+      };
+    }
     case "names":
       return {
         title: t("names.banner", { count: warning.count }),
@@ -839,6 +976,8 @@ export function BannerArea({
     (items) => formatList(language, items),
     recoveryReminder.confirm,
     intents,
+    (id) => snapshot.folders.find((folder) => folder.id === id),
+    (ms) => formatDate(language, ms, now),
   );
   const others = warnings.length - 1;
   const kind = tone(warning);

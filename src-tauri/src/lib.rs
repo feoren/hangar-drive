@@ -22,6 +22,7 @@ mod family;
 mod family_os;
 mod folder_location;
 mod handover;
+mod ignore_list;
 mod keychain;
 mod notifications;
 mod platform;
@@ -263,6 +264,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         words: texts::label_words(state::language_of(&stored.language)),
         tz_offset_minutes: tz,
         camera: false,
+        auto_exclude_generated: stored.auto_exclude_generated,
+        make_ignore_file: true,
     };
     let traffic = traffic::Traffic::default();
     let counter = traffic.counter();

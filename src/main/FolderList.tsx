@@ -47,6 +47,9 @@ import { errorText, useAction } from "../ui/useAsync";
 import type { Open } from "./openDialog";
 import { clickKind, type ClickKind } from "./selection";
 
+/** How long the line about the ignore list stays below its folder after it opened. */
+const IGNORE_HINT_MS = 15_000;
+
 /** Why a folder stopped, in words. */
 const STOP_REASON_TEXT: Readonly<Record<StopReason, MessageKey>> = {
   missing: "folder.reason.missing",
@@ -634,10 +637,24 @@ function FolderRowView({
   const [toggleError, setToggleError] = useState<unknown>(null);
   // The line under the row after a menu action that has no dialog of its own to answer in.
   const [done, setDone] = useState<string | null>(null);
+  // What the ignore list does, said once below the row after it opened in the editor.
+  const [ignoreHint, setIgnoreHint] = useState(false);
+  useEffect(() => {
+    if (!ignoreHint) return undefined;
+    const timer = window.setTimeout(() => {
+      setIgnoreHint(false);
+    }, IGNORE_HINT_MS);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [ignoreHint]);
   const [menuOpen, setMenuOpen] = useState(false);
-  // The next look into the menu ends the line of the last action.
+  // The next look into the menu ends the line of the last action, so two never stand together.
   const showMenu = (next: boolean) => {
-    if (next) setDone(null);
+    if (next) {
+      setDone(null);
+      setIgnoreHint(false);
+    }
     setMenuOpen(next);
   };
   const main = useRef<HTMLButtonElement>(null);
@@ -784,6 +801,17 @@ function FolderRowView({
               },
             ]
           : []),
+        {
+          id: "ignoreFile",
+          label: t("folder.menu.ignoreFile"),
+          onSelect: () => {
+            setIgnoreHint(false);
+            void action.run(async () => {
+              await backend.editIgnoreFile(folder.id);
+              setIgnoreHint(true);
+            });
+          },
+        },
         {
           id: "stop",
           label: t("folder.menu.stop"),
@@ -964,6 +992,9 @@ function FolderRowView({
         <Feedback tone="error">{errorText(action.error ?? toggleError, t)}</Feedback>
       )}
       {done !== null && action.error === null && <Feedback>{done}</Feedback>}
+      {ignoreHint && action.error === null && (
+        <Feedback tone="info">{t("ignoreFile.hint")}</Feedback>
+      )}
     </div>
   );
 }

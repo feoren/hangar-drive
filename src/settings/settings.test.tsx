@@ -35,11 +35,11 @@ function accountFacts(): [string, string][] {
 }
 
 describe("settings (UX 11)", () => {
-  it("has only autostart, the network tiles, the language and updates, then account, the family and help", async () => {
+  it("has only autostart, the network tiles, generated folders, the language and updates, then account, the family and help", async () => {
     await renderApp();
     await openMenu("Einstellungen");
     expect(dialogTitle()).toBe("Einstellungen");
-    expect(all('[role="dialog"] input[type="checkbox"], [role="dialog"] select')).toHaveLength(4);
+    expect(all('[role="dialog"] input[type="checkbox"], [role="dialog"] select')).toHaveLength(5);
     // Most used on top, starting over at the bottom.
     expect(all('[role="dialog"] h3').map((heading) => heading.textContent)).toEqual([
       "Allgemein",
@@ -99,6 +99,18 @@ describe("settings (UX 11)", () => {
     await click(toggle);
     expect(mock.calls).toContain("setAutostart");
     expect(field("Beim Anmelden starten").checked).toBe(false);
+  });
+
+  it("excludes generated folders without a question by default, and asks once it is off", async () => {
+    const { mock } = await renderApp();
+    await openMenu("Einstellungen");
+    const toggle = field("Erzeugte Ordner automatisch ausnehmen");
+    expect(toggle.checked).toBe(true);
+    expect(toggle.getAttribute("role")).toBe("switch");
+    expect(document.body.textContent).toContain("Aus: Du wirst jedes Mal gefragt.");
+    await click(toggle);
+    expect(mock.calls).toContain("setAutoExcludeGenerated:false");
+    expect(field("Erzeugte Ordner automatisch ausnehmen").checked).toBe(false);
   });
 
   it("shows or hides the network tiles in the header at once and keeps the choice", async () => {

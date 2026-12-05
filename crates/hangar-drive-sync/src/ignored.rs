@@ -20,7 +20,8 @@
 //!
 //! A directory this device excludes from the folder ([`crate::exclusions`], a generated
 //! `node_modules` and the like) is an ignored entry in exactly the same way: every function
-//! here takes the folder's rule ([`Excluded`]) next to the built-in list.
+//! here takes the folder's rule ([`Excluded`]) next to the built-in list. So is an entry the
+//! folder's ignore file matches ([`crate::ignore_file`]), found by its path from the root down.
 //!
 //! [`GIT_DIR`]: hangar_drive_protocol::name::GIT_DIR
 //! [`RESERVED_ROOT_DIR`]: hangar_drive_protocol::name::RESERVED_ROOT_DIR
@@ -31,19 +32,33 @@ use hangar_drive_protocol::ids::ItemId;
 use hangar_drive_protocol::name::{is_git_dir, is_ignored, is_reserved_dir};
 
 use crate::exclusions::Excluded;
+use crate::ignore_file::ignored_tops;
 use crate::tree::{Node, Tree, ROOT};
 
 fn ignored_node(node: &Node, rule: &Excluded) -> bool {
     is_ignored(&node.name, node.parent == ROOT) || rule.matches(&node.parent, &node.name)
 }
 
-/// Every item of `tree` with an ignored name or at an excluded place, and everything below it.
+/// The topmost items of `tree` the folder's ignore file matches; below an entry ignored for
+/// another reason the walk does not go, since everything there is ignored already.
+fn file_tops(tree: &Tree, rule: &Excluded) -> Vec<ItemId> {
+    match rule.file() {
+        Some(file) => ignored_tops(tree, file, |node| ignored_node(node, rule)),
+        None => Vec::new(),
+    }
+}
+
+/// Every item of `tree` with an ignored name, at an excluded place or matched by the ignore
+/// file, and everything below it.
 pub fn ignored_items(tree: &Tree, rule: &Excluded) -> BTreeSet<ItemId> {
     let mut out = BTreeSet::new();
     for (id, node) in tree.iter() {
         if ignored_node(node, rule) && !out.contains(id) {
             out.extend(tree.subtree(id));
         }
+    }
+    for top in file_tops(tree, rule) {
+        out.extend(tree.subtree(&top));
     }
     out
 }
@@ -66,10 +81,11 @@ pub fn synced_by_older_versions(node: &Node) -> bool {
 /// `disk` never holds an ignored entry itself (the scan leaves them out and the planner removes
 /// them), so the intersection is the whole rule.
 ///
-/// Only those names and the excluded places count: another device syncs an excluded directory
-/// like any other, so it may move an entry into it. A move into another ignored name
-/// (`desktop.ini`, `~$*`) can only come from a client that breaks the name rules; it keeps its
-/// cannot-sync notice and the entry stays on the disk.
+/// Only those names, the excluded places and what the ignore file matches count: another
+/// device syncs an excluded directory like any other, and a device of a version before the
+/// ignore file syncs what it matches, so either may move an entry there. A move into another
+/// ignored name (`desktop.ini`, `~$*`) can only come from a client that breaks the name rules;
+/// it keeps its cannot-sync notice and the entry stays on the disk.
 pub fn leaving_for_ignored(target: &Tree, disk: &Tree, rule: &Excluded) -> BTreeSet<ItemId> {
     let mut out = BTreeSet::new();
     for (id, node) in target.iter() {
@@ -77,6 +93,14 @@ pub fn leaving_for_ignored(target: &Tree, disk: &Tree, rule: &Excluded) -> BTree
         if leaves && !out.contains(id) {
             out.extend(target.subtree(id).into_iter().filter(|s| disk.contains(s)));
         }
+    }
+    for top in file_tops(target, rule) {
+        out.extend(
+            target
+                .subtree(&top)
+                .into_iter()
+                .filter(|s| disk.contains(s)),
+        );
     }
     out
 }

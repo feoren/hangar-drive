@@ -230,6 +230,12 @@ pub struct EngineSettings {
     pub tz_offset_minutes: i32,
     /// The device has a camera.
     pub camera: bool,
+    /// Generated directories are excluded on this device without a question
+    /// ([`FolderSettings::auto_exclude_generated`]); the app turns it on by default.
+    pub auto_exclude_generated: bool,
+    /// Every folder gets its ignore file once ([`FolderSettings::make_ignore_file`]); the app
+    /// turns it on.
+    pub make_ignore_file: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -754,6 +760,8 @@ impl EngineCore {
             words: settings.words.clone(),
             tz_offset_minutes: settings.tz_offset_minutes,
             progress: live.progress(),
+            auto_exclude_generated: settings.auto_exclude_generated,
+            make_ignore_file: settings.make_ignore_file,
             ..FolderSettings::default()
         };
         let now = ports.clock.now_ms();
@@ -982,13 +990,15 @@ impl EngineCore {
         self.ports.clock.now_ms()
     }
 
-    /// How long until a folder's held publish is due ([`FolderSync::hold_until`]), so the loop
+    /// How long until a folder's held publish ([`FolderSync::hold_until`]) or a change of its
+    /// ignore file that waits for its minute ([`FolderSync::ignore_due`]) is due, so the loop
     /// wakes for it instead of waiting for its whole pause.
     pub fn next_due_in(&self) -> Option<Duration> {
         let now = self.now();
         self.folders
             .values()
-            .filter_map(|f| f.sync.hold_until())
+            .flat_map(|f| [f.sync.hold_until(), f.sync.ignore_due()])
+            .flatten()
             // A time already passed is taken by the next pass; counting it would spin the loop
             // for a folder that does not run (a paused one).
             .filter(|at| *at > now)
@@ -1920,6 +1930,55 @@ impl EngineCore {
                 excluded_count: meta.exclusions.excluded.len() as u64,
                 old_git_bytes: sums.old_git_bytes,
             });
+            let unseen: Vec<GeneratedEntry> = meta
+                .exclusions
+                .excluded
+                .iter()
+                .filter(|e| e.notice)
+                .map(|e| generated_entry(&f.sync, &e.place, e.kind))
+                .collect();
+            if !unseen.is_empty() {
+                warnings.push(Warning::GeneratedExcluded {
+                    id: format!("generatedExcluded-{id}"),
+                    folder_id: hex_id(id),
+                    folder_name: meta.name.clone(),
+                    entries: unseen,
+                });
+            }
+            if let Some(n) = f.sync.ignore_notice() {
+                warnings.push(Warning::IgnoreChanged {
+                    id: format!("ignoreChanged-{id}"),
+                    folder_id: hex_id(id),
+                    folder_name: meta.name.clone(),
+                    device: n
+                        .device
+                        .map(|d| self.device_name_of(&d))
+                        .filter(|n| !n.trim().is_empty()),
+                    ignored: n.ignored,
+                    freed: n.freed,
+                });
+            }
+            if let Some((held, _)) = f.sync.ignore_held() {
+                let device = held
+                    .device
+                    .map(|d| self.device_name_of(&d))
+                    .filter(|n| !n.trim().is_empty());
+                let device_added = held.device.filter(|_| device.is_some()).and_then(|d| {
+                    self.account
+                        .as_ref()
+                        .and_then(|a| a.device_added_ms(&d))
+                        .and_then(|ms| i64::try_from(ms).ok())
+                });
+                warnings.push(Warning::IgnoreHeld {
+                    id: format!("ignoreHeld-{id}"),
+                    folder_id: hex_id(id),
+                    folder_name: meta.name.clone(),
+                    device,
+                    device_added,
+                    count: held.files,
+                    everything: held.everything,
+                });
+            }
             if !meta.exclusions.open.is_empty() {
                 warnings.push(Warning::Generated {
                     id: format!("generated-{id}"),
@@ -3877,6 +3936,22 @@ impl EngineCore {
         f.sync.set_paused(paused, &mut *self.ports.store)
     }
 
+    /// Whether generated directories are excluded without a question (`setAutoExcludeGenerated`,
+    /// the app's setting). Turned on, every question open now is answered the same way, each
+    /// entry named in the quiet notice instead; turned off, the next finding is a question
+    /// again, and what is excluded stays excluded.
+    pub fn set_auto_exclude_generated(&mut self, on: bool) -> Result<(), SyncError> {
+        self.settings.auto_exclude_generated = on;
+        self.folder_settings.auto_exclude_generated = on;
+        if on {
+            let now = self.now();
+            for f in self.folders.values_mut() {
+                f.sync.exclude_findings(now, &mut *self.ports.store)?;
+            }
+        }
+        Ok(())
+    }
+
     /// The directories this device excludes from a folder (`listExclusions`), in the order
     /// they were excluded.
     pub fn list_exclusions(&self, folder: &str) -> Result<Vec<GeneratedEntry>, SyncError> {
@@ -4277,6 +4352,31 @@ impl EngineCore {
         Ok(f.sync.approve_incoming(revision, &mut *self.ports.store)? as u64)
     }
 
+    /// The held change of the ignore file the folder waits on, for binding a decision to what
+    /// the person saw ([`FolderSync::resolve_ignore_held`]); `None` when none waits.
+    pub fn ignore_held_revision(&self, folder: &str) -> Result<Option<u64>, SyncError> {
+        Ok(self.folder(folder)?.sync.ignore_held().map(|(_, r)| r))
+    }
+
+    /// The person's decision on a held change of the ignore file (`resolveIgnoreChange`):
+    /// `accept` puts it in effect here; otherwise the rules in effect go back into the file, for
+    /// every device. Returns whether the decision applied to `revision`.
+    pub fn resolve_ignore_change(
+        &mut self,
+        folder: &str,
+        accept: bool,
+        revision: u64,
+    ) -> Result<bool, SyncError> {
+        let id = parse_folder(folder)?;
+        let now = self.now();
+        let f = self
+            .folders
+            .get_mut(&id)
+            .ok_or(SyncError::Invalid("unknown folder"))?;
+        f.sync
+            .resolve_ignore_held(&*f.fs, accept, revision, now, &mut *self.ports.store)
+    }
+
     /// The stop for suspicious changes the folder waits on, for binding a decision to what the
     /// person saw ([`FolderSync::approve_suspicious`]).
     pub fn suspicious_revision(&self, folder: &str) -> Result<u64, SyncError> {
@@ -4497,6 +4597,25 @@ impl EngineCore {
             .iter()
             .find(|w| self::warning_id(w) == warning_id)
             .ok_or(SyncError::Invalid("no such warning is shown"))?;
+        // Acknowledged, not hidden: the folder forgets the entries it named, and the next
+        // directory excluded without a question shows the notice again.
+        if let Warning::GeneratedExcluded { folder_id, .. } = warning {
+            let id = parse_folder(folder_id)?;
+            let f = self
+                .folders
+                .get_mut(&id)
+                .ok_or(SyncError::Invalid("unknown folder"))?;
+            return f.sync.acknowledge_excluded(&mut *self.ports.store);
+        }
+        // Seen, not hidden: the next change of the ignore file is named again.
+        if let Warning::IgnoreChanged { folder_id, .. } = warning {
+            let id = parse_folder(folder_id)?;
+            let f = self
+                .folders
+                .get_mut(&id)
+                .ok_or(SyncError::Invalid("unknown folder"))?;
+            return f.sync.acknowledge_ignore_change(&mut *self.ports.store);
+        }
         if !dismissible(warning) {
             return Err(SyncError::Invalid("this warning cannot be hidden"));
         }

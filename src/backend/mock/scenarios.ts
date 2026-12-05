@@ -91,6 +91,10 @@ export const SCENARIOS = [
   { id: "names", label: "Names Windows refuses" },
   { id: "generated", label: "Generated directories found" },
   { id: "generatedMany", label: "Many generated directories found" },
+  { id: "generatedExcluded", label: "Generated directories excluded without a question" },
+  { id: "ignoreChanged", label: "Another device changed the ignore list" },
+  { id: "ignoreChangedRules", label: "Another device changed the ignore list for new files" },
+  { id: "ignoreHeld", label: "A new ignore list waits for a decision" },
   { id: "excluded", label: "Directories excluded on this device" },
   { id: "oldGit", label: "Old Git data on the server" },
   { id: "freeze", label: "No news from other devices" },
@@ -238,6 +242,7 @@ export function baseState(now: Millis): MockState {
       showTraffic: true,
       folderGroups: [],
       autoUpdateCheck: true,
+      autoExcludeGenerated: true,
     },
     startLink: null,
     removedHeads: null,
@@ -628,6 +633,61 @@ export function scenarioState(id: ScenarioId, now: Millis): MockState {
           folderId: "f-main",
           folderName: "Hangar Drive",
           entries: fx.generatedMany(),
+        },
+      ];
+      break;
+    case "generatedExcluded":
+      state.exclusions = { "f-main": fx.exclusions() };
+      state.folders = state.folders.map((folder) =>
+        folder.id === "f-main" ? { ...folder, excludedCount: fx.exclusions().length } : folder,
+      );
+      state.warnings = [
+        {
+          kind: "generatedExcluded",
+          id: "generatedExcluded-f-main",
+          folderId: "f-main",
+          folderName: "Hangar Drive",
+          entries: fx.exclusions(),
+        },
+      ];
+      break;
+    case "ignoreChanged":
+      state.warnings = [
+        {
+          kind: "ignoreChanged",
+          id: "ignoreChanged-f-main",
+          folderId: "f-main",
+          folderName: "Hangar Drive",
+          device: fx.OTHER_DEVICE,
+          ignored: 12,
+          freed: 3,
+        },
+      ];
+      break;
+    case "ignoreChangedRules":
+      state.warnings = [
+        {
+          kind: "ignoreChanged",
+          id: "ignoreChanged-f-main",
+          folderId: "f-main",
+          folderName: "Hangar Drive",
+          device: fx.OTHER_DEVICE,
+          ignored: 0,
+          freed: 0,
+        },
+      ];
+      break;
+    case "ignoreHeld":
+      state.warnings = [
+        {
+          kind: "ignoreHeld",
+          id: "ignoreHeld-f-main",
+          folderId: "f-main",
+          folderName: "Hangar Drive",
+          device: fx.OTHER_DEVICE,
+          deviceAdded: now - 54 * fx.DAY,
+          count: 1284,
+          everything: false,
         },
       ];
       break;
