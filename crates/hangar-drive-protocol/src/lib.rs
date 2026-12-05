@@ -9,6 +9,8 @@
 //! - [`object`]: object types, directory entry kinds and flags, chunk size and limits.
 //! - [`name`]: the cross-platform name policy: NFC comparison keys, case and normalization
 //!   collisions, names Windows cannot hold, the built-in ignore list.
+//! - [`profile`]: folder profiles, the fixed rule sets that narrow what a folder syncs (the
+//!   notes folder of Hangar Note).
 //! - [`format`](mod@format): the plaintext formats of directory nodes and file manifests.
 //! - [`framing`]: the `field(x)` byte framing all formats, hashes and signatures share.
 //! - [`api`]: the wire types of the server API and the closed list of error codes.
@@ -25,6 +27,7 @@ pub mod framing;
 pub mod ids;
 pub mod name;
 pub mod object;
+pub mod profile;
 pub mod version;
 
 use serde::{Deserialize, Serialize};

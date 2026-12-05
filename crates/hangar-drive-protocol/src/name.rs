@@ -622,7 +622,7 @@ pub fn is_short_name_alias(name: &str) -> bool {
 /// devices.
 const RESERVED_STEMS: [&str; 6] = ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"];
 
-fn is_reserved_stem(stem: &str) -> bool {
+pub(crate) fn is_reserved_stem(stem: &str) -> bool {
     let upper = stem.to_ascii_uppercase();
     if RESERVED_STEMS.contains(&upper.as_str()) {
         return true;
