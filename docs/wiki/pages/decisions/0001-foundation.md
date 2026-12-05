@@ -6,7 +6,7 @@ sources: ["[[sync-prior-art-research]]", "[[threat-model-and-crypto-design]]", "
 status: accepted
 superseded_by:
 created: 2026-11-26
-updated: 2026-12-04
+updated: 2026-12-05
 ---
 
 # ADR 0001: Foundation
@@ -686,8 +686,10 @@ primitives the sister app already uses:
   - An object is deleted only when no retained commit declared it reachable and the newest commit
     that declared it is older than the window. A client that declares nothing cannot shorten the
     window.
-  - An object that no commit ever declared (an upload whose commit never came) is deleted 24
-    hours after its upload (conclusion; the reports do not cover it).
+  - An object that no commit ever declared (an upload whose commit never came) is kept 24 hours
+    after its upload, and beyond that while its uploading device stored an upload in the last
+    25 hours, at most M days after its own upload, M operator-set, default 7 (conclusion; the
+    reports do not cover it; amendment "uploads longer than a day").
 - **Anomaly pinning:** a burst of replaced or dropped objects pins the last commit before the
   burst for 90 days, and all devices are told through a feed `notice`. Upload volume per device is
   one of the signals.
@@ -741,7 +743,8 @@ primitives the sister app already uses:
     first that applies, so no byte counts against two caps and none slips past both:
     1. live: reachable from a current head;
     2. window: reachable from a tree whose window is still running, declared by a commit newer
-       than the window, or uploaded less than 24 hours ago without a commit;
+       than the window, or an upload without a commit that is younger than 24 hours, or
+       younger than M days while its device stored an upload in the last 25 hours;
     3. pin: reachable from the tree of an admitted pin; at most P;
     4. minimum count: reachable from a tree the minimum count holds within its cap; at most C.
 
@@ -1288,9 +1291,10 @@ and atime. Everything in this subsection is a conclusion of this ADR.
   long which device wrote how many heads in which order; deleting the folder or an operator
   purge removes them. The commit table grows with the number of heads.
 - **Disk sizing:** with quota Q, headroom H, account budget B per 24 hours, window W days,
-  minimum count cap C, record cap R and pin cap `P = Q + H`, the objects and records one
-  account can keep stored at a time T are bounded by `(Q + H) + B × (W + 1) + P + P + C + R`,
-  that is `3 × (Q + H) + B × (W + 1) + C + R` (conclusion, from the rules of section 5; R and
+  upload age limit M days, minimum count cap C, record cap R and pin cap `P = Q + H`, the
+  objects and records one account can keep stored at a time T are bounded by
+  `(Q + H) + B × (W + M) + P + P + C + R`,
+  that is `3 × (Q + H) + B × (W + M) + C + R` (conclusion, from the rules of section 5; R and
   the side commit rules since the server security review, H1 and L3). Each stored object
   is in exactly one retention class (section 5, "Retention classes"), so the terms below never
   count a byte twice:
@@ -1298,11 +1302,12 @@ and atime. Everything in this subsection is a conclusion of this ADR.
     in the last W days, or was uploaded in them (side commits and uploads whose commit never
     came included). It was therefore live at the start of the window, at most `Q + H` because
     the upload and commit checks keep live bytes within the quota plus the headroom, or it
-    became live later, in one of two ways. Either the budget counted it in the last W + 1 days, at
-    most `B × (W + 1)`: a revived object at the commit that made it live, a new object at its
-    upload. The extra day covers objects uploaded before the window and committed in it, which
-    the commit does not count again; an upload without a commit is deleted after 24 hours, so
-    none is older. A side commit retains only what it adds, for the window after its upload;
+    became live later, in one of two ways. Either the budget counted it in the last W + M days, at
+    most `B × (W + M)`: a revived object at the commit that made it live, a new object at its
+    upload. The extra M days cover objects uploaded before the window and committed in it, which
+    the commit does not count again; an upload without a commit is deleted M days after its
+    upload at the latest, so none is older (amendment "uploads longer than a day"; with M = 1
+    this is the former `B × (W + 1)`). A side commit retains only what it adds, for the window after its upload;
     each such object was uploaded then (counted at upload) or revived then (counted at the
     commit, H1), and a side commit never extends its base's tree, so side commits add no term. Or the pin restore allowance revived it free, at most P in the last W days.
     That allowance term is the longer retention of pinned bytes: at most P of them, for at most
@@ -1313,7 +1318,8 @@ and atime. Everything in this subsection is a conclusion of this ADR.
   - Records: at most R per account, outside the object classes.
   - The bound holds after every garbage collection step; between two steps, objects that became
     deletable since the last one come on top.
-  - With the defaults (B = Q, W = 30, C = Q, R = 64 MiB) that is `35 × Q + 3 × H + R`, plus the
+  - With the defaults (B = Q, W = 30, M = 7, C = Q, R = 64 MiB) that is `41 × Q + 3 × H + R`
+    (`35 × Q + 3 × H + R` with M = 1), plus the
     commit bodies, a few hundred bytes per head. The self-hosting guide explains this. The earlier bound,
     `34 × Q + H`, counted the pins as Q and had no allowance term; it also did not hold, because
     the pin cap was checked only when a pin was made.
@@ -1321,7 +1327,7 @@ and atime. Everything in this subsection is a conclusion of this ADR.
     at creation, 90 daily garbage pins of up to Q each could hold up to `90 × Q` in class 3 after
     their windows ended, far beyond the bound. With the lasting cap, the first garbage tree takes
     up to Q of P and every later one lapses when its window ends, so class 3 stays at most P.
-    The garbage still in the window was paid from the budget and is inside `B × (W + 1)`.
+    The garbage still in the window was paid from the budget and is inside `B × (W + M)`.
     Reviving pinned garbage free to keep it stored is limited to P per window by the allowance.
 - **Local plaintext:** synced files and the local sync index, which holds names, are plaintext
   on disk. Version 1 relies on OS disk encryption and says so.
@@ -6698,3 +6704,106 @@ folders in the snapshot use the same rule (`EngineCore::deleted_days_left`).
 
 - Tidying local data (quarantine, conflict copies), named in the amendment of 2026-11-29, is not
   part of this step.
+
+## Amendment 2026-12-05: uploads longer than a day
+
+Finding of the security check of 2026-12-04, present since the first server: an upload no commit
+had named yet was deleted 24 hours after its own upload. Section 5 ("Garbage collection",
+"Retention classes") and "Disk sizing" are updated in place.
+
+**Problem.** A client commits only whole files: an intermediate commit names files whose every
+chunk is on the server ("intermediate commits", `stage_ready`), so the chunks of one file stay
+unnamed until its last chunk is up. The collection kept an unnamed upload only while
+`uploaded_ms` was younger than `PENDING_MS` (`server/src/service/retention.rs`, "Young uploads
+without a commit"), counted from the first upload of each chunk. A file whose upload took longer
+than a day lost its first chunks before its commit could name them. The client noticed: its ask
+before the commit (`objects/missing`, `FolderSync::upload_part`) found them missing and sent them
+again, but by then the next chunks had expired, so a file that needed more than a day never
+finished. That is not only a slow line: with the default device budget of half the account
+budget, a file larger than half the quota cannot go up within a day at any speed.
+
+**Decision.**
+
+- **Kept while the device makes progress:** an unnamed upload stays if it is younger than 24
+  hours (`PENDING_MS`), or if it is younger than M days and its uploading device stored an
+  upload (named or not) in the last 25 hours (`IDLE_MS`). A device that stores nothing for 25
+  hours loses its unnamed uploads; another device's progress keeps none of them, nor does
+  progress of a device with the same ID in another account; rows without an uploader (from
+  before migration 0004) keep the 24 hour rule. One statement in the collection step; the activity
+  lookup is a non-correlated subquery over the index `objects_pending (folder_pk, declared,
+  uploaded_ms)`, written `declared IN (0, 1)` so the time is a range on that index.
+- **25 hours, not 24** (acceptance review 2026-12-05): the device budget is a rolling 24 hours
+  (`usage::BUDGET_WINDOW_MS`). A device that spends its budget in one burst may upload again
+  only once that window has passed; with an activity window of exactly a day, a collection step
+  between the budget's end and the device's next upload found no progress and took every part.
+  `IDLE_MS` is the budget window plus an hour, which covers the retry after `Retry-After` and a
+  collection step in between.
+- **M, the age limit:** `HANGAR_DRIVE_PENDING_UPLOAD_DAYS`, default 7, from 1 to 365
+  (`config::DEFAULT_PENDING_UPLOAD_DAYS`). 1 restores the former rule exactly: the longer
+  activity window then keeps nothing beyond the 24 hours. Seven days carry a file of a full
+  quota at the default device budget, and about 75 GB over 1 Mbit/s. The largest single file a
+  device can upload is about `min(Q, M × device budget)` (`Limits::largest_upload`); the server
+  logs an operator warning at start when that is below the quota.
+- **Nothing else changes:** unnamed uploads count against the uploading device's quota share
+  (`device_pending`) and its budgets as before, removing a device still deletes them at once,
+  and the client already asks before every commit which candidates the server lacks and sends
+  only those again (the job's queue keeps its place; the other chunks are not sent twice). No
+  wire change and no migration: old clients get the longer keep without knowing it, and a new
+  client against an old server behaves as before.
+- **Disk bound:** the extra day of `B × (W + 1)` covered uploads made before the window and
+  named in it; with the age limit those can be M days old, so the term is `B × (W + M)`. With the
+  defaults the bound grows from `35 × Q + 3 × H + R` to `41 × Q + 3 × H + R`; an operator who
+  needs the old bound sets M to 1 (`docs/self-hosting.md`, "Disk sizing").
+
+**Not chosen.**
+
+- **Refreshing `uploaded_ms` when `objects/missing` asks about a held object:** the client asks
+  about everything only before its commit, so chunks uploaded more than a day earlier were gone
+  by then; making it ask periodically would need a client change and still fail against old
+  clients. Any device of the account could also keep another device's garbage alive by asking.
+- **A heartbeat call:** a wire change, and a sign of life without progress would keep garbage
+  alive just as well; a stored upload is progress the budgets already pay for.
+- **No age limit, only a byte cap per account:** a device could then keep up to a quota of
+  unnamed bytes stored for ever with one small upload a day. The age limit keeps the disk bound a
+  sum of budgets.
+
+**Residual.** A compromised device can keep up to its share of the quota unnamed for M days
+instead of one, paid from its budgets, and only for itself (the upload check counts only its own
+unnamed bytes). Across the account, N devices keep at most `min(N × (Q + H - live), M × B)`
+unnamed, which `B × (W + M)` of "Disk sizing" already contains. An honest device's cancelled or
+left-behind uploads likewise hold its share of the quota for up to M days while it keeps
+uploading other files. A file that needs more than M days, or an upload paused for more than
+25 hours, still starts over; the operator can raise M.
+
+**Tests** (`server/tests/retention.rs`):
+`an_upload_longer_than_a_day_keeps_its_parts_while_its_device_makes_progress` (four chunks 20
+hours apart, a collection step before each, the commit of all four after 60 hours passes; it
+failed before the fix at the second step with one chunk deleted),
+`an_idle_devices_uploads_go_after_25_hours_and_another_devices_progress_keeps_none` (B's upload
+stays until a minute before 25 hours and goes a minute after, although A keeps uploading; A's go
+25 hours after A's last upload),
+`an_upload_without_a_commit_goes_at_its_age_limit_even_while_its_device_uploads` (M = 3 days, a
+chunk every 12 hours: nothing goes until a minute before M, then only the first chunk),
+`a_device_the_budget_holds_back_for_a_day_keeps_its_parts` (two chunks spend the device budget,
+the device retries every five minutes, an hourly collection deletes nothing, the commit passes),
+`a_collection_between_the_budget_end_and_the_retry_keeps_the_parts` (the collection 30 s after
+the budget frees, the retry 30 s later; with an activity window of 24 hours it deleted both
+chunks: `left: 2, right: 0`),
+`with_an_age_limit_of_one_day_an_upload_goes_after_a_day_as_before` (M = 1: the device's
+progress keeps nothing beyond 24 hours), `a_named_upload_counts_as_progress` (the device's only
+upload in the last 25 hours is named at once; red with `declared = 0` in the activity lookup),
+`an_upload_without_an_uploader_keeps_the_rule_of_one_day` (a row without an uploader goes after
+24 hours, a row of the same age with one stays), `progress_in_one_account_keeps_nothing_in_another`
+(the same device ID in two accounts; red without the account filter of the activity lookup).
+`superseded_trees_stay_for_the_window_and_uploads_without_commit_for_a_day` now expects its
+upload without a commit to go `IDLE_MS` after the device's last upload, and so does
+`m4_uncommitted_bytes_are_a_running_counter` (`server/tests/security_review.rs`). Unit tests in
+`config.rs`: the default, reading the variable, 0 and 366 refused, and `largest_upload`.
+
+**Measured** (Python's SQLite 3.50.4 on Windows 11, the schema of all migrations, 200,000 objects
+in five folders of one account, 50,000 of them unnamed, upload times spread over 40 days, four
+devices; median of five runs of the keep statement, with an activity window of 24 hours; 25
+hours changes only a bound): 0.30 ms before, 10.05 ms after, once per
+account and collection step (hourly by default). `EXPLAIN QUERY PLAN` uses `objects_pending`
+with `(folder_pk=? AND declared=? AND uploaded_ms>?)` for both the outer rows and the activity
+list, which SQLite builds once (`LIST SUBQUERY`).

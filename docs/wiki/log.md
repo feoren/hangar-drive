@@ -380,3 +380,6 @@ client's overview (largest folders and files, cache by tree edition and exclusio
 left of deleted folders from the report). UX 8.4.1 storage overview; the notices say "Frühere
 Versionen". Pages: [[0001-foundation]] (amendment 2026-12-03), [[ux-concept]] (6.3, 8.4, 8.4.1,
 copy table).
+
+## [2026-12-05] update | Uploads longer than a day
+An upload no commit names was deleted 24 hours after its own upload, so a single file whose upload took longer than a day never finished (slow connections, and every file above half the quota at the default device budget). Now it stays while its device keeps storing uploads, named or not, up to HANGAR_DRIVE_PENDING_UPLOAD_DAYS (default 7, 1 to 365) after its own upload; a device that stores nothing for 25 hours, the budget's rolling day plus an hour, loses them. The largest single file is about min(Q, M x device budget), with a warning at start below the quota; the disk bound becomes B x (W + M). Pages: [[0001-foundation]].
