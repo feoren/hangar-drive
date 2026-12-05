@@ -6570,3 +6570,131 @@ large folder, where incremental planning would also save the copies and the merg
 
 **Evidence.** [[stepwise-planning-measurement]], [[stepwise-planning-remeasurement]],
 [[scan-ids-and-job-memory-measurement]].
+
+## Amendment 2026-12-03: storage overview
+
+The owner asked for a storage overview with three parts: the account's use on the server, split
+into current files, earlier versions and trash, and what is free up to the quota; the folders
+and files that take the most; and a way to free earlier versions of a folder or file early, but
+only if that is safe. The first two are built; the third is decided against, and the overview
+says when the space comes free by itself instead.
+
+### No early freeing of earlier versions
+
+Section 5 stays as it is: no client API deletes commits or objects, and retention is the
+operator's alone (`HANGAR_DRIVE_RETENTION_DAYS`, `HANGAR_DRIVE_RETENTION_MIN_COMMITS`, the CLI
+purge). Every protective layer considered fails on the same point, that a compromised device holds the
+same keys and session as an honest one:
+
+- **A purge call for the person's devices** is the ransomware's call as well. Earlier versions
+  are the way back after malware encrypted or deleted files on a device (section 5); a device
+  that can shorten their window can take the way back first.
+- **A delayed purge with a cancel window** (free in N days unless another device objects) is
+  either shorter than the retention window, which only weakens the guarantee, or as long, which
+  frees nothing earlier than the window does today.
+- **"Only versions older than X days"** is a shorter retention window under another name.
+- **A native question on the device** protects against a hijacked webview, not against malware
+  that calls the API directly with the device's session.
+- **The recovery code as a second factor** would be typed on the possibly compromised device and
+  then be known to the malware, which defeats the code's purpose for recovery.
+- **What the person gains is nothing:** retained bytes do not count against the quota
+  (section 5, "Quota and retained storage"). Only the operator's disk gains, and the operator has
+  the CLI purge and the retention settings.
+- **A per file purge cannot be checked:** the server knows no names, and one chunk can belong to
+  an earlier version of one file and the current version of another (content addressing), so
+  the server could not tell what a purge "of this file" may delete.
+
+Instead the overview names the window ("Dein Server hebt sie 30 Tage auf"), what comes free in
+the next seven days, the day by which everything with a date is free, the part held without a
+date (the newest states up to the minimum count, anomaly pins), and a "why" in plain words. From
+the largest files a button opens the file's earlier versions in the restore view.
+
+### What the server reports: `GET /api/v1/account/usage`
+
+`ApiCall::GetUsage`, reply `AccountUsage` of `hangar-drive-protocol`; only for a regular
+device's session and only for the session's own account, which comes from the session alone.
+Recovery sessions are refused. Rate limit `Scope::UsageAccount`: 12 per minute per account (the
+engine reads at most once a minute; the limit keeps a looping client from making the server
+walk its tables). Per folder of the account that holds live or retained bytes:
+
+- `live_bytes`: the folder's live counters (padded sizes; data and directory nodes);
+- `retained_bytes`: declared objects no current head holds, in folders that are not retired,
+  plus every object of a retired folder (live 0 there);
+- `frees`: day steps (`FREE_STEP_MS`, at most `MAX_FREE_STEPS`, the tail merged into the last
+  step) of when those bytes leave the window by the rules of `service::retention`: the window
+  starts when the last head that held a group of objects was superseded, or at the side commit
+  that holds it if that is later; for a retired folder at its retirement. Ended windows count to
+  the current day (the next GC run takes them);
+- `kept_bytes`: retained bytes without a date, held by one of the newest heads up to the minimum
+  count or by an admitted anomaly pin.
+
+The account adds `quota_bytes`, `live_bytes`, `retention_days` and `min_commits`. The report is
+read only; it changes no row. Tests: `server/tests/usage.rs` (a replaced file is retained until
+its window ends and then the GC takes exactly it; the newest heads keep bytes without a date; a
+retired folder is retained whole until its window ends; a pinned tree is kept; only the own
+account and never a recovery session; one report per account at a time; a report whose client
+went away keeps its slots until its reads end; two reports on the whole server, a third waits
+and is refused after its wait), unit tests of the day steps and of the tally per folder in
+`service/usage.rs`.
+
+**Load (security review M1).** Each report reads every retained object of the account, so the
+rate limit alone does not bound the work. An account makes one report at a time
+(`OwnedReportSlot`; a second is refused at once with `rate_limited`, `Retry-After` 2), and the
+whole server makes at most `REPORTS_AT_ONCE` (2, a semaphore); a report that finds both in use
+waits up to 10 seconds and is then refused with `rate_limited`. The reads run in a task of their
+own that holds both slots until they end, also when the client goes away: SQLite finishes a
+statement under way and keeps its pooled connection until then, so slots tied to the request
+would be free while the work goes on. The connection goes back to the pool before the tally,
+and the tally per folder runs on a blocking thread. Reports are not cached on the server, so a
+folder just removed or filled is never shown as it was. The operator's view of these limits is
+in `docs/self-hosting.md`.
+
+**What the server learns:** nothing new. It computes the report from the counters, refs,
+commits and pins it keeps anyway; the call tells it only that someone looked.
+
+**Trust:** only the display depends on it, as for the last seen times. A malicious server can
+show wrong numbers; it cannot use the report to delete anything, and no sync or retention rule
+of the client reads it.
+
+### Earlier versions and trash are one figure
+
+The server sees objects, not files: an object that left the current tree because its file was
+replaced and one that left because its file was deleted look the same, and one chunk can be
+both. Telling them apart on the client would mean downloading and decrypting every retained
+tree of every folder. So the overview shows "Frühere Versionen und Papierkorb" as one figure.
+
+### What the client computes: names and the largest files
+
+The engine (`crates/hangar-drive-sync/src/storage.rs`, `EngineCore::storage_overview`) joins the
+report with what only the client knows: folder names, where each folder is (on this device, on
+other devices only, deleted and still restorable) and the ten largest files of the folders on
+this device. The files come from each folder's current tree as the server holds it (the
+`remote` tree, so the list matches the server and every listed file has versions), with ignored
+entries left out. One walk per tree keeps only the winners in a bounded heap; its result is
+cached per folder with the tree's edition and a fingerprint of the exclusion rule
+(`Excluded::fingerprint`; a count of exclusions would miss one place swapped for another,
+security review L2), so opening the overview again walks no tree that did not change
+(`walks_on_this_thread` in the tests). The server's report is read at most once a minute, only
+while the server answers and never during a setup or a recovery; while the server does not
+answer, the last answer is shown for ten minutes after it was read (`USAGE_STALE_MS`), so no
+free space or date that may have passed is shown as current. A `rate_limited` reply is asked
+once, without the retries of other calls that would hold the engine's thread for their waits;
+it counts as an answer: the last report stays and the next read waits 15 seconds
+(`USAGE_RETRY_MS`). Without an earlier report the overview says the server is busy
+(`StorageReach::Busy`), not unreachable. Until the next read is due, opening the overview again
+repeats how the server answered the last read (`UsageReach`), so a read that failed for the
+network does not turn into fresh looking numbers a moment later. Without the report (an older
+server, or offline) the overview shows the sizes from this device and says so. The snapshot's
+`retention_days` takes the server's value once a report was read.
+
+**Days left of a deleted folder (security review L1).** The operator may keep deleted data
+shorter or longer than the 30 days this app assumes, so once a report was read the days a
+folder deleted everywhere can still come back follow it (`storage::days_left`): the day the last
+of the retired folder's bytes with a date comes free, else the reported window counted from the
+deletion. Only without a report do the 30 days count. The overview and the list of deleted
+folders in the snapshot use the same rule (`EngineCore::deleted_days_left`).
+
+### Open
+
+- Tidying local data (quarantine, conflict copies), named in the amendment of 2026-11-29, is not
+  part of this step.

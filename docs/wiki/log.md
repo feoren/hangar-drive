@@ -370,3 +370,13 @@ Two own measurements for the reviews of the amendment "large folders planned in 
 
 ## [2026-12-04] update | ADR 0001: review fixes of the stepwise planning
 The amendment "large folders planned in steps" got its review fixes: objects the server dropped are sealed again, rows stored ahead carry the check for suspicious changes, a person's change removes a dropped scan end's rows in its own write, at most one thread per folder and kind (`JobLane`), the lower half of a scan's IDs partly stretched from the seed, a round without a budget plans at once, a kept plan dropped again and again no longer starves the scan, a continued upload job stops after a slice, upload IDs kept when their plaintexts do not fit. A scan whose end the index refuses leaves the next scan a full one, and the memory bound is up to six tree sets per folder (about 6.2 GiB at 1,000,000 files). The longest wait is given as 225 and 386 ms in two runs. Changed: [[0001-foundation]].
+
+## [2026-12-04] update | ADR 0001 and UX concept: storage overview
+Amendment "storage overview": no device frees earlier versions early (why each guard fails),
+`GET /api/v1/account/usage` (live and retained bytes per folder, day steps, kept bytes; one
+report per account, two per server with a 10 s wait, reads detached from the request), the
+client's overview (largest folders and files, cache by tree edition and exclusion fingerprint,
+`rate_limited` counts as an answer: busy, not unreachable, also before the first report; days
+left of deleted folders from the report). UX 8.4.1 storage overview; the notices say "Frühere
+Versionen". Pages: [[0001-foundation]] (amendment 2026-12-03), [[ux-concept]] (6.3, 8.4, 8.4.1,
+copy table).

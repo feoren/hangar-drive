@@ -4,7 +4,7 @@ type: synthesis
 tags: [ux, ui, onboarding, tray, conflicts, restore, devices, settings, accessibility, i18n, plurals, re-anchor]
 sources: ["[[threat-model-and-crypto-design]]", "[[sync-prior-art-research]]", "[[recycle-bin-measurement]]"]
 created: 2026-11-26
-updated: 2026-12-03
+updated: 2026-12-04
 ---
 
 # UX concept of the desktop app
@@ -1014,7 +1014,8 @@ The tray shows one state for the whole app, the most urgent across all folders. 
   Fassungen), relative time. Many events of one run are grouped ("Fotos: 120 neue Dateien").
   Enter or double click shows the file in Explorer; the row menu has "Frühere Versionen".
 - **Storage line** only above 80 % of the quota, because a number that is always there is noise.
-  [Design, needs quota from the server: Backend]
+  [Design, needs quota from the server: Backend] It ends in the link "Was belegt Platz?", which
+  opens the storage overview (8.4.1).
 - **Empty states.** [Design] No folder: "Noch kein Ordner. Füge einen hinzu, dann ist er auf allen
   deinen Geräten." with "Ordner hinzufügen". No activity yet: "Hier erscheint, was sich in deinen
   Ordnern ändert."
@@ -1391,14 +1392,44 @@ disappears when the server stops sending it. [Design]
 
 | Notice kind | Text (de) | Why it is quiet |
 | --- | --- | --- |
-| retained bytes above the quota | `notice.retained`: Alte Versionen belegen auf deinem Server gerade viel Platz. Der Betreiber weiß Bescheid. Du musst nichts tun. | old versions do not count against the quota; only the operator's disk is affected |
+| retained bytes above the quota | `notice.retained`: Frühere Versionen belegen auf deinem Server gerade viel Platz. Der Betreiber weiß Bescheid. Du musst nichts tun. | old versions do not count against the quota; only the operator's disk is affected |
 | budget of another device | `notice.budgetDevice`: „{device}“ hat heute sehr viel hochgeladen. Warst du das nicht, schau unter Geräte nach. | usually a large first upload; the anomaly pin (9.4) covers the dangerous case |
-| minimum count cap reached | `notice.minCount`: Dein Server hebt alte Versionen jetzt nur noch {days} Tage auf, auch in Ordnern, die sich selten ändern. Der Betreiber weiß Bescheid. | versions within the window are not affected; only very old versions of rarely changed folders expire earlier than before |
+| minimum count cap reached | `notice.minCount`: Dein Server hebt frühere Versionen jetzt nur noch {days} Tage auf, auch in Ordnern, die sich selten ändern. Der Betreiber weiß Bescheid. | versions within the window are not affected; only very old versions of rarely changed folders expire earlier than before |
 | live bytes at 90 % of the quota | `notice.quota`: Dein Speicher auf dem Server ist fast voll. Lösch Dateien, die du nicht mehr brauchst, oder frag den Betreiber nach mehr Platz. The storage line (6.3) shows the numbers of the notice. | nothing stops yet; a full quota is the `quota` banner |
 | account upload budget reached | `notice.budgetAccount`: Deine Geräte haben heute sehr viel hochgeladen. Weitere Änderungen gehen raus, sobald das Tageslimit deines Servers es zulässt. Warst du das nicht, schau unter Geräte nach. | changes wait and go out by themselves; the anomaly pin (9.4) covers the dangerous case |
 | server below its disk reserve | `notice.serverDisk`: Auf deinem Server wird der Platz knapp. Neue Änderungen bleiben auf deinen Geräten, bis wieder Platz ist. Der Betreiber weiß Bescheid. | the device whose upload was refused shows the `serverDisk` banner; the others only need to know |
 
 The budget of this device is not a notice line; it is `budget.line` (6.1).
+
+#### 8.4.1 Storage overview
+
+"Ansicht › Speicherplatz", the link of the storage line (6.3) and the button "Was belegt Platz?"
+of the `quota` banner open one dialog that answers "what takes the most" and nothing else. It
+only reads; it has no delete button. [ADR amendment 2026-12-03 "storage overview"]
+
+1. **The account.** "{used} von {quota} belegt" with "{free} frei" beside it and a thin bar (a
+   `meter` for screen readers, warning color from 90 %).
+2. **Frühere Versionen und Papierkorb**, one figure, on a quiet panel: "Diese zählen nicht zu
+   deinem Speicher. Dein Server hebt sie {days} Tage auf und gibt den Platz danach von selbst
+   frei." Below it, only when they apply: what comes free in the next 7 days, the part without a
+   fixed date (the newest states of each folder, states after suspicious changes), and the date
+   by which everything else is free. The disclosure "Warum kann ich frühere Versionen
+   nicht selbst löschen?" says that a device which could delete them could do so under malware
+   too. One figure, because the server cannot tell an earlier version from a deleted file.
+3. **Ordner**, the ten largest by what they take on the server, each with where it is (on this
+   device, on the other devices, deleted with its days left), its earlier versions and a thin
+   two-tone bar against the largest; "Und {count} weitere Ordner" for the rest.
+4. **Größte Dateien**, the ten largest files of the folders on this device, with folder and
+   directory, and the button "Versionen" (accessible name "Frühere Versionen von {name}"), which
+   opens 9.1 at that file.
+
+Without the server's numbers the dialog says why ("Dein Server ist gerade nicht erreichbar." or
+"Dein Server zeigt noch nicht, was frühere Versionen belegen.") and that the sizes below come
+from this device; a deleted folder is then not listed. A server that refused its first report
+for now (`rate_limited`, for example when two devices open the overview at once) answered, so
+the dialog says "Dein Server ist gerade ausgelastet." instead of calling it unreachable; opened
+again after 15 seconds, it asks the server again. A report it gave earlier stays. Texts:
+`storage.*` in `src/i18n.ts`.
 
 ### 8.5 Disk full on this computer
 
@@ -2572,13 +2603,13 @@ is the kind of small mistake that makes an app feel careless. [Design]
 | `quotaFull.body` | Auch Löschen geht gerade nicht mehr, weil dafür kein Platz frei ist. Nur der Betreiber kann jetzt Platz schaffen. Schick ihm den Fehlerbericht. Deine Dateien hier bleiben, wie sie sind. | Even deleting does not work right now, because there is no room left for it. Only the operator can make room now. Send them the error report. Your files here stay as they are. |
 | `budget.line.one` | {count} Datei wartet, weil heute schon sehr viel hochgeladen wurde. Die Datei geht spätestens morgen raus. | {count} file is waiting because a lot was uploaded today. It goes out by tomorrow at the latest. |
 | `budget.line.other` | {count} Dateien warten, weil heute schon sehr viel hochgeladen wurde. Die Dateien gehen spätestens morgen raus. | {count} files are waiting because a lot was uploaded today. They go out by tomorrow at the latest. |
-| `notice.retained` | Alte Versionen belegen auf deinem Server gerade viel Platz. Der Betreiber weiß Bescheid. Du musst nichts tun. | Old versions take up a lot of space on your server right now. The operator has been told. You do not need to do anything. |
+| `notice.retained` | Frühere Versionen belegen auf deinem Server gerade viel Platz. Der Betreiber weiß Bescheid. Du musst nichts tun. | Earlier versions take up a lot of space on your server right now. The operator has been told. You do not need to do anything. |
 | `notice.budgetDevice` | „{device}“ hat heute sehr viel hochgeladen. Warst du das nicht, schau unter Geräte nach. | “{device}” uploaded a lot today. If that was not you, check under Devices. |
 | `notice.quota` | Dein Speicher auf dem Server ist fast voll. Lösch Dateien, die du nicht mehr brauchst, oder frag den Betreiber nach mehr Platz. | Your storage on the server is almost full. Delete files you no longer need, or ask the operator for more space. |
 | `notice.budgetAccount` | Deine Geräte haben heute sehr viel hochgeladen. Weitere Änderungen gehen raus, sobald das Tageslimit deines Servers es zulässt. Warst du das nicht, schau unter Geräte nach. | Your devices uploaded a lot today. Further changes go out as soon as your server’s daily limit allows. If that was not you, check under Devices. |
 | `notice.serverDisk` | Auf deinem Server wird der Platz knapp. Neue Änderungen bleiben auf deinen Geräten, bis wieder Platz ist. Der Betreiber weiß Bescheid. | Your server is running out of space. New changes stay on your devices until there is room again. The operator has been told. |
-| `notice.minCount.one` | Dein Server hebt alte Versionen jetzt nur noch {days} Tag auf, auch in Ordnern, die sich selten ändern. Der Betreiber weiß Bescheid. | Your server now keeps old versions for {days} day only, also in folders that rarely change. The operator has been told. |
-| `notice.minCount.other` | Dein Server hebt alte Versionen jetzt nur noch {days} Tage auf, auch in Ordnern, die sich selten ändern. Der Betreiber weiß Bescheid. | Your server now keeps old versions for {days} days only, also in folders that rarely change. The operator has been told. |
+| `notice.minCount.one` | Dein Server hebt frühere Versionen jetzt nur noch {days} Tag auf, auch in Ordnern, die sich selten ändern. Der Betreiber weiß Bescheid. | Your server now keeps earlier versions for {days} day only, also in folders that rarely change. The operator has been told. |
+| `notice.minCount.other` | Dein Server hebt frühere Versionen jetzt nur noch {days} Tage auf, auch in Ordnern, die sich selten ändern. Der Betreiber weiß Bescheid. | Your server now keeps earlier versions for {days} days only, also in folders that rarely change. The operator has been told. |
 | `serverDisk.title` | Dein Server hat keinen Platz mehr | Your server is out of space |
 | `serverDisk.body` | Neue Änderungen bleiben auf diesem Gerät, bis der Server wieder Platz hat. Das kann nur der Betreiber lösen. Sag ihm Bescheid. | New changes stay on this device until the server has room again. Only the operator can fix this. Let them know. |
 | `disk.title` | Auf diesem Computer ist der Speicher voll | This computer’s disk is full |
