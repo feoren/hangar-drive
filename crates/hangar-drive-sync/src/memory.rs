@@ -1438,6 +1438,13 @@ pub struct ServerState {
     pub devices_route: bool,
     /// Reads of `GET /account/devices` served, for the tests.
     pub devices_calls: u64,
+    /// The answer of `GET /account/usage`, set by the tests; `None` (the default) answers as a
+    /// server without the route.
+    pub usage: Option<hangar_drive_protocol::api::AccountUsage>,
+    /// Reads of `GET /account/usage` served, for the tests.
+    pub usage_calls: u64,
+    /// `GET /account/usage` answers `rate_limited`, as a busy server does, for the tests.
+    pub usage_busy: bool,
     /// How often `get_object` served each object, for the tests.
     pub object_gets: BTreeMap<ObjectId, u64>,
     /// How often `put_object` was called for each object, for the tests.
@@ -1662,6 +1669,9 @@ impl ServerState {
             seen: BTreeMap::new(),
             devices_route: true,
             devices_calls: 0,
+            usage: None,
+            usage_calls: 0,
+            usage_busy: false,
             object_gets: BTreeMap::new(),
             object_puts: BTreeMap::new(),
             put_log: Vec::new(),
@@ -2160,6 +2170,17 @@ impl ServerApi for MemServer {
             })
             .collect();
         Ok(Some(hangar_drive_protocol::api::DevicesSeen { devices }))
+    }
+
+    fn usage(&mut self) -> Result<Option<hangar_drive_protocol::api::AccountUsage>, NetError> {
+        let mut s = self.enter()?;
+        if s.usage_busy {
+            return Err(refuse(ErrorCode::RateLimited));
+        }
+        if s.usage.is_some() {
+            s.usage_calls += 1;
+        }
+        Ok(s.usage.clone())
     }
 
     fn reserve_pairing(

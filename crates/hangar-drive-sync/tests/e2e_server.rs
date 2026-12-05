@@ -466,6 +466,10 @@ impl ServerApi for Recorded {
         let result = self.inner.devices_seen();
         self.note("devices_seen", result)
     }
+    fn usage(&mut self) -> Result<Option<api::AccountUsage>, NetError> {
+        let result = self.inner.usage();
+        self.note("usage", result)
+    }
     fn reserve_pairing(&mut self, id: &PairingId) -> Result<api::PairingReservation, NetError> {
         let result = self.inner.reserve_pairing(id);
         self.note("reserve_pairing", result)
@@ -2026,4 +2030,49 @@ fn the_device_list_shows_when_the_real_server_last_saw_the_other_device() {
         "its own clock"
     );
     assert!(list.not_seen_for_long.is_empty());
+}
+
+/// The storage overview reads `GET /account/usage` of the real server: a replaced file's old
+/// content is retained beside the current one, and the largest file is named from this
+/// device's tree.
+#[test]
+fn the_storage_overview_shows_the_real_servers_numbers() {
+    use hangar_drive_sync::api::StorageReach;
+    let scratch = scratch_dir("storage");
+    let clock = TestClock::default();
+    let server = TestServer::start(scratch.join("server"));
+    let mut a = Peer::open(&scratch, "a", &clock);
+    create_account(&mut a, &server, "Laptop A");
+    let folder = a.core.add_folder(&a.root_text(), "Docs").expect("a folder");
+    a.write("big.bin", &noise(40_000, 1));
+    a.write("plan.txt", MARKER.as_bytes());
+    wait_for(
+        &mut [&mut a],
+        &clock,
+        "the first files on the server",
+        |p| p[0].head_paths(&folder)?.contains("big.bin").then_some(()),
+    );
+    a.write("big.bin", &noise(40_000, 2));
+    let view = wait_for(&mut [&mut a], &clock, "the old content retained", |p| {
+        // The report is read again once a minute.
+        clock.skip(61_000);
+        let view = p[0].core.storage_overview().ok()?;
+        let older = view.server.as_ref()?.older;
+        (older > 0).then_some(view)
+    });
+    assert_eq!(view.reach, StorageReach::Server);
+    let numbers = view.server.expect("the server's numbers");
+    assert!(numbers.current >= 40_000, "{numbers:?}");
+    assert!(
+        numbers.free > 0 && numbers.free < numbers.quota,
+        "{numbers:?}"
+    );
+    assert!(
+        numbers.older > 0 && numbers.retention_days > 0,
+        "{numbers:?}"
+    );
+    assert_eq!(view.folders.len(), 1);
+    assert_eq!(view.folders[0].id, folder);
+    assert_eq!(view.largest[0].path, "big.bin");
+    assert_eq!(view.largest[0].size, 40_000);
 }

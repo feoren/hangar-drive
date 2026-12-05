@@ -716,6 +716,110 @@ pub struct Storage {
     pub quota: Bytes,
 }
 
+/// Where a folder of the storage overview is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StoragePlace {
+    /// Synced on this device.
+    Here,
+    /// Only on other devices of the account.
+    Elsewhere,
+    /// Deleted on all devices; it can still come back.
+    Deleted,
+}
+
+/// One folder of the storage overview (`getStorageOverview`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageFolder {
+    /// The folder ID.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// Where it is.
+    pub place: StoragePlace,
+    /// Bytes of its current files: the server's count when it reports one, else this device's.
+    pub current: Bytes,
+    /// Bytes of its older versions and deleted files on the server; `None` without the
+    /// server's numbers.
+    pub older: Option<Bytes>,
+    /// Days a deleted folder can still come back.
+    pub days_left: Option<u32>,
+}
+
+/// One of the largest files.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LargeFile {
+    /// Its folder.
+    pub folder_id: String,
+    /// The folder's name.
+    pub folder_name: String,
+    /// Path in the folder, "/" separated.
+    pub path: String,
+    /// The file's name.
+    pub name: String,
+    /// Bytes.
+    pub size: Bytes,
+}
+
+/// The account on the server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageServer {
+    /// The quota; it limits current files only.
+    pub quota: Bytes,
+    /// Current files of all folders.
+    pub current: Bytes,
+    /// What is left of the quota.
+    pub free: Bytes,
+    /// Older versions and deleted files: they do not count against the quota.
+    pub older: Bytes,
+    /// Of [`Self::older`], what comes free within a week.
+    pub older_soon: Bytes,
+    /// When the last of [`Self::older`] with a date comes free; `None` when none has one.
+    pub older_all_by: Option<Millis>,
+    /// Of [`Self::older`], what the server keeps without a date: the newest states of each
+    /// folder (the minimum count) or a state held after suspicious changes.
+    pub older_kept: Bytes,
+    /// The server's retention window.
+    pub retention_days: u32,
+    /// The newest states the server keeps of each folder regardless of age.
+    pub kept_states: u32,
+}
+
+/// Whether the overview has the server's numbers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StorageReach {
+    /// It has them.
+    Server,
+    /// The server did not answer.
+    Offline,
+    /// The server answered, but is busy with other reports and has not given one yet; it is
+    /// asked again shortly.
+    Busy,
+    /// The server does not report them (older than the report).
+    Unsupported,
+}
+
+/// What takes space (`getStorageOverview`, ADR 0001, amendment "storage overview").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageOverview {
+    /// The account on the server, if it reported it.
+    pub server: Option<StorageServer>,
+    /// Whether the server's numbers are there.
+    pub reach: StorageReach,
+    /// The largest folders first, at most [`crate::storage::LISTED_FOLDERS`].
+    pub folders: Vec<StorageFolder>,
+    /// Folders beyond the list.
+    pub more_folders: u64,
+    /// The largest files of the folders on this device, largest first, at most
+    /// [`crate::storage::LARGEST_FILES`].
+    pub largest: Vec<LargeFile>,
+}
+
 /// A folder of the account not on this device.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RemoteFolder {

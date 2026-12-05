@@ -1203,6 +1203,22 @@ impl ServerApi for HttpServer {
         }
     }
 
+    fn usage(&mut self) -> Result<Option<api::AccountUsage>, NetError> {
+        // One attempt only: the report is for display and the engine asks again soon, while
+        // each retry of a busy server's `rate_limited` would hold the engine's thread for its
+        // wait (security re-check N2).
+        let retry = self.config.retry;
+        self.config.retry.attempts = 1;
+        let result = self.call(Method::GET, api::USAGE_PATH, None, Body::None, true);
+        self.config.retry = retry;
+        match result {
+            Ok(usage) => Ok(Some(usage)),
+            // A server older than the route answers its fallback `not_found`.
+            Err(e) if e.code() == Some(api::ErrorCode::NotFound) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
     fn reserve_pairing(&mut self, id: &PairingId) -> Result<api::PairingReservation, NetError> {
         self.call(Method::PUT, &api::pairing_path(id), None, Body::None, true)
     }

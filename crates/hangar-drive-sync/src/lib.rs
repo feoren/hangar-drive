@@ -7,7 +7,7 @@
 //!
 //! | Layer | Modules |
 //! | --- | --- |
-//! | Pure core | [`tree`] (the three trees), [`merge`] (ADR 3 merge and the join), [`names`] (conflict and restore labels, N6), [`planner`] (one round), [`apply`] (the disk in a working order), [`changes`] (a folder's recent changes, file by file, in pages) |
+//! | Pure core | [`tree`] (the three trees), [`merge`] (ADR 3 merge and the join), [`names`] (conflict and restore labels, N6), [`planner`] (one round), [`apply`] (the disk in a working order), [`changes`] (a folder's recent changes, file by file, in pages), [`storage`] (the storage overview) |
 //! | Folder loop | [`folder`] (scan, pull and verify, merge, publish with compare-and-swap and side commit, apply, re-anchor, restore, barrier), [`plan_job`] (a round's plan on a thread of its own), [`identify`] (a scan's items identified on a thread of its own), [`rebuild`] (a scan's new local tree built on a thread of its own) |
 //! | Account | [`account`] (log, epochs, rings, records, counter), [`removal`] (removal as a resumable job, N1, N2 and H1), [`recovery`] (the recovery device's one append) |
 //! | Rules | [`exclusions`] (generated directories one device leaves out), [`old_git`] (the `.git` entries version 0.1.0 left on the server), [`paging`] (every paged list, M1), [`roots`] (which folders may be sync roots, M4), [`links`] (invite, pairing and recovery links), [`reminder`] (when to remind of the recovery sheet), [`shape`] (whether a changed file looks encrypted), [`compare`] (which conflict versions the window may show side by side) |
@@ -58,6 +58,7 @@
 //! | `listNameIssues`, `renameNameIssue`, `ignoreNameIssue` | same names |
 //! | `getTimeline`, `getTreeAt`, `restoreFile`, `resetFolder`, `findBeforeDevice`, `getTrash`, `restoreTrash` | same names |
 //! | `getChanges` | `get_changes` with [`changes::PAGE`]; a deleted row's `trashId` goes to `restoreTrash` |
+//! | `getStorageOverview` | `storage_overview` (reads the server's report at most once a minute; the largest files come from the current trees, walked once per change, [`storage`]) |
 //! | `listDevices`, `renameDevice`, `setDeviceName`, `getSafetyNumber`, `removeDevice` | `list_devices` (reads the server's last seen times at most once an hour; `device_list` without a call), `rename_device`, `get_safety_number`, `remove_device` |
 //! | `createPairingOffer`, `answerPairRequest` | same names; requests arrive as `pairRequest` |
 //! | `renewRecoveryCode` | same name; the new code replaces the old one at `confirmRecoveryGroup`; also offered by the `noRecoveryCode` warning |
@@ -109,6 +110,7 @@ pub mod roots;
 pub mod scratch;
 pub mod shape;
 pub mod space;
+pub mod storage;
 pub mod traffic;
 pub mod trash;
 pub mod tree;

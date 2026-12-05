@@ -103,6 +103,14 @@ const NOT_SEEN_DAYS: i64 = if RETENTION_DAYS < 30 {
 const SEEN_REFRESH_MS: i64 = 60 * 60 * 1000;
 /// After a failed read of the times the next one waits this long.
 const SEEN_RETRY_MS: i64 = 5 * 60 * 1000;
+/// The server's storage report is read again after this long: the overview opened twice in a
+/// row reads it once, and the server's own limit stays far away.
+const USAGE_REFRESH_MS: i64 = 60 * 1000;
+/// After a failed read of the report the next one waits this long.
+const USAGE_RETRY_MS: i64 = 15 * 1000;
+/// While the server does not answer, its last report is shown for this long after it was read;
+/// older numbers would name a free space and days that may have passed.
+const USAGE_STALE_MS: i64 = 10 * 60 * 1000;
 /// Anomaly pins kept (ADR 0001, section 5): the server pins at most one commit per folder in its
 /// cooldown, so a device sees few; the bound keeps a server that floods the feed with made up
 /// pins from growing the settings file. The oldest fall out first.
@@ -608,6 +616,42 @@ pub struct EngineCore {
     seen: Option<SeenTimes>,
     /// The times are read again from this clock time on.
     seen_next_ms: i64,
+    /// The server's last storage report ([`Self::storage_overview`]), for the display only.
+    usage: UsageState,
+    /// The report is read again from this clock time on.
+    usage_next_ms: i64,
+    /// The clock time of the last answer in [`Self::usage`].
+    usage_read_ms: i64,
+    /// What the last read of the report found; it stands until the next read is due.
+    usage_reach: UsageReach,
+    /// Each folder's files as the overview last walked its current tree, with the tree's
+    /// edition and the fingerprint of the exclusion rule it was walked for
+    /// ([`crate::exclusions::Excluded::fingerprint`]): walked again only after a change.
+    storage_files: BTreeMap<FolderId, ((u64, u64), crate::storage::FolderFiles)>,
+}
+
+/// How the server answered the last read of its storage report.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum UsageReach {
+    /// With a report, or that it has none.
+    #[default]
+    Answered,
+    /// It refused for now (`rate_limited`): it is there, but busy with other reports.
+    Busy,
+    /// It could not be asked or did not answer.
+    Away,
+}
+
+/// What the engine knows of the server's storage report.
+#[derive(Debug, Clone, Default)]
+enum UsageState {
+    /// Not read yet, or the last read failed without an earlier answer.
+    #[default]
+    Unknown,
+    /// The server's answer.
+    Report(hangar_drive_protocol::api::AccountUsage),
+    /// The server has no report (older than the route).
+    Unsupported,
 }
 
 /// When the server last saw each device of `account` (ADR 0001, amendment "last seen per
@@ -754,6 +798,11 @@ impl EngineCore {
             commit_times: VecDeque::new(),
             seen: None,
             seen_next_ms: 0,
+            usage: UsageState::Unknown,
+            usage_next_ms: 0,
+            usage_read_ms: 0,
+            usage_reach: UsageReach::Answered,
+            storage_files: BTreeMap::new(),
         };
         core.folder_settings.pull_on_demand = true;
         core.folder_settings.publish_interval_ms = crate::folder::PUBLISH_INTERVAL_MS;
@@ -2149,7 +2198,11 @@ impl EngineCore {
                     .as_deref()
                     .and_then(url_host)
                     .unwrap_or_default(),
-                retention_days: 30,
+                // The server's word once its storage report was read, else the default.
+                retention_days: match &self.usage {
+                    UsageState::Report(report) => report.retention_days,
+                    _ => 30,
+                },
                 has_other_devices: a.state().current_devices().filter(|d| !d.recovery).count() > 1,
             }),
             remote_folders,
@@ -2158,7 +2211,7 @@ impl EngineCore {
                 .deleted_folders
                 .iter()
                 .filter_map(|(id, name, at)| {
-                    let left = RETENTION_DAYS - (self.now() - at).max(0) / DAY_MS;
+                    let left = self.deleted_days_left(id, *at, self.now());
                     (left > 0).then(|| DeletedFolder {
                         id: hex_id(id),
                         name: name.clone(),
@@ -3512,6 +3565,11 @@ impl EngineCore {
         self.server_candidate = None;
         self.seen = None;
         self.seen_next_ms = 0;
+        self.usage = UsageState::Unknown;
+        self.usage_next_ms = 0;
+        self.usage_read_ms = 0;
+        self.usage_reach = UsageReach::Answered;
+        self.storage_files.clear();
         self.persisted = Persisted {
             removed_by,
             ..Persisted::default()
@@ -5507,6 +5565,160 @@ impl EngineCore {
         let kind = RestoreKind::Trash { items: picked };
         let result = self.run_restore(id, &kind);
         Ok(self.restore_answer(id, kind, result))
+    }
+
+    // -- Storage ----------------------------------------------------------------------------
+
+    /// What takes space (`getStorageOverview`, [`crate::storage`]): the server's report, read
+    /// again once the last read is a minute old, and the largest files of the folders on this
+    /// device, whose current trees are walked again only after they changed. Reads only; nothing
+    /// on the server or on this disk changes.
+    pub fn storage_overview(&mut self) -> Result<StorageOverview, SyncError> {
+        let account = self
+            .account
+            .as_ref()
+            .ok_or(SyncError::NotSetUp("no account"))?;
+        let remote: Vec<(FolderId, String)> = account
+            .folders()
+            .into_iter()
+            .filter(|f| !self.folders.contains_key(&f.folder))
+            .map(|f| (f.folder, f.name))
+            .collect();
+        let reach = self.refresh_usage();
+        let offline = reach == UsageReach::Away;
+        let mut cache = std::mem::take(&mut self.storage_files);
+        cache.retain(|id, _| self.folders.contains_key(id));
+        for (id, f) in &self.folders {
+            let tree = f.sync.remote();
+            let rule = f.sync.excluded();
+            let key = (tree.edition(), rule.fingerprint());
+            if cache.get(id).is_some_and(|(cached, _)| *cached == key) {
+                continue;
+            }
+            let skip = crate::ignored::ignored_items(tree, &rule);
+            let files = crate::storage::folder_files(tree, &skip, crate::storage::LARGEST_FILES);
+            cache.insert(*id, (key, files));
+        }
+        let now = self.now();
+        let mut entries: Vec<crate::storage::FolderEntry<'_>> = Vec::new();
+        for (id, f) in &self.folders {
+            entries.push(crate::storage::FolderEntry {
+                id: *id,
+                name: f.sync.meta().name.clone(),
+                place: StoragePlace::Here,
+                files: cache.get(id).map(|(_, files)| files),
+                days_left: None,
+            });
+        }
+        for (id, u) in &self.unopened {
+            entries.push(crate::storage::FolderEntry {
+                id: *id,
+                name: u.name.clone(),
+                place: StoragePlace::Here,
+                files: None,
+                days_left: None,
+            });
+        }
+        for (id, name) in &remote {
+            entries.push(crate::storage::FolderEntry {
+                id: *id,
+                name: name.clone(),
+                place: StoragePlace::Elsewhere,
+                files: None,
+                days_left: None,
+            });
+        }
+        for (id, name, at) in &self.persisted.deleted_folders {
+            let left = self.deleted_days_left(id, *at, now);
+            if left > 0 && !self.folders.contains_key(id) {
+                entries.push(crate::storage::FolderEntry {
+                    id: *id,
+                    name: name.clone(),
+                    place: StoragePlace::Deleted,
+                    files: None,
+                    days_left: u32::try_from(left).ok(),
+                });
+            }
+        }
+        let numbers = match &self.usage {
+            UsageState::Report(report) => crate::storage::ServerNumbers::Report(report),
+            UsageState::Unsupported => crate::storage::ServerNumbers::Unsupported,
+            // No report yet: a busy server answered and is not shown as away.
+            UsageState::Unknown if reach == UsageReach::Busy => crate::storage::ServerNumbers::Busy,
+            UsageState::Unknown => crate::storage::ServerNumbers::Offline,
+        };
+        // A report a few minutes old is still worth showing while the server is away; an older
+        // one is not.
+        let stale = offline && now.saturating_sub(self.usage_read_ms) > USAGE_STALE_MS;
+        let numbers = match numbers {
+            crate::storage::ServerNumbers::Unsupported if offline => {
+                crate::storage::ServerNumbers::Offline
+            }
+            crate::storage::ServerNumbers::Report(_) if stale => {
+                crate::storage::ServerNumbers::Offline
+            }
+            other => other,
+        };
+        let view = crate::storage::overview(&entries, numbers, now);
+        self.storage_files = cache;
+        Ok(view)
+    }
+
+    /// Days a folder deleted everywhere at `at` can still come back: by the server's report
+    /// once it was read, since the operator may keep deleted data shorter or longer than
+    /// [`RETENTION_DAYS`] ([`crate::storage::days_left`]).
+    fn deleted_days_left(&self, id: &FolderId, at: Millis, now: Millis) -> i64 {
+        let report = match &self.usage {
+            UsageState::Report(report) => Some(report),
+            _ => None,
+        };
+        crate::storage::days_left(report, id, at, now, RETENTION_DAYS)
+    }
+
+    /// Reads the server's storage report when it is due: only with this device's own session
+    /// and while the server answers. A failed read keeps the last answer and is tried again
+    /// soon. Returns how the server answered; until the next read is due, how it answered the
+    /// last one.
+    fn refresh_usage(&mut self) -> UsageReach {
+        let now = self.now();
+        let busy = self.recovering.is_some() || self.recovery_pending || self.pending.is_some();
+        if busy || self.connection != Connection::Online {
+            return UsageReach::Away;
+        }
+        // A clock set back after a read must not postpone the next one by the jump.
+        let waiting =
+            now < self.usage_next_ms && self.usage_next_ms.saturating_sub(now) <= USAGE_REFRESH_MS;
+        if waiting {
+            return self.usage_reach;
+        }
+        let Some(server) = self.server.as_mut() else {
+            return UsageReach::Away;
+        };
+        let reach = match server.usage() {
+            Ok(Some(report)) => {
+                self.usage = UsageState::Report(report);
+                self.usage_next_ms = now.saturating_add(USAGE_REFRESH_MS);
+                self.usage_read_ms = now;
+                UsageReach::Answered
+            }
+            Ok(None) => {
+                self.usage = UsageState::Unsupported;
+                self.usage_next_ms = now.saturating_add(USAGE_REFRESH_MS);
+                UsageReach::Answered
+            }
+            // The server answered: it is busy with other reports, not away (security re-check
+            // N2). The last report stays as it is and the next read waits a little.
+            Err(e) if e.code() == Some(ErrorCode::RateLimited) => {
+                self.usage_next_ms = now.saturating_add(USAGE_RETRY_MS);
+                UsageReach::Busy
+            }
+            Err(_) => {
+                self.usage_next_ms = now.saturating_add(USAGE_RETRY_MS);
+                UsageReach::Away
+            }
+        };
+        self.usage_reach = reach;
+        reach
     }
 
     // -- Devices ----------------------------------------------------------------------------

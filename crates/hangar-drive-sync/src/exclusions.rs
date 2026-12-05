@@ -592,6 +592,19 @@ impl Excluded {
         self.places.is_empty()
     }
 
+    /// A hash of the places, for caches of what the rule leaves out of a tree: one place
+    /// swapped for another changes it, where the count of places would stay the same. The case
+    /// keys follow from the names and are left out.
+    pub fn fingerprint(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::hash::DefaultHasher::new();
+        self.places.len().hash(&mut hasher);
+        for (parent, name, _, path) in &self.places {
+            (parent, name, path).hash(&mut hasher);
+        }
+        hasher.finish()
+    }
+
     /// Whether the entry `name` of the directory `parent` is excluded. Names are compared with
     /// the case keys of the name policy, so a file system that folds case reaches no excluded
     /// directory under another spelling.
@@ -804,6 +817,33 @@ mod tests {
                 ("b", Some(1))
             ]
         );
+    }
+
+    #[test]
+    fn the_fingerprint_changes_when_one_place_is_swapped_for_another() {
+        let rule = |names: &[&str]| {
+            Exclusions {
+                excluded: names
+                    .iter()
+                    .map(|name| Exclusion {
+                        place: place(id(1), name),
+                        kind: GeneratedKind::NodeModules,
+                        since_ms: 0,
+                        path: p(&["web", name]),
+                        dangling_since: None,
+                    })
+                    .collect(),
+                ..Exclusions::default()
+            }
+            .rule()
+        };
+        let before = rule(&["node_modules", "target"]).fingerprint();
+        assert_eq!(before, rule(&["node_modules", "target"]).fingerprint());
+        // The same count of places, one of them another: the storage overview's cache of the
+        // folder's files must see the change (security review L2).
+        assert_ne!(before, rule(&["node_modules", "dist"]).fingerprint());
+        assert_ne!(before, rule(&["node_modules"]).fingerprint());
+        assert_ne!(Excluded::none().fingerprint(), before);
     }
 
     #[test]

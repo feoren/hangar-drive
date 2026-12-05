@@ -707,6 +707,47 @@ fn an_idle_connection_is_not_reused_after_the_pool_limit() {
     );
 }
 
+/// The storage report is asked once: a busy server's `rate_limited` comes back at once for the
+/// engine to ask again later, instead of retries that hold its thread (security re-check N2).
+/// Other calls still retry afterwards.
+#[test]
+fn a_busy_storage_report_is_not_retried_and_other_calls_still_are() {
+    let challenge = r#"{"server":"5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e","challenge":"BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc","expires_in_secs":60}"#;
+    let session =
+        r#"{"token":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE","expires_in_secs":3600}"#;
+    let feed = r#"{"entries":[],"sequence":4,"more":false}"#;
+    let (port, seen) = script_server(vec![
+        ("200 OK", challenge),
+        ("200 OK", session),
+        ("429 Too Many Requests", r#"{"code":"rate_limited"}"#),
+        ("503 Service Unavailable", ""),
+        ("200 OK", feed),
+    ]);
+    let mut config = ServerConfig::new(&format!("http://127.0.0.1:{port}"), None).unwrap();
+    config.retry = RetryPolicy {
+        attempts: 3,
+        base: Duration::from_millis(10),
+        max: Duration::from_millis(50),
+    };
+    let identity = SessionIdentity {
+        account: AccountId::from_bytes([1; 16]),
+        device: DeviceId::from_bytes([2; 16]),
+        prover: Box::new(|_, _, _, _, _| Signature::from_bytes([3; 64])),
+    };
+    let mut server = HttpServer::new(config, Some(identity)).unwrap();
+    let err = server.usage().unwrap_err();
+    assert_eq!(err.code(), Some(ErrorCode::RateLimited));
+    assert_eq!(seen.lock().unwrap().len(), 3, "the report was asked again");
+    assert_eq!(
+        server.feed(0).unwrap().sequence,
+        4,
+        "the feed still retries"
+    );
+    let requests = seen.lock().unwrap();
+    assert!(requests[2].starts_with("GET /api/v1/account/usage"));
+    assert_eq!(requests.len(), 5);
+}
+
 /// `GET /api/v1/account/devices` (ADR 0001, amendment "last seen per device"): with the bearer
 /// token like the feed, a 401 signs in again, and the `not_found` of an older server without
 /// the route reads as "no times", not as a failure.

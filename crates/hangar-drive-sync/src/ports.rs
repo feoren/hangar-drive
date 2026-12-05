@@ -659,6 +659,13 @@ pub trait ServerApi {
     ) -> Result<Option<hangar_drive_protocol::api::DevicesSeen>, NetError> {
         Ok(None)
     }
+    /// `GET /account/usage`: what the account's folders take on the server and when retained
+    /// bytes leave the window, for the storage overview only (ADR 0001, amendment "storage
+    /// overview"). `None` from a server without the route and from implementations that keep
+    /// no such numbers (the default).
+    fn usage(&mut self) -> Result<Option<hangar_drive_protocol::api::AccountUsage>, NetError> {
+        Ok(None)
+    }
     /// `PUT /pairing/{id}` (the inviting device, with its session): reserves the slot before
     /// the offer is shown; the server allows a few open slots per account, and the new device
     /// may only answer a reserved one.
