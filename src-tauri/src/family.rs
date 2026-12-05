@@ -1055,6 +1055,29 @@ mod tests {
         source.is_file().then_some(source)
     }
 
+    /// Runs `attempt` again, briefly and a bounded number of times, while Linux refuses the start
+    /// of a program with "Text file busy" (ETXTBSY); every other result is returned at once.
+    ///
+    /// Why a test needs this: a test copies a program and starts it. At the same moment another
+    /// test thread forks (every `Command::spawn` does). The forked child holds a copy of the
+    /// still open write descriptor of the copy until its own `exec` runs, and CLOEXEC only closes
+    /// it there. An `exec` of the copy in that window fails with ETXTBSY, though nothing is wrong
+    /// with the program. The copy cannot be made ready "before" the other threads fork, as they
+    /// run in parallel; only the short wait for the child's `exec` helps. Nothing else is
+    /// retried, so a real failure (a missing or refused program) still fails the test at once.
+    fn retry_while_busy<T>(mut attempt: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+        const TRIES: u32 = 50;
+        for _ in 1..TRIES {
+            match attempt() {
+                Err(error) if error.kind() == io::ErrorKind::ExecutableFileBusy => {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                other => return other,
+            }
+        }
+        attempt()
+    }
+
     /// A real start of a small program of the system, copied under the app's program name.
     #[test]
     fn an_installed_sister_starts() {
@@ -1068,7 +1091,14 @@ mod tests {
         fs::create_dir_all(exe.parent().unwrap()).unwrap();
         fs::copy(&source, &exe).unwrap();
         fs::write(app_dir.join(INSTALL_FILE), install_json(&exe)).unwrap();
-        start(app, Some(&local), &[], regular).unwrap();
+        retry_while_busy(|| match start(app, Some(&local), &[], regular) {
+            Err(FamilyError::Start(error)) => Err(error),
+            other => {
+                other.unwrap();
+                Ok(())
+            }
+        })
+        .unwrap();
         // The program ends by itself; give it a moment before its folder goes.
         std::thread::sleep(std::time::Duration::from_millis(500));
         let _ = fs::remove_dir_all(&local);
@@ -1103,9 +1133,8 @@ mod tests {
             .join(Sibling::Hangar.program_name(cfg!(windows)));
         fs::create_dir_all(exe.parent().unwrap()).unwrap();
         fs::copy(&source, &exe).unwrap();
-        let mut child = launch_command(&exe, &crate::family_os::start_environment(), false)
-            .spawn()
-            .unwrap();
+        let env = crate::family_os::start_environment();
+        let mut child = retry_while_busy(|| launch_command(&exe, &env, false).spawn()).unwrap();
         assert!(child.wait().unwrap().success());
         let _ = fs::remove_dir_all(&base);
     }
