@@ -226,11 +226,10 @@ pub struct FolderSettings {
     /// every finding is a question. The app turns it on by default (its settings); off here, so
     /// direct callers keep the question.
     pub auto_exclude_generated: bool,
-    /// Every folder gets its ignore file with the defaults once
-    /// ([`crate::ignore_file::default_content`], `FolderSync::seed_ignore_file`). The app turns
-    /// it on (the engine's settings); off here, so tests of other behavior see only their own
-    /// files.
-    pub make_ignore_file: bool,
+    /// The global ignore list of this device ([`crate::global_ignore`]): the first layer of the
+    /// rules of every folder. The app hands in the file in its configuration folder; none here,
+    /// so tests of other behavior see only their own files.
+    pub global_ignore: std::sync::Arc<crate::global_ignore::GlobalIgnore>,
 }
 
 impl Default for FolderSettings {
@@ -264,7 +263,7 @@ impl Default for FolderSettings {
             save_step_items: SAVE_STEP_ITEMS,
             thread_items: THREAD_ITEMS,
             auto_exclude_generated: false,
-            make_ignore_file: false,
+            global_ignore: crate::global_ignore::GlobalIgnore::none(),
         }
     }
 }
@@ -643,12 +642,12 @@ pub struct FolderMeta {
     /// `None`: no rules.
     #[serde(default)]
     pub ignore_rules: Option<String>,
-    /// The ignore file was made for this folder once, or found on the disk or the server
-    /// (`FolderSync::seed_ignore_file`): it is never made again, so one the person deleted stays
-    /// deleted. An index of an older version loads it as false, so a folder that synced before
-    /// gets the file once after the update.
+    /// The text of the global ignore list in effect for this folder ([`crate::global_ignore`]):
+    /// the last one taken in, so the rules hold the same after a restart, and a change made while
+    /// the app was off finds what it replaces (the entries it frees, the ones it takes off the
+    /// sync). `None`: no global rules.
     #[serde(default)]
-    pub ignore_file_seeded: bool,
+    pub global_ignore_rules: Option<String>,
     /// The changes of the ignore file the window names or asks about (security review M1,
     /// [`IgnoreChange`]).
     #[serde(default)]
@@ -2824,7 +2823,10 @@ impl FolderSync {
         // reaches it in between (security review of the `.git` exclusion, N1).
         // The same holds for a directory this device excludes.
         let mut local = Tree::from_nodes(stored.local);
-        let ignore = ignore::IgnoreState::of(meta.ignore_rules.as_deref());
+        let ignore = ignore::IgnoreState::of(
+            meta.ignore_rules.as_deref(),
+            meta.global_ignore_rules.as_deref(),
+        );
         let rule = meta.exclusions.rule().with_file(ignore.rules());
         let dropped = ignored_items(&local, &rule);
         remove_ignored(&mut local, &rule);
@@ -3621,7 +3623,7 @@ impl FolderSync {
             report.waiting_keys = true;
             return Ok(report);
         }
-        self.refresh_ignore_rules(cx.fs, cx.clock.now_ms());
+        self.refresh_ignore_rules(cx.fs, cx.clock.now_ms(), &cx.settings.global_ignore);
         let began = std::time::Instant::now();
         // A plan made in steps is finished before the next scan: a scan that changed the local
         // tree would drop it, and during a long preparation, where nearly every round ends a
@@ -3685,11 +3687,6 @@ impl FolderSync {
             report.removed_heads = self.meta.removed_heads.clone();
             self.save(cx.store)?;
             return Ok(report);
-        }
-        // With the server's tree known, so a folder joined here takes the account's file.
-        if cx.settings.make_ignore_file {
-            self.seed_ignore_file(cx.fs, cx.clock.now_ms());
-            self.settle_findings(cx.settings.auto_exclude_generated, cx.clock.now_ms());
         }
         // A delta this device could not check, or a barrier that kept the empty diff: the
         // server's live set may not match the tree, so it is repaired now with the same tree
@@ -3826,7 +3823,7 @@ impl FolderSync {
         self.apply_plan(cx, p, &mut report)?;
         // A new version of the ignore file that came down holds from now on, or waits for the
         // person (`folder::ignore`).
-        self.refresh_ignore_rules(cx.fs, cx.clock.now_ms());
+        self.refresh_ignore_rules(cx.fs, cx.clock.now_ms(), &cx.settings.global_ignore);
         // After this round's plan, so what was held stays carried in it, and the next scan
         // reads it as an ordinary directory that joins the server's. The index is no longer new
         // once a round brought the disk to a plan that knew the server's tree.
@@ -8903,6 +8900,36 @@ impl FolderSync {
     /// Items marked "cannot sync on this device".
     pub fn cannot_sync(&self) -> &BTreeMap<ItemId, String> {
         &self.meta.cannot_sync
+    }
+
+    /// The items marked "cannot sync" that no rule covers: not the folder's ignore file, not the
+    /// global list, not an excluded place, not the built-in list. What a rule covers is not
+    /// synced here whatever its name is, so it is nobody's question. Only the marked items and
+    /// their ancestors are looked at (review B3), never the whole tree.
+    pub fn unlisted_cannot_sync(&self) -> Vec<ItemId> {
+        if self.meta.cannot_sync.is_empty() {
+            return Vec::new();
+        }
+        let rule = self.excluded().paths_in(&self.remote);
+        self.meta
+            .cannot_sync
+            .keys()
+            .filter(|id| {
+                let (Some(node), Some(path)) = (self.remote.get(id), self.remote.path(id)) else {
+                    return true;
+                };
+                !(rule.covers_entry(&path, node.is_dir())
+                    || hangar_drive_protocol::name::is_ignored_path(&path))
+            })
+            .copied()
+            .collect()
+    }
+
+    /// Marks `item` "cannot sync", as a refused name does in a round; for tests, which have no
+    /// file system that refuses a name.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn mark_cannot_sync(&mut self, item: ItemId, reason: &str) {
+        self.meta.cannot_sync.insert(item, reason.to_owned());
     }
 
     /// Forgets a "cannot sync" mark after the person renamed or ignored the item.

@@ -544,24 +544,6 @@ pub fn ignore_held(language: &str, folder_name: &str, count: u64, everything: bo
     )
 }
 
-/// "Sync {path} again?" when at least `copies` files there differ from the server's: they
-/// stay twice, as conflict copies (ADR 0001, amendment "generated directories excluded per
-/// device"). Asked only when there are such files.
-pub fn include_excluded(language: &str, path: &str, copies: u64) -> Confirm {
-    // `fill` isolates every value itself; isolating here as well would turn the marks of the
-    // first pass into replacement characters in a right-to-left name.
-    let params = Params::from([("path", path.to_owned()), ("count", copies.to_string())]);
-    question(
-        language,
-        &[
-            filled(language, "excluded.includeAsk", &params),
-            counted(language, "excluded.includeCopies", copies, &params),
-        ],
-        "excluded.include",
-        "common.cancel",
-    )
-}
-
 /// "Remove old Git data of this folder from the server?" with its size, that the Git folders on
 /// the disks stay, and that a device still on version 0.1.0 deletes its own (ADR 0001,
 /// amendment "removing old Git data"); the window asks nothing before it.
@@ -1065,58 +1047,6 @@ mod tests {
                 look_alike_name(lang, "N", "D"),
                 pairing(lang, "N", &[], Some("D")),
             ] {
-                assert!(complete(&c), "{lang}: {c:?}");
-            }
-        }
-    }
-
-    // ADR 0001, generated directories: syncing an excluded directory again names it and how
-    // many entries meet on both sides, in every language and plural form.
-    #[test]
-    fn the_include_question_names_the_directory_and_the_entries_on_both_sides() {
-        let c = include_excluded("de", "web/node_modules", 3);
-        assert!(
-            c.message
-                .starts_with("„web/node_modules“ wieder synchronisieren?"),
-            "{}",
-            c.message
-        );
-        assert!(
-            c.message
-                .contains("3 Einträge liegen hier und auf dem Server."),
-            "{}",
-            c.message
-        );
-        assert_eq!(
-            (c.yes.as_str(), c.no.as_str()),
-            ("Wieder synchronisieren", "Abbrechen")
-        );
-        let c = include_excluded("de", "target", 1);
-        assert!(
-            c.message
-                .contains("1 Eintrag liegt hier und auf dem Server."),
-            "{}",
-            c.message
-        );
-        // A name is isolated, so it cannot reorder the question (security review L7), and
-        // only once: a right-to-left name shows as written, without replacement characters.
-        let c = include_excluded("en", "x\u{202E}gpj", 2);
-        assert!(
-            c.message.contains("\u{2068}x\u{FFFD}gpj\u{2069}"),
-            "{}",
-            c.message
-        );
-        let c = include_excluded("en", "\u{5E4}\u{5E8}\u{5D5}\u{5D9}\u{5E7}\u{5D8}", 2);
-        assert!(
-            c.message
-                .contains("\u{2068}\u{5E4}\u{5E8}\u{5D5}\u{5D9}\u{5E7}\u{5D8}\u{2069}"),
-            "{}",
-            c.message
-        );
-        assert!(!c.message.contains('\u{FFFD}'), "{}", c.message);
-        for lang in texts::LANGUAGES {
-            for copies in [1, 2, 5, 22] {
-                let c = include_excluded(lang, "target", copies);
                 assert!(complete(&c), "{lang}: {c:?}");
             }
         }

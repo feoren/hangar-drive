@@ -290,6 +290,9 @@ export class TauriBackend implements Backend {
   async editIgnoreFile(folderId: FolderId) {
     await this.run("editIgnoreFile", { folderId });
   }
+  async editGlobalIgnoreFile() {
+    await this.run("editGlobalIgnoreFile");
+  }
 
   resolveIgnoreChange(warningId: string, accept: boolean) {
     return this.call("resolveIgnoreChange", { warningId, accept }, d.ignoreAnswer);
@@ -341,7 +344,7 @@ export class TauriBackend implements Backend {
     return this.call("answerGenerated", { folderId, entryIds, exclude }, d.generatedAnswer);
   }
   includeExcluded(folderId: FolderId, entryId: string) {
-    return this.call("includeExcluded", { folderId, entryId }, d.bool);
+    return this.call("includeExcluded", { folderId, entryId }, d.num);
   }
   removeOldGit(folderId: FolderId) {
     return this.call("removeOldGit", { folderId }, d.bool);

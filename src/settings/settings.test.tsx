@@ -113,6 +113,33 @@ describe("settings (UX 11)", () => {
     expect(field("Erzeugte Ordner automatisch ausnehmen").checked).toBe(false);
   });
 
+  it("opens the ignore list for all folders in the editor and says when it applies", async () => {
+    const { mock } = await renderApp();
+    await openMenu("Einstellungen");
+    expect(text()).toContain("Ignorier-Liste für alle Ordner");
+    // Nothing is opened before the button is pressed, and no hint is shown yet.
+    expect(mock.calls).not.toContain("editGlobalIgnoreFile");
+    expect(text()).not.toContain("Sobald du speicherst, gilt sie in jedem Ordner");
+    await click(button("Bearbeiten"));
+    expect(mock.calls).toContain("editGlobalIgnoreFile");
+    expect(text()).toContain("Sobald du speicherst, gilt sie in jedem Ordner auf diesem Gerät");
+    // The window names no folder and no path: the folder's own list is a different call.
+    expect(mock.calls.some((call) => call.startsWith("editIgnoreFile"))).toBe(false);
+  });
+
+  it("shows an error from opening the ignore list below its row instead of the hint", async () => {
+    const { mock } = await renderApp();
+    await openMenu("Einstellungen");
+    mock.controls.failNext = "unexpected";
+    const open = button("Bearbeiten");
+    await click(open);
+    const row = open.closest(".setting-row");
+    expect(row?.querySelector('[role="alert"]')?.textContent).toContain(
+      "Etwas ist schiefgegangen.",
+    );
+    expect(text()).not.toContain("Sobald du speicherst, gilt sie in jedem Ordner");
+  });
+
   it("shows or hides the network tiles in the header at once and keeps the choice", async () => {
     const { mock } = await renderApp();
     expect(document.querySelector(".topbar .traffic")).not.toBeNull();

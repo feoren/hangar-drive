@@ -15,6 +15,16 @@
 //! nested files in this version), and names compare without regard to case, so a folder decides
 //! the same on Windows, macOS and Linux.
 //!
+//! **The global list** ([`global_default_content`], [`crate::global_ignore`]): a file of the app
+//! in its configuration folder, never in a synced folder, that holds for every folder of this
+//! device. It is a layer of its own ([`IgnoreRules::parse_layers`]): an entry is ignored when the
+//! global list or the folder's own file ignores it, and a `!` line only works within its own
+//! file. The folder's file comes from other devices, so it can never take back what the person
+//! put on the global list (review M1: a foreign `!.env` must not upload a file the list keeps
+//! home). Each layer is read with the bounds below by itself, so a long global list never
+//! pushes the folder's own lines out. Comments and blank lines are no rules and are left out of
+//! the digest, so a list whose comments are in another language has the same rules.
+//!
 //! **What a rule can never reach:** the root itself, the file itself and the reserved directory
 //! `.hangar-drive`; a path is always below the root, so no pattern names anything outside it.
 //!
@@ -25,10 +35,11 @@
 //!
 //! **Which rules hold** ([`next_text`]): the file on this disk. While it is missing here, the
 //! rules stay as they were as long as the synced tree still holds it (a delete not gone out yet,
-//! an editor that saves by delete and write), the defaults hold while the file is on its way down
-//! from the server, and none once it is gone everywhere. A file that cannot be read now keeps the
-//! rules as they were. The text in effect is stored with the folder, so the rules are the same
-//! after a restart before the disk is read again.
+//! an editor that saves by delete and write), and none of the folder's own hold once it is gone
+//! everywhere or while it is still on its way down from the server (the global list holds
+//! meanwhile). A file that cannot be read now keeps the rules as they were. The text in effect is
+//! stored with the folder, so the rules are the same after a restart before the disk is read
+//! again.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -49,15 +60,14 @@ pub const MAX_LINES: usize = 1000;
 /// to.
 pub const MAX_LINE_BYTES: usize = 512;
 
-/// The patterns a new ignore file holds: only names that are generated beyond doubt, never one
-/// that people also give their own work (`build`, `dist`, `target`; a Cargo `target` is still
-/// found by its `CACHEDIR.TAG`, [`crate::exclusions`]). Office and LibreOffice lock files
-/// (`~$*`, `.~lock.*#`) are on the built-in ignore list already
-/// ([`hangar_drive_protocol::name::is_ignored`]).
-pub const DEFAULT_PATTERNS: &[&str] = &[
+/// Names that are generated or left behind in nearly every folder, and that no person gives
+/// their own work (the lines of the global list the app makes). Only patterns without a `/`, so
+/// the walk of a tree stays on names (see [`IgnoreRules`]).
+pub const GLOBAL_BUILD_PATTERNS: &[&str] = &[
     "node_modules/",
-    "__pycache__/",
     ".venv/",
+    "__pycache__/",
+    "*.pyc",
     ".pytest_cache/",
     ".mypy_cache/",
     ".ruff_cache/",
@@ -70,24 +80,170 @@ pub const DEFAULT_PATTERNS: &[&str] = &[
     ".parcel-cache/",
 ];
 
-/// The comment at the head of a new ignore file.
-const HEADER: &str = "\
-# Hangar Drive ignore list. Files and folders that match a line below are not
-# synced by any of your devices; what is on the server already stays there.
-# One pattern per line, as in .gitignore: \"#\" starts a comment, a \"/\" at the
-# end matches folders only, a \"/\" at the start matches from the top of this
-# folder, \"!\" takes an entry back in.
-";
+/// Folder names people often give their own work. The global list shows them as commented
+/// examples only: a folder with real work in it would silently not be backed up. Real build
+/// folders are found by their markers (`CACHEDIR.TAG`, [`crate::exclusions`]) and excluded by
+/// "Exclude generated folders automatically".
+pub const GLOBAL_BUILD_EXAMPLES: &[&str] = &["target/", "dist/", "build/"];
 
-/// The content of a new ignore file: [`HEADER`], then [`DEFAULT_PATTERNS`], one per line.
-pub fn default_content() -> String {
-    let mut text = String::from(HEADER);
+/// Leftovers of editors and the system.
+pub const GLOBAL_LEFTOVER_PATTERNS: &[&str] = &[
+    ".DS_Store",
+    "Thumbs.db",
+    "desktop.ini",
+    "*.tmp",
+    "*.swp",
+    "*.swo",
+];
+
+/// Lock files of Office and LibreOffice.
+pub const GLOBAL_LOCK_PATTERNS: &[&str] = &["~$*", ".~lock.*#"];
+
+/// The comments of the global list in one language, as paragraphs (wrapped when written). The app
+/// takes them from its texts (`globalIgnore.file.*`, in the language of the device, the names of
+/// the menu and the settings from the keys of the window); the patterns are the same in every
+/// language, and comments are no rules, so every language gives the same digest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GlobalComments {
+    /// What the list is and what a match means.
+    pub intro: String,
+    /// The syntax, and how a folder's own file relates to the list.
+    pub syntax: String,
+    /// How to take a line out, switch the list off or get it back.
+    pub remove: String,
+    /// Not to link the file into a synced folder (the file would then reach other devices).
+    pub no_link: String,
+    /// The heading of the build output group.
+    pub build: String,
+    /// Why `target/`, `dist/` and `build/` are only examples.
+    pub build_note: String,
+    /// The heading of the leftovers group, with its note.
+    pub leftovers: String,
+    /// The heading of the lock files group, with its note.
+    pub locks: String,
+}
+
+impl GlobalComments {
+    /// The English comments, the ones of [`global_default_content`].
+    pub fn english() -> Self {
+        let own = |text: &str| text.to_owned();
+        Self {
+            intro: own("Hangar Drive ignore list for all your folders on this device. Files and folders that match a line below are not synced from here, and nothing asks you; what is on the server already stays there. Changes apply as soon as you save this file."),
+            syntax: own("One pattern per line, as in .gitignore: # starts a comment, a / at the end matches folders only, * stands for any characters. A folder can add its own rules in a .hangarignore file at its top (\u{201c}Edit ignore list\u{201d} in the folder menu), but it cannot take back what this list ignores."),
+            remove: own("Delete a line to sync that name again. Empty this file to switch the list off. Delete it and restart the app to get this list back. You open it again under \u{201c}Ignore list for all folders\u{201d} in the settings."),
+            no_link: own("Do not link this file into a synced folder."),
+            build: own("Build output and dependencies"),
+            build_note: own("Folders named target, dist or build are often your own work, so they are not ignored here. Hangar Drive recognizes real build folders by their markers (\u{201c}Exclude generated folders automatically\u{201d} in the settings). Remove the # in front of a name to ignore it anyway."),
+            leftovers: own("Leftovers of editors and the system. (.DS_Store, Thumbs.db and desktop.ini are always ignored, whatever this list says.)"),
+            locks: own("Lock files of Office and LibreOffice. (They are always ignored, whatever this list says.)"),
+        }
+    }
+}
+
+/// `text` as comment lines (`# `), wrapped at 78 characters; a word longer than a line is cut.
+fn comment(text: &str, out: &mut String) {
+    const WIDTH: usize = 76;
+    let mut line = String::new();
+    let flush = |line: &mut String, out: &mut String| {
+        if !line.is_empty() {
+            out.push_str("# ");
+            out.push_str(line);
+            out.push('\n');
+            line.clear();
+        }
+    };
+    for word in text.split_whitespace() {
+        let mut word = word;
+        loop {
+            let used = line.chars().count();
+            let need = word.chars().count() + usize::from(used > 0);
+            if used + need <= WIDTH {
+                if used > 0 {
+                    line.push(' ');
+                }
+                line.push_str(word);
+                break;
+            }
+            if used > 0 {
+                flush(&mut line, out);
+                continue;
+            }
+            // A word longer than a line, or a language without spaces: cut it.
+            let cut = word
+                .char_indices()
+                .nth(WIDTH)
+                .map_or(word.len(), |(at, _)| at);
+            line.push_str(&word[..cut]);
+            flush(&mut line, out);
+            word = &word[cut..];
+            if word.is_empty() {
+                break;
+            }
+        }
+    }
+    flush(&mut line, out);
+}
+
+/// The global list the app makes: the comments `c`, then the patterns of [`GLOBAL_BUILD_PATTERNS`],
+/// [`GLOBAL_LEFTOVER_PATTERNS`] and [`GLOBAL_LOCK_PATTERNS`], with [`GLOBAL_BUILD_EXAMPLES`] as
+/// commented examples.
+pub fn global_content(c: &GlobalComments) -> String {
+    let mut text = String::new();
+    comment(&c.intro, &mut text);
+    text.push_str("#\n");
+    comment(&c.syntax, &mut text);
+    text.push_str("#\n");
+    comment(&c.remove, &mut text);
+    text.push_str("#\n");
+    comment(&c.no_link, &mut text);
     text.push('\n');
-    for pattern in DEFAULT_PATTERNS {
+    comment(&c.build, &mut text);
+    comment(&c.build_note, &mut text);
+    for example in GLOBAL_BUILD_EXAMPLES {
+        text.push_str("# ");
+        text.push_str(example);
+        text.push('\n');
+    }
+    for pattern in GLOBAL_BUILD_PATTERNS {
+        text.push_str(pattern);
+        text.push('\n');
+    }
+    text.push('\n');
+    comment(&c.leftovers, &mut text);
+    for pattern in GLOBAL_LEFTOVER_PATTERNS {
+        text.push_str(pattern);
+        text.push('\n');
+    }
+    text.push('\n');
+    comment(&c.locks, &mut text);
+    for pattern in GLOBAL_LOCK_PATTERNS {
         text.push_str(pattern);
         text.push('\n');
     }
     text
+}
+
+/// The English content of the global list ([`global_content`] with [`GlobalComments::english`]).
+pub fn global_default_content() -> String {
+    global_content(&GlobalComments::english())
+}
+
+/// What a folder's own ignore file starts with when the person opens it from the folder's menu
+/// and there is none yet: no pattern, since the global list holds the common ones. It cannot
+/// take back what the global list ignores.
+const FOLDER_HEADER: &str = "\
+# Hangar Drive ignore list for this folder. It is synced like any file here, so
+# its rules hold on all your devices. The global list (Settings, \"Ignore list for
+# all folders\") applies to every folder on this device as well, and nothing in
+# this file takes back what it ignores.
+# One pattern per line, as in .gitignore: \"#\" starts a comment, a \"/\" at the
+# end matches folders only, a \"/\" at the start matches from the top of this
+# folder, \"!\" takes back an entry of this file.
+";
+
+/// The content of a new ignore file of a folder ([`FOLDER_HEADER`]).
+pub fn folder_default_content() -> String {
+    FOLDER_HEADER.to_owned()
 }
 
 /// The compiled rules of one ignore file.
@@ -111,9 +267,15 @@ pub struct IgnoreRules {
     /// The patterns with a `/` (every pattern of a file with a `!` line), lowered, matched
     /// against a path.
     path_matcher: Gitignore,
-    /// A hash of the lines read, so caches of what the rules leave out see a change of them
-    /// ([`crate::exclusions::Excluded::fingerprint`]).
+    /// A hash of the lines read (comments and blank lines left out), so caches of what the rules
+    /// leave out see a change of them ([`crate::exclusions::Excluded::fingerprint`]); with the
+    /// global layer's digest.
     digest: u64,
+    /// The rules of the global list, a layer of its own: what it matches is ignored whatever the
+    /// lines above say, so a `!` line of a folder's file (which comes from other devices) never
+    /// takes back what the person put on the global list (ADR 0001, amendment "global ignore
+    /// file", review M1).
+    global: Option<Box<IgnoreRules>>,
 }
 
 impl std::fmt::Debug for IgnoreRules {
@@ -159,6 +321,30 @@ impl IgnoreRules {
     /// The rules of `text` within the bounds of the module docs; `None` when they cannot be
     /// compiled as a whole (the caller keeps the rules it has).
     pub fn parse(text: &str) -> Option<Self> {
+        Self::parse_layers(None, Some(text))
+    }
+
+    /// The rules of the global list (`global`) and the folder's own file (`own`), each within the
+    /// bounds of the module docs by itself and each a layer of its own: an entry is ignored when
+    /// either layer ignores it, and a `!` line only works within its own layer. `None` when they
+    /// cannot be compiled as a whole.
+    pub fn parse_layers(global: Option<&str>, own: Option<&str>) -> Option<Self> {
+        let mut rules = Self::parse_one(own.unwrap_or(""))?;
+        if let Some(layer) = global.map(Self::parse_one) {
+            let layer = layer?;
+            if !layer.is_empty() {
+                use std::hash::{Hash, Hasher};
+                let mut hasher = std::hash::DefaultHasher::new();
+                (layer.digest, rules.digest).hash(&mut hasher);
+                rules.digest = hasher.finish();
+                rules.global = Some(Box::new(layer));
+            }
+        }
+        Some(rules)
+    }
+
+    /// The rules of one text, without a layer below.
+    fn parse_one(text: &str) -> Option<Self> {
         let mut lines = Vec::new();
         for (index, line) in text.lines().take(MAX_LINES).enumerate() {
             let line = if index == 0 {
@@ -166,10 +352,12 @@ impl IgnoreRules {
             } else {
                 line
             };
-            if line.len() <= MAX_LINE_BYTES {
+            // Comments and blank lines are no rules: leaving them out keeps the digest the same
+            // for a list whose comments are in another language.
+            if line.len() <= MAX_LINE_BYTES && !line.starts_with('#') && !line.trim().is_empty() {
                 // Names compare without regard to case by lowering the patterns here and the
-                // names and paths in `matches_entry`: the matcher's own case-insensitive mode
-                // compiles every pattern to a regular expression, six times slower.
+                // names and paths in `matches_entry`: the matcher's own case-insensitive
+                // mode compiles every pattern to a regular expression, six times slower.
                 lines.push(line.to_lowercase());
             }
         }
@@ -213,6 +401,7 @@ impl IgnoreRules {
             name_matcher: by_name.build().ok()?,
             path_matcher: by_path.build().ok()?,
             digest,
+            global: None,
         })
     }
 
@@ -221,19 +410,25 @@ impl IgnoreRules {
         self.digest
     }
 
-    /// The rules of a new ignore file ([`default_content`]).
-    pub fn defaults() -> Self {
-        Self::parse(&default_content()).unwrap_or_else(|| Self {
+    /// The rules of a new global list ([`global_default_content`]).
+    pub fn global_defaults() -> Self {
+        Self::parse(&global_default_content()).unwrap_or_else(|| Self {
             names: HashSet::new(),
             dir_names: HashSet::new(),
             name_matcher: Gitignore::empty(),
             path_matcher: Gitignore::empty(),
             digest: 0,
+            global: None,
         })
     }
 
     /// Whether the rules hold no pattern.
     pub fn is_empty(&self) -> bool {
+        self.is_own_empty() && self.global.is_none()
+    }
+
+    /// Whether this layer holds no pattern (the global layer below not looked at).
+    fn is_own_empty(&self) -> bool {
         self.names.is_empty()
             && self.dir_names.is_empty()
             && self.name_matcher.is_empty()
@@ -248,6 +443,14 @@ impl IgnoreRules {
     /// name Windows cannot hold) never matches, since Windows would read it as two names and
     /// decide otherwise.
     pub fn matches(&self, path: &str, is_dir: bool) -> bool {
+        self.global
+            .as_deref()
+            .is_some_and(|global| global.matches(path, is_dir))
+            || self.matches_own(path, is_dir)
+    }
+
+    /// [`Self::matches`] for this layer alone.
+    fn matches_own(&self, path: &str, is_dir: bool) -> bool {
         let first = path.split('/').next().unwrap_or(path);
         if first.eq_ignore_ascii_case(RESERVED_ROOT_DIR) {
             return false;
@@ -303,6 +506,14 @@ impl IgnoreRules {
     /// stays ignored even where a `!` line names it. `is_dir` tells what the last name is; the
     /// ones above are directories.
     pub fn covers(&self, path: &[String], is_dir: bool) -> bool {
+        self.global
+            .as_deref()
+            .is_some_and(|global| global.covers(path, is_dir))
+            || self.covers_own(path, is_dir)
+    }
+
+    /// [`Self::covers`] for this layer alone.
+    fn covers_own(&self, path: &[String], is_dir: bool) -> bool {
         if path
             .first()
             .is_none_or(|first| first.eq_ignore_ascii_case(RESERVED_ROOT_DIR))
@@ -324,7 +535,7 @@ impl IgnoreRules {
             }
             joined.push_str(name);
             let dir = index + 1 < path.len() || is_dir;
-            if self.matches(&joined, dir) {
+            if self.matches_own(&joined, dir) {
                 return true;
             }
         }
@@ -358,8 +569,20 @@ pub fn ignored_tops(
     rules: &IgnoreRules,
     skip: impl Fn(&crate::tree::Node) -> bool,
 ) -> Vec<hangar_drive_protocol::ids::ItemId> {
-    let mut out = Vec::new();
-    if rules.is_empty() {
+    tops(tree, rules, &skip)
+}
+
+/// [`ignored_tops`] for both layers: the global one first, then this one.
+fn tops(
+    tree: &Tree,
+    rules: &IgnoreRules,
+    skip: &dyn Fn(&crate::tree::Node) -> bool,
+) -> Vec<hangar_drive_protocol::ids::ItemId> {
+    let mut out = match rules.global.as_deref() {
+        Some(global) => tops(tree, global, skip),
+        None => Vec::new(),
+    };
+    if rules.is_own_empty() {
         return out;
     }
     // Without patterns on paths (and so without `!` lines) every entry is decided by its name,
@@ -420,14 +643,9 @@ pub enum DiskRead {
 }
 
 /// The text of the rules that hold next, from what the disk gave (`read`), whether the synced
-/// and the server's tree hold the file, and the text in effect now (`current`); `None` is no
-/// rules (module docs). Text that does not compile keeps `current`.
-pub fn next_text(
-    read: DiskRead,
-    synced_holds: bool,
-    remote_holds: bool,
-    current: Option<&str>,
-) -> Option<String> {
+/// tree holds the file, and the text in effect now (`current`); `None` is no rules (module
+/// docs). Text that does not compile keeps `current`.
+pub fn next_text(read: DiskRead, synced_holds: bool, current: Option<&str>) -> Option<String> {
     match read {
         DiskRead::Found(bytes) => {
             let text = text_of(&bytes);
@@ -439,7 +657,8 @@ pub fn next_text(
         }
         DiskRead::Failed => current.map(str::to_owned),
         DiskRead::Missing if synced_holds => current.map(str::to_owned),
-        DiskRead::Missing if remote_holds => Some(default_content()),
+        // Gone everywhere, or on its way down from the server: no rules of the folder's own
+        // meanwhile, the global list holds for it already.
         DiskRead::Missing => None,
     }
 }
@@ -458,7 +677,7 @@ pub fn read_decides(read: &DiskRead, synced_holds: bool) -> bool {
 
 /// The text of the file's bytes: at most [`MAX_BYTES`], a line cut there dropped, bytes that are
 /// not UTF-8 replaced (only their lines are affected).
-fn text_of(bytes: &[u8]) -> String {
+pub fn text_of(bytes: &[u8]) -> String {
     let mut slice = &bytes[..bytes.len().min(MAX_BYTES)];
     if bytes.len() > MAX_BYTES {
         if let Some(end) = slice.iter().rposition(|b| *b == b'\n') {
@@ -484,18 +703,71 @@ mod tests {
     }
 
     #[test]
-    fn the_defaults_are_one_list_with_a_header_and_no_user_names() {
-        let text = default_content();
-        assert!(text.starts_with("# Hangar Drive ignore list."));
-        for pattern in DEFAULT_PATTERNS {
-            assert!(text.lines().any(|l| l == *pattern), "{pattern}");
-            assert!(pattern.ends_with('/'), "only directories: {pattern}");
+    fn the_global_defaults_are_commented_and_stay_on_names() {
+        let text = global_default_content();
+        assert!(text.starts_with("# Hangar Drive ignore list"));
+        assert!(text.lines().filter(|l| l.starts_with('#')).count() > 8);
+        // Every pattern is a name, so the walk of a tree needs no paths (see `IgnoreRules`).
+        for line in text
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.is_empty())
+        {
+            assert!(
+                !line.trim_end_matches('/').contains('/') && !line.starts_with('!'),
+                "{line}"
+            );
         }
-        // Names people give their own work are never in the defaults.
-        for name in ["target/", "build/", "dist/", "out/"] {
-            assert!(!DEFAULT_PATTERNS.contains(&name), "{name}");
+        let defaults = IgnoreRules::global_defaults();
+        assert!(!defaults.needs_paths());
+        // Build output and dependencies, as folders and below them.
+        for path in [
+            "web/node_modules/left-pad/index.js",
+            "tool/.venv/bin/python",
+            "pkg/__pycache__/a.pyc",
+            ".gradle/caches/x",
+        ] {
+            assert!(defaults.covers(&p(path), false), "{path}");
         }
-        // The lock files of Office and LibreOffice are on the built-in list already.
+        // Names people give their own work are only commented examples, never rules (a folder
+        // with real work in it would silently not be backed up).
+        for path in [
+            "crate/target/debug/app",
+            "site/dist/index.html",
+            "app/build/out.bin",
+        ] {
+            assert!(!defaults.covers(&p(path), false), "{path}");
+        }
+        for example in GLOBAL_BUILD_EXAMPLES {
+            assert!(
+                text.lines().any(|l| l == format!("# {example}")),
+                "{example}"
+            );
+            assert!(!text.lines().any(|l| l == *example), "{example}");
+        }
+        // Leftovers and lock files, as files.
+        for path in [
+            "a/.DS_Store",
+            "Thumbs.db",
+            "x/desktop.ini",
+            "b.tmp",
+            "c/d.swp",
+            "~$Bericht.docx",
+            ".~lock.Bericht.odt#",
+            "old.pyc",
+        ] {
+            assert!(defaults.covers(&p(path), false), "{path}");
+        }
+        // The common names of work stay out, and a file named like a directory entry is not one.
+        for path in [
+            "web/src/index.js",
+            "notes/node_modules",
+            "report.docx",
+            "builder/a.txt",
+            "targets.txt",
+        ] {
+            assert!(!defaults.covers(&p(path), false), "{path}");
+        }
+        // Names that are on the built-in list anyway.
         assert!(hangar_drive_protocol::name::is_ignored(
             "~$Bericht.docx",
             false
@@ -504,14 +776,61 @@ mod tests {
             ".~lock.Bericht.odt#",
             false
         ));
-        let defaults = IgnoreRules::defaults();
-        assert!(defaults.covers(&p("web/node_modules/left-pad/index.js"), false));
-        assert!(defaults.covers(&p("tool/.venv"), true));
-        assert!(defaults.covers(&p("pkg/__pycache__/a.pyc"), false));
-        assert!(!defaults.covers(&p("web/src/index.js"), false));
-        assert!(!defaults.covers(&p("target/debug/app"), false));
-        // A file named like a default directory is not one.
-        assert!(!defaults.covers(&p("notes/node_modules"), false));
+        // A folder's new file holds no pattern: the global list does the work.
+        let own = folder_default_content();
+        assert!(own.lines().all(|l| l.starts_with('#')));
+        assert!(IgnoreRules::parse(&own).expect("rules").is_empty());
+    }
+
+    #[test]
+    fn the_folders_own_lines_are_a_layer_of_their_own_and_never_take_the_global_ones_back() {
+        let global = "node_modules/\n*.log\n";
+        // Both layers hold; the folder's own file adds to the list.
+        let both = IgnoreRules::parse_layers(Some(global), Some("secret/\n")).expect("rules");
+        assert!(both.covers(&p("web/node_modules/a.js"), false));
+        assert!(both.covers(&p("x.log"), false));
+        assert!(both.covers(&p("secret/a"), false));
+        // The global list alone, and the folder's own file alone.
+        let only_global = IgnoreRules::parse_layers(Some(global), None).expect("rules");
+        assert!(only_global.covers(&p("x.log"), false));
+        assert!(!only_global.covers(&p("secret/a"), false));
+        let only_own = IgnoreRules::parse_layers(None, Some("secret/\n")).expect("rules");
+        assert!(!only_own.covers(&p("x.log"), false));
+        // `!` in the folder's file works within that file only (review M1): it never takes back
+        // what the global list ignores, however it is spelled, but it still works on its own lines.
+        let back =
+            IgnoreRules::parse_layers(Some(global), Some("!keep.log\n!*.log\n!node_modules/\n"))
+                .expect("rules");
+        assert!(back.covers(&p("x.log"), false));
+        assert!(back.covers(&p("keep.log"), false));
+        assert!(back.covers(&p("web/node_modules/a.js"), false));
+        let own =
+            IgnoreRules::parse_layers(Some(global), Some("*.bak\n!keep.bak\n")).expect("rules");
+        assert!(own.covers(&p("a.bak"), false));
+        assert!(!own.covers(&p("keep.bak"), false));
+        assert!(own.covers(&p("x.log"), false));
+        // Each layer has its own bounds: a long global list does not push the folder's lines out.
+        let mut long = String::new();
+        for i in 0..MAX_LINES {
+            long.push_str(&format!("# {i}\n"));
+        }
+        let bounded = IgnoreRules::parse_layers(Some(&long), Some("late.txt\n")).expect("rules");
+        assert!(bounded.covers(&p("late.txt"), false));
+        // The digest sees a change of either layer, and the same lines give the same digest.
+        let digest = |g: Option<&str>, o: Option<&str>| {
+            IgnoreRules::parse_layers(g, o).expect("rules").digest()
+        };
+        assert_ne!(digest(Some("a\n"), None), digest(Some("b\n"), None));
+        assert_ne!(digest(None, Some("a\n")), digest(Some("a\n"), Some("b\n")));
+        // Comments and blank lines are no rules: the same rules in other words, the same digest.
+        assert_eq!(
+            digest(Some("a\n# one\n"), Some("b\n")),
+            digest(Some("# eins\n\na\n"), Some("b\n\n# zwei\n"))
+        );
+        assert_ne!(
+            digest(Some("a\n"), Some("b\n")),
+            digest(Some("b\n"), Some("a\n"))
+        );
     }
 
     #[test]
@@ -618,33 +937,23 @@ mod tests {
     }
 
     #[test]
-    fn the_rules_in_effect_follow_the_disk_the_synced_tree_and_the_server() {
+    fn the_rules_in_effect_follow_the_disk_and_the_synced_tree() {
         let found = |t: &str| DiskRead::Found(t.as_bytes().to_vec());
         // The file on the disk holds.
-        assert_eq!(
-            next_text(found("a\n"), false, false, None).as_deref(),
-            Some("a\n")
-        );
+        assert_eq!(next_text(found("a\n"), false, None).as_deref(), Some("a\n"));
         // A read that fails keeps what holds.
         assert_eq!(
-            next_text(DiskRead::Failed, true, true, Some("old\n")).as_deref(),
+            next_text(DiskRead::Failed, true, Some("old\n")).as_deref(),
             Some("old\n")
         );
         // Missing here while the synced tree has it: the delete has not gone out, keep.
         assert_eq!(
-            next_text(DiskRead::Missing, true, true, Some("old\n")).as_deref(),
+            next_text(DiskRead::Missing, true, Some("old\n")).as_deref(),
             Some("old\n")
         );
-        // Missing here, on its way down from the server: the defaults hold meanwhile.
-        assert_eq!(
-            next_text(DiskRead::Missing, false, true, None),
-            Some(default_content())
-        );
-        // Gone everywhere: no rules.
-        assert_eq!(
-            next_text(DiskRead::Missing, false, false, Some("old\n")),
-            None
-        );
+        // Gone everywhere, or on its way down: none of the folder's own (the global list holds).
+        assert_eq!(next_text(DiskRead::Missing, false, Some("old\n")), None);
+        assert_eq!(next_text(DiskRead::Missing, false, None), None);
     }
 
     #[test]

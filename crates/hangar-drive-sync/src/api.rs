@@ -633,6 +633,8 @@ pub enum Warning {
         /// Files that sync again, joined with this disk (a file that differs is kept as a
         /// conflict copy).
         freed: u64,
+        /// The change is the global list of the settings, not a folder's own file.
+        global: bool,
     },
     /// A change of the ignore file another device made waits on this device: it would take many
     /// files off the sync, or one of its patterns matches practically everything. The old rules

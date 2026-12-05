@@ -670,6 +670,7 @@ const de = {
     "Auf diesem Gerät nicht synchronisiert, darunter {names}. Programme legen sie bei Bedarf neu an. Auf deinen anderen Geräten und auf dem Server bleibt alles, wie es ist.",
   "generatedExcluded.ok": "Verstanden",
   "ignoreChanged.title": "Ignorier-Liste von „{folder}“ geändert",
+  "ignoreChanged.globalTitle": "Ignorier-Liste für alle Ordner gilt jetzt in „{folder}“",
   "ignoreChanged.ignored.one":
     "{count} Datei wird ab jetzt nicht mehr synchronisiert; was auf dem Server liegt, bleibt dort.",
   "ignoreChanged.ignored.other":
@@ -703,6 +704,10 @@ const de = {
     "Dann wird praktisch nichts in diesem Ordner mehr auf diesem Gerät synchronisiert. Was auf dem Server liegt, bleibt dort.",
   "ignoreHeld.confirm": "Übernehmen",
   "excluded.included": "„{path}“ wird wieder synchronisiert.",
+  "excluded.includedCopies.one":
+    "„{path}“ wird wieder synchronisiert. {count} Eintrag liegt hier und auf dem Server. Wo sich beide unterscheiden, bleiben beide Fassungen erhalten, deine als Konfliktkopie.",
+  "excluded.includedCopies.other":
+    "„{path}“ wird wieder synchronisiert. {count} Einträge liegen hier und auf dem Server. Wo sich beide unterscheiden, bleiben beide Fassungen erhalten, deine als Konfliktkopie.",
   "excluded.empty": "Hier ist kein Ordner ausgenommen.",
   "generated.allAnswered": "Alles beantwortet.",
   "generated.bodyMany":
@@ -717,11 +722,6 @@ const de = {
   "generated.excludeAll": "Alle ausnehmen",
   "generated.full":
     "Hier sind schon so viele Ordner ausgenommen, dass kein weiterer dazukommen kann. Synchronisiere erst einen anderen wieder.",
-  "excluded.includeAsk": "„{path}“ wieder synchronisieren?",
-  "excluded.includeCopies.one":
-    "{count} Eintrag liegt hier und auf dem Server. Wo sich beide unterscheiden, bleiben beide Fassungen erhalten, deine als Konfliktkopie.",
-  "excluded.includeCopies.other":
-    "{count} Einträge liegen hier und auf dem Server. Wo sich beide unterscheiden, bleiben beide Fassungen erhalten, deine als Konfliktkopie.",
   "names.ignore": "Ignorieren",
   "names.ignoreHelp": "Die Datei bleibt auf deinen anderen Geräten und auf dem Server.",
 
@@ -1149,7 +1149,27 @@ const de = {
   "settings.showTraffic": "Netzwerkanzeige in der Kopfzeile",
   "settings.autoExcludeGenerated": "Erzeugte Ordner automatisch ausnehmen",
   "settings.autoExcludeGeneratedHelp":
-    "Etwa node_modules oder Python-Umgebungen, nur auf diesem Gerät. Aus: Du wirst jedes Mal gefragt.",
+    "Build-Ordner wie target erkennt die App an ihren Kennzeichen, nur auf diesem Gerät. Aus: Du wirst jedes Mal gefragt.",
+  "settings.ignoreList": "Ignorier-Liste für alle Ordner",
+  "settings.ignoreListHelp":
+    "Was zu einer Zeile passt, wird in keinem Ordner auf diesem Gerät synchronisiert, etwa .DS_Store oder temporäre Dateien. Eine Liste ist schon angelegt.",
+  "settings.ignoreListOpen": "Bearbeiten",
+  "settings.ignoreListHint":
+    "Die Ignorier-Liste für alle Ordner ist in deinem Texteditor offen. Sobald du speicherst, gilt sie in jedem Ordner auf diesem Gerät; was schon auf dem Server liegt, bleibt dort.",
+  "globalIgnore.file.intro":
+    "{app}: Ignorier-Liste für alle deine Ordner auf diesem Gerät. Dateien und Ordner, die zu einer Zeile unten passen, synchronisiert dieses Gerät nicht, und nichts fragt dich; was schon auf dem Server liegt, bleibt dort. Änderungen gelten, sobald du diese Datei speicherst.",
+  "globalIgnore.file.syntax":
+    "Ein Muster pro Zeile, wie in .gitignore: # beginnt einen Kommentar, ein / am Ende trifft nur Ordner, * steht für beliebige Zeichen. Ein Ordner kann in einer Datei .hangarignore an seiner Spitze eigene Regeln ergänzen („{folderMenu}“ im Ordnermenü), aber nicht zurücknehmen, was diese Liste ignoriert.",
+  "globalIgnore.file.remove":
+    "Lösche eine Zeile, um den Namen wieder zu synchronisieren. Leere diese Datei, um die Liste auszuschalten. Löschst du sie und startest die App neu, entsteht diese Liste wieder. Du öffnest sie wieder unter „{list}“ in den Einstellungen.",
+  "globalIgnore.file.noLink": "Verlinke diese Datei nicht in einen synchronisierten Ordner.",
+  "globalIgnore.file.build": "Build-Ausgaben und Abhängigkeiten",
+  "globalIgnore.file.buildNote":
+    "Ordner mit den Namen target, dist oder build enthalten oft deine eigene Arbeit und stehen deshalb nicht in der Liste. {app} erkennt echte Build-Ordner an ihren Kennzeichen („{auto}“ in den Einstellungen). Entferne das # vor einem Namen, um ihn trotzdem zu ignorieren.",
+  "globalIgnore.file.leftovers":
+    "Reste von Editoren und dem System. (.DS_Store, Thumbs.db und desktop.ini werden immer ignoriert, was diese Liste auch sagt.)",
+  "globalIgnore.file.locks":
+    "Sperrdateien von Office und LibreOffice. (Diese Dateien werden immer ignoriert, was diese Liste auch sagt.)",
   "settings.autostart.offTitle": "{app} nicht mehr beim Anmelden starten?",
   "settings.autostart.offBody":
     "Dann bleiben deine Ordner nur aktuell, solange du {app} selbst öffnest.",
@@ -1903,6 +1923,7 @@ const en: Dictionary = {
     "Not synced on this device, among them {names}. Programs create them again when needed. On your other devices and on the server everything stays as it is.",
   "generatedExcluded.ok": "Got it",
   "ignoreChanged.title": "Ignore list of “{folder}” changed",
+  "ignoreChanged.globalTitle": "Ignore list for all folders now applies in “{folder}”",
   "ignoreChanged.ignored.one":
     "{count} file is no longer synced from now on; what is on the server stays there.",
   "ignoreChanged.ignored.other":
@@ -1936,6 +1957,10 @@ const en: Dictionary = {
     "Then practically nothing in this folder is synced on this device any more. What is on the server stays there.",
   "ignoreHeld.confirm": "Apply",
   "excluded.included": "“{path}” is synced again.",
+  "excluded.includedCopies.one":
+    "“{path}” is synced again. {count} entry is here and on the server. Where the two differ, both versions are kept, yours as a conflict copy.",
+  "excluded.includedCopies.other":
+    "“{path}” is synced again. {count} entries are here and on the server. Where the two differ, both versions are kept, yours as a conflict copy.",
   "excluded.empty": "No folder is excluded here.",
   "generated.allAnswered": "All answered.",
   "generated.bodyMany":
@@ -1950,11 +1975,6 @@ const en: Dictionary = {
   "generated.excludeAll": "Exclude all",
   "generated.full":
     "So many folders are excluded here already that no more can be added. Sync another one again first.",
-  "excluded.includeAsk": "Sync “{path}” again?",
-  "excluded.includeCopies.one":
-    "{count} entry is here and on the server. Where the two differ, both versions are kept, yours as a conflict copy.",
-  "excluded.includeCopies.other":
-    "{count} entries are here and on the server. Where the two differ, both versions are kept, yours as a conflict copy.",
   "names.ignore": "Ignore",
   "names.ignoreHelp": "The file stays on your other devices and on the server.",
 
@@ -2368,7 +2388,27 @@ const en: Dictionary = {
   "settings.showTraffic": "Network activity in the header",
   "settings.autoExcludeGenerated": "Exclude generated folders automatically",
   "settings.autoExcludeGeneratedHelp":
-    "Such as node_modules or Python environments, on this device only. Off: you are asked every time.",
+    "Build folders such as target are recognized by their markers, on this device only. Off: you are asked every time.",
+  "settings.ignoreList": "Ignore list for all folders",
+  "settings.ignoreListHelp":
+    "Whatever matches a line is not synced in any folder on this device, such as .DS_Store or temporary files. A list is already set up.",
+  "settings.ignoreListOpen": "Edit",
+  "settings.ignoreListHint":
+    "The ignore list for all folders is open in your text editor. It applies to every folder on this device as soon as you save; what is on the server already stays there.",
+  "globalIgnore.file.intro":
+    "{app} ignore list for all your folders on this device. Files and folders that match a line below are not synced from here, and nothing asks you; what is on the server already stays there. Changes apply as soon as you save this file.",
+  "globalIgnore.file.syntax":
+    "One pattern per line, as in .gitignore: # starts a comment, a / at the end matches folders only, * stands for any characters. A folder can add its own rules in a .hangarignore file at its top (“{folderMenu}” in the folder menu), but it cannot take back what this list ignores.",
+  "globalIgnore.file.remove":
+    "Delete a line to sync that name again. Empty this file to switch the list off. Delete it and restart the app to get this list back. You open it again under “{list}” in the settings.",
+  "globalIgnore.file.noLink": "Do not link this file into a synced folder.",
+  "globalIgnore.file.build": "Build output and dependencies",
+  "globalIgnore.file.buildNote":
+    "Folders named target, dist or build are often your own work, so they are not ignored here. {app} recognizes real build folders by their markers (“{auto}” in the settings). Remove the # in front of a name to ignore it anyway.",
+  "globalIgnore.file.leftovers":
+    "Leftovers of editors and the system. (.DS_Store, Thumbs.db and desktop.ini are always ignored, whatever this list says.)",
+  "globalIgnore.file.locks":
+    "Lock files of Office and LibreOffice. (They are always ignored, whatever this list says.)",
   "settings.autostart.offTitle": "Stop starting {app} at sign-in?",
   "settings.autostart.offBody":
     "Your folders then stay up to date only while you open {app} yourself.",
@@ -3094,6 +3134,8 @@ const el: Dictionary = {
     "Δεν συγχρονίζονται σε αυτή τη συσκευή, ανάμεσά τους {names}. Τα προγράμματα τους δημιουργούν ξανά όταν χρειάζεται. Στις άλλες συσκευές σου και στον διακομιστή όλα μένουν ως έχουν.",
   "generatedExcluded.ok": "Εντάξει",
   "ignoreChanged.title": "Η λίστα παράβλεψης του «{folder}» άλλαξε",
+  "ignoreChanged.globalTitle":
+    "Η λίστα παράβλεψης για όλους τους φακέλους ισχύει τώρα στο «{folder}»",
   "ignoreChanged.ignored.one":
     "{count} αρχείο δεν συγχρονίζεται πλέον. Ό,τι υπάρχει στον διακομιστή μένει εκεί.",
   "ignoreChanged.ignored.other":
@@ -3127,6 +3169,10 @@ const el: Dictionary = {
     "Τότε σχεδόν τίποτα σε αυτόν τον φάκελο δεν θα συγχρονίζεται πλέον σε αυτή τη συσκευή. Ό,τι υπάρχει στον διακομιστή μένει εκεί.",
   "ignoreHeld.confirm": "Εφαρμογή",
   "excluded.included": "Το «{path}» συγχρονίζεται ξανά.",
+  "excluded.includedCopies.one":
+    "Το «{path}» συγχρονίζεται ξανά. {count} στοιχείο υπάρχει εδώ και στον διακομιστή. Όπου διαφέρουν, κρατιούνται και οι δύο εκδόσεις, η δική σου ως αντίγραφο διένεξης.",
+  "excluded.includedCopies.other":
+    "Το «{path}» συγχρονίζεται ξανά. {count} στοιχεία υπάρχουν εδώ και στον διακομιστή. Όπου διαφέρουν, κρατιούνται και οι δύο εκδόσεις, η δική σου ως αντίγραφο διένεξης.",
   "excluded.empty": "Κανένας φάκελος δεν εξαιρείται εδώ.",
   "generated.allAnswered": "Όλα απαντήθηκαν.",
   "generated.bodyMany":
@@ -3141,11 +3187,6 @@ const el: Dictionary = {
   "generated.excludeAll": "Εξαίρεση όλων",
   "generated.full":
     "Εδώ έχουν ήδη εξαιρεθεί τόσοι φάκελοι που δεν χωράει άλλος. Συγχρόνισε πρώτα ξανά κάποιον άλλο.",
-  "excluded.includeAsk": "Να συγχρονιστεί ξανά το «{path}»;",
-  "excluded.includeCopies.one":
-    "{count} στοιχείο υπάρχει εδώ και στον διακομιστή. Όπου διαφέρουν, κρατιούνται και οι δύο εκδόσεις, η δική σου ως αντίγραφο διένεξης.",
-  "excluded.includeCopies.other":
-    "{count} στοιχεία υπάρχουν εδώ και στον διακομιστή. Όπου διαφέρουν, κρατιούνται και οι δύο εκδόσεις, η δική σου ως αντίγραφο διένεξης.",
   "names.ignore": "Παράβλεψη",
   "names.ignoreHelp": "Το αρχείο μένει στις άλλες συσκευές σου και στον διακομιστή.",
   "deletes.title.one": "{count} αρχείο διαγράφηκε",
@@ -3572,7 +3613,27 @@ const el: Dictionary = {
   "settings.showTraffic": "Δραστηριότητα δικτύου στην κεφαλίδα",
   "settings.autoExcludeGenerated": "Αυτόματη εξαίρεση παραγόμενων φακέλων",
   "settings.autoExcludeGeneratedHelp":
-    "Όπως node_modules ή περιβάλλοντα Python, μόνο σε αυτή τη συσκευή. Ανενεργό: θα ερωτάσαι κάθε φορά.",
+    "Φάκελοι κατασκευής όπως ο target αναγνωρίζονται από τα χαρακτηριστικά τους, μόνο σε αυτή τη συσκευή. Ανενεργό: θα ερωτάσαι κάθε φορά.",
+  "settings.ignoreList": "Λίστα παράβλεψης για όλους τους φακέλους",
+  "settings.ignoreListHelp":
+    "Ό,τι ταιριάζει με μια γραμμή δεν συγχρονίζεται σε κανέναν φάκελο αυτής της συσκευής, π.χ. .DS_Store ή προσωρινά αρχεία. Μια λίστα έχει ήδη δημιουργηθεί.",
+  "settings.ignoreListOpen": "Επεξεργασία",
+  "settings.ignoreListHint":
+    "Η λίστα παράβλεψης για όλους τους φακέλους είναι ανοιχτή στον επεξεργαστή κειμένου σου. Ισχύει σε κάθε φάκελο αυτής της συσκευής μόλις την αποθηκεύσεις· ό,τι υπάρχει ήδη στον διακομιστή μένει εκεί.",
+  "globalIgnore.file.intro":
+    "Λίστα παράβλεψης του {app} για όλους τους φακέλους σου σε αυτή τη συσκευή. Αρχεία και φάκελοι που ταιριάζουν με μια γραμμή παρακάτω δεν συγχρονίζονται από εδώ και τίποτα δεν σε ρωτά· ό,τι υπάρχει ήδη στον διακομιστή μένει εκεί. Οι αλλαγές ισχύουν μόλις αποθηκεύσεις αυτό το αρχείο.",
+  "globalIgnore.file.syntax":
+    "Ένα μοτίβο ανά γραμμή, όπως στο .gitignore: το # ξεκινά σχόλιο, ένα / στο τέλος ταιριάζει μόνο φακέλους, το * αντιστοιχεί σε οποιουσδήποτε χαρακτήρες. Ένας φάκελος μπορεί να προσθέσει δικούς του κανόνες σε ένα αρχείο .hangarignore στην κορυφή του («{folderMenu}» στο μενού του φακέλου), αλλά δεν μπορεί να ακυρώσει ό,τι αγνοεί αυτή η λίστα.",
+  "globalIgnore.file.remove":
+    "Διέγραψε μια γραμμή για να συγχρονίζεται ξανά το όνομα. Άδειασε αυτό το αρχείο για να απενεργοποιήσεις τη λίστα. Αν το διαγράψεις και επανεκκινήσεις την εφαρμογή, η λίστα δημιουργείται ξανά. Την ανοίγεις ξανά στις ρυθμίσεις, στο «{list}».",
+  "globalIgnore.file.noLink": "Μην συνδέεις αυτό το αρχείο μέσα σε έναν συγχρονισμένο φάκελο.",
+  "globalIgnore.file.build": "Έξοδος κατασκευής και εξαρτήσεις",
+  "globalIgnore.file.buildNote":
+    "Φάκελοι με όνομα target, dist ή build είναι συχνά δική σου δουλειά, γι’ αυτό δεν αγνοούνται εδώ. Το {app} αναγνωρίζει τους πραγματικούς φακέλους κατασκευής από τα χαρακτηριστικά τους («{auto}» στις ρυθμίσεις). Αφαίρεσε το # μπροστά από ένα όνομα για να αγνοείται παρ’ όλα αυτά.",
+  "globalIgnore.file.leftovers":
+    "Υπολείμματα επεξεργαστών και του συστήματος. (Τα .DS_Store, Thumbs.db και desktop.ini αγνοούνται πάντα, ό,τι κι αν λέει αυτή η λίστα.)",
+  "globalIgnore.file.locks":
+    "Αρχεία κλειδώματος του Office και του LibreOffice. (Αγνοούνται πάντα, ό,τι κι αν λέει αυτή η λίστα.)",
   "settings.autostart.offTitle": "Να μην ξεκινά πλέον το {app} κατά τη σύνδεση;",
   "settings.autostart.offBody":
     "Τότε οι φάκελοί σου μένουν ενημερωμένοι μόνο όσο ανοίγεις μόνος σου το {app}.",
@@ -4349,6 +4410,8 @@ const es: Dictionary = {
     "No se sincronizan en este dispositivo, entre ellas {names}. Los programas las vuelven a crear cuando hace falta. En tus otros dispositivos y en el servidor todo queda como está.",
   "generatedExcluded.ok": "Entendido",
   "ignoreChanged.title": "La lista de exclusión de «{folder}» ha cambiado",
+  "ignoreChanged.globalTitle":
+    "La lista de exclusión para todas las carpetas ya se aplica en «{folder}»",
   "ignoreChanged.ignored.one":
     "{count} archivo deja de sincronizarse; lo que está en el servidor se queda allí.",
   "ignoreChanged.ignored.many":
@@ -4390,6 +4453,12 @@ const es: Dictionary = {
     "Entonces prácticamente nada de esta carpeta se sincronizará en este dispositivo. Lo que está en el servidor se queda allí.",
   "ignoreHeld.confirm": "Aplicar",
   "excluded.included": "«{path}» se vuelve a sincronizar.",
+  "excluded.includedCopies.one":
+    "«{path}» se vuelve a sincronizar. {count} elemento está aquí y en el servidor. Donde sean distintos, se conservan las dos versiones, la tuya como copia en conflicto.",
+  "excluded.includedCopies.many":
+    "«{path}» se vuelve a sincronizar. {count} de elementos están aquí y en el servidor. Donde sean distintos, se conservan las dos versiones, la tuya como copia en conflicto.",
+  "excluded.includedCopies.other":
+    "«{path}» se vuelve a sincronizar. {count} elementos están aquí y en el servidor. Donde sean distintos, se conservan las dos versiones, la tuya como copia en conflicto.",
   "excluded.empty": "Aquí no hay ninguna carpeta excluida.",
   "generated.allAnswered": "Todo respondido.",
   "generated.bodyMany":
@@ -4405,13 +4474,6 @@ const es: Dictionary = {
   "generated.excludeAll": "Excluir todas",
   "generated.full":
     "Aquí ya hay tantas carpetas excluidas que no cabe ninguna más. Vuelve a sincronizar otra primero.",
-  "excluded.includeAsk": "¿Volver a sincronizar «{path}»?",
-  "excluded.includeCopies.one":
-    "{count} elemento está aquí y en el servidor. Donde sean distintos, se conservan las dos versiones, la tuya como copia en conflicto.",
-  "excluded.includeCopies.many":
-    "{count} de elementos están aquí y en el servidor. Donde sean distintos, se conservan las dos versiones, la tuya como copia en conflicto.",
-  "excluded.includeCopies.other":
-    "{count} elementos están aquí y en el servidor. Donde sean distintos, se conservan las dos versiones, la tuya como copia en conflicto.",
   "names.ignore": "Ignorar",
   "names.ignoreHelp": "El archivo se queda en tus otros dispositivos y en el servidor.",
   "deletes.title.one": "{count} archivo eliminado",
@@ -4867,7 +4929,27 @@ const es: Dictionary = {
   "settings.showTraffic": "Actividad de red en la cabecera",
   "settings.autoExcludeGenerated": "Excluir carpetas generadas automáticamente",
   "settings.autoExcludeGeneratedHelp":
-    "Como node_modules o entornos de Python, solo en este dispositivo. Desactivado: se te pregunta cada vez.",
+    "Las carpetas de compilación como target se reconocen por sus marcas, solo en este dispositivo. Desactivado: se te pregunta cada vez.",
+  "settings.ignoreList": "Lista de exclusión para todas las carpetas",
+  "settings.ignoreListHelp":
+    "Lo que coincida con una línea no se sincroniza en ninguna carpeta de este dispositivo, por ejemplo .DS_Store o archivos temporales. Ya hay una lista preparada.",
+  "settings.ignoreListOpen": "Editar",
+  "settings.ignoreListHint":
+    "La lista de exclusión para todas las carpetas está abierta en tu editor de texto. Se aplica a todas las carpetas de este dispositivo en cuanto guardas; lo que ya está en el servidor se queda allí.",
+  "globalIgnore.file.intro":
+    "Lista de exclusión de {app} para todas tus carpetas en este dispositivo. Los archivos y carpetas que coincidan con una línea de abajo no se sincronizan desde aquí y nada te pregunta; lo que ya está en el servidor se queda allí. Los cambios se aplican en cuanto guardas este archivo.",
+  "globalIgnore.file.syntax":
+    "Un patrón por línea, como en .gitignore: # empieza un comentario, una / al final solo coincide con carpetas, * representa cualquier carácter. Una carpeta puede añadir sus propias reglas en un archivo .hangarignore en su nivel superior («{folderMenu}» en el menú de la carpeta), pero no puede deshacer lo que esta lista excluye.",
+  "globalIgnore.file.remove":
+    "Borra una línea para volver a sincronizar ese nombre. Vacía este archivo para desactivar la lista. Si lo borras y reinicias la app, esta lista se crea de nuevo. Lo abres otra vez en los ajustes, en «{list}».",
+  "globalIgnore.file.noLink": "No enlaces este archivo dentro de una carpeta sincronizada.",
+  "globalIgnore.file.build": "Resultados de compilación y dependencias",
+  "globalIgnore.file.buildNote":
+    "Las carpetas llamadas target, dist o build suelen ser trabajo tuyo, así que aquí no se excluyen. {app} reconoce las carpetas de compilación reales por sus marcas («{auto}» en los ajustes). Quita el # delante de un nombre para excluirlo igualmente.",
+  "globalIgnore.file.leftovers":
+    "Restos de editores y del sistema. (.DS_Store, Thumbs.db y desktop.ini siempre se ignoran, diga lo que diga esta lista.)",
+  "globalIgnore.file.locks":
+    "Archivos de bloqueo de Office y LibreOffice. (Siempre se ignoran, diga lo que diga esta lista.)",
   "settings.autostart.offTitle": "¿Dejar de iniciar {app} al iniciar sesión?",
   "settings.autostart.offBody":
     "Así tus carpetas solo estarán al día mientras abras {app} tú mismo.",
@@ -5636,6 +5718,8 @@ const fr: Dictionary = {
     "Non synchronisés sur cet appareil, dont {names}. Des programmes les recréent au besoin. Sur tes autres appareils et sur le serveur, rien ne change.",
   "generatedExcluded.ok": "Compris",
   "ignoreChanged.title": "La liste d’exclusion de « {folder} » a changé",
+  "ignoreChanged.globalTitle":
+    "La liste d’exclusion pour tous les dossiers s’applique maintenant dans « {folder} »",
   "ignoreChanged.ignored.one":
     "{count} fichier n’est plus synchronisé ; ce qui est sur le serveur y reste.",
   "ignoreChanged.ignored.many":
@@ -5677,6 +5761,12 @@ const fr: Dictionary = {
     "Presque rien de ce dossier ne sera alors plus synchronisé sur cet appareil. Ce qui est sur le serveur y reste.",
   "ignoreHeld.confirm": "Appliquer",
   "excluded.included": "« {path} » est de nouveau synchronisé.",
+  "excluded.includedCopies.one":
+    "« {path} » est de nouveau synchronisé. {count} élément est ici et sur le serveur. Là où ils diffèrent, les deux versions sont gardées, la tienne comme copie en conflit.",
+  "excluded.includedCopies.many":
+    "« {path} » est de nouveau synchronisé. {count} d’éléments sont ici et sur le serveur. Là où ils diffèrent, les deux versions sont gardées, la tienne comme copie en conflit.",
+  "excluded.includedCopies.other":
+    "« {path} » est de nouveau synchronisé. {count} éléments sont ici et sur le serveur. Là où ils diffèrent, les deux versions sont gardées, la tienne comme copie en conflit.",
   "excluded.empty": "Aucun dossier n’est exclu ici.",
   "generated.allAnswered": "Tu as répondu pour tous les dossiers.",
   "generated.bodyMany":
@@ -5692,13 +5782,6 @@ const fr: Dictionary = {
   "generated.excludeAll": "Tout exclure",
   "generated.full":
     "Il y a déjà tant de dossiers exclus ici qu’aucun autre ne peut s’ajouter. Synchronise d’abord à nouveau un autre dossier.",
-  "excluded.includeAsk": "Synchroniser à nouveau « {path} » ?",
-  "excluded.includeCopies.one":
-    "{count} élément est ici et sur le serveur. Là où ils diffèrent, les deux versions sont gardées, la tienne comme copie en conflit.",
-  "excluded.includeCopies.many":
-    "{count} d’éléments sont ici et sur le serveur. Là où ils diffèrent, les deux versions sont gardées, la tienne comme copie en conflit.",
-  "excluded.includeCopies.other":
-    "{count} éléments sont ici et sur le serveur. Là où ils diffèrent, les deux versions sont gardées, la tienne comme copie en conflit.",
   "names.ignore": "Ignorer",
   "names.ignoreHelp": "Le fichier reste sur tes autres appareils et sur le serveur.",
   "deletes.title.one": "{count} fichier supprimé",
@@ -6159,7 +6242,27 @@ const fr: Dictionary = {
   "settings.showTraffic": "Activité réseau dans l’en-tête",
   "settings.autoExcludeGenerated": "Exclure automatiquement les dossiers générés",
   "settings.autoExcludeGeneratedHelp":
-    "Comme node_modules ou les environnements Python, sur cet appareil uniquement. Désactivé : la question est posée à chaque fois.",
+    "Les dossiers de compilation comme target sont reconnus à leurs marqueurs, sur cet appareil uniquement. Désactivé : la question est posée à chaque fois.",
+  "settings.ignoreList": "Liste d’exclusion pour tous les dossiers",
+  "settings.ignoreListHelp":
+    "Ce qui correspond à une ligne n’est synchronisé dans aucun dossier de cet appareil, par exemple .DS_Store ou les fichiers temporaires. Une liste est déjà prête.",
+  "settings.ignoreListOpen": "Modifier",
+  "settings.ignoreListHint":
+    "La liste d’exclusion pour tous les dossiers est ouverte dans ton éditeur de texte. Elle s’applique à tous les dossiers de cet appareil dès que tu enregistres ; ce qui est déjà sur le serveur y reste.",
+  "globalIgnore.file.intro":
+    "Liste d’exclusion de {app} pour tous tes dossiers sur cet appareil. Les fichiers et dossiers qui correspondent à une ligne ci-dessous ne sont pas synchronisés d’ici, et rien ne te le demande ; ce qui est déjà sur le serveur y reste. Les changements s’appliquent dès que tu enregistres ce fichier.",
+  "globalIgnore.file.syntax":
+    "Un motif par ligne, comme dans .gitignore : # commence un commentaire, un / à la fin ne correspond qu’aux dossiers, * remplace n’importe quels caractères. Un dossier peut ajouter ses propres règles dans un fichier .hangarignore à sa racine (« {folderMenu} » dans le menu du dossier), mais il ne peut pas annuler ce que cette liste exclut.",
+  "globalIgnore.file.remove":
+    "Supprime une ligne pour resynchroniser ce nom. Vide ce fichier pour désactiver la liste. Si tu le supprimes et redémarres l’app, cette liste est recréée. Tu la rouvres dans les réglages, sous « {list} ».",
+  "globalIgnore.file.noLink": "Ne crée pas de lien vers ce fichier dans un dossier synchronisé.",
+  "globalIgnore.file.build": "Résultats de compilation et dépendances",
+  "globalIgnore.file.buildNote":
+    "Les dossiers nommés target, dist ou build contiennent souvent ton propre travail ; ils ne sont donc pas exclus ici. {app} reconnaît les vrais dossiers de compilation à leurs marqueurs (« {auto} » dans les réglages). Retire le # devant un nom pour l’exclure quand même.",
+  "globalIgnore.file.leftovers":
+    "Restes des éditeurs et du système. (.DS_Store, Thumbs.db et desktop.ini sont toujours ignorés, quoi que dise cette liste.)",
+  "globalIgnore.file.locks":
+    "Fichiers de verrouillage d’Office et de LibreOffice. (Ils sont toujours ignorés, quoi que dise cette liste.)",
   "settings.autostart.offTitle": "Ne plus démarrer {app} à l’ouverture de session ?",
   "settings.autostart.offBody":
     "Tes dossiers ne restent alors à jour que lorsque tu ouvres {app} toi-même.",
@@ -6936,6 +7039,7 @@ const it: Dictionary = {
     "Non sincronizzate su questo dispositivo, tra cui {names}. I programmi le ricreano quando servono. Sugli altri tuoi dispositivi e sul server tutto resta com’è.",
   "generatedExcluded.ok": "Ho capito",
   "ignoreChanged.title": "L’elenco da ignorare di «{folder}» è cambiato",
+  "ignoreChanged.globalTitle": "L’elenco da ignorare per tutte le cartelle ora vale in «{folder}»",
   "ignoreChanged.ignored.one":
     "{count} file non viene più sincronizzato; ciò che è sul server resta lì.",
   "ignoreChanged.ignored.many":
@@ -6977,6 +7081,12 @@ const it: Dictionary = {
     "Allora praticamente nulla di questa cartella verrà più sincronizzato su questo dispositivo. Ciò che è sul server resta lì.",
   "ignoreHeld.confirm": "Applica",
   "excluded.included": "«{path}» viene di nuovo sincronizzata.",
+  "excluded.includedCopies.one":
+    "«{path}» viene di nuovo sincronizzata. {count} elemento è qui e sul server. Dove sono diversi restano entrambe le versioni, la tua come copia in conflitto.",
+  "excluded.includedCopies.many":
+    "«{path}» viene di nuovo sincronizzata. {count} di elementi sono qui e sul server. Dove sono diversi restano entrambe le versioni, la tua come copia in conflitto.",
+  "excluded.includedCopies.other":
+    "«{path}» viene di nuovo sincronizzata. {count} elementi sono qui e sul server. Dove sono diversi restano entrambe le versioni, la tua come copia in conflitto.",
   "excluded.empty": "Qui nessuna cartella è esclusa.",
   "generated.allAnswered": "Tutto risposto.",
   "generated.bodyMany":
@@ -6992,13 +7102,6 @@ const it: Dictionary = {
   "generated.excludeAll": "Escludi tutte",
   "generated.full":
     "Qui ci sono già così tante cartelle escluse che non se ne può aggiungere un’altra. Prima sincronizzane di nuovo una.",
-  "excluded.includeAsk": "Sincronizzare di nuovo «{path}»?",
-  "excluded.includeCopies.one":
-    "{count} elemento è qui e sul server. Dove sono diversi restano entrambe le versioni, la tua come copia in conflitto.",
-  "excluded.includeCopies.many":
-    "{count} di elementi sono qui e sul server. Dove sono diversi restano entrambe le versioni, la tua come copia in conflitto.",
-  "excluded.includeCopies.other":
-    "{count} elementi sono qui e sul server. Dove sono diversi restano entrambe le versioni, la tua come copia in conflitto.",
   "names.ignore": "Ignora",
   "names.ignoreHelp": "Il file resta sugli altri tuoi dispositivi e sul server.",
 
@@ -7463,7 +7566,27 @@ const it: Dictionary = {
   "settings.showTraffic": "Attività di rete nell’intestazione",
   "settings.autoExcludeGenerated": "Escludi automaticamente le cartelle generate",
   "settings.autoExcludeGeneratedHelp":
-    "Come node_modules o ambienti Python, solo su questo dispositivo. Disattivato: ti viene chiesto ogni volta.",
+    "Le cartelle di compilazione come target vengono riconosciute dai loro segni distintivi, solo su questo dispositivo. Disattivato: ti viene chiesto ogni volta.",
+  "settings.ignoreList": "Elenco da ignorare per tutte le cartelle",
+  "settings.ignoreListHelp":
+    "Ciò che corrisponde a una riga non viene sincronizzato in nessuna cartella di questo dispositivo, ad esempio .DS_Store o i file temporanei. Un elenco è già pronto.",
+  "settings.ignoreListOpen": "Modifica",
+  "settings.ignoreListHint":
+    "L’elenco da ignorare per tutte le cartelle è aperto nel tuo editor di testo. Vale per tutte le cartelle di questo dispositivo appena salvi; ciò che è già sul server resta lì.",
+  "globalIgnore.file.intro":
+    "Elenco da ignorare di {app} per tutte le tue cartelle su questo dispositivo. I file e le cartelle che corrispondono a una riga qui sotto non vengono sincronizzati da qui e nulla ti chiede conferma; ciò che è già sul server resta lì. Le modifiche valgono appena salvi questo file.",
+  "globalIgnore.file.syntax":
+    "Un modello per riga, come in .gitignore: # inizia un commento, una / alla fine corrisponde solo alle cartelle, * sta per qualsiasi carattere. Una cartella può aggiungere regole proprie in un file .hangarignore al suo livello superiore («{folderMenu}» nel menu della cartella), ma non può annullare ciò che questo elenco ignora.",
+  "globalIgnore.file.remove":
+    "Elimina una riga per sincronizzare di nuovo quel nome. Svuota questo file per disattivare l’elenco. Se lo elimini e riavvii l’app, l’elenco viene ricreato. Lo riapri nelle impostazioni, sotto «{list}».",
+  "globalIgnore.file.noLink": "Non collegare questo file in una cartella sincronizzata.",
+  "globalIgnore.file.build": "Output di compilazione e dipendenze",
+  "globalIgnore.file.buildNote":
+    "Le cartelle chiamate target, dist o build spesso contengono il tuo lavoro, quindi qui non vengono ignorate. {app} riconosce le vere cartelle di compilazione dai loro segni distintivi («{auto}» nelle impostazioni). Togli il # davanti a un nome per ignorarlo comunque.",
+  "globalIgnore.file.leftovers":
+    "Residui di editor e sistema. (.DS_Store, Thumbs.db e desktop.ini sono sempre ignorati, qualunque cosa dica questo elenco.)",
+  "globalIgnore.file.locks":
+    "File di blocco di Office e LibreOffice. (Sono sempre ignorati, qualunque cosa dica questo elenco.)",
   "settings.autostart.offTitle": "Non avviare più {app} all’accesso?",
   "settings.autostart.offBody":
     "Le tue cartelle restano aggiornate solo quando apri {app} tu stesso.",
@@ -8150,6 +8273,7 @@ const ja: Dictionary = {
     "このデバイスで同期しないもの（{names} など）。これらは必要に応じてプログラムが再作成します。ほかのデバイスとサーバーでは何も変わりません。",
   "generatedExcluded.ok": "了解",
   "ignoreChanged.title": "「{folder}」の無視リストが変更されました",
+  "ignoreChanged.globalTitle": "すべてのフォルダーの無視リストが「{folder}」で有効になりました",
   "ignoreChanged.ignored.other":
     "{count} 個のファイルは今後同期されません。サーバーにあるものはそのまま残ります。",
   "ignoreChanged.freed.other":
@@ -8175,6 +8299,8 @@ const ja: Dictionary = {
     "このデバイスでは、このフォルダーのほぼすべてが同期されなくなります。サーバーにあるものはそのまま残ります。",
   "ignoreHeld.confirm": "適用",
   "excluded.included": "「{path}」を再び同期します。",
+  "excluded.includedCopies.other":
+    "「{path}」を再び同期します。{count} 個の項目がこのデバイスとサーバーの両方にあります。異なるものは両方を残し、このデバイスのものは競合コピーになります。",
   "excluded.empty": "ここで除外しているフォルダーはありません。",
   "generated.allAnswered": "すべて回答しました。",
   "generated.bodyMany":
@@ -8188,9 +8314,6 @@ const ja: Dictionary = {
   "generated.excludeAll": "すべて除外",
   "generated.full":
     "除外しているフォルダーが上限に達したため、これ以上追加できません。先にほかのフォルダーを再び同期してください。",
-  "excluded.includeAsk": "「{path}」を再び同期しますか？",
-  "excluded.includeCopies.other":
-    "{count} 個の項目がこのデバイスとサーバーの両方にあります。異なるものは両方を残し、このデバイスのものは競合コピーになります。",
   "names.ignore": "無視",
   "names.ignoreHelp": "ファイルはほかのデバイスとサーバーに残ります。",
 
@@ -8570,7 +8693,27 @@ const ja: Dictionary = {
   "settings.showTraffic": "ヘッダーにネットワークの状況を表示",
   "settings.autoExcludeGenerated": "生成されたフォルダーを自動で除外",
   "settings.autoExcludeGeneratedHelp":
-    "node_modules や Python 環境など。このデバイスのみです。オフにすると毎回確認します。",
+    "target のようなビルドフォルダーは、その目印で見分けます。このデバイスのみです。オフにすると毎回確認します。",
+  "settings.ignoreList": "すべてのフォルダーの無視リスト",
+  "settings.ignoreListHelp":
+    "いずれかの行に一致するものは、このデバイスのどのフォルダーでも同期されません。.DS_Store や一時ファイルなどです。リストはすでに用意されています。",
+  "settings.ignoreListOpen": "編集",
+  "settings.ignoreListHint":
+    "すべてのフォルダーの無視リストがテキストエディターで開いています。保存するとすぐに、このデバイスのすべてのフォルダーに適用されます。サーバーにすでにあるものはそのまま残ります。",
+  "globalIgnore.file.intro":
+    "このデバイス上のすべてのフォルダーに共通の{app}の無視リストです。下のいずれかの行に一致するファイルとフォルダーは、ここからは同期されず、確認もされません。サーバーにすでにあるものはそのまま残ります。このファイルを保存すると、変更はすぐに適用されます。",
+  "globalIgnore.file.syntax":
+    "1 行に 1 つのパターンを、.gitignore と同じ書き方で書きます。# はコメントの始まり、末尾の / はフォルダーだけに一致、* は任意の文字を表します。フォルダーは、最上位の .hangarignore ファイル（フォルダーのメニューの「{folderMenu}」）に独自のルールを追加できますが、このリストが無視するものを取り消すことはできません。",
+  "globalIgnore.file.remove":
+    "その名前を再び同期するには、行を削除します。リストをオフにするには、このファイルを空にします。ファイルを削除してアプリを再起動すると、このリストが再び作成されます。設定の「{list}」からもう一度開けます。",
+  "globalIgnore.file.noLink": "このファイルを同期されるフォルダーの中にリンクしないでください。",
+  "globalIgnore.file.build": "ビルド出力と依存関係",
+  "globalIgnore.file.buildNote":
+    "target、dist、build という名前のフォルダーは自分の作業であることが多いため、ここでは無視されません。{app}は、本物のビルドフォルダーをその目印で見分けます（設定の「{auto}」）。それでも無視したい名前は、行頭の # を外してください。",
+  "globalIgnore.file.leftovers":
+    "エディターとシステムの残り物。（.DS_Store、Thumbs.db、desktop.ini は、このリストの内容にかかわらず常に無視されます。）",
+  "globalIgnore.file.locks":
+    "Office と LibreOffice のロックファイル。（このリストの内容にかかわらず常に無視されます。）",
   "settings.autostart.offTitle": "サインイン時に {app} を起動しないようにしますか？",
   "settings.autostart.offBody":
     "その場合、フォルダーが最新になるのは自分で {app} を開いている間だけです。",
@@ -9390,6 +9533,8 @@ const pl: Dictionary = {
     "Niesynchronizowane na tym urządzeniu, w tym {names}. Programy tworzą je ponownie w razie potrzeby. Na innych urządzeniach i na serwerze wszystko zostaje bez zmian.",
   "generatedExcluded.ok": "Rozumiem",
   "ignoreChanged.title": "Lista ignorowanych folderu „{folder}” się zmieniła",
+  "ignoreChanged.globalTitle":
+    "Lista ignorowanych dla wszystkich folderów obowiązuje teraz w „{folder}”",
   "ignoreChanged.ignored.one":
     "{count} plik nie będzie już synchronizowany; to, co jest na serwerze, tam zostaje.",
   "ignoreChanged.ignored.few":
@@ -9440,6 +9585,14 @@ const pl: Dictionary = {
     "Wtedy niemal nic z tego folderu nie będzie synchronizowane na tym urządzeniu. To, co jest na serwerze, tam zostaje.",
   "ignoreHeld.confirm": "Zastosuj",
   "excluded.included": "„{path}” jest znowu synchronizowany.",
+  "excluded.includedCopies.one":
+    "„{path}” jest znowu synchronizowany. {count} element jest tutaj i na serwerze. Tam, gdzie się różnią, zostają obie wersje, twoja jako kopia konfliktu.",
+  "excluded.includedCopies.few":
+    "„{path}” jest znowu synchronizowany. {count} elementy są tutaj i na serwerze. Tam, gdzie się różnią, zostają obie wersje, twoja jako kopia konfliktu.",
+  "excluded.includedCopies.many":
+    "„{path}” jest znowu synchronizowany. {count} elementów jest tutaj i na serwerze. Tam, gdzie się różnią, zostają obie wersje, twoja jako kopia konfliktu.",
+  "excluded.includedCopies.other":
+    "„{path}” jest znowu synchronizowany. {count} elementu jest tutaj i na serwerze. Tam, gdzie się różnią, zostają obie wersje, twoja jako kopia konfliktu.",
   "excluded.empty": "Nie wykluczono tu żadnego folderu.",
   "generated.allAnswered": "Odpowiedziano na wszystko.",
   "generated.bodyMany":
@@ -9456,15 +9609,6 @@ const pl: Dictionary = {
   "generated.excludeAll": "Wyklucz wszystkie",
   "generated.full":
     "Wykluczono tu już tyle folderów, że nie można dodać kolejnego. Najpierw synchronizuj ponownie inny.",
-  "excluded.includeAsk": "Synchronizować ponownie „{path}”?",
-  "excluded.includeCopies.one":
-    "{count} element jest tutaj i na serwerze. Tam, gdzie się różnią, zostają obie wersje, twoja jako kopia konfliktu.",
-  "excluded.includeCopies.few":
-    "{count} elementy są tutaj i na serwerze. Tam, gdzie się różnią, zostają obie wersje, twoja jako kopia konfliktu.",
-  "excluded.includeCopies.many":
-    "{count} elementów jest tutaj i na serwerze. Tam, gdzie się różnią, zostają obie wersje, twoja jako kopia konfliktu.",
-  "excluded.includeCopies.other":
-    "{count} elementu jest tutaj i na serwerze. Tam, gdzie się różnią, zostają obie wersje, twoja jako kopia konfliktu.",
   "names.ignore": "Pomiń",
   "names.ignoreHelp": "Plik zostaje na twoich innych urządzeniach i na serwerze.",
 
@@ -9964,7 +10108,27 @@ const pl: Dictionary = {
   "settings.showTraffic": "Aktywność sieci w nagłówku",
   "settings.autoExcludeGenerated": "Automatycznie wykluczaj generowane foldery",
   "settings.autoExcludeGeneratedHelp":
-    "Np. node_modules lub środowiska Pythona, tylko na tym urządzeniu. Wyłączone: pytanie za każdym razem.",
+    "Foldery kompilacji, takie jak target, są rozpoznawane po swoich znacznikach, tylko na tym urządzeniu. Wyłączone: pytanie za każdym razem.",
+  "settings.ignoreList": "Lista ignorowanych dla wszystkich folderów",
+  "settings.ignoreListHelp":
+    "To, co pasuje do którejś linii, nie jest synchronizowane w żadnym folderze na tym urządzeniu, na przykład .DS_Store lub pliki tymczasowe. Lista jest już przygotowana.",
+  "settings.ignoreListOpen": "Edytuj",
+  "settings.ignoreListHint":
+    "Lista ignorowanych dla wszystkich folderów jest otwarta w edytorze tekstu. Obowiązuje we wszystkich folderach na tym urządzeniu od razu po zapisaniu; to, co już jest na serwerze, tam zostaje.",
+  "globalIgnore.file.intro":
+    "Lista ignorowanych {app} dla wszystkich twoich folderów na tym urządzeniu. Pliki i foldery pasujące do którejś z poniższych linii nie są stąd synchronizowane i nic cię o to nie pyta; to, co już jest na serwerze, tam zostaje. Zmiany obowiązują, gdy tylko zapiszesz ten plik.",
+  "globalIgnore.file.syntax":
+    "Jeden wzorzec w wierszu, jak w .gitignore: # zaczyna komentarz, / na końcu pasuje tylko do folderów, * oznacza dowolne znaki. Folder może dodać własne reguły w pliku .hangarignore na samej górze („{folderMenu}” w menu folderu), ale nie może cofnąć tego, co ignoruje ta lista.",
+  "globalIgnore.file.remove":
+    "Usuń wiersz, aby ta nazwa znów była synchronizowana. Opróżnij ten plik, aby wyłączyć listę. Jeśli go usuniesz i zrestartujesz aplikację, lista powstanie od nowa. Otworzysz ją znowu w ustawieniach, w „{list}”.",
+  "globalIgnore.file.noLink": "Nie linkuj tego pliku do zsynchronizowanego folderu.",
+  "globalIgnore.file.build": "Wyniki kompilacji i zależności",
+  "globalIgnore.file.buildNote":
+    "Foldery o nazwach target, dist lub build często zawierają twoją własną pracę, dlatego nie są tu ignorowane. {app} rozpoznaje prawdziwe foldery kompilacji po ich znacznikach („{auto}” w ustawieniach). Usuń # przed nazwą, aby mimo to ją ignorować.",
+  "globalIgnore.file.leftovers":
+    "Pozostałości po edytorach i systemie. (.DS_Store, Thumbs.db i desktop.ini są zawsze ignorowane, cokolwiek mówi ta lista.)",
+  "globalIgnore.file.locks":
+    "Pliki blokad Office i LibreOffice. (Są zawsze ignorowane, cokolwiek mówi ta lista.)",
   "settings.autostart.offTitle": "Nie uruchamiać już {app} po zalogowaniu?",
   "settings.autostart.offBody":
     "Wtedy twoje foldery są aktualne tylko wtedy, gdy sam otworzysz {app}.",
@@ -10741,6 +10905,7 @@ const pt: Dictionary = {
     "Não sincronizadas neste dispositivo, entre elas {names}. Programas as criam de novo quando preciso. Nos seus outros dispositivos e no servidor tudo fica como está.",
   "generatedExcluded.ok": "Entendi",
   "ignoreChanged.title": "A lista de ignorados de “{folder}” mudou",
+  "ignoreChanged.globalTitle": "A lista de ignorados para todas as pastas agora vale em “{folder}”",
   "ignoreChanged.ignored.one":
     "{count} arquivo deixa de ser sincronizado; o que está no servidor fica lá.",
   "ignoreChanged.ignored.many":
@@ -10782,6 +10947,12 @@ const pt: Dictionary = {
     "Então praticamente nada desta pasta será sincronizado neste dispositivo. O que está no servidor fica lá.",
   "ignoreHeld.confirm": "Aplicar",
   "excluded.included": "“{path}” volta a ser sincronizada.",
+  "excluded.includedCopies.one":
+    "“{path}” volta a ser sincronizada. {count} item está aqui e no servidor. Onde forem diferentes, as duas versões ficam, a sua como cópia em conflito.",
+  "excluded.includedCopies.many":
+    "“{path}” volta a ser sincronizada. {count} de itens estão aqui e no servidor. Onde forem diferentes, as duas versões ficam, a sua como cópia em conflito.",
+  "excluded.includedCopies.other":
+    "“{path}” volta a ser sincronizada. {count} itens estão aqui e no servidor. Onde forem diferentes, as duas versões ficam, a sua como cópia em conflito.",
   "excluded.empty": "Nenhuma pasta está deixada de fora aqui.",
   "generated.allAnswered": "Tudo respondido.",
   "generated.bodyMany":
@@ -10797,13 +10968,6 @@ const pt: Dictionary = {
   "generated.excludeAll": "Deixar todas de fora",
   "generated.full":
     "Já há tantas pastas deixadas de fora aqui que não cabe mais nenhuma. Sincronize outra de novo primeiro.",
-  "excluded.includeAsk": "Sincronizar “{path}” de novo?",
-  "excluded.includeCopies.one":
-    "{count} item está aqui e no servidor. Onde forem diferentes, as duas versões ficam, a sua como cópia em conflito.",
-  "excluded.includeCopies.many":
-    "{count} de itens estão aqui e no servidor. Onde forem diferentes, as duas versões ficam, a sua como cópia em conflito.",
-  "excluded.includeCopies.other":
-    "{count} itens estão aqui e no servidor. Onde forem diferentes, as duas versões ficam, a sua como cópia em conflito.",
   "names.ignore": "Ignorar",
   "names.ignoreHelp": "O arquivo continua nos seus outros dispositivos e no servidor.",
 
@@ -11267,7 +11431,28 @@ const pt: Dictionary = {
   "settings.showTraffic": "Atividade de rede no cabeçalho",
   "settings.autoExcludeGenerated": "Deixar pastas geradas de fora automaticamente",
   "settings.autoExcludeGeneratedHelp":
-    "Como node_modules ou ambientes Python, só neste dispositivo. Desligado: você é perguntado toda vez.",
+    "Pastas de compilação como target são reconhecidas pelas suas marcas, só neste dispositivo. Desligado: você é perguntado toda vez.",
+  "settings.ignoreList": "Lista de ignorados para todas as pastas",
+  "settings.ignoreListHelp":
+    "O que corresponder a uma linha não é sincronizado em nenhuma pasta deste dispositivo, por exemplo .DS_Store ou arquivos temporários. Já existe uma lista pronta.",
+  "settings.ignoreListOpen": "Editar",
+  "settings.ignoreListHint":
+    "A lista de ignorados para todas as pastas está aberta no seu editor de texto. Vale para todas as pastas deste dispositivo assim que você salvar; o que já está no servidor fica lá.",
+  "globalIgnore.file.intro":
+    "Lista de ignorados do {app} para todas as suas pastas neste dispositivo. Arquivos e pastas que correspondem a uma linha abaixo não são sincronizados daqui, e nada pergunta a você; o que já está no servidor fica lá. As alterações valem assim que você salvar este arquivo.",
+  "globalIgnore.file.syntax":
+    "Um padrão por linha, como no .gitignore: # inicia um comentário, uma / no fim corresponde só a pastas, * representa quaisquer caracteres. Uma pasta pode acrescentar regras próprias em um arquivo .hangarignore no topo dela (“{folderMenu}” no menu da pasta), mas não pode desfazer o que esta lista ignora.",
+  "globalIgnore.file.remove":
+    "Apague uma linha para sincronizar esse nome de novo. Esvazie este arquivo para desligar a lista. Se você o apagar e reiniciar o app, a lista é criada de novo. Você a abre outra vez nas configurações, em “{list}”.",
+  "globalIgnore.file.noLink":
+    "Não crie um link para este arquivo dentro de uma pasta sincronizada.",
+  "globalIgnore.file.build": "Saída de compilação e dependências",
+  "globalIgnore.file.buildNote":
+    "Pastas chamadas target, dist ou build costumam ser trabalho seu, por isso não são ignoradas aqui. O {app} reconhece pastas de compilação reais pelas marcas delas (“{auto}” nas configurações). Tire o # antes de um nome para ignorá-lo mesmo assim.",
+  "globalIgnore.file.leftovers":
+    "Restos de editores e do sistema. (.DS_Store, Thumbs.db e desktop.ini são sempre ignorados, diga o que disser esta lista.)",
+  "globalIgnore.file.locks":
+    "Arquivos de bloqueio do Office e do LibreOffice. (São sempre ignorados, diga o que disser esta lista.)",
   "settings.autostart.offTitle": "Deixar de iniciar o {app} ao entrar no sistema?",
   "settings.autostart.offBody":
     "Assim, suas pastas só ficam em dia enquanto você mesmo abrir o {app}.",
@@ -12081,6 +12266,7 @@ const ru: Dictionary = {
     "Не синхронизируются на этом устройстве, в том числе {names}. Программы создают их заново, когда нужно. На других твоих устройствах и на сервере всё останется как есть.",
   "generatedExcluded.ok": "Понятно",
   "ignoreChanged.title": "Список исключений папки «{folder}» изменён",
+  "ignoreChanged.globalTitle": "Список исключений для всех папок теперь действует в «{folder}»",
   "ignoreChanged.ignored.one":
     "{count} файл больше не синхронизируется; то, что есть на сервере, там и остаётся.",
   "ignoreChanged.ignored.few":
@@ -12130,6 +12316,14 @@ const ru: Dictionary = {
     "Тогда почти ничего из этой папки не будет синхронизироваться на этом устройстве. То, что есть на сервере, там и остаётся.",
   "ignoreHeld.confirm": "Применить",
   "excluded.included": "«{path}» снова синхронизируется.",
+  "excluded.includedCopies.one":
+    "«{path}» снова синхронизируется. {count} элемент есть здесь и на сервере. Где они различаются, сохранятся обе версии, твоя как копия конфликта.",
+  "excluded.includedCopies.few":
+    "«{path}» снова синхронизируется. {count} элемента есть здесь и на сервере. Где они различаются, сохранятся обе версии, твоя как копия конфликта.",
+  "excluded.includedCopies.many":
+    "«{path}» снова синхронизируется. {count} элементов есть здесь и на сервере. Где они различаются, сохранятся обе версии, твоя как копия конфликта.",
+  "excluded.includedCopies.other":
+    "«{path}» снова синхронизируется. {count} элемента есть здесь и на сервере. Где они различаются, сохранятся обе версии, твоя как копия конфликта.",
   "excluded.empty": "Здесь нет исключённых папок.",
   "generated.allAnswered": "Ответ дан по всем папкам.",
   "generated.bodyMany":
@@ -12146,15 +12340,6 @@ const ru: Dictionary = {
   "generated.excludeAll": "Исключить все",
   "generated.full":
     "Здесь уже исключено столько папок, что больше добавить нельзя. Сначала снова синхронизируй другую.",
-  "excluded.includeAsk": "Снова синхронизировать «{path}»?",
-  "excluded.includeCopies.one":
-    "{count} элемент есть здесь и на сервере. Где они различаются, сохранятся обе версии, твоя как копия конфликта.",
-  "excluded.includeCopies.few":
-    "{count} элемента есть здесь и на сервере. Где они различаются, сохранятся обе версии, твоя как копия конфликта.",
-  "excluded.includeCopies.many":
-    "{count} элементов есть здесь и на сервере. Где они различаются, сохранятся обе версии, твоя как копия конфликта.",
-  "excluded.includeCopies.other":
-    "{count} элемента есть здесь и на сервере. Где они различаются, сохранятся обе версии, твоя как копия конфликта.",
   "names.ignore": "Пропустить",
   "names.ignoreHelp": "Файл останется на других твоих устройствах и на сервере.",
 
@@ -12652,7 +12837,27 @@ const ru: Dictionary = {
   "settings.showTraffic": "Сетевая активность в заголовке",
   "settings.autoExcludeGenerated": "Автоматически исключать создаваемые папки",
   "settings.autoExcludeGeneratedHelp":
-    "Например, node_modules или окружения Python, только на этом устройстве. Выключено: вопрос каждый раз.",
+    "Папки сборки вроде target распознаются по их признакам, только на этом устройстве. Выключено: вопрос каждый раз.",
+  "settings.ignoreList": "Список исключений для всех папок",
+  "settings.ignoreListHelp":
+    "То, что подходит под строку, не синхронизируется ни в одной папке на этом устройстве, например .DS_Store или временные файлы. Список уже создан.",
+  "settings.ignoreListOpen": "Изменить",
+  "settings.ignoreListHint":
+    "Список исключений для всех папок открыт в текстовом редакторе. Он действует во всех папках на этом устройстве, как только ты сохранишь его; то, что уже лежит на сервере, остаётся там.",
+  "globalIgnore.file.intro":
+    "Список исключений {app} для всех твоих папок на этом устройстве. Файлы и папки, подходящие под строку ниже, отсюда не синхронизируются, и ничто тебя об этом не спрашивает; то, что уже лежит на сервере, остаётся там. Изменения действуют, как только ты сохранишь этот файл.",
+  "globalIgnore.file.syntax":
+    "Один шаблон в строке, как в .gitignore: # начинает комментарий, / в конце подходит только для папок, * означает любые символы. Папка может добавить свои правила в файле .hangarignore в её корне («{folderMenu}» в меню папки), но не может отменить то, что исключает этот список.",
+  "globalIgnore.file.remove":
+    "Удали строку, чтобы это имя снова синхронизировалось. Очисти этот файл, чтобы выключить список. Если удалить его и перезапустить приложение, список создастся заново. Открыть его снова можно в настройках, в «{list}».",
+  "globalIgnore.file.noLink": "Не делай ссылку на этот файл внутри синхронизируемой папки.",
+  "globalIgnore.file.build": "Результаты сборки и зависимости",
+  "globalIgnore.file.buildNote":
+    "Папки с именами target, dist или build часто содержат твою собственную работу, поэтому здесь они не исключены. {app} распознаёт настоящие папки сборки по их признакам («{auto}» в настройках). Убери # перед именем, чтобы всё равно исключить его.",
+  "globalIgnore.file.leftovers":
+    "Остатки редакторов и системы. (.DS_Store, Thumbs.db и desktop.ini исключаются всегда, что бы ни говорил этот список.)",
+  "globalIgnore.file.locks":
+    "Файлы блокировки Office и LibreOffice. (Они исключаются всегда, что бы ни говорил этот список.)",
   "settings.autostart.offTitle": "Больше не запускать {app} при входе в систему?",
   "settings.autostart.offBody":
     "Тогда твои папки будут актуальны, только пока ты сам открываешь {app}.",
@@ -13377,6 +13582,8 @@ const tr: Dictionary = {
     "Bu cihazda eşitlenmeyenler, aralarında {names}. Programlar bunları gerektiğinde yeniden oluşturur. Diğer cihazlarında ve sunucuda her şey olduğu gibi kalır.",
   "generatedExcluded.ok": "Anladım",
   "ignoreChanged.title": "“{folder}” yok sayma listesi değişti",
+  "ignoreChanged.globalTitle":
+    "Tüm klasörler için yok sayma listesi artık “{folder}” içinde geçerli",
   "ignoreChanged.ignored.one": "{count} dosya artık eşitlenmiyor; sunucuda olan orada kalır.",
   "ignoreChanged.ignored.other": "{count} dosya artık eşitlenmiyor; sunucuda olan orada kalır.",
   "ignoreChanged.freed.one":
@@ -13408,6 +13615,10 @@ const tr: Dictionary = {
     "O zaman bu klasördeki neredeyse hiçbir şey bu cihazda eşitlenmez. Sunucuda olan orada kalır.",
   "ignoreHeld.confirm": "Uygula",
   "excluded.included": "“{path}” yeniden eşitleniyor.",
+  "excluded.includedCopies.one":
+    "“{path}” yeniden eşitleniyor. {count} öğe hem burada hem sunucuda var. Farklı olduklarında iki sürüm de kalır, seninki çakışma kopyası olarak.",
+  "excluded.includedCopies.other":
+    "“{path}” yeniden eşitleniyor. {count} öğe hem burada hem sunucuda var. Farklı olduklarında iki sürüm de kalır, seninki çakışma kopyası olarak.",
   "excluded.empty": "Burada hariç tutulan klasör yok.",
   "generated.allAnswered": "Hepsi yanıtlandı.",
   "generated.bodyMany":
@@ -13422,11 +13633,6 @@ const tr: Dictionary = {
   "generated.excludeAll": "Tümünü hariç tut",
   "generated.full":
     "Burada zaten o kadar çok klasör hariç tutuluyor ki başka eklenemez. Önce başka birini yeniden eşitle.",
-  "excluded.includeAsk": "“{path}” yeniden eşitlensin mi?",
-  "excluded.includeCopies.one":
-    "{count} öğe hem burada hem sunucuda var. Farklı olduklarında iki sürüm de kalır, seninki çakışma kopyası olarak.",
-  "excluded.includeCopies.other":
-    "{count} öğe hem burada hem sunucuda var. Farklı olduklarında iki sürüm de kalır, seninki çakışma kopyası olarak.",
   "names.ignore": "Yok say",
   "names.ignoreHelp": "Dosya diğer cihazlarında ve sunucuda kalır.",
 
@@ -13841,7 +14047,27 @@ const tr: Dictionary = {
   "settings.showTraffic": "Başlıkta ağ etkinliği",
   "settings.autoExcludeGenerated": "Üretilen klasörleri otomatik olarak hariç tut",
   "settings.autoExcludeGeneratedHelp":
-    "node_modules ya da Python ortamları gibi, yalnızca bu cihazda. Kapalı: her seferinde sorulur.",
+    "target gibi derleme klasörleri işaretlerinden tanınır, yalnızca bu cihazda. Kapalı: her seferinde sorulur.",
+  "settings.ignoreList": "Tüm klasörler için yok sayma listesi",
+  "settings.ignoreListHelp":
+    "Bir satırla eşleşen şey bu cihazdaki hiçbir klasörde eşitlenmez, örneğin .DS_Store veya geçici dosyalar. Bir liste zaten hazır.",
+  "settings.ignoreListOpen": "Düzenle",
+  "settings.ignoreListHint":
+    "Tüm klasörler için yok sayma listesi metin düzenleyicinde açık. Kaydettiğin anda bu cihazdaki her klasörde geçerli olur; sunucuda zaten olan orada kalır.",
+  "globalIgnore.file.intro":
+    "{app} yok sayma listesi: bu cihazdaki tüm klasörlerin için. Aşağıdaki bir satırla eşleşen dosyalar ve klasörler buradan eşitlenmez ve bunu sana soran olmaz; sunucuda zaten olan orada kalır. Değişiklikler bu dosyayı kaydettiğin anda geçerli olur.",
+  "globalIgnore.file.syntax":
+    "Satır başına bir desen, .gitignore’daki gibi: # yorum başlatır, sondaki / yalnızca klasörlerle eşleşir, * herhangi bir karakteri temsil eder. Bir klasör, en üstündeki bir .hangarignore dosyasında kendi kurallarını ekleyebilir (klasör menüsündeki “{folderMenu}”), ama bu listenin yok saydığını geri alamaz.",
+  "globalIgnore.file.remove":
+    "Bir adı yeniden eşitlemek için satırı sil. Listeyi kapatmak için bu dosyayı boşalt. Dosyayı silip uygulamayı yeniden başlatırsan liste yeniden oluşturulur. Listeyi ayarlarda “{list}” altında yeniden açarsın.",
+  "globalIgnore.file.noLink": "Bu dosyayı eşitlenen bir klasörün içine bağlama.",
+  "globalIgnore.file.build": "Derleme çıktıları ve bağımlılıklar",
+  "globalIgnore.file.buildNote":
+    "target, dist veya build adlı klasörler çoğu zaman senin kendi işindir, bu yüzden burada yok sayılmaz. {app} gerçek derleme klasörlerini işaretlerinden tanır (ayarlardaki “{auto}”). Yine de yok saymak için bir adın önündeki # işaretini kaldır.",
+  "globalIgnore.file.leftovers":
+    "Düzenleyicilerden ve sistemden kalanlar. (.DS_Store, Thumbs.db ve desktop.ini bu liste ne derse desin her zaman yok sayılır.)",
+  "globalIgnore.file.locks":
+    "Office ve LibreOffice kilit dosyaları. (Bu liste ne derse desin her zaman yok sayılırlar.)",
   "settings.autostart.offTitle": "{app} oturum açınca artık başlatılmasın mı?",
   "settings.autostart.offBody":
     "O zaman klasörlerin yalnızca {app} uygulamasını kendin açtığında güncel kalır.",
@@ -14482,6 +14708,7 @@ const zh: Dictionary = {
     "此设备上不同步，其中包括 {names}。程序会在需要时重新创建它们。其他设备和服务器上的一切保持不变。",
   "generatedExcluded.ok": "知道了",
   "ignoreChanged.title": "“{folder}”的忽略列表已更改",
+  "ignoreChanged.globalTitle": "所有文件夹的忽略列表现已应用于“{folder}”",
   "ignoreChanged.ignored.other": "{count} 个文件今后不再同步；服务器上已有的内容保持不变。",
   "ignoreChanged.freed.other": "{count} 个文件重新开始同步。两个版本不同时，两者都会保留。",
   "ignoreChanged.device": "在“{device}”上更改。",
@@ -14502,6 +14729,8 @@ const zh: Dictionary = {
     "此设备将几乎不再同步此文件夹中的任何内容。服务器上已有的内容保持不变。",
   "ignoreHeld.confirm": "应用",
   "excluded.included": "“{path}”将重新同步。",
+  "excluded.includedCopies.other":
+    "“{path}”将重新同步。有 {count} 个项目同时在此设备和服务器上。不同之处两个版本都会保留，此设备上的作为冲突副本。",
   "excluded.empty": "此处没有排除的文件夹。",
   "generated.allAnswered": "已全部回答。",
   "generated.bodyMany": "程序会在需要时重新创建它们，其中包括 {names}。请先查看全部再决定。",
@@ -14513,9 +14742,6 @@ const zh: Dictionary = {
   "generated.counting": "正在统计文件…",
   "generated.excludeAll": "全部排除",
   "generated.full": "此处已排除的文件夹太多，无法再添加。请先重新同步另一个文件夹。",
-  "excluded.includeAsk": "要重新同步“{path}”吗？",
-  "excluded.includeCopies.other":
-    "有 {count} 个项目同时在此设备和服务器上。不同之处两个版本都会保留，此设备上的作为冲突副本。",
   "names.ignore": "忽略",
   "names.ignoreHelp": "该文件会保留在其他设备和服务器上。",
 
@@ -14856,7 +15082,27 @@ const zh: Dictionary = {
   "settings.showTraffic": "在标题栏显示网络活动",
   "settings.autoExcludeGenerated": "自动排除生成的文件夹",
   "settings.autoExcludeGeneratedHelp":
-    "例如 node_modules 或 Python 环境，仅限此设备。关闭时每次都会询问。",
+    "target 等构建文件夹会根据其标志被识别，仅限此设备。关闭时每次都会询问。",
+  "settings.ignoreList": "所有文件夹的忽略列表",
+  "settings.ignoreListHelp":
+    "与任一行匹配的内容不会在此设备的任何文件夹中同步，例如 .DS_Store 或临时文件。列表已经准备好。",
+  "settings.ignoreListOpen": "编辑",
+  "settings.ignoreListHint":
+    "所有文件夹的忽略列表已在文本编辑器中打开。保存后立即对此设备上的所有文件夹生效；服务器上已有的内容保持不变。",
+  "globalIgnore.file.intro":
+    "{app} 针对此设备上所有文件夹的忽略列表。与下方某一行匹配的文件和文件夹不会从这里同步，也不会有任何询问；服务器上已有的内容保持不变。保存此文件后，更改立即生效。",
+  "globalIgnore.file.syntax":
+    "每行一个模式，写法同 .gitignore：# 开始一条注释，末尾的 / 只匹配文件夹，* 代表任意字符。文件夹可以在其顶层的 .hangarignore 文件中添加自己的规则（文件夹菜单中的“{folderMenu}”），但不能取消此列表所忽略的内容。",
+  "globalIgnore.file.remove":
+    "删除某一行，即可再次同步该名称。清空此文件可关闭列表。删除它并重启应用，会重新创建此列表。你可以在设置的“{list}”中再次打开它。",
+  "globalIgnore.file.noLink": "不要把此文件链接到同步文件夹中。",
+  "globalIgnore.file.build": "构建输出和依赖项",
+  "globalIgnore.file.buildNote":
+    "名为 target、dist 或 build 的文件夹通常是你自己的工作，所以这里不会忽略它们。{app} 会根据标志识别真正的构建文件夹（设置中的“{auto}”）。若仍想忽略某个名称，请去掉它前面的 #。",
+  "globalIgnore.file.leftovers":
+    "编辑器和系统留下的杂项。（无论此列表怎么写，.DS_Store、Thumbs.db 和 desktop.ini 始终会被忽略。）",
+  "globalIgnore.file.locks":
+    "Office 和 LibreOffice 的锁文件。（无论此列表怎么写，它们始终会被忽略。）",
   "settings.autostart.offTitle": "登录时不再启动 {app}？",
   "settings.autostart.offBody": "这样只有在你自己打开 {app} 时，文件夹才会保持最新。",
   "settings.autostart.offConfirm": "不再启动",

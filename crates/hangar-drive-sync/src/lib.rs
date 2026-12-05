@@ -46,7 +46,8 @@
 //! | `countGenerated` | `generated_count`, whose job the app runs off the engine thread ([`exclusions::FileCountJob`]) |
 //! | `removeOldGit` | `old_git_preview` before the app's native confirmation, then `remove_old_git` bound to it ([`old_git`]) |
 //! | `setAutoExcludeGenerated` | `set_auto_exclude_generated`; the `generatedExcluded` warning names what was excluded without a question, `dismissSuspect` acknowledges it |
-//! | `editIgnoreFile` | `folder_path`, then the app opens the folder's [`ignore_file::IGNORE_FILE`] (made with [`ignore_file::default_content`] when missing) |
+//! | `editIgnoreFile` | `folder_path`, then the app opens the folder's [`ignore_file::IGNORE_FILE`] (made with [`ignore_file::folder_default_content`] when missing) |
+//! | `editGlobalIgnoreFile` | the app opens its global list (`global_ignore::GLOBAL_FILE` in its configuration folder, made with [`ignore_file::global_default_content`] when missing); the engine reads it through [`global_ignore::GlobalIgnore`] |
 //! | `resolveIgnoreChange` | `ignore_held_revision`, `resolve_ignore_change`; the `ignoreHeld` warning names a change of another device that waits, `ignoreChanged` one in effect (`dismissSuspect` acknowledges it) |
 //! | `listMassDelete`, `resolveMassDelete` | same names (folder ID from the warning) |
 //! | `listIncomingDelete`, `resolveIncomingDelete` | same names, with `incoming_delete_revision` read before the app's native confirmation |
@@ -85,6 +86,7 @@ pub mod engine;
 pub mod error;
 pub mod exclusions;
 pub mod folder;
+pub mod global_ignore;
 pub mod http;
 pub mod identify;
 pub mod ignore_file;

@@ -198,6 +198,7 @@ const warningVariants = {
     device: nullable(str),
     ignored: num,
     freed: num,
+    global: orDefault(bool, false),
   },
   ignoreHeld: {
     id: str,

@@ -566,8 +566,10 @@ function content(
           ? {
               label: t("excluded.include"),
               onClick: async () => {
-                if (!(await backend.includeExcluded(warning.folderId, only.id))) return null;
-                return t("excluded.included", { path: only.path });
+                const copies = await backend.includeExcluded(warning.folderId, only.id);
+                return copies > 0
+                  ? t("excluded.includedCopies", { path: only.path, count: copies })
+                  : t("excluded.included", { path: only.path });
               },
             }
           : folder === undefined
@@ -612,7 +614,11 @@ function content(
         warning.device === null ? null : t("ignoreChanged.device", { device: warning.device }),
       ].filter((part): part is string => part !== null);
       return {
-        title: t("ignoreChanged.title", { folder: warning.folderName }),
+        // The global list of the settings has its own title, and its button opens that list, not
+        // the folder's own one (the hint after it is the settings row's).
+        title: warning.global
+          ? t("ignoreChanged.globalTitle", { folder: warning.folderName })
+          : t("ignoreChanged.title", { folder: warning.folderName }),
         body: parts.join(" "),
         buttons: [
           {
@@ -627,6 +633,10 @@ function content(
           {
             label: t("ignoreChanged.open"),
             onClick: async () => {
+              if (warning.global) {
+                await backend.editGlobalIgnoreFile();
+                return t("settings.ignoreListHint");
+              }
               await backend.editIgnoreFile(warning.folderId);
               return t("ignoreFile.hint");
             },

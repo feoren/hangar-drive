@@ -33,6 +33,13 @@
 //! or the one that waits (reviews R3, R4): a file saved unchanged, written again by another
 //! program, or given a new time by another device stays that device's change.
 //!
+//! **The global list** ([`crate::global_ignore`]) is the first layer of the same rules. A change
+//! of it is put in effect at the start of the next round ([`FolderSync::take_global_ignore`]) the
+//! way a change of this disk's own file is, but at once and without a notice: it is a file of
+//! this device alone, so no other device can have written it. The text in effect is stored with
+//! the folder ([`super::FolderMeta::global_ignore_rules`]), so a change made while the app was
+//! off is found and applied at the first round.
+//!
 //! **At most one change a minute** is put in effect ([`IGNORE_REAPPLY_MS`], security review N1):
 //! each one scans in full and may join entries back with conflict copies, so a file that is
 //! switched back and forth waits and the latest text holds once the minute is over.
@@ -46,9 +53,10 @@ use serde::{Deserialize, Serialize};
 use super::FolderSync;
 use super::LONG_DELETE_WINDOW_MS;
 use crate::exclusions::Excluded;
+use crate::global_ignore::{GlobalIgnore, GlobalText};
 use crate::ignore_file::{
-    default_content, is_ignore_file_name, next_text, read_decides, tree_holds, DiskRead,
-    IgnoreRules, IGNORE_FILE, MAX_BYTES,
+    is_ignore_file_name, next_text, read_decides, tree_holds, DiskRead, IgnoreRules, IGNORE_FILE,
+    MAX_BYTES,
 };
 use crate::ignored::ignored_items;
 use crate::planner::{hold_deletes, Plan};
@@ -116,6 +124,10 @@ pub struct IgnoreNotice {
     /// files that come later.
     #[serde(default)]
     pub foreign: bool,
+    /// Every part of the notice comes from the global list, not from a folder's own file: the
+    /// window names the list in the settings and opens that one.
+    #[serde(default)]
+    pub global: bool,
     /// The device that wrote it, when exactly one did and it was not this one.
     pub device: Option<DeviceId>,
 }
@@ -164,10 +176,10 @@ pub(super) struct IgnoreState {
 type Stamp = (u64, i64, Option<u128>);
 
 impl IgnoreState {
-    /// The state for the text stored with the folder.
-    pub(super) fn of(text: Option<&str>) -> Self {
+    /// The state for the texts stored with the folder: its own ignore file and the global list.
+    pub(super) fn of(folder: Option<&str>, global: Option<&str>) -> Self {
         Self {
-            rules: text.and_then(IgnoreRules::parse).map(Arc::new),
+            rules: layered(folder, global),
             ..Self::default()
         }
     }
@@ -186,6 +198,15 @@ impl IgnoreState {
     pub(super) fn epoch(&self) -> u64 {
         self.epoch
     }
+}
+
+/// The compiled rules of the global list and the folder's own file (the second after the
+/// first); `None` when neither holds a text.
+fn layered(folder: Option<&str>, global: Option<&str>) -> Option<Arc<IgnoreRules>> {
+    if folder.is_none() && global.is_none() {
+        return None;
+    }
+    IgnoreRules::parse_layers(global, folder).map(Arc::new)
 }
 
 /// The ignore file at the root of `fs`, read within [`MAX_BYTES`], with its stat.
@@ -223,7 +244,13 @@ impl FolderSync {
     /// [`crate::ignore_file`] and of this module): a change of this disk holds at once and asks
     /// for a full scan, one that came down from the server may wait for the person, and every
     /// change waits for the minute since the last one to pass.
-    pub(super) fn refresh_ignore_rules(&mut self, fs: &dyn FileSystem, now_ms: i64) {
+    pub(super) fn refresh_ignore_rules(
+        &mut self,
+        fs: &dyn FileSystem,
+        now_ms: i64,
+        global: &GlobalIgnore,
+    ) {
+        self.take_global_ignore(global);
         let stamp = fs
             .stat(&[IGNORE_FILE.to_owned()])
             .ok()
@@ -242,12 +269,7 @@ impl FolderSync {
             // (review R6), or a held change would come back as the person's own.
             return;
         }
-        let next = next_text(
-            disk,
-            synced_holds,
-            tree_holds(&self.remote),
-            self.meta.ignore_rules.as_deref(),
-        );
+        let next = next_text(disk, synced_holds, self.meta.ignore_rules.as_deref());
         self.own_write_over_download(&next);
         if next == self.meta.ignore_rules {
             // Back to the rules in effect (a held change written over, a download of the same
@@ -265,8 +287,13 @@ impl FolderSync {
         // Held before the minute is waited for (review R3): a large change of another device
         // waits for the person, not for the clock.
         if change.from_server {
-            let rules = next.as_deref().and_then(IgnoreRules::parse).map(Arc::new);
-            let everything = rules.as_deref().is_some_and(matches_everything);
+            // Whether the text by itself matches everything is a question about the text; the
+            // rules it would make with the global list are what the counts below compare.
+            let everything = next
+                .as_deref()
+                .and_then(IgnoreRules::parse)
+                .is_some_and(|rules| matches_everything(&rules));
+            let rules = layered(next.as_deref(), self.meta.global_ignore_rules.as_deref());
             let before = self.excluded();
             let after = self.meta.exclusions.rule().with_file(rules);
             let (files, _) = change_counts(&self.synced, &self.local, &before, &after);
@@ -401,14 +428,33 @@ impl FolderSync {
         if ignored == 0 && freed == 0 && !foreign {
             return;
         }
+        self.add_ignore_notice(ignored, freed, foreign, device, false);
+    }
+
+    /// Adds a change to the notice the window shows until the person has seen it; the counts add
+    /// up over the changes since.
+    fn add_ignore_notice(
+        &mut self,
+        ignored: u64,
+        freed: u64,
+        foreign: bool,
+        device: Option<DeviceId>,
+        global: bool,
+    ) {
+        let existed = self.meta.ignore_change.notice.is_some();
         let notice = self
             .meta
             .ignore_change
             .notice
             .get_or_insert_with(|| IgnoreNotice {
                 device,
+                global,
                 ..IgnoreNotice::default()
             });
+        // Several changes add up in one notice; it names the global list only when every part is.
+        if existed {
+            notice.global &= global;
+        }
         notice.ignored = notice.ignored.saturating_add(ignored);
         notice.freed = notice.freed.saturating_add(freed);
         notice.foreign |= foreign;
@@ -464,7 +510,6 @@ impl FolderSync {
             let now = next_text(
                 disk,
                 tree_holds(&self.synced),
-                tree_holds(&self.remote),
                 self.meta.ignore_rules.as_deref(),
             );
             if now != held.text {
@@ -515,54 +560,59 @@ impl FolderSync {
         Ok(true)
     }
 
-    /// Makes the folder's ignore file with the defaults once ([`default_content`]): when the
-    /// folder is added (every way of `attach`) and once for a folder that synced before this
-    /// version, never again after that, so a file the person deleted stays deleted. A file on
-    /// this disk or on the server is never replaced: the server's comes down instead, and its
-    /// rules hold from then on. Runs after the pull, so a folder joined here does not make a
-    /// second file next to the one the account has.
-    pub(super) fn seed_ignore_file(&mut self, fs: &dyn FileSystem, now_ms: i64) {
-        if self.meta.ignore_file_seeded {
+    /// Takes the global list in ([`crate::global_ignore`]) when its text is not the one in effect
+    /// for this folder: the same change as one of the folder's own file, except that the file
+    /// belongs to this device alone, so nothing waits for the minute or for the person, and no
+    /// notice names it (the person changed it in the settings). Like every change of the rules it
+    /// ends kept work (`IgnoreState::epoch`), drops what is ignored now from the local tree and
+    /// what is no longer ignored from the base, and asks for a full scan.
+    ///
+    /// A list the file cannot tell now ([`GlobalText::Unknown`]) changes nothing: the text stored
+    /// with the folder holds, also after a restart. The first time a folder takes the list in
+    /// (the update that brought it) and it takes files that synced before off the sync, one calm
+    /// notice names the number (`ignoreChanged`, no question); later changes of the person's own
+    /// list are not named back to them.
+    fn take_global_ignore(&mut self, global: &GlobalIgnore) {
+        let GlobalText::Known(text) = global.text() else {
+            return;
+        };
+        if text.as_deref() == self.meta.global_ignore_rules.as_deref() {
             return;
         }
-        let path = [IGNORE_FILE.to_owned()];
-        let on_disk = match fs.list(&[]) {
-            Ok(entries) => entries
-                .iter()
-                .any(|e| e.name.as_deref().is_some_and(is_ignore_file_name)),
-            Err(_) => return,
-        };
-        if !on_disk && !tree_holds(&self.remote) && !tree_holds(&self.synced) {
-            let content = default_content().into_bytes();
-            let written = fs.write_atomic(
-                &path,
-                &mut |w| {
-                    w.write_all(&content)
-                        .map_err(|e| FsError::Io(e.to_string()))
-                },
-                now_ms,
-                false,
-                None,
-            );
-            match written {
-                Ok(_) | Err(FsError::Exists) => {}
-                // Tried again in the next round (a locked root, a disk that is full).
-                Err(_) => return,
-            }
-            self.note_changes([path.to_vec()]);
+        let first = self.meta.global_ignore_rules.is_none();
+        let folder = self.meta.ignore_rules.clone();
+        let (ignored, _) = self.set_rule_texts(folder, text.map(|t| t.to_string()));
+        if first && ignored > 0 {
+            self.add_ignore_notice(ignored, 0, false, None, true);
         }
-        self.meta.ignore_file_seeded = true;
-        self.refresh_ignore_rules(fs, now_ms);
+    }
+
+    /// Asks for a full scan, and so for a round, when the global list changed since this folder
+    /// took it in ([`Self::take_global_ignore`]): a quiet folder skips its rounds otherwise.
+    pub fn note_global_ignore(&mut self, global: &GlobalIgnore) {
+        if let GlobalText::Known(text) = global.text() {
+            if text.as_deref() != self.meta.global_ignore_rules.as_deref() {
+                self.request_full_scan();
+            }
+        }
     }
 
     /// Puts `text` in effect (module docs): the local tree drops what is ignored now, the base
     /// what is no longer ignored, and the next scan reads everything. Returns the files of the
     /// base no longer synced and those that sync again ([`change_counts`]).
     fn set_ignore_text(&mut self, text: Option<String>) -> (u64, u64) {
+        let global = self.meta.global_ignore_rules.clone();
+        self.set_rule_texts(text, global)
+    }
+
+    /// [`Self::set_ignore_text`] for both layers: the text of the folder's own file and the one
+    /// of the global list.
+    fn set_rule_texts(&mut self, folder: Option<String>, global: Option<String>) -> (u64, u64) {
         let before = self.excluded();
-        self.ignore.rules = text.as_deref().and_then(IgnoreRules::parse).map(Arc::new);
+        self.ignore.rules = layered(folder.as_deref(), global.as_deref());
         self.ignore.epoch = self.ignore.epoch.wrapping_add(1);
-        self.meta.ignore_rules = text;
+        self.meta.ignore_rules = folder;
+        self.meta.global_ignore_rules = global;
         let after = self.excluded();
         let counts = change_counts(&self.synced, &self.local, &before, &after);
         let freed = freed_items(&self.synced, &before, &after);
@@ -732,7 +782,7 @@ mod tests {
         for text in ["*.log\n", "node_modules/\n", "build/\n*.tmp\n", "# none\n"] {
             assert!(!all(text), "{text:?}");
         }
-        assert!(!matches_everything(&IgnoreRules::defaults()));
+        assert!(!matches_everything(&IgnoreRules::global_defaults()));
     }
 
     #[test]

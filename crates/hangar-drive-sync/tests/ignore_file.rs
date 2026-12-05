@@ -1,14 +1,15 @@
-//! The ignore file of a synced folder (ADR 0001, amendment "ignore file per folder"): made once
-//! with the defaults, synced like any file, and what it matches is never uploaded, downloaded,
-//! written or deleted, nor counted for a delete question; what the server holds there stays.
-//! Generated directories the scan finds are excluded without a question when the setting says
-//! so, named in a quiet notice.
+//! The ignore file of a synced folder (ADR 0001, amendments "ignore file per folder" and "global
+//! ignore file"): synced like any file, and what it or the device's global list matches is never
+//! uploaded, downloaded, written or deleted, nor counted for a delete question; what the server
+//! holds there stays. Generated directories the scan finds are excluded without a question when
+//! the setting says so, named in a quiet notice.
 //!
 //! Two devices share one folder through the in-memory ports; device 0 behaves like Windows
-//! (case-insensitive), device 1 like Linux.
+//! (case-insensitive), device 1 like Linux. Each device has a global list of its own.
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use hangar_drive_crypto::devicelog::LogDevice;
 use hangar_drive_crypto::identity::DeviceIdentity;
@@ -16,7 +17,8 @@ use hangar_drive_protocol::ids::{AccountId, DeviceId, FolderId, InviteToken};
 use hangar_drive_sync::account::Account;
 use hangar_drive_sync::chunker::DynEntropy;
 use hangar_drive_sync::folder::{Ctx, FolderSettings, FolderSync};
-use hangar_drive_sync::ignore_file::{default_content, IGNORE_FILE};
+use hangar_drive_sync::global_ignore::GlobalIgnore;
+use hangar_drive_sync::ignore_file::{global_default_content, IGNORE_FILE};
 use hangar_drive_sync::memory::{
     ManualClock, MemFs, MemKeychain, MemServer, MemStore, SeededRandom, ServerState,
 };
@@ -41,6 +43,8 @@ struct World {
     _server: Rc<RefCell<ServerState>>,
     devices: Vec<Device>,
     settings: FolderSettings,
+    /// The global list of each device; no device shares one with the other.
+    globals: [Arc<GlobalIgnore>; 2],
 }
 
 fn p(names: &[&str]) -> Vec<String> {
@@ -156,11 +160,35 @@ impl World {
             _server: server,
             devices,
             settings,
+            globals: [GlobalIgnore::none(), GlobalIgnore::none()],
+        }
+    }
+
+    /// Like [`World::new`], the same global lists for the devices of every world that is given
+    /// them: one device with several folders.
+    fn sharing(seed: u64, globals: [Arc<GlobalIgnore>; 2]) -> World {
+        let mut w = World::new(seed, FolderSettings::default());
+        w.globals = globals;
+        w
+    }
+
+    /// The global list of device `i` (nothing when `text` is `None`).
+    fn global(&self, i: usize, text: Option<&str>) {
+        self.globals[i].set(text);
+    }
+
+    /// The default global list on both devices, as the app makes it.
+    fn global_defaults(&self) {
+        for i in 0..2 {
+            self.global(i, Some(&global_default_content()));
         }
     }
 
     fn with<R>(&mut self, i: usize, f: impl FnOnce(&mut FolderSync, &mut Ctx<'_>) -> R) -> R {
-        let settings = self.settings.clone();
+        let settings = FolderSettings {
+            global_ignore: Arc::clone(&self.globals[i]),
+            ..self.settings.clone()
+        };
         let clock = self.clock.clone();
         let d = &mut self.devices[i];
         d.account
@@ -235,13 +263,6 @@ fn ignore_files_at_root(tree: &Tree) -> usize {
         .count()
 }
 
-fn making() -> FolderSettings {
-    FolderSettings {
-        make_ignore_file: true,
-        ..FolderSettings::default()
-    }
-}
-
 fn write_modules(fs: &MemFs, root: &str) {
     assert!(fs.user_mkdir(&p(&[root])));
     assert!(fs.user_write(&p(&[root, "package.json"]), b"{\"name\":\"web\"}"));
@@ -253,21 +274,20 @@ fn write_modules(fs: &MemFs, root: &str) {
     ));
 }
 
+/// The global list holds in every folder of the device and no folder gets an ignore file of its
+/// own: the packages never go up, no question comes, and nothing appears at any root. Counter-
+/// check: without the list the same directory is the usual question and syncs once it is kept.
 #[test]
-fn every_folder_gets_one_ignore_file_that_both_devices_share() {
-    let mut w = World::new(1, making());
+fn the_global_list_holds_without_an_ignore_file_in_any_folder() {
+    let mut w = World::new(1, FolderSettings::default());
+    w.global_defaults();
     w.settle();
     for i in 0..2 {
-        assert_eq!(
-            w.read(i, &[IGNORE_FILE]).as_deref(),
-            Some(default_content().as_bytes()),
-            "device {i}"
-        );
-        assert_eq!(ignore_files_at_root(w.folder(i).remote()), 1);
-        assert_eq!(ignore_files_at_root(w.folder(i).local()), 1);
+        assert!(w.read(i, &[IGNORE_FILE]).is_none(), "device {i}");
+        assert_eq!(ignore_files_at_root(w.folder(i).remote()), 0);
+        assert_eq!(ignore_files_at_root(w.folder(i).local()), 0);
         assert!(w.folder(i).in_sync());
     }
-    // A default pattern holds on both devices: the packages never go up.
     write_modules(w.fs(1), "web");
     w.settle();
     assert!(w.on_server(0, &["web", "package.json"]));
@@ -275,60 +295,481 @@ fn every_folder_gets_one_ignore_file_that_both_devices_share() {
     assert!(w
         .read(0, &["web", "node_modules", "left-pad", "index.js"])
         .is_none());
-    // Covered by the file, the directory is no question either.
+    // Covered by the list, the directory is no question either.
     assert!(w.folder(1).exclusions().open.is_empty());
     assert!(w.folder(1).exclusions().excluded.is_empty());
+    assert!(w.read(1, &[IGNORE_FILE]).is_none());
+
+    let mut without = World::new(2, FolderSettings::default());
+    write_modules(without.fs(1), "web");
+    without.settle();
+    assert_eq!(
+        without.folder(1).exclusions().open.len(),
+        1,
+        "the usual question"
+    );
 }
 
+/// The list belongs to its device: one that has none uploads what another device's list
+/// leaves out, and the device with the list never takes it down.
 #[test]
-fn a_deleted_ignore_file_stays_deleted_also_after_a_restart() {
-    let mut w = World::new(2, making());
+fn the_global_list_is_per_device() {
+    let mut w = World::new(3, FolderSettings::default());
+    w.global(0, Some(&global_default_content()));
     w.settle();
-    assert!(w.fs(0).user_delete(&file()));
+    write_modules(w.fs(1), "web");
+    assert!(w.fs(1).user_write(&p(&["scratch.tmp"]), b"t"));
+    w.settle_on(&[1]);
+    // Device 1 has no list (its question is answered "keep"); the server has it all.
+    let keys: Vec<String> = w
+        .folder(1)
+        .exclusions()
+        .open
+        .iter()
+        .map(|f| f.place.key())
+        .collect();
+    let now = w.clock.now_ms();
+    let d = &mut w.devices[1];
+    d.folder
+        .answer_generated(&keys, false, now, &mut d.store)
+        .expect("answer");
     w.settle();
+    assert!(w.on_server(1, &["web", "node_modules", "left-pad", "index.js"]));
+    assert!(w.on_server(1, &["scratch.tmp"]));
+    // Device 0 leaves it out: nothing is written there, and nothing is asked.
+    assert!(w.read(0, &["web", "node_modules"]).is_none());
+    assert!(w.read(0, &["scratch.tmp"]).is_none());
+    assert!(w.read(0, &["web", "package.json"]).is_some());
     for i in 0..2 {
-        assert!(w.read(i, &[IGNORE_FILE]).is_none(), "device {i}");
-        assert!(!w.on_server(i, &[IGNORE_FILE]));
+        assert!(w.folder(i).in_sync(), "device {i}");
     }
-    w.restart(0);
-    w.restart(1);
-    w.settle();
-    for i in 0..2 {
-        assert!(w.read(i, &[IGNORE_FILE]).is_none(), "device {i}");
-    }
-    // Without the file, nothing is ignored by it any more.
-    write_modules(w.fs(0), "web");
-    w.settle();
-    assert!(w.on_server(1, &["web", "package.json"]));
-    assert!(w.folder(0).meta().ignore_rules.is_none());
 }
 
+/// The folder's own file is a layer of its own (security review M1): it adds to the global list,
+/// its `!` lines work on its own lines only, and it never takes back what the global list
+/// ignores, on any device. The file comes from other devices, so a `!.env` there must not
+/// upload a file the person keeps home. Counter-check: the same `!` line works on a line of the
+/// file itself.
 #[test]
-fn a_file_that_is_there_is_never_replaced() {
-    let mut w = World::new(3, making());
-    assert!(w.fs(0).user_write(&file(), b"*.log\n"));
+fn a_folders_own_file_adds_to_the_global_list_and_never_takes_it_back() {
+    let mut w = World::new(4, FolderSettings::default());
+    let global = format!("{}.env\nbuild/\n", global_default_content());
+    for i in 0..2 {
+        w.global(i, Some(&global));
+    }
+    let own = b"*.log\n!keep.log\n!build/\n!.env\n!scratch.tmp\n";
+    assert!(w.fs(0).user_write(&file(), own));
     w.settle();
     for i in 0..2 {
-        assert_eq!(w.read(i, &[IGNORE_FILE]).as_deref(), Some(&b"*.log\n"[..]));
+        assert_eq!(w.read(i, &[IGNORE_FILE]).as_deref(), Some(&own[..]));
         assert_eq!(ignore_files_at_root(w.folder(i).local()), 1);
     }
-    // Its own rules hold, not the defaults.
-    assert!(w.fs(0).user_write(&p(&["debug.log"]), b"x"));
-    write_modules(w.fs(0), "web");
+    for name in ["debug.log", "keep.log", ".env", "scratch.tmp"] {
+        assert!(w.fs(1).user_write(&p(&[name]), b"x"), "{name}");
+    }
+    assert!(w.fs(1).user_mkdir(&p(&["build"])));
+    assert!(w.fs(1).user_write(&p(&["build", "out.bin"]), b"o"));
+    write_modules(w.fs(1), "web");
     w.settle();
-    assert!(!w.on_server(1, &["debug.log"]));
-    assert!(w.on_server(1, &["web", "package.json"]));
-    // `node_modules` is not in this file: it is the usual question again.
-    assert_eq!(w.folder(0).exclusions().open.len(), 1);
+    // Its own line holds, and its own `!` line takes its own `*.log` back for one name.
+    assert!(!w.on_server(0, &["debug.log"]));
+    assert!(w.on_server(0, &["keep.log"]));
+    // What the global list ignores stays at home, whatever the file says.
+    assert!(!w.on_server(0, &[".env"]));
+    assert!(!w.on_server(0, &["scratch.tmp"]));
+    assert!(!w.on_server(0, &["build"]));
+    assert!(!w.on_server(0, &["web", "node_modules"]));
+    assert!(w.on_server(0, &["web", "package.json"]));
+    assert!(w.read(0, &[".env"]).is_none());
+    // The other folder of the device, without that file, ignores the same names.
+    let mut other = World::sharing(5, [w.globals[0].clone(), w.globals[1].clone()]);
+    assert!(other.fs(1).user_write(&p(&[".env"]), b"x"));
+    other.settle();
+    assert!(!other.on_server(0, &[".env"]));
+    for i in 0..2 {
+        assert!(w.folder(i).in_sync(), "device {i}");
+    }
 }
 
-/// A folder that synced before this version gets the file once after the update; the rules
-/// apply from then on, and what the server held there already stays as it was.
+/// A foreign `.hangarignore` with `!.env` against the global entry `.env`: the file does not go
+/// up (review M1). Counter-check: without the global entry the same file is uploaded.
 #[test]
-fn an_existing_folder_gets_the_file_once_and_the_server_keeps_what_it_has() {
-    let mut w = World::new(4, FolderSettings::default());
+fn a_foreign_negation_does_not_upload_what_the_global_list_keeps_home() {
+    for global in [true, false] {
+        let mut w = World::new(30, FolderSettings::default());
+        if global {
+            w.global(0, Some(".env\n"));
+        }
+        // Another device writes the negation; this one has the secret.
+        assert!(w.fs(1).user_write(&file(), b"!.env\n"));
+        assert!(w.fs(0).user_write(&p(&[".env"]), b"SECRET=1"));
+        w.settle();
+        assert_eq!(w.on_server(1, &[".env"]), !global, "global entry: {global}");
+    }
+}
+
+/// The global list is read from a file, and a start with something else in its place leaves
+/// the rules every folder stored as they were (review M2): nothing that was ignored goes up. Each
+/// case restarts the device with a new handle on the file.
+#[test]
+fn a_start_with_a_directory_a_link_or_an_unreadable_file_keeps_the_stored_rules() {
+    use hangar_drive_sync::scratch::ScratchDir;
+    let scratch = ScratchDir::new("global-restart");
+    let path = scratch.path().join("global-ignore.txt");
+    let write_list = |text: &str| {
+        std::fs::write(&path, text).unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+    };
+    for case in ["directory", "link", "locked", "missing"] {
+        let mut w = World::new(31, FolderSettings::default());
+        write_list("logs/\n");
+        w.globals[0] = GlobalIgnore::file(path.clone());
+        assert!(w.fs(0).user_mkdir(&p(&["logs"])));
+        assert!(w.fs(0).user_write(&p(&["logs", "a.txt"]), b"a"));
+        w.settle();
+        assert!(
+            !w.on_server(1, &["logs"]),
+            "{case}: ignored before the restart"
+        );
+        assert_eq!(
+            w.folder(0).meta().global_ignore_rules.as_deref(),
+            Some("logs/\n")
+        );
+        // The restart finds something else in the file's place.
+        std::fs::remove_file(&path).unwrap();
+        let mut _held = None;
+        let mut linked_target = None;
+        match case {
+            "directory" => std::fs::create_dir(&path).unwrap(),
+            "link" => {
+                // A link to a file that holds the same text is read like the file; one to a
+                // directory is not. Both keep the rules (the first because it says the same).
+                let target = scratch.path().join("elsewhere");
+                std::fs::create_dir_all(&target).unwrap();
+                #[cfg(unix)]
+                let made = std::os::unix::fs::symlink(&target, &path).is_ok();
+                #[cfg(windows)]
+                let made = std::os::windows::fs::symlink_dir(&target, &path).is_ok();
+                if !made {
+                    continue;
+                }
+                linked_target = Some(target);
+            }
+            "locked" => {
+                write_list("everything-else/\n");
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::OpenOptionsExt as _;
+                    _held = Some(
+                        std::fs::OpenOptions::new()
+                            .read(true)
+                            .share_mode(0)
+                            .open(&path)
+                            .unwrap(),
+                    );
+                }
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt as _;
+                    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000))
+                        .unwrap();
+                    if std::fs::File::open(&path).is_ok() {
+                        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))
+                            .unwrap();
+                        continue;
+                    }
+                }
+            }
+            _ => {}
+        }
+        w.globals[0] = GlobalIgnore::file(path.clone());
+        w.restart(0);
+        assert!(w.fs(0).user_write(&p(&["logs", "b.txt"]), b"b"));
+        w.settle();
+        assert!(!w.on_server(1, &["logs"]), "{case}: nothing goes up");
+        assert!(
+            !w.on_server(1, &["logs", "b.txt"]),
+            "{case}: nothing goes up"
+        );
+        assert_eq!(
+            w.folder(0).meta().global_ignore_rules.as_deref(),
+            Some("logs/\n"),
+            "{case}: the stored text holds"
+        );
+        assert!(w.folder(0).in_sync(), "{case}");
+        drop(_held);
+        drop(linked_target);
+        #[cfg(unix)]
+        if case == "locked" {
+            use std::os::unix::fs::PermissionsExt as _;
+            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644));
+        }
+        let _ = std::fs::remove_dir(&path);
+        let _ = std::fs::remove_file(&path);
+    }
+}
+
+/// A start that finds the file freshly emptied (a crash or an editor half way through saving)
+/// keeps the stored rules: the new handle does not know the file yet (review L1). Counter-check:
+/// the same empty file, old enough, is what the person left, and the entries come back.
+#[test]
+fn a_start_with_a_freshly_emptied_file_keeps_the_stored_rules() {
+    use hangar_drive_sync::scratch::ScratchDir;
+    for old_enough in [false, true] {
+        let scratch = ScratchDir::new("global-fresh");
+        let path = scratch.path().join("global-ignore.txt");
+        let stamp = |age: u64| {
+            let at = std::time::SystemTime::now() - std::time::Duration::from_secs(age);
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(at)
+                .unwrap();
+        };
+        let mut w = World::new(36, FolderSettings::default());
+        std::fs::write(&path, "logs/\n").unwrap();
+        stamp(60);
+        w.globals[0] = GlobalIgnore::file(path.clone());
+        assert!(w.fs(0).user_mkdir(&p(&["logs"])));
+        assert!(w.fs(0).user_write(&p(&["logs", "a.txt"]), b"a"));
+        w.settle();
+        assert!(!w.on_server(1, &["logs"]));
+        // The file is emptied, and the app starts.
+        std::fs::write(&path, "").unwrap();
+        if old_enough {
+            stamp(60);
+        }
+        w.globals[0] = GlobalIgnore::file(path.clone());
+        w.restart(0);
+        w.settle();
+        assert_eq!(
+            w.on_server(1, &["logs", "a.txt"]),
+            old_enough,
+            "old enough: {old_enough}"
+        );
+        assert_eq!(
+            w.folder(0).meta().global_ignore_rules.as_deref(),
+            if old_enough {
+                Some("")
+            } else {
+                Some("logs/\n")
+            },
+            "old enough: {old_enough}"
+        );
+    }
+}
+
+/// The first time a folder takes the global list in and it takes files that synced before off the
+/// sync, one calm notice names the number (review N2). Counter-checks: no notice when it takes
+/// nothing, and none for later changes of the list.
+#[test]
+fn the_first_take_of_the_list_names_the_files_it_takes_off_the_sync() {
+    let mut w = World::new(32, FolderSettings::default());
     write_modules(w.fs(0), "web");
-    // Kept, so the packages sync like any directory before the update.
+    w.settle();
+    // Kept before the list came, so the packages sync.
+    let keys: Vec<String> = w
+        .folder(0)
+        .exclusions()
+        .open
+        .iter()
+        .map(|f| f.place.key())
+        .collect();
+    let now = w.clock.now_ms();
+    let d = &mut w.devices[0];
+    d.folder
+        .answer_generated(&keys, false, now, &mut d.store)
+        .expect("answer");
+    w.settle();
+    assert!(w.folder(0).ignore_notice().is_none());
+    // A list that names nothing here: no notice.
+    w.global(0, Some("*.nothing-like-this\n"));
+    w.settle();
+    assert!(w.folder(0).ignore_notice().is_none(), "nothing taken off");
+    // Later changes are the person's own and are not named back.
+    w.global(0, Some("node_modules/\n"));
+    w.settle();
+    assert!(w.folder(0).ignore_notice().is_none(), "not the first take");
+
+    // The first take with files in the way: named once, with the number, no question.
+    let mut first = World::new(33, FolderSettings::default());
+    write_modules(first.fs(0), "web");
+    first.settle();
+    let keys: Vec<String> = first
+        .folder(0)
+        .exclusions()
+        .open
+        .iter()
+        .map(|f| f.place.key())
+        .collect();
+    let now = first.clock.now_ms();
+    let d = &mut first.devices[0];
+    d.folder
+        .answer_generated(&keys, false, now, &mut d.store)
+        .expect("answer");
+    first.settle();
+    first.global(0, Some("node_modules/\n"));
+    first.settle();
+    let notice = first.folder(0).ignore_notice().expect("a notice");
+    assert_eq!(
+        (notice.ignored, notice.freed, notice.foreign),
+        (1, 0, false)
+    );
+    assert!(notice.global, "the window names the list of the settings");
+    assert!(first.folder(0).ignore_held().is_none());
+    // A change of the folder's own file joins the same notice: it is then no longer only the
+    // global list's, so the window does not send the person to the settings for it.
+    assert!(first.fs(0).user_write(&file(), b"package.json\n"));
+    first.settle();
+    let merged = first.folder(0).ignore_notice().expect("a notice");
+    assert!(!merged.global);
+    assert_eq!(merged.ignored, 2);
+    // Counter-check: a change of the folder's own file alone is never the global list's.
+    let mut own = World::new(37, FolderSettings::default());
+    write_modules(own.fs(0), "web");
+    own.settle();
+    let keys: Vec<String> = own
+        .folder(0)
+        .exclusions()
+        .open
+        .iter()
+        .map(|f| f.place.key())
+        .collect();
+    let now = own.clock.now_ms();
+    let d = &mut own.devices[0];
+    d.folder
+        .answer_generated(&keys, false, now, &mut d.store)
+        .expect("answer");
+    own.settle();
+    assert!(own.fs(0).user_write(&file(), b"node_modules/\n"));
+    own.settle();
+    let notice = own.folder(0).ignore_notice().expect("a notice");
+    assert_eq!(notice.ignored, 1);
+    assert!(!notice.global);
+    // Seen, and gone.
+    let d = &mut first.devices[0];
+    d.folder.acknowledge_ignore_change(&mut d.store).unwrap();
+    assert!(first.folder(0).ignore_notice().is_none());
+}
+
+/// Items that cannot be stored here are nobody's question when a list covers them, and only
+/// they and their ancestors are looked at (review B3): the marks are set directly, since the
+/// in-memory disk never refuses a name.
+#[test]
+fn a_name_a_list_covers_is_no_name_issue() {
+    let mut w = World::new(34, FolderSettings::default());
+    assert!(w.fs(1).user_mkdir(&p(&["cache"])));
+    assert!(w.fs(1).user_write(&p(&["cache", "inner.txt"]), b"i"));
+    for name in ["a.tmp", "keep.txt", "plain.txt"] {
+        assert!(w.fs(1).user_write(&p(&[name]), b"x"), "{name}");
+    }
+    w.settle_on(&[1]);
+    w.global(0, Some("*.tmp\ncache/\n"));
+    w.settle_on(&[0]);
+    let id = |w: &World, path: &[&str]| {
+        w.folder(0)
+            .remote()
+            .lookup(&p(path))
+            .unwrap_or_else(|| panic!("{}", path.join("/")))
+    };
+    let ids = [
+        id(&w, &["a.tmp"]),
+        id(&w, &["keep.txt"]),
+        id(&w, &["cache", "inner.txt"]),
+        id(&w, &["plain.txt"]),
+    ];
+    for item in ids {
+        w.devices[0].folder.mark_cannot_sync(item, "refused");
+    }
+    // Covered by a pattern, covered by a directory above: out; the others stay.
+    let mut left = w.folder(0).unlisted_cannot_sync();
+    left.sort();
+    let mut want = vec![ids[1], ids[3]];
+    want.sort();
+    assert_eq!(left, want);
+    // Counter-check: without the list all four are questions.
+    w.global(0, None);
+    w.settle_on(&[0]);
+    assert_eq!(w.folder(0).unlisted_cannot_sync().len(), 4);
+}
+
+/// Deleting a parent folder that holds an ignored subtree of 150 files, with real files beside
+/// it, asks the delete question for the real files: what the list ignores never counts, and
+/// never hides the rest (review item 10).
+#[test]
+fn deleting_a_parent_with_an_ignored_subtree_still_asks_for_the_real_files() {
+    let mut w = World::new(35, FolderSettings::default());
+    assert!(w.fs(0).user_mkdir(&p(&["proj"])));
+    assert!(w.fs(0).user_mkdir(&p(&["proj", "src"])));
+    assert!(w.fs(0).user_mkdir(&p(&["proj", "cache"])));
+    for i in 0..150 {
+        assert!(w
+            .fs(0)
+            .user_write(&p(&["proj", "src", &format!("s{i:03}.txt")]), b"s"));
+        assert!(w
+            .fs(0)
+            .user_write(&p(&["proj", "cache", &format!("c{i:03}.o")]), b"c"));
+    }
+    w.settle();
+    assert!(w.on_server(1, &["proj", "src", "s149.txt"]));
+    // `cache/` goes onto the list: its 150 files stay on the server and never count.
+    w.global(0, Some("cache/\n"));
+    w.settle();
+    assert!(w.fs(0).user_delete(&p(&["proj"])));
+    w.settle();
+    // The question comes, for the real files; nothing has gone out yet.
+    assert!(!w.folder(0).meta().held.is_empty(), "the delete question");
+    assert!(w.on_server(1, &["proj", "src", "s149.txt"]));
+    assert!(w.read(1, &["proj", "src", "s149.txt"]).is_some());
+    assert!(w.on_server(1, &["proj", "cache", "c149.o"]));
+}
+
+/// The same list holds in every folder of the device (two worlds stand for two folders), and a
+/// change of it reaches all of them in their next round. Counter-check: a device with another
+/// list is not affected by it.
+#[test]
+fn one_list_holds_in_every_folder_of_the_device() {
+    let shared = [GlobalIgnore::none(), GlobalIgnore::none()];
+    let mut first = World::sharing(6, shared.clone());
+    let mut second = World::sharing(7, shared.clone());
+    let mut unrelated = World::new(8, FolderSettings::default());
+    for w in [&mut first, &mut second, &mut unrelated] {
+        assert!(w.fs(0).user_write(&p(&["a.log"]), b"a"));
+        w.settle();
+        assert!(w.on_server(1, &["a.log"]), "nothing is ignored yet");
+    }
+    shared[0].set(Some("*.log\n"));
+    for w in [&mut first, &mut second, &mut unrelated] {
+        assert!(w.fs(0).user_write(&p(&["b.log"]), b"b"));
+        w.settle();
+    }
+    for w in [&first, &second] {
+        assert!(!w.on_server(1, &["b.log"]), "the list holds in this folder");
+        // What went up before stays on the server and on the other device.
+        assert!(w.on_server(1, &["a.log"]));
+        assert!(w.read(1, &["a.log"]).is_some());
+    }
+    assert!(
+        unrelated.on_server(1, &["b.log"]),
+        "another list, no effect"
+    );
+}
+
+/// A list that comes after a folder synced stops what changes there from then on; what the
+/// server held stays as it was, a change below it goes nowhere, a delete neither. The text in
+/// effect is stored with the folder.
+#[test]
+fn a_global_list_that_comes_later_leaves_what_the_server_holds_as_it_is() {
+    let mut w = World::new(9, FolderSettings::default());
+    write_modules(w.fs(0), "web");
+    // Kept, so the packages sync like any directory before the list.
     w.settle();
     let keys: Vec<String> = w
         .folder(0)
@@ -344,15 +785,13 @@ fn an_existing_folder_gets_the_file_once_and_the_server_keeps_what_it_has() {
         .expect("answer");
     w.settle();
     assert!(w.on_server(1, &["web", "node_modules", "left-pad", "index.js"]));
-    // The update: the folder makes its file once.
-    w.settings.make_ignore_file = true;
+    // The list comes (the app was updated, or the person wrote it).
+    w.global_defaults();
     w.settle();
     assert_eq!(
-        w.read(1, &[IGNORE_FILE]).as_deref(),
-        Some(default_content().as_bytes())
+        w.folder(0).meta().global_ignore_rules.as_deref(),
+        Some(global_default_content().as_str())
     );
-    // A change below `node_modules` goes nowhere, a delete neither; the server keeps its
-    // version and the other device its files.
     assert!(w.fs(0).user_write(
         &p(&["web", "node_modules", "left-pad", "index.js"]),
         b"module.exports = 2;"
@@ -374,10 +813,38 @@ fn an_existing_folder_gets_the_file_once_and_the_server_keeps_what_it_has() {
         assert_eq!(w.folder(i).meta().held.len(), 0);
         assert_eq!(w.folder(i).incoming_held_files(), 0);
     }
-    // Once made, never again: a restart does not make a second one.
+    // The stored text holds after a restart.
     w.restart(0);
     w.settle();
-    assert_eq!(ignore_files_at_root(w.folder(0).local()), 1);
+    assert_eq!(
+        w.folder(0).meta().global_ignore_rules.as_deref(),
+        Some(global_default_content().as_str())
+    );
+}
+
+/// A change of the list made while the app was off is found at the first round after the
+/// restart (the folder stores the text it took in); one that did not change nothing is not
+/// applied again.
+#[test]
+fn a_change_made_while_the_app_was_off_is_found_after_the_restart() {
+    let mut w = World::new(10, FolderSettings::default());
+    w.global(0, Some("logs/\n"));
+    assert!(w.fs(0).user_mkdir(&p(&["logs"])));
+    assert!(w.fs(0).user_write(&p(&["logs", "a.txt"]), b"a"));
+    w.settle();
+    assert!(!w.on_server(1, &["logs"]));
+    // No change: the restart goes on as before.
+    w.restart(0);
+    w.settle();
+    assert!(!w.on_server(1, &["logs"]));
+    // The line goes while the app is off.
+    w.restart(0);
+    w.global(0, Some("# nothing\n"));
+    w.settle();
+    assert_eq!(w.read(1, &["logs", "a.txt"]).as_deref(), Some(&b"a"[..]));
+    for i in 0..2 {
+        assert!(w.folder(i).in_sync(), "device {i}");
+    }
 }
 
 /// What another device put on the server under a pattern (a device that read the file later,
@@ -508,6 +975,39 @@ fn deletes_below_ignored_or_excluded_directories_never_ask() {
     assert!(w.on_server(1, &["gen", "g149.o"]));
     assert!(w.read(1, &["build", "f149.o"]).is_some());
     assert!(w.folder(0).in_sync());
+}
+
+/// What the global list matches is deleted without a question, however many files it holds, and
+/// nothing of it is deleted anywhere else. Counter-check: the same delete in a folder the list
+/// does not name asks.
+#[test]
+fn deletes_below_what_the_global_list_matches_never_ask() {
+    let mut w = World::new(26, FolderSettings::default());
+    assert!(w.fs(0).user_mkdir(&p(&["build"])));
+    assert!(w.fs(0).user_mkdir(&p(&["notes"])));
+    for i in 0..150 {
+        assert!(w
+            .fs(0)
+            .user_write(&p(&["build", &format!("f{i:03}.o")]), b"o"));
+        assert!(w
+            .fs(0)
+            .user_write(&p(&["notes", &format!("n{i:03}.txt")]), b"n"));
+    }
+    w.settle();
+    assert!(w.on_server(1, &["build", "f149.o"]));
+    // `build/` goes onto the list; what the server holds stays.
+    w.global(0, Some("build/\n"));
+    w.settle();
+    assert!(w.fs(0).user_delete(&p(&["build"])));
+    w.settle();
+    assert_eq!(w.folder(0).meta().held.len(), 0, "no question");
+    assert!(w.on_server(1, &["build", "f149.o"]));
+    assert!(w.read(1, &["build", "f149.o"]).is_some());
+    assert!(w.folder(0).in_sync());
+    // The same number of deletes outside the list is the question.
+    assert!(w.fs(0).user_delete(&p(&["notes"])));
+    w.settle();
+    assert!(!w.folder(0).meta().held.is_empty(), "the delete question");
 }
 
 #[test]
@@ -780,7 +1280,7 @@ fn an_open_question_the_file_covers_goes_away() {
     w.settle();
     assert_eq!(w.folder(0).exclusions().open.len(), 1, "the usual question");
     assert!(!w.on_server(1, &["web", "node_modules"]));
-    w.settings.make_ignore_file = true;
+    w.global_defaults();
     w.settle();
     assert!(w.folder(0).exclusions().open.is_empty(), "no question");
     assert!(w.folder(0).exclusions().excluded.is_empty());
@@ -819,7 +1319,7 @@ fn a_held_delete_the_file_now_covers_is_no_question_any_more() {
     assert!(w.fs(0).user_delete(&p(&["web", "node_modules"])));
     w.settle();
     assert!(!w.folder(0).meta().held.is_empty(), "the delete question");
-    w.settings.make_ignore_file = true;
+    w.global_defaults();
     w.settle();
     assert!(w.folder(0).meta().held.is_empty(), "no question any more");
     assert!(w.on_server(1, &["web", "node_modules", "left-pad", "f149.js"]));
@@ -840,10 +1340,10 @@ fn a_directory_the_file_covers_is_never_excluded_on_its_own() {
         10,
         FolderSettings {
             auto_exclude_generated: true,
-            make_ignore_file: true,
             ..FolderSettings::default()
         },
     );
+    w.global_defaults();
     write_modules(w.fs(0), "web");
     w.settle();
     assert!(w.folder(0).exclusions().open.is_empty());

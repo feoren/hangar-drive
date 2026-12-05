@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-edit-global-ignore-file"
+description = "Enables the edit_global_ignore_file command without any pre-configured scope."
+commands.allow = ["edit_global_ignore_file"]
+
+[[permission]]
+identifier = "deny-edit-global-ignore-file"
+description = "Denies the edit_global_ignore_file command without any pre-configured scope."
+commands.deny = ["edit_global_ignore_file"]

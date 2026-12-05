@@ -414,6 +414,8 @@ export type Warning =
       readonly device: string | null;
       readonly ignored: number;
       readonly freed: number;
+      /** The change is the global list of the settings, not the folder's own list. */
+      readonly global: boolean;
     }
   /**
    * A change of the ignore list another device made waits here: it would stop syncing `count`
@@ -1417,6 +1419,12 @@ export interface Backend {
    */
   editIgnoreFile(folderId: FolderId): Promise<void>;
   /**
+   * Opens the app's global ignore list in the text editor (settings, "Ignore list for all
+   * folders"); the shell keeps it in its configuration folder, makes it with the defaults when
+   * it is missing and opens nothing else. The window names no path.
+   */
+  editGlobalIgnoreFile(): Promise<void>;
+  /**
    * The decision on a held change of the ignore list (`ignoreHeld`): `accept` asks natively and
    * applies it here; otherwise the previous list goes back into the file, for every device.
    */
@@ -1449,10 +1457,11 @@ export interface Backend {
     exclude: boolean,
   ): Promise<GeneratedAnswer>;
   /**
-   * Syncs an excluded directory again. When files there differ from the server's (they would
-   * stay as conflict copies) the shell asks natively first; false: the person said no.
+   * Syncs an excluded directory again, without a question. Where files there differ from the
+   * server's, both versions stay and the local one becomes a conflict copy; the answer is the
+   * number of entries both sides hold there, which is the most copies that can come of it.
    */
-  includeExcluded(folderId: FolderId, entryId: string): Promise<boolean>;
+  includeExcluded(folderId: FolderId, entryId: string): Promise<number>;
   /**
    * Removes the `.git` data devices of version 0.1.0 left in the folder on the server (its
    * `oldGitBytes`). The shell asks natively first and names the size; false: the person said no.

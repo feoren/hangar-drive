@@ -121,6 +121,7 @@ const COMMANDS: &[&str] = &[
     "set_auto_update_check",
     "set_auto_exclude_generated",
     "edit_ignore_file",
+    "edit_global_ignore_file",
     "resolve_ignore_change",
     "set_folder_groups",
     "get_folder_location",
@@ -264,10 +265,6 @@ const TEXT_KEYS: &[&str] = &[
     "recover.cleanup.askBody",
     "recover.cleanup.device",
     "pair.request.lookAlike",
-    // Syncing an excluded directory again (ADR 0001, generated directories).
-    "excluded.includeAsk",
-    "excluded.includeCopies.",
-    "excluded.include",
     // Removing the .git data version 0.1.0 synced (ADR 0001, amendment "removing old Git data").
     "oldGit.ask",
     "oldGit.askBody",
@@ -282,6 +279,12 @@ const TEXT_KEYS: &[&str] = &[
     "ignoreHeld.confirm",
     "devices.lookAlike.question",
     "devices.lookAlike.yes",
+    // The comments of the global ignore list the app writes (src-tauri/src/ignore_list.rs), with
+    // the names of the menu entry and the settings it points at, from the window's own keys.
+    "globalIgnore.file.",
+    "folder.menu.ignoreFile",
+    "settings.ignoreList",
+    "settings.autoExcludeGenerated",
     // The Explorer's context menu, written into the registry (src/explorer).
     "explorer.menu.",
 ];

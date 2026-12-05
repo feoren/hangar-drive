@@ -1579,6 +1579,23 @@ pub async fn edit_ignore_file(shell: State<'_, Shell>, folder_id: String) -> Ans
     .await
 }
 
+/// "Ignore list for all folders" in the settings: opens the app's global list in the person's
+/// text editor, made with the defaults when it is missing ([`crate::ignore_list`]). The window
+/// names nothing; the path is always the one file in the app's configuration folder, which the
+/// engine reads again as soon as it is saved.
+#[tauri::command]
+pub async fn edit_global_ignore_file(shell: State<'_, Shell>) -> Answer<()> {
+    let dir = crate::settings::config_dir()
+        .ok_or_else(|| CommandError::invalid("no configuration folder"))?;
+    let content = crate::ignore_list::global_content(shell.language());
+    blocking(move || {
+        let file = crate::ignore_list::prepare_global(&dir, &content)?;
+        crate::platform::open_text_file(&file, crate::ignore_list::recheck)?;
+        Ok(())
+    })
+    .await
+}
+
 /// How `resolveIgnoreChange` ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -2090,41 +2107,27 @@ pub async fn answer_generated(
         .await
 }
 
-/// Syncs an excluded directory again. When files there differ from the server's, so that they
-/// would stay twice as conflict copies, the shell asks natively first and names how many;
-/// `false`: the person said no. Without such files it asks nothing: nothing is lost.
+/// Syncs an excluded directory again, without a question. Where files there differ from the
+/// server's, both versions stay and the local one becomes a conflict copy: nothing is lost, so
+/// nothing is asked (the copies show in the folder's conflicts like any other). The answer is the
+/// number of entries both sides hold below the directory, the most copies that can come of it;
+/// the window names it in its calm line afterwards (review N3).
 #[tauri::command]
 pub async fn include_excluded(
-    app: AppHandle,
     shell: State<'_, Shell>,
     folder_id: String,
     entry_id: String,
-) -> Answer<bool> {
-    include_excluded_with(&shell, &Native(&app), folder_id, entry_id).await
-}
-
-async fn include_excluded_with(
-    shell: &Shell,
-    asker: &impl Ask,
-    folder_id: String,
-    entry_id: String,
-) -> Answer<bool> {
+) -> Answer<u64> {
     let (folder, entry) = (folder_id.clone(), entry_id.clone());
+    // Bound to what the engine saw a moment ago: it refuses when the directory changed since.
     let preview = shell
         .engine(move |core| core.include_preview(&folder, &entry))
         .await?;
-    if preview.copies > 0 {
-        let confirm =
-            crate::confirm::include_excluded(shell.language(), &preview.path, preview.copies);
-        if !asker.ask(shell, confirm).await? {
-            return Ok(false);
-        }
-    }
-    // Bound to what the person was asked about: the engine refuses when it changed since.
+    let preview_copies = preview.copies;
     shell
         .engine(move |core| core.include_excluded(&folder_id, &entry_id, &preview))
         .await?;
-    Ok(true)
+    Ok(preview_copies)
 }
 
 /// Removes the `.git` data devices of version 0.1.0 left in a folder on the server, after a
@@ -3677,6 +3680,7 @@ macro_rules! command_handler {
             $crate::commands::set_auto_update_check,
             $crate::commands::set_auto_exclude_generated,
             $crate::commands::edit_ignore_file,
+            $crate::commands::edit_global_ignore_file,
             $crate::commands::resolve_ignore_change,
             $crate::commands::set_folder_groups,
             $crate::commands::get_folder_location,
@@ -3802,6 +3806,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "set_auto_update_check",
     "set_auto_exclude_generated",
     "edit_ignore_file",
+    "edit_global_ignore_file",
     "resolve_ignore_change",
     "set_folder_groups",
     "get_folder_location",

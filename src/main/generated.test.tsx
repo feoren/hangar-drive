@@ -166,15 +166,30 @@ describe("generated directories", () => {
     expect(banner()?.textContent).toContain("3 erzeugte Ordner");
   });
 
-  it("changes nothing when the person says no to the conflict copies", async () => {
+  it("syncs again without a question and names the possible conflict copies afterwards", async () => {
     const { mock } = await renderApp("excluded");
+    // The native answer "no" would have stopped the old question; nothing is asked any more.
     mock.controls.nativeConfirm = "no";
+    mock.controls.includeCopies = 3;
     await click("Aktionen für „Hangar Drive“");
     await click("2 ausgenommene Ordner");
     await click(button("Wieder synchronisieren: target"));
     expect(mock.calls).toContain("includeExcluded:f-main:x-target");
-    expect(dialog()?.textContent).not.toContain("wird wieder synchronisiert");
-    expect(all(".plain-item")).toHaveLength(2);
+    const shown = dialog()?.textContent ?? "";
+    expect(shown).toContain("„target“ wird wieder synchronisiert.");
+    expect(shown).toContain("3 Einträge liegen hier und auf dem Server.");
+    expect(all(".plain-item")).toHaveLength(1);
+  });
+
+  it("names no conflict copies when none can come of it", async () => {
+    const { mock } = await renderApp("excluded");
+    mock.controls.includeCopies = 0;
+    await click("Aktionen für „Hangar Drive“");
+    await click("2 ausgenommene Ordner");
+    await click(button("Wieder synchronisieren: target"));
+    const shown = dialog()?.textContent ?? "";
+    expect(shown).toContain("„target“ wird wieder synchronisiert.");
+    expect(shown).not.toContain("liegen hier und auf dem Server");
   });
 
   it("offers no exclusion list for a folder without one", async () => {
@@ -267,6 +282,25 @@ describe("changes of the ignore list", () => {
     expect(mock.calls).toContain("editIgnoreFile:f-main");
     await click("Verstanden");
     expect(mock.calls).toContain("dismissSuspect");
+    expect(banner()).toBeNull();
+  });
+
+  // Review N2: the global list of the settings names itself, and its button opens that list.
+  it("names the global list and opens it, not the folder's own list", async () => {
+    const { mock } = await renderApp("ignoreChangedGlobal");
+    const shown = banner();
+    expect(shown?.textContent).toContain(
+      "Ignorier-Liste für alle Ordner gilt jetzt in „Hangar Drive“",
+    );
+    expect(shown?.textContent).not.toContain("Ignorier-Liste von „Hangar Drive“ geändert");
+    expect(shown?.textContent).toContain("7 Dateien werden ab jetzt nicht mehr synchronisiert");
+    await click("Ignorier-Liste öffnen");
+    expect(mock.calls).toContain("editGlobalIgnoreFile");
+    expect(mock.calls.some((call) => call.startsWith("editIgnoreFile"))).toBe(false);
+    expect(document.body.textContent).toContain(
+      "Die Ignorier-Liste für alle Ordner ist in deinem Texteditor offen.",
+    );
+    await click("Verstanden");
     expect(banner()).toBeNull();
   });
 

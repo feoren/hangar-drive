@@ -351,6 +351,12 @@
           "markdownDescription": "Enables the dismiss_suspect command without any pre-configured scope."
         },
         {
+          "description": "Enables the edit_global_ignore_file command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-edit-global-ignore-file",
+          "markdownDescription": "Enables the edit_global_ignore_file command without any pre-configured scope."
+        },
+        {
           "description": "Enables the edit_ignore_file command without any pre-configured scope.",
           "type": "string",
           "const": "allow-edit-ignore-file",
@@ -1069,6 +1075,12 @@
           "type": "string",
           "const": "deny-dismiss-suspect",
           "markdownDescription": "Denies the dismiss_suspect command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the edit_global_ignore_file command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-edit-global-ignore-file",
+          "markdownDescription": "Denies the edit_global_ignore_file command without any pre-configured scope."
         },
         {
           "description": "Denies the edit_ignore_file command without any pre-configured scope.",

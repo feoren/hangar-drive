@@ -1,7 +1,8 @@
 // Settings (UX 11), as cards of rows in five groups: what people change most on top, what
 // starts over at the bottom and set apart.
 //   General: "Start at sign-in", the network tiles in the header, "exclude generated folders
-//            automatically", the language, the place for new folders (FolderLocationRow.tsx).
+//            automatically", the ignore list for all folders (IgnoreListRow.tsx), the language,
+//            the place for new folders (FolderLocationRow.tsx).
 //   Updates: the version with the update status and its one button, then the "on its own" switch
 //            (update/UpdateViews.tsx).
 //   Account: server, storage and how long earlier versions are kept, the account's notices and
@@ -28,6 +29,7 @@ import { PendingResetWarning } from "../setup/PendingReset";
 import { UpdatesSection } from "../update/UpdateViews";
 import { FamilySection } from "./FamilySection";
 import { FolderLocationRow } from "./FolderLocationRow";
+import { IgnoreListRow } from "./IgnoreListRow";
 import { SettingsGroup, SwitchRow } from "./SettingRows";
 
 export function SettingsDialog({ onClose }: { readonly onClose: () => void }) {
@@ -131,6 +133,7 @@ function GeneralSection() {
             )}
           </SwitchRow>
         )}
+        <IgnoreListRow />
         <div className="setting-row">
           <label className="setting-text" htmlFor={languageId}>
             <span className="setting-title">{t("settings.language")}</span>

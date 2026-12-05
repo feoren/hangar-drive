@@ -233,9 +233,9 @@ pub struct EngineSettings {
     /// Generated directories are excluded on this device without a question
     /// ([`FolderSettings::auto_exclude_generated`]); the app turns it on by default.
     pub auto_exclude_generated: bool,
-    /// Every folder gets its ignore file once ([`FolderSettings::make_ignore_file`]); the app
-    /// turns it on.
-    pub make_ignore_file: bool,
+    /// The global ignore list of this device ([`FolderSettings::global_ignore`]); the app hands
+    /// in the file in its configuration folder.
+    pub global_ignore: Arc<crate::global_ignore::GlobalIgnore>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -761,7 +761,7 @@ impl EngineCore {
             tz_offset_minutes: settings.tz_offset_minutes,
             progress: live.progress(),
             auto_exclude_generated: settings.auto_exclude_generated,
-            make_ignore_file: settings.make_ignore_file,
+            global_ignore: settings.global_ignore.clone(),
             ..FolderSettings::default()
         };
         let now = ports.clock.now_ms();
@@ -1430,6 +1430,11 @@ impl EngineCore {
                     folder.sync.note_changes(changes.paths);
                 }
             }
+            // The global ignore list is a file of the app, not of the folder: no watcher reports
+            // it, and a quiet folder would skip its rounds, so each pass looks at it.
+            folder
+                .sync
+                .note_global_ignore(&self.folder_settings.global_ignore);
             if now - folder.last_full_scan >= FULL_SCAN_INTERVAL_MS {
                 // The hourly full scan and pull: they find a change the watcher or the change
                 // feed did not report.
@@ -1956,6 +1961,7 @@ impl EngineCore {
                         .filter(|n| !n.trim().is_empty()),
                     ignored: n.ignored,
                     freed: n.freed,
+                    global: n.global,
                 });
             }
             if let Some((held, _)) = f.sync.ignore_held() {
@@ -2098,12 +2104,7 @@ impl EngineCore {
                 });
             }
             conflicts += Self::conflict_groups(f).len() as u64;
-            names += f
-                .sync
-                .cannot_sync()
-                .keys()
-                .filter(|i| !self.persisted.ignored_names.contains(&format!("{id}:{i}")))
-                .count() as u64;
+            names += self.name_issue_items(id, f).len() as u64;
         }
         for (id, u) in &self.unopened {
             folders.push(Folder {
@@ -4005,9 +4006,10 @@ impl EngineCore {
             .answer_generated(ids, exclude, now, &mut *self.ports.store)
     }
 
-    /// What the shell's question names before an excluded directory syncs again: its path, the
-    /// entries the server and this disk both hold there ([`FolderSync::include_conflicts`]) and
-    /// the server's head the count is of. The answer is bound to it ([`Self::include_excluded`]).
+    /// What an excluded directory's "sync again" names: its path, the entries the server and this
+    /// disk both hold there ([`FolderSync::include_conflicts`], the most conflict copies that can
+    /// come of it, which the window says afterwards) and the server's head the count is of. No
+    /// question is asked on it any more; the call is still bound to it ([`Self::include_excluded`]).
     pub fn include_preview(&self, folder: &str, entry: &str) -> Result<IncludePreview, SyncError> {
         let f = self.folder(folder)?;
         let exclusion = f
@@ -4029,9 +4031,11 @@ impl EngineCore {
         })
     }
 
-    /// Syncs an excluded directory again (`includeExcluded`), bound to the preview the person
-    /// answered: refused when the server's head moved since, or when more entries would now
-    /// meet on both sides than the question named (security re-check N-new-2).
+    /// Syncs an excluded directory again (`includeExcluded`), bound to the preview taken a moment
+    /// before it (`answered`): refused when the server's head moved since, or when more entries
+    /// would now meet on both sides than the preview named (security re-check N-new-2). Nothing
+    /// asks the person in between; where the versions differ both stay, the local one as a
+    /// conflict copy.
     pub fn include_excluded(
         &mut self,
         folder: &str,
@@ -5005,16 +5009,25 @@ impl EngineCore {
         ))
     }
 
+    /// The items of `f` this device cannot hold and the person is asked about: not one hidden
+    /// with "Ignore", and not one an ignore list covers (the folder's own file, the global
+    /// list), which is not synced here whatever its name is. An entry that could not be stored
+    /// before a list named it leaves the notice with the rule.
+    fn name_issue_items(&self, fid: &FolderId, f: &LocalFolder) -> Vec<ItemId> {
+        f.sync
+            .unlisted_cannot_sync()
+            .into_iter()
+            .filter(|i| !self.persisted.ignored_names.contains(&format!("{fid}:{i}")))
+            .collect()
+    }
+
     /// Items this device cannot hold (`listNameIssues`).
     pub fn list_name_issues(&self) -> Vec<NameIssue> {
         let mut out = Vec::new();
         for (fid, f) in &self.folders {
             let remote = f.sync.remote();
-            for item in f.sync.cannot_sync().keys() {
+            for item in &self.name_issue_items(fid, f) {
                 let id = format!("{fid}:{item}");
-                if self.persisted.ignored_names.contains(&id) {
-                    continue;
-                }
                 let Some(node) = remote.get(item) else {
                     continue;
                 };
@@ -6132,6 +6145,13 @@ impl EngineCore {
             .values()
             .map(|f| f.sync.open_transfer_lanes())
             .sum()
+    }
+
+    /// The global ignore list every folder of this core takes its first rules from
+    /// ([`crate::global_ignore`]); a list that has no file is set with
+    /// [`crate::global_ignore::GlobalIgnore::set`], as the tests do.
+    pub fn global_ignore(&self) -> &Arc<crate::global_ignore::GlobalIgnore> {
+        &self.folder_settings.global_ignore
     }
 
     /// The count of commands waiting for this core's thread ([`crate::interrupt`]), shared with

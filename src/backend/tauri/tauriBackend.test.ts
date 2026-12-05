@@ -120,7 +120,7 @@ describe("tauri backend", () => {
       list_exclusions: list,
       count_generated: counted,
       answer_generated: { kind: "done", count: 2 },
-      include_excluded: false,
+      include_excluded: 3,
     });
     await expect(backend.listExclusions("f-main")).resolves.toEqual(list);
     await expect(backend.countGenerated("f-main")).resolves.toEqual(counted);
@@ -128,8 +128,8 @@ describe("tauri backend", () => {
       kind: "done",
       count: 2,
     });
-    // "No" in the shell's native question about conflict copies.
-    await expect(backend.includeExcluded("f-main", "x-1")).resolves.toBe(false);
+    // No question: the answer is how many entries both sides hold there.
+    await expect(backend.includeExcluded("f-main", "x-1")).resolves.toBe(3);
     expect(calls).toEqual([
       { command: "list_exclusions", args: { folderId: "f-main" } },
       { command: "count_generated", args: { folderId: "f-main" } },
@@ -840,7 +840,11 @@ describe("tauri backend after the security review (L2, M2)", () => {
     });
     await backend.setAutoUpdateCheck(false);
     expect(calls.at(-1)).toEqual({ command: "set_auto_update_check", args: { on: false } });
-    const ignore = backendWith({ set_auto_exclude_generated: null, edit_ignore_file: null });
+    const ignore = backendWith({
+      set_auto_exclude_generated: null,
+      edit_ignore_file: null,
+      edit_global_ignore_file: null,
+    });
     await ignore.backend.setAutoExcludeGenerated(false);
     expect(ignore.calls.at(-1)).toEqual({
       command: "set_auto_exclude_generated",
@@ -852,6 +856,9 @@ describe("tauri backend after the security review (L2, M2)", () => {
       command: "edit_ignore_file",
       args: { folderId: "f-main" },
     });
+    // The global list takes no argument at all: the shell knows its one file.
+    await ignore.backend.editGlobalIgnoreFile();
+    expect(ignore.calls.at(-1)).toEqual({ command: "edit_global_ignore_file", args: {} });
     const held = backendWith({ resolve_ignore_change: { kind: "kept" } });
     await expect(held.backend.resolveIgnoreChange("ignoreHeld-f-main", false)).resolves.toEqual({
       kind: "kept",

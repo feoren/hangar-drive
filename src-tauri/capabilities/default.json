@@ -113,6 +113,7 @@
     "allow-set-auto-update-check",
     "allow-set-auto-exclude-generated",
     "allow-edit-ignore-file",
+    "allow-edit-global-ignore-file",
     "allow-resolve-ignore-change",
     "allow-set-folder-groups",
     "allow-get-folder-location",

@@ -260,12 +260,17 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .map(settings::Stored::load)
         .unwrap_or_default();
     let tz = platform::tz_offset_minutes();
+    // The global ignore list lives in the configuration folder, never in a synced one.
+    let global_ignore = ignore_list::open_global(
+        settings::config_dir().as_deref(),
+        state::language_of(&stored.language),
+    );
     let engine_settings = EngineSettings {
         words: texts::label_words(state::language_of(&stored.language)),
         tz_offset_minutes: tz,
         camera: false,
         auto_exclude_generated: stored.auto_exclude_generated,
-        make_ignore_file: true,
+        global_ignore,
     };
     let traffic = traffic::Traffic::default();
     let counter = traffic.counter();

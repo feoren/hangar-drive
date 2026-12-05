@@ -2855,3 +2855,90 @@ fn a_scan_kept_under_old_ignore_rules_starts_again_under_new_ones() {
         "an entry of the new rule went up: {head:?}"
     );
 }
+
+/// The global list ends a kept plan the same way a folder's file does (ADR 0001, amendment
+/// "global ignore file"): it is a file of the app, so no tree of the folder changes when it does,
+/// and the counter of rule changes alone drops the plan. Counter-check: with the list unchanged
+/// the same plan is kept and the entry comes down.
+#[test]
+fn a_plan_begun_under_the_old_global_list_is_not_taken_under_a_new_one() {
+    for change in [true, false] {
+        const DIRS: usize = 30;
+        let (world, mut a, folder, fs, _) = folder_of_directories(DIRS);
+        let id = folder.to_string();
+        sync_to_the_end(&world, &mut a);
+        let mut b = world.device(2, &SharedKeychain::default(), &MemStore::new());
+        pair(&world, &mut a, &mut b);
+        b.add_account_folder(&id, "mem:/b/Docs").unwrap();
+        for _ in 0..10 {
+            world.clock.advance(20_000);
+            a.tick();
+            b.tick();
+        }
+        let b_disk = world.disk("mem:/b/Docs");
+        assert!(b_disk.user_mkdir(&p(&["build"])));
+        assert!(b_disk.user_write(&p(&["build", "out.bin"]), b"generated"));
+        for _ in 0..3 {
+            world.clock.advance(20_000);
+            b.tick();
+        }
+        let gate = JobGate::closed();
+        a.set_plan_gate(gate.clone());
+        a.set_thread_items(0);
+        let slot = a_command_in_every_pass(&fs, &a);
+        let mut passes = 0;
+        while !a.plan_pending(&id) {
+            world.clock.advance(1_000);
+            tick_with_a_command(&mut a, &slot);
+            passes += 1;
+            assert!(passes < 2_000, "the round never got to its plan");
+        }
+        if change {
+            a.global_ignore().set(Some("build/\n"));
+        }
+        world.clock.advance(1_000);
+        tick_with_a_command(&mut a, &slot);
+        assert_eq!(a.plan_pending(&id), !change, "change: {change}");
+        fs.set_call_hook(None);
+        drop(slot.lock().unwrap().take());
+        gate.open();
+        for _ in 0..20 {
+            world.clock.advance(20_000);
+            a.tick();
+        }
+        assert_eq!(
+            fs.read_all(&p(&["build", "out.bin"])).is_none(),
+            change,
+            "change: {change}"
+        );
+    }
+}
+
+/// A scan kept across passes under the old global list starts again under a new one, and what
+/// the new list names is never read nor goes up. Counter-check: without a new list the scan
+/// reads the locked file and counts its failure.
+#[test]
+fn a_scan_kept_under_the_old_global_list_starts_again_under_a_new_one() {
+    for change in [true, false] {
+        const DIRS: usize = 30;
+        let (world, mut core, folder, fs, lists) = folder_of_directories(DIRS);
+        let id = folder.to_string();
+        fs.set_locked(&p(&["d29", "f0.txt"]), true);
+        let waiting = raise_at(&fs, &core, &lists, FsCall::Read, 10);
+        core.tick();
+        assert!(core.scan_pending(&id), "the scan waits");
+        drop(waiting.lock().unwrap().take());
+        if change {
+            core.global_ignore().set(Some("d29/\n"));
+        }
+        sync_to_the_end(&world, &mut core);
+        assert_eq!(core.hash_failures(&id) == 0, change, "change: {change}");
+        let head = paths_at_head(&mut core, &folder);
+        assert!(head.iter().any(|p| p == "d28/f0.txt"));
+        assert_eq!(
+            head.iter().any(|p| p.starts_with("d29")),
+            !change,
+            "{head:?}"
+        );
+    }
+}

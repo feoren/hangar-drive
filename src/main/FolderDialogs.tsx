@@ -186,10 +186,14 @@ export function ExcludedDialog({
   const [loaded] = useLoad(() => backend.listExclusions(folder.id), [backend, folder.id, round]);
   const include = (entry: GeneratedEntry) => {
     void action.run(async () => {
-      // The shell asks natively first when files would stay as conflict copies; "no" there
-      // changes nothing and says nothing.
-      if (!(await backend.includeExcluded(folder.id, entry.id))) return;
-      setDone(t("excluded.included", { path: displayName(entry.path) }));
+      // No question: where files differ, both versions stay and the local one becomes a copy.
+      const copies = await backend.includeExcluded(folder.id, entry.id);
+      const path = displayName(entry.path);
+      setDone(
+        copies > 0
+          ? t("excluded.includedCopies", { path, count: copies })
+          : t("excluded.included", { path }),
+      );
       // The row and its button go with the reload: focus stays in the dialog, at its top.
       heading.current?.focus();
       setRound((n) => n + 1);

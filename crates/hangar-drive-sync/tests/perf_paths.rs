@@ -710,7 +710,7 @@ fn measure_ignored_items_with_the_ignore_file() {
     }
     let items = tree.iter().count();
     let none = Excluded::none();
-    let with = Excluded::none().with_file(Some(Arc::new(IgnoreRules::defaults())));
+    let with = Excluded::none().with_file(Some(Arc::new(IgnoreRules::global_defaults())));
     // A pattern on a path and a `!` line: the walk from the root down.
     let walked = IgnoreRules::parse(
         "node_modules/

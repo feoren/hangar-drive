@@ -186,6 +186,8 @@ export interface MockControls {
    * its first pairs of versions changed nothing a person sees.
    */
   changesEmptyFirstPage: boolean;
+  /** What "sync again" of an excluded directory answers: the entries both sides hold there. */
+  includeCopies: number;
 }
 
 export interface MockOptions {
@@ -220,6 +222,7 @@ const DEFAULT_CONTROLS: MockControls = {
   family: ["hangar"],
   failNext: null,
   changesEmptyFirstPage: false,
+  includeCopies: 0,
 };
 
 export class MockBackend implements Backend {
@@ -1139,6 +1142,10 @@ export class MockBackend implements Backend {
     await this.call(`editIgnoreFile:${folderId}`);
   }
 
+  async editGlobalIgnoreFile(): Promise<void> {
+    await this.call("editGlobalIgnoreFile");
+  }
+
   async resolveIgnoreChange(warningId: string, accept: boolean): Promise<IgnoreAnswer> {
     await this.call(`resolveIgnoreChange:${accept ? "accept" : "keep"}`);
     if (accept && this.controls.nativeConfirm === "no") return { kind: "declined" };
@@ -1157,6 +1164,7 @@ export class MockBackend implements Backend {
           device: warning.device,
           ignored: warning.count,
           freed: 0,
+          global: false,
         },
       ];
     }
@@ -1385,14 +1393,12 @@ export class MockBackend implements Backend {
     return { kind: "done", count: answered.length };
   }
 
-  async includeExcluded(folderId: FolderId, entryId: string): Promise<boolean> {
+  async includeExcluded(folderId: FolderId, entryId: string): Promise<number> {
     await this.call(`includeExcluded:${folderId}:${entryId}`);
     const list = this.state.exclusions[folderId] ?? [];
     if (!list.some((entry) => entry.id === entryId)) {
       throw new BackendError("unexpected", "includeExcluded");
     }
-    // The shell's native question about conflict copies, answered "no".
-    if (this.controls.nativeConfirm === "no") return false;
     const left = list.filter((entry) => entry.id !== entryId);
     this.state.exclusions = { ...this.state.exclusions, [folderId]: left };
     this.state.folders = this.state.folders.map((folder) =>
@@ -1405,7 +1411,7 @@ export class MockBackend implements Backend {
       return entries.length > 0 ? [{ ...warning, entries }] : [];
     });
     this.emitSnapshot();
-    return true;
+    return this.controls.includeCopies;
   }
 
   async removeOldGit(folderId: FolderId): Promise<boolean> {

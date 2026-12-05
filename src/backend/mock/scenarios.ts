@@ -93,6 +93,7 @@ export const SCENARIOS = [
   { id: "generatedMany", label: "Many generated directories found" },
   { id: "generatedExcluded", label: "Generated directories excluded without a question" },
   { id: "ignoreChanged", label: "Another device changed the ignore list" },
+  { id: "ignoreChangedGlobal", label: "The global ignore list took files off the sync" },
   { id: "ignoreChangedRules", label: "Another device changed the ignore list for new files" },
   { id: "ignoreHeld", label: "A new ignore list waits for a decision" },
   { id: "excluded", label: "Directories excluded on this device" },
@@ -661,6 +662,21 @@ export function scenarioState(id: ScenarioId, now: Millis): MockState {
           device: fx.OTHER_DEVICE,
           ignored: 12,
           freed: 3,
+          global: false,
+        },
+      ];
+      break;
+    case "ignoreChangedGlobal":
+      state.warnings = [
+        {
+          kind: "ignoreChanged",
+          id: "ignoreChanged-f-main",
+          folderId: "f-main",
+          folderName: "Hangar Drive",
+          device: null,
+          ignored: 7,
+          freed: 0,
+          global: true,
         },
       ];
       break;
@@ -674,6 +690,7 @@ export function scenarioState(id: ScenarioId, now: Millis): MockState {
           device: fx.OTHER_DEVICE,
           ignored: 0,
           freed: 0,
+          global: false,
         },
       ];
       break;

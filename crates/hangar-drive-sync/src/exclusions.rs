@@ -943,6 +943,22 @@ mod tests {
             with("build/\n").fingerprint(),
             with("build/\n").fingerprint()
         );
+        // So does a rule of the global list, in the folder's rules as a first layer: the
+        // storage overview's cache of a folder's largest files is walked again after it.
+        let layered = |global: Option<&str>, own: Option<&str>| {
+            rule(&["node_modules"])
+                .with_file(IgnoreRules::parse_layers(global, own).map(Arc::new))
+                .fingerprint()
+        };
+        assert_ne!(layered(Some("build/\n"), None), layered(None, None));
+        assert_ne!(
+            layered(Some("build/\n"), Some("dist/\n")),
+            layered(Some("out/\n"), Some("dist/\n"))
+        );
+        assert_eq!(
+            layered(Some("build/\n"), None),
+            layered(Some("build/\n"), None)
+        );
     }
 
     #[test]

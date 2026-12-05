@@ -252,6 +252,12 @@ pub fn default_path() -> Option<PathBuf> {
     index_path().and_then(|index| index.parent().map(|dir| dir.join(FILE_NAME)))
 }
 
+/// The folder of the app's own configuration (the settings file, the global ignore list): next
+/// to the sync index, never inside a synced folder, and separate for a development build.
+pub fn config_dir() -> Option<PathBuf> {
+    default_path().and_then(|file| file.parent().map(Path::to_path_buf))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
