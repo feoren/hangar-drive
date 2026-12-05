@@ -1,7 +1,7 @@
 ---
 title: "ADR 0001: Foundation: scope, sync model, server and encryption"
 type: decision
-tags: [scope, sync, server, backup, e2e, crypto, architecture, merge, restore, quota, performance]
+tags: [scope, sync, server, backup, e2e, crypto, architecture, merge, restore, quota, performance, ignore-file]
 sources: ["[[sync-prior-art-research]]", "[[threat-model-and-crypto-design]]", "[[unix-inode-reuse-measurement]]", "[[tauri-nsis-uninstall-code-reading]]", "[[merge-collision-benchmark]]", "[[transfer-responsiveness-measurement]]", "[[sync-throughput-measurement]]", "[[sync-throughput-follow-up-measurement]]", "[[command-latency-measurement]]", "[[upload-group-commit-measurement]]", "[[cfapi-explorer-research]]", "[[shell-verb-appliesto-docs]]", "[[stepwise-planning-measurement]]", "[[stepwise-planning-remeasurement]]", "[[scan-ids-and-job-memory-measurement]]"]
 status: accepted
 superseded_by:
@@ -6704,6 +6704,264 @@ folders in the snapshot use the same rule (`EngineCore::deleted_days_left`).
 
 - Tidying local data (quarantine, conflict copies), named in the amendment of 2026-11-29, is not
   part of this step.
+
+## Amendment 2026-12-04: ignore file per folder
+
+Builds on the amendment "generated directories excluded per device" and keeps its per-device rule.
+The owner decided (2026-12-04) that a folder also gets one rule for the whole account: a file
+`.hangarignore` at its root, written like a `.gitignore` and synced with the folder, so a rule
+written on one device holds on every device. Together with quiet exclusions (below) this removes
+the two questions "Ausnehmen?" and "Sollen sie auch auf deinen anderen Geräten verschwinden?" for
+build output. Code in `crates/hangar-drive-sync/src/ignore_file.rs` (rules, bounds, which text
+holds), `folder/ignore.rs` (reading, the first file, quiet exclusions), `exclusions.rs`,
+`ignored.rs`, `folder.rs`, `engine.rs`; shell `src-tauri/src/ignore_list.rs` and the commands
+`edit_ignore_file`, `resolve_ignore_change` and `set_auto_exclude_generated`; window
+`src/main/FolderList.tsx`, `src/main/BannerArea.tsx` (`generatedExcluded`, `ignoreChanged`,
+`ignoreHeld`), `src/settings/SettingsDialog.tsx`. The security review of the feature (findings
+M1, M2, N1 to N4, and the follow-up R1 to R6, below) changed it before its release.
+
+### The rules
+
+- **Only the file at the root counts** in this version; a `.hangarignore` deeper down is an
+  ordinary file. Names compare without regard to case, so a folder decides the same on Windows,
+  macOS and Linux.
+- **Syntax** of `.gitignore`, parsed by the `ignore` crate (`ignore::gitignore`; Unlicense OR
+  MIT, used under MIT; maintained with ripgrep; pulls `globset`, `bstr`, `crossbeam-deque`,
+  `crossbeam-epoch`, all MIT or Apache-2.0; rust-version 1.88, below the workspace's). The
+  alternative, a parser of its own over `globset`, would repeat the anchoring, `**`, directory
+  and `!` rules that the crate already gets right and tests. As in Git, nothing below an ignored
+  directory can be taken back by a `!` line.
+- **What a match means:** it is ignored exactly like a `.git`: never scanned, uploaded,
+  downloaded, written, renamed or deleted here. What the server holds there already stays as it
+  is: it is carried over unchanged, and deleting it here never goes out and never counts towards
+  the delete question. Deletes below a directory this device excludes never count either (tested
+  with 150 files below each). A delete question that is open when a rule comes and names what
+  the rule covers now is dropped: that delete never goes out anyway (`plan_round`).
+- **What no rule reaches:** the root, the file itself and the reserved `.hangar-drive`. A path is
+  always below the root, so no pattern names anything outside it; a name with a backslash (a
+  Linux name Windows cannot hold) matches no pattern, so every platform decides the same.
+- **A rule taken back** brings the entries back as new: what is no longer ignored leaves the
+  synced tree and the list of deletes seen, and a full scan follows, so it is uploaded or
+  downloaded like any new entry and nothing is read as deleted. Where both sides hold a different
+  version, both are kept (a conflict copy); the notice below says so.
+- **Renames, parking and unparking** (finding N4) ask the rules with the kind the disk holds at
+  the source (`refuse_at` in `folder.rs`): a pattern for directories only (`cache/`) refuses a
+  directory and lets a file of that name pass, both for the source and the target of a rename.
+  When the source cannot be read, the move is refused if either kind would be.
+
+### A change is never silent
+
+The file comes from every device of the account, so one device that is not the person's (a
+stolen laptop before its removal, a device with a hostile build) could write `*`: every other
+device would stop uploading while that device deletes on the server. Finding M1 of the review;
+code in `folder/ignore.rs` (`IgnoreChange`, `IgnoreNotice`, `HeldIgnore`).
+
+- **Named:** a change that takes files off the sync, or brings ignored ones back, is named in a
+  banner (`ignoreChanged`, calm tone) with both numbers and the device that wrote it when the
+  timeline since the last applied version names exactly one other device. Buttons
+  "Ignorier-Liste öffnen" and "Verstanden"; only "Verstanden" acknowledges. Several changes
+  before that add up in one notice. The numbers count files, not directories, in the synced tree
+  and in the local tree, so a file not uploaded yet counts too (follow-up R1; an entry of both
+  counts once).
+- **Every change of another device is named** (follow-up R1), also one that takes no file there
+  now: `/*` with a `!` line for every name at the root changes nothing for what exists and stops
+  every new file there. The banner then says "Für Dateien, die es schon gibt, ändert sich
+  nichts. Neue Dateien, die zur Liste passen, werden nicht synchronisiert." A change of this
+  device that changes no file stays unnamed.
+- **Held:** a change that came down from the server and would take many files off the sync
+  (`hold_deletes`, the bound of the delete question: at least 1000, or at least 100 and at least
+  25 %), or whose patterns match practically everything (`matches_everything`: a file or a
+  directory with a name nobody uses matches), is not put in effect; the second holds whatever it
+  counts (follow-up R1). Like the delete question, the bound sums the changes of other devices
+  within 24 hours, against the fewest files the folder
+  held over that time (`IgnoreChange::recent`, follow-up R2), so a change cut into pieces below
+  the bound waits once the pieces add up. Only the end of the window or the native yes to a held
+  change starts the sum again; "Verstanden" does not (follow-up R5), since a compromised window
+  could otherwise empty the sum with a call that asks nothing natively. The old rules
+  hold and uploads go on, and a banner (`ignoreHeld`, attention tone) names the folder, the
+  number, and the device with the date it joined the account (as the incoming delete question,
+  security review L5). "Bisherige behalten" is the primary button: it writes the text in effect
+  back into the file (an empty file where there was none, so a missing file cannot read as "take
+  the defaults"), which every device syncs. "Übernehmen" asks natively with the number first
+  (`confirm::ignore_held`) and then applies the text. Each held change has a revision, and an
+  answer to an older one changes nothing (`stale`), so a newer text is never accepted by a
+  click on an older banner. A held change survives a restart (`ignore_change` in the meta).
+  A newer version of another device that does not wait replaces a held one at once, also while
+  it waits for its minute, and "Übernehmen" reads the disk again and applies only when it still
+  holds the text the banner named (follow-up R3).
+- **Own and foreign:** a text written on this disk is the person's own (an editor, "Ignorier-Liste
+  bearbeiten", a checkout) and holds at once, still with the notice. Only a round that downloads a
+  new version of the root file (`note_ignore_download`, before the plan is applied; any part of
+  the version counts, a new time alone too) marks the file as another device's. The first read
+  after it stores the text that came down (`IgnoreChange::downloaded`, kept over a restart).
+  Only a text that differs from it and from the held one is the person's own; their edit while a
+  change waits then replaces it and holds at once (follow-up R3). A file written again with the
+  same text stays the other device's: a new time sent by that device, the person saving the
+  held list unchanged, a backup or virus scanner writing it anew (follow-up R4; before, any new
+  stamp counted as an own edit and let a held `*` through).
+- **At most one change a minute** (finding N1, `IGNORE_REAPPLY_MS`): each one scans in full and
+  may join entries back with conflict copies, so a file switched back and forth waits, and the
+  text on disk when the minute is over holds. `next_due_in` wakes the engine for it. The check
+  for a held change comes first (follow-up R3): a large change of another device waits for the
+  person at once, not for the clock.
+- **Work kept across rounds follows the rules:** a scan and a plan made in steps (amendment
+  "large folders planned in steps") are kept only while their key matches, and a rule change
+  that matches only what the server holds changes none of the trees in those keys. A counter of
+  rule changes (`IgnoreState::epoch`) is part of both keys, so a kept scan starts again and a
+  kept plan goes once the rules change, and neither is taken under rules it did not begin with.
+  For the same reason the storage overview's cache of a folder's largest files (amendment
+  "storage overview") keys on a hash of the rules' lines as well (`Excluded::fingerprint`).
+
+### Which text holds
+
+Every device takes the rules from its own disk. While the file is missing here, the rules stay as
+they were as long as the synced tree still holds it (a delete not gone out yet, an editor that
+saves by delete and write); the defaults hold while the file is on its way down from the server;
+none once it is gone everywhere. A file that cannot be read now keeps the rules as they were.
+Such a read, a file missing while the synced tree still holds it, and a text that does not
+compile are no answer (`read_decides`): the folder reads again next round and settles nothing on
+them, so a held change stays held and the same text afterwards stays the other device's
+(follow-up R6; before, such a read counted as "back to the rules in effect" and dropped the held
+change). The
+text in effect is stored with the folder (`ignore_rules` in the folder's meta), so after a restart
+the rules are the same before the disk is read again. A file is read again only when its size,
+time or file id changed.
+
+**Bounds** for a file that comes from other devices: at most 64 KiB and 1000 lines are read, a
+line longer than 512 bytes is skipped, as is a line that is no pattern. The patterns compile to
+finite automata (`regex-automata` through `globset`), which match in time linear in the path;
+a unit test runs a pattern of 60 wildcards against a name of 200 characters that almost
+matches.
+
+### The first file
+
+- Made when a folder is added (every path through `attach`), when it is missing; one that is there
+  is never replaced. Folders added before this version get it once, at their next round; the
+  folder's meta remembers that (`ignore_file_seeded`), so a file the person deleted stays deleted,
+  also after a restart. Before writing, the round looks at the disk, the server's tree and the
+  synced tree; a file on its way down is never answered by a new one.
+- Two devices that make it at the same time make the same bytes; the merge takes equal new files
+  as one (`same_content`), so no conflict copy is made (tested).
+- **Content:** an English comment header and only names that are generated beyond doubt:
+  `node_modules/`, `__pycache__/`, `.venv/`, `.pytest_cache/`, `.mypy_cache/`, `.ruff_cache/`,
+  `.tox/`, `.gradle/`, `.next/`, `.nuxt/`, `.svelte-kit/`, `.turbo/`, `.parcel-cache/`. Not
+  `target/`, `build/` or `dist/`: people give their own work these names, and a Cargo `target`
+  is found by its `CACHEDIR.TAG` anyway. Office and LibreOffice lock files are on the built-in
+  list already.
+- **Why `__pycache__/` is in the list although detection avoids it:** detection asks about a
+  directory per device and stays silent where a signal could be a person's own folder. The file is
+  a visible rule of the account that the person can read and change in one place, so a name that
+  is generated beyond doubt belongs there even where detection would not ask.
+
+### Quiet exclusions
+
+Detection (amendment of 2026-11-30) stays per device. New setting "Erzeugte Ordner automatisch
+ausnehmen" (`auto_exclude_generated` in the shell's settings, on by default): a finding that was
+never synced (`held`, still only on this disk) is excluded without a question and named once in a calm banner (`generatedExcluded`) with "Wieder
+synchronisieren" (one entry) or "Ansehen" (several), and "Verstanden" (the same word as every
+acknowledgement of the ignore list). Off, the question of 2026-11-30
+comes back. Turning it on answers the open findings at once. A finding the ignore file covers is
+never asked or excluded on its own: the file decides, and an exclusion the file makes needless
+is dropped. A full list of exclusions (1024) leaves findings open as questions.
+A finding in a directory that already syncs stays a question also with the setting on (finding
+M2): another device could otherwise put a `CACHEDIR.TAG` into a synced directory and take it off
+the sync on this device without anyone being asked. On the device that receives such a tag
+nothing happens at all: a signal that came from the sync is never a finding (amendment of
+2026-11-30, "a signal from another device is no signal"); only the device where the tag appeared
+on disk asks (tested in `tests/ignore_file.rs`). The setting is
+changed without a native confirmation: it only decides whether this device asks, and every
+exclusion is taken back in one click.
+
+### Editing
+
+"Ignorier-Liste bearbeiten" in the folder's menu calls `edit_ignore_file(folder_id)`. The window
+names only the folder; the shell resolves its root from the engine's snapshot, makes the file
+with the defaults when it is missing (never replacing one), and opens it only when it is a regular
+file right at the root: no link, no reparse point, no directory, nothing that resolves elsewhere,
+and on Linux and macOS not executable (an opener may offer to run a script). The same check runs
+once more right before the editor starts (`ignore_list::recheck`, finding N3), so a file swapped
+in between is not opened. No platform opener picks a program for the file itself (finding N2/N3):
+
+- **Windows:** the program registered for `.txt` (`AssocQueryStringW` with
+  `ASSOCSTR_EXECUTABLE`), started with the file as its argument, when it is an existing `.exe`;
+  otherwise, and when that start fails, `%SystemRoot%\System32\notepad.exe`, also as an argv.
+  On the development machine the lookup names the packaged Notepad under `WindowsApps`
+  (Windows 11, `the_registered_text_editor_is_found`).
+- **Linux:** `xdg-mime query default text/plain`, then `gio launch <desktop file> <path>`, both
+  as argument lists; the desktop file is looked for in `XDG_DATA_HOME` and `XDG_DATA_DIRS` and
+  must be a plain `.desktop` name. Without a text editor only the folder opens.
+- **macOS:** `open -t`, which opens in the default text editor.
+
+No plugin permission for the window. A hint below the list says that the file applies as soon as
+it is saved.
+
+### Performance
+
+Measured with `crates/hangar-drive-sync/tests/perf_paths.rs`,
+`measure_ignored_items_with_the_ignore_file` (release build, Windows, 162,200 items, three runs):
+`ignored_items`, which the planner runs several times a round, took 16 to 17 ms without the file
+and 22 to 24 ms with the defaults; with a pattern on a path and a `!` line 88 to 90 ms. The first
+build through the matcher's case-insensitive mode took 828 to 1243 ms: that mode compiles every
+pattern to a regular expression. Patterns and names are lowered instead, a pattern that is one
+plain name is looked up in a set, a pattern without a `/` is matched against the name alone, and
+only a file with a pattern on a path or a `!` line is walked from the root down with whole paths.
+For scale: the planner itself takes about 600 ms on 160,000 items
+(`measure_the_planner_on_large_trees`).
+
+### Older versions
+
+A device on a version before 0.2.3 does not know the file. It syncs the file like any other and
+everything the file names: it uploads its own `node_modules` and downloads what the server holds
+there. Newer devices are not harmed by that (they carry the entries over unchanged), but the
+security gain of the file holds only once every device of the account runs 0.2.3 or later.
+
+### Tests
+
+`crates/hangar-drive-sync/tests/ignore_file.rs` (both devices share one file; a deleted file stays
+deleted also after a restart; a file that is there is never replaced; an existing folder gets it
+once and the server keeps what it has; what the file matches never comes down; a rule taken back
+syncs the entries again; the file itself always syncs; deletes below ignored or excluded
+directories never ask; quiet exclusions; an open question the file covers goes away; a held
+delete the file now covers is no question any more; a directory the file covers is never
+excluded on its own; a file that comes down holds in the same round; a synced directory with a
+new cache tag stays a question; a foreign rule that takes much off the sync waits, survives a
+restart, ignores a stale answer and is kept by writing the old text back; a held rule the person
+takes over holds; a small foreign change is named with its device and a rule for everything
+waits; a second change within a minute waits; a foreign rule that takes no file now is never
+silent; foreign changes in pieces wait once they add up; a held change gives way to newer
+versions and to the person's own; a large foreign change waits at once also within the minute;
+a newer version that waits for its minute replaces a held one; a held change stays held when
+only the file is written again, also after a restart; a held change survives a failed read and
+a file missing for a moment), `tests/engine.rs` (quiet
+exclusions named once), `tests/engine_budget.rs` (a plan begun under old rules is not taken
+under new ones; a scan kept under old rules starts again),
+unit tests in `ignore_file.rs` (rules, bounds, linear time, which text holds, both walks agree),
+`folder/ignore.rs` (counts of a change in both trees, practically everything), `folder.rs`
+(renames and parks
+by the kind on disk), `src-tauri/src/ignore_list.rs` (made, kept, directory and link refused,
+executable refused on Unix, checked again before the start), `platform.rs` (the opener's argv,
+desktop entry names and their order, the Notepad fallback), `commands.rs` (the native question
+before applying a held change), and vitest for the banners, the menu, the setting and the
+command names. Each fix of the review has a test that fails without it (checked by undoing the
+fix).
+
+### Open points
+
+- **Nested files** (`sub/.hangarignore`) are not read; a later version may add them.
+- **"Remove from the server"** for what a rule matches is not offered: the server keeps it until a
+  device without the rule deletes it, by design of decision 3 (nothing on the server is touched).
+- `[UNVERIFIED]` whether a packaged editor's program under `WindowsApps` always starts when
+  called directly; a refused start takes the Notepad fallback, which was not tried by hand.
+- `[UNVERIFIED]` whether `gio` is installed on every Linux desktop that has `xdg-mime`; without
+  it the start fails with an error in the window instead of opening the folder.
+- **Counts of a held change** are taken against this device's synced and local trees; a device
+  that is far behind may count fewer files than another one.
+- **A download and an own edit in the same moment:** the first read after the apply stands for
+  the download, so an edit that lands before that read counts as the other device's change
+  (it may then wait for the person instead of holding at once). With the text stored, a restart
+  no longer adds to this.
+- **Performance** of a file with path patterns on very large folders: 90 ms per walk at 160,000
+  items; measure again when a real folder of that size uses one.
 
 ## Amendment 2026-12-05: uploads longer than a day
 

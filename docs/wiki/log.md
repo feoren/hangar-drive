@@ -383,3 +383,6 @@ copy table).
 
 ## [2026-12-05] update | Uploads longer than a day
 An upload no commit names was deleted 24 hours after its own upload, so a single file whose upload took longer than a day never finished (slow connections, and every file above half the quota at the default device budget). Now it stays while its device keeps storing uploads, named or not, up to HANGAR_DRIVE_PENDING_UPLOAD_DAYS (default 7, 1 to 365) after its own upload; a device that stores nothing for 25 hours, the budget's rolling day plus an hour, loses them. The largest single file is about min(Q, M x device budget), with a warning at start below the quota; the disk bound becomes B x (W + M). Pages: [[0001-foundation]].
+
+## [2026-12-05] decision | ADR 0001 amendment: ignore file per folder
+A folder gets one rule set for the whole account: a .hangarignore file at its root, written like a .gitignore and synced with the folder, so a rule written on one device holds on every device. Well-known generated folders are excluded quietly by default, switchable per device. Kept scans and plans are keyed by a counter of rule changes, and the rules' digest is part of the exclusion fingerprint. Pages: [[0001-foundation]], [[ux-concept]].

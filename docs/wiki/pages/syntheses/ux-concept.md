@@ -1,10 +1,10 @@
 ---
 title: UX concept of the desktop app
 type: synthesis
-tags: [ux, ui, onboarding, tray, conflicts, restore, devices, settings, accessibility, i18n, plurals, re-anchor]
+tags: [ux, ui, onboarding, tray, conflicts, restore, devices, settings, accessibility, i18n, plurals, re-anchor, ignore-list]
 sources: ["[[threat-model-and-crypto-design]]", "[[sync-prior-art-research]]", "[[recycle-bin-measurement]]"]
 created: 2026-11-26
-updated: 2026-12-04
+updated: 2026-12-05
 ---
 
 # UX concept of the desktop app
@@ -3335,6 +3335,76 @@ engine finds, holds and decides.
 
 - **Mock scenarios:** "Generated directories found" (`generated`), "Many generated directories
   found" (`generatedMany`) and "Directories excluded on this device" (`excluded`).
+
+## Ignore list and quiet exclusions (2026-12-04)
+
+[Design, owner 2026-12-04] Rules and reasons in [[0001-foundation]], amendment "ignore file per
+folder". The person never meets a pattern unless they open the list; the defaults cover the
+build output that used to bring two questions.
+
+- **The ignore list.** Every folder has `.hangarignore` at its root, made with the defaults when
+  the folder is added (and once for folders from before). The row menu has "Ignorier-Liste
+  bearbeiten" (before "Auf diesem Gerät nicht mehr synchronisieren"): it opens the file in the
+  system's text editor and shows a calm hint below the list for 15 seconds ("Die Ignorier-Liste
+  ist in deinem Texteditor offen. Was zu einer Zeile passt, synchronisiert keines deiner Geräte;
+  was schon auf dem Server liegt, bleibt dort. Sobald du speicherst, gilt sie."). No editor
+  inside the app, no confirmation: a rule deletes nothing, and the file is synced like any
+  other, so "Frühere Versionen" brings an old version back. The name "Ignorier-Liste" (en
+  "ignore list") is used everywhere; the file name appears only in the file and the release
+  notes.
+- **Quiet exclusions.** With the setting on (default), a generated directory found on this device
+  that never synced is excluded without the question of 2026-11-30 (one that already syncs
+  stays a question, security review M2), and one calm banner per folder says so
+  (`generatedExcluded`, info tone, quiet in the tray): the title "{count} erzeugte Ordner in
+  „{folder}“ ausgenommen" (plural forms per language), one sentence that names up to three
+  ("Auf diesem Gerät nicht synchronisiert:
+  {names}. Programme legen sie bei Bedarf neu an. Auf deinen anderen Geräten und auf dem Server
+  bleibt alles, wie es ist."; from the fourth on "…, darunter {names}. …"), "Verstanden", and "Wieder
+  synchronisieren" for one directory or "Ansehen" (the list "Auf diesem Gerät ausgenommen") for
+  several. "Verstanden" only closes the banner; the exclusions stay in the list. Every
+  acknowledgement of the ignore list uses the same word (12 languages, `generatedExcluded.ok`
+  equals `ignoreChanged.ok`).
+- **The setting.** "Erzeugte Ordner automatisch ausnehmen" with the help line "Etwa node_modules
+  oder Python-Umgebungen, nur auf diesem Gerät. Aus: Du wirst jedes Mal gefragt." Off brings the
+  question back; on answers the open questions at once.
+- **Texts** (`src/i18n.ts`, 12 languages): `folder.menu.ignoreFile`, `ignoreFile.hint`,
+  `generatedExcluded.title`, `generatedExcluded.body`, `generatedExcluded.bodyMany`,
+  `generatedExcluded.ok`, `settings.autoExcludeGenerated`, `settings.autoExcludeGeneratedHelp`;
+  the buttons reuse `excluded.include` and `generated.view`.
+
+| Key | Deutsch | English |
+| --- | --- | --- |
+| `folder.menu.ignoreFile` | Ignorier-Liste bearbeiten | Edit ignore list |
+| `generatedExcluded.title` | {count} erzeugte Ordner in „{folder}“ ausgenommen | {count} generated folders in “{folder}” excluded |
+| `generatedExcluded.ok` | Verstanden | Got it |
+| `settings.autoExcludeGenerated` | Erzeugte Ordner automatisch ausnehmen | Exclude generated folders automatically |
+
+- **A changed list is named** (security review M1). When the rules in effect take synced files
+  off the sync or bring ignored ones back, a calm banner says so (`ignoreChanged`, info tone):
+  "Ignorier-Liste von „{folder}“ geändert", then "{count} Dateien werden ab jetzt nicht mehr
+  synchronisiert; was auf dem Server liegt, bleibt dort.", "{count} Dateien werden wieder
+  synchronisiert. Wo sich zwei Fassungen unterscheiden, bleiben beide erhalten." and
+  "Geändert auf „{device}“." where one device is known. A change of another device that takes
+  no file now says "Für Dateien, die es schon gibt, ändert sich nichts. Neue Dateien, die zur
+  Liste passen, werden nicht synchronisiert." (`ignoreChanged.rules`, review R1). Buttons "Verstanden" (primary,
+  acknowledges) and "Ignorier-Liste öffnen". The folder row shows no count of ignored entries:
+  it would have to count again on every snapshot, and the banner already names the numbers.
+- **A large change from another device waits** (`ignoreHeld`, attention tone, before the
+  removed-heads banner in priority): "Neue Ignorier-Liste für „{folder}“ wartet", "Damit würden
+  {count} Dateien auf diesem Gerät nicht mehr synchronisiert. Bis du entscheidest, gilt die
+  bisherige Liste." (or "praktisch nichts in diesem Ordner mehr" for a pattern for everything), and the
+  device with the date it joined. Buttons "Bisherige behalten" (primary, loses nothing: the old
+  list goes back into the file for every device), "Übernehmen" (asks natively first:
+  "Neue Ignorier-Liste für „{folder}“ übernehmen?" with the number and "Was auf dem Server
+  liegt, bleibt dort.") and "Ignorier-Liste öffnen". A result line follows each answer.
+- **Texts of the change** (12 languages, plural forms where a count is named):
+  `ignoreChanged.title`, `.ignored`, `.freed`, `.device`, `.rules`, `.open`, `.ok`; `ignoreHeld.title`,
+  `.body`, `.everything`, `.keep`, `.accept`, `.kept`, `.accepted`, and for the native question
+  `.ask`, `.askBody`, `.askEverything`, `.confirm`.
+- **Mock scenarios:** "Generated directories excluded without a question" (`generatedExcluded`),
+  "Another device changed the ignore list" (`ignoreChanged`), "Another device changed the
+  ignore list for new files" (`ignoreChangedRules`), "A new ignore list waits for a decision"
+  (`ignoreHeld`).
 
 ## Preparation progress and the folder status icon (2026-11-30)
 
