@@ -107,6 +107,15 @@ pub enum EntryType {
     Other,
 }
 
+/// The identity of a directory on disk: the volume and the ID of the directory on it (Windows:
+/// the volume serial number and the 128-bit `FILE_ID_INFO`; Unix: device and inode). Two handles
+/// name the same directory exactly when their identities are equal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DirIdentity {
+    pub(crate) volume: u64,
+    pub(crate) id: u128,
+}
+
 /// Metadata of one entry, read without following links.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Stat {
@@ -259,6 +268,13 @@ pub trait FileSystem: Sync {
         executable: bool,
         expect: Expect,
     ) -> Result<(), FsError>;
+    /// The identity of the directory the root's handle was opened on when this root was made,
+    /// `None` where it is not known (the in-memory file system, or a volume without file IDs).
+    /// The notes folder's root is compared by it with the directory its checks ran on
+    /// ([`crate::roots::notes::NotesFolder::identity`]), without opening the path again.
+    fn root_identity(&self) -> Option<DirIdentity> {
+        None
+    }
     /// The tolerance for comparing modification times: 2 s on FAT and exFAT, else 0.
     fn mtime_tolerance_ms(&self) -> i64 {
         0

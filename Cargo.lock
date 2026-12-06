@@ -2092,11 +2092,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "hangar-drive-dirsec"
+version = "0.2.3"
+dependencies = [
+ "libc",
+ "thiserror 2.0.21",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "hangar-drive-local"
 version = "0.2.3"
 dependencies = [
  "dirs 7.0.0",
  "getrandom 0.4.3",
+ "hangar-drive-dirsec",
  "hangar-drive-local",
  "hangar-drive-protocol",
  "hmac",
@@ -2158,6 +2168,7 @@ dependencies = [
  "bytes",
  "dirs 7.0.0",
  "hangar-drive-crypto",
+ "hangar-drive-dirsec",
  "hangar-drive-protocol",
  "hangar-drive-server",
  "hangar-drive-sync",

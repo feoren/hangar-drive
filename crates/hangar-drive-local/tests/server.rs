@@ -895,3 +895,44 @@ fn a_flood_of_status_or_folder_requests_is_answered_busy_and_keeps_the_other_rou
         assert!(answer["events"].is_array(), "{answer}");
     }
 }
+
+/// Security review of step 4: the installed app's folder is shared with the web view's cache, so
+/// its rights are only read. A folder other users may write to (Windows: another principal with
+/// `FILE_ADD_FILE`; Unix: a group-writable mode) keeps the server off, and nothing is written.
+#[test]
+fn the_server_does_not_start_in_a_shared_folder_others_may_write_to() {
+    let dir = ScratchDir::new("shared-open-start");
+    let folder = dir.join("drive");
+    std::fs::create_dir_all(&folder).unwrap();
+    #[cfg(windows)]
+    {
+        // The scratch folder inherits Authenticated Users modify from the data drive (or not, on
+        // the system drive); INTERACTIVE with FILE_ADD_FILE opens it either way.
+        let status = std::process::Command::new("icacls")
+            .arg(&folder)
+            .args(["/grant", "*S-1-5-4:(WD)"])
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success(), "icacls");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o775)).unwrap();
+    }
+    let config = hangar_drive_local::ServerConfig {
+        dir: folder.clone(),
+        dir_kind: hangar_drive_local::files::DirKind::Shared,
+        app_version: common::APP_VERSION.to_owned(),
+    };
+    let started = hangar_drive_local::LocalServer::start(
+        config,
+        Arc::new(hangar_drive_local::fake::FakeDrive::new()),
+    );
+    assert!(
+        matches!(started, Err(hangar_drive_local::StartError::Endpoint(_))),
+        "{started:?}"
+    );
+    assert!(!folder.join(ENDPOINT_FILE).exists());
+}

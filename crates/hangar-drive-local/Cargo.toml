@@ -16,6 +16,10 @@ test-support = []
 [dependencies]
 # Folder profiles (`FolderProfile::from_name`) of `folders/request`. This repository, MIT.
 hangar-drive-protocol.workspace = true
+# The rule Drive's own data folder must pass before `endpoint.json` goes into it (security review
+# of step 4): owner and the write allow list of the DACL, owner and mode on Unix, the same rule the
+# levels of Hangar's notes folder pass in the sync crate. This repository, MIT.
+hangar-drive-dirsec.workspace = true
 # Request and answer bodies (JSON). MIT/Apache-2.0, see the workspace manifest.
 serde.workspace = true
 serde_json.workspace = true

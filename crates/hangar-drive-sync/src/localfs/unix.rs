@@ -85,6 +85,11 @@ impl Dir {
         self.0.as_fd()
     }
 
+    /// The identity of this directory, in the form of the notes folder's checks.
+    fn identity(&self) -> Option<crate::ports::DirIdentity> {
+        crate::roots::notes::identity_of(&self.0).ok()
+    }
+
     /// The directory `name` in this one, never through a link.
     fn open_dir(&self, name: &OsStr) -> Result<Dir, Errno> {
         rustix::fs::openat(self.fd(), name, dir_flags(), Mode::empty()).map(|fd| Dir(Arc::new(fd)))
@@ -528,6 +533,12 @@ pub(super) fn open_folder(
 
 /// `.hangar-drive/<parts>` below the root, created one level at a time with `mkdirat` and opened
 /// with `O_NOFOLLOW` (security review N5): a link at any level is refused, never followed.
+/// The identity of the root's directory, opened as the operations open it ([`Dir::open_root`]);
+/// `None` when it cannot be opened.
+pub(super) fn root_identity(root: &Path) -> Option<crate::ports::DirIdentity> {
+    Dir::open_root(root).ok()?.identity()
+}
+
 pub(super) fn reserved_dir(root: &Path, parts: &[&str]) -> Result<Folder, FsError> {
     let mut dir = Dir::open_root(root)?;
     let mut full = root.to_path_buf();

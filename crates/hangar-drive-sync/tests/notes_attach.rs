@@ -94,6 +94,8 @@ struct Rig {
     clock: ManualClock,
     /// Run once, right before the factory opens a root, then disarmed.
     before_open: BeforeOpen,
+    /// Run once, right after the factory opened a root, then disarmed.
+    after_open: BeforeOpen,
 }
 
 impl Rig {
@@ -110,6 +112,7 @@ impl Rig {
             keychain: SharedKeychain::default(),
             clock: ManualClock::at(1_795_651_200_000),
             before_open: Rc::default(),
+            after_open: Rc::default(),
         }
     }
 
@@ -125,6 +128,7 @@ impl Rig {
     fn start(&self, granted: bool) -> EngineCore {
         let server = Rc::clone(&self.shared);
         let hook = Rc::clone(&self.before_open);
+        let after = Rc::clone(&self.after_open);
         let ports = EnginePorts {
             store: Box::new(self.store.clone()),
             keychain: Box::new(self.keychain.clone()),
@@ -135,6 +139,9 @@ impl Rig {
                     run();
                 }
                 let fs = LocalFs::new(path)?;
+                if let Some(run) = after.borrow_mut().take() {
+                    run();
+                }
                 Ok((Box::new(fs) as Box<dyn FileSystem>, None))
             }),
             server: Box::new(move |config, identity| {
@@ -495,4 +502,51 @@ fn a_level_swapped_for_a_link_at_start_never_becomes_the_root() {
             "{status:?}"
         );
     }
+}
+
+/// N-1 of the security review, the rest: `notes` itself is not held by the checked handle (it is
+/// opened with `FILE_SHARE_DELETE`; on Unix nothing is held). Swapped for another plain folder
+/// right before the root opens and swapped back right after, a second open of the path would find
+/// the checked folder again. The identity of the root's own handle is compared instead, so the
+/// root opened on the other folder is refused.
+#[test]
+fn notes_swapped_for_another_folder_around_the_open_never_becomes_the_root() {
+    let rig = Rig::new("attach-swap-notes");
+    rig.make_notes_folder();
+    let mut engine = rig.account();
+    rig.set_minimum(Some(GATE));
+    let other = rig.dir.join("other-notes");
+    std::fs::create_dir_all(&other).unwrap();
+    let notes = rig.notes_dir();
+    let moved = rig.base.join(APP_DIR).join("notes.moved");
+    let swapped: Swapped = Rc::default();
+    let (n, m, o, done) = (
+        notes.clone(),
+        moved.clone(),
+        other.clone(),
+        Rc::clone(&swapped),
+    );
+    *rig.before_open.borrow_mut() = Some(Box::new(move || {
+        let renamed = std::fs::rename(&n, &m).is_ok() && std::fs::rename(&o, &n).is_ok();
+        done.set(Some(renamed));
+    }));
+    let (n, m, o) = (notes.clone(), moved.clone(), other.clone());
+    *rig.after_open.borrow_mut() = Some(Box::new(move || {
+        std::fs::rename(&n, &o).unwrap();
+        std::fs::rename(&m, &n).unwrap();
+    }));
+
+    let result = engine.attach_notes_folder();
+    assert_eq!(
+        swapped.get(),
+        Some(true),
+        "notes itself can be renamed while the checked handle is open"
+    );
+    assert!(notes.is_dir() && other.is_dir(), "swapped back");
+    assert!(
+        matches!(result, Err(SyncError::Fs(_))),
+        "the root on the other folder is refused: {result:?}"
+    );
+    assert_eq!(engine.notes_root_id(), None);
+    assert!(engine.snapshot().folders.is_empty());
 }

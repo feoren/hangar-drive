@@ -48,7 +48,7 @@ ENV CARGO_PROFILE_RELEASE_LTO=fat \
 # 1. Dependencies alone, from the manifests and the lock file: this layer is rebuilt only when
 # they change, not on every change to the server's own code. Every workspace member needs its
 # manifest and a target for Cargo to read the workspace; only the server and the two crates it
-# uses are compiled, and the app (src-tauri), the sync crate and the local crate never enter the
+# uses are compiled, and the app (src-tauri), the sync, local and dirsec crates never enter the
 # build context with their sources (.dockerignore), so a change there leaves the image's cache
 # alone.
 COPY Cargo.toml Cargo.lock ./
@@ -56,10 +56,12 @@ COPY crates/hangar-drive-protocol/Cargo.toml crates/hangar-drive-protocol/
 COPY crates/hangar-drive-crypto/Cargo.toml crates/hangar-drive-crypto/
 COPY crates/hangar-drive-sync/Cargo.toml crates/hangar-drive-sync/
 COPY crates/hangar-drive-local/Cargo.toml crates/hangar-drive-local/
+COPY crates/hangar-drive-dirsec/Cargo.toml crates/hangar-drive-dirsec/
 COPY server/Cargo.toml server/
 COPY src-tauri/Cargo.toml src-tauri/
 RUN for crate in crates/hangar-drive-protocol crates/hangar-drive-crypto \
-        crates/hangar-drive-sync crates/hangar-drive-local server src-tauri; do \
+        crates/hangar-drive-sync crates/hangar-drive-local crates/hangar-drive-dirsec server \
+        src-tauri; do \
       mkdir -p "$crate/src" && : > "$crate/src/lib.rs"; \
     done \
  && echo 'fn main() {}' > server/src/main.rs \

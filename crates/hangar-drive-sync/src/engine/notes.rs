@@ -6,8 +6,9 @@
 //! [`EngineCore::detach_notes_folder`] and [`EngineCore::delete_folder_everywhere`] end in).
 //!
 //! The root opens only at a folder that passed the check, and that check ran on handles that stay
-//! open until the root is open; afterwards the path the root was opened by is compared with the
-//! checked handle once more ([`crate::roots::notes::NotesFolder::is_at`]).
+//! open until the root is open; afterwards the directory the root's handle was opened on is
+//! compared with the checked one ([`crate::ports::FileSystem::root_identity`],
+//! [`crate::roots::notes::NotesFolder::identity`]).
 
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -105,12 +106,14 @@ impl EngineCore {
     }
 
     /// Opens the notes root at a folder that passed the check: the sync root is made from the
-    /// checked path, then its path is compared with the checked handle once more, so a level
-    /// swapped for a junction between the check and the open (the root opens by path) is
-    /// caught here and the root is refused.
+    /// checked path, then the identity of the directory its handle was opened on is compared
+    /// with the checked handle's, so a level (or `notes` itself) swapped between the check and
+    /// the open (the root opens by path) is caught here and the root is refused. The path is not
+    /// opened a second time for the comparison, so a swap back right after the open passes
+    /// nothing. A root that tells no identity is refused as well.
     fn open_notes_root(&self, checked: &NotesFolder) -> Result<OpenedRoot, FsError> {
         let opened = (self.ports.fs)(checked.path())?;
-        if checked.is_at(checked.path()) {
+        if opened.0.root_identity() == Some(checked.identity()) {
             Ok(opened)
         } else {
             Err(FsError::Changed)
@@ -185,10 +188,11 @@ impl EngineCore {
             None => self.create_notes_folder()?,
         };
         // Creating the folder talks to the server, which can take long. The folder is checked
-        // again right before it opens and must be the very directory the first check saw: the
-        // handle of the first check does not hold the levels in place (it is opened with
-        // `FILE_SHARE_DELETE`, so any of them can be renamed or replaced meanwhile), the
-        // comparison of identities finds out.
+        // again right before it opens and must be the very directory the first check saw. On
+        // Windows the open handle of the first check keeps the levels above `notes` in place (a
+        // folder with an open handle below it cannot be renamed), but not `notes` itself: it is
+        // opened with `FILE_SHARE_DELETE`, so it can be renamed or replaced meanwhile. On Unix
+        // nothing holds any level. The comparison of identities finds out either way.
         let second = match self.notes_check() {
             NotesRoot::Ok(folder) => folder,
             _ => return Err(SyncError::Invalid("the notes folder is not usable")),

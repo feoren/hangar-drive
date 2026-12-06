@@ -512,6 +512,36 @@ mod tests {
         }
     }
 
+    /// Runs `icacls` on `path` with `args` (an argv array) and asserts success.
+    #[cfg(windows)]
+    fn icacls(path: &Path, args: &[&str]) {
+        let status = std::process::Command::new("icacls")
+            .arg(path)
+            .args(args)
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success(), "icacls {args:?}");
+    }
+
+    /// Gives `path` a protected DACL for SYSTEM and this user, inherited by what it holds, as the
+    /// profile gives `%LOCALAPPDATA%`. The scratch folder itself inherits wider rights (a data
+    /// drive grants Authenticated Users modify), which the shared kind refuses.
+    #[cfg(windows)]
+    fn make_private(path: &Path) {
+        let sid = platform::current_user_sid().unwrap();
+        icacls(
+            path,
+            &[
+                "/inheritance:r",
+                "/grant:r",
+                &format!("*{sid}:(OI)(CI)F"),
+                "/grant:r",
+                "*S-1-5-18:(OI)(CI)F",
+            ],
+        );
+    }
+
     /// The folder of the installed app also holds the web view's cache: a DACL set there would be
     /// propagated over it. The shared kind leaves the rights of the folder and of what lies in it
     /// as they are; the exclusive kind sets them.
@@ -522,6 +552,7 @@ mod tests {
         let folder = dir.join("drive");
         let cache = folder.join("EBWebView").join("Default");
         fs::create_dir_all(&cache).unwrap();
+        make_private(&folder);
         let before = (
             platform::dacl_sddl(&folder).unwrap(),
             platform::dacl_sddl(&cache).unwrap(),
@@ -555,6 +586,86 @@ mod tests {
             format!("D:AI(A;OICIID;FA;;;SY)(A;OICIID;FA;;;{sid})"),
             "{child}"
         );
+    }
+
+    /// Security review of step 4: another principal that may add a file to the shared folder or
+    /// delete what it holds could plant or swap `endpoint.json`. Such a folder is refused, its
+    /// DACL is only read (never set, so nothing is propagated over the web view's cache), and no
+    /// file is written into it. Read access for others is fine, as are the principals of the
+    /// allow list.
+    #[cfg(windows)]
+    #[test]
+    fn a_shared_folder_others_may_write_to_is_refused_and_left_as_it_is() {
+        let dir = ScratchDir::new("shared-open");
+        let token = Token::generate().unwrap();
+        // `WD` is FILE_ADD_FILE on a folder, `DC` FILE_DELETE_CHILD; S-1-5-4 is INTERACTIVE,
+        // S-1-5-11 Authenticated Users.
+        for (name, grant) in [
+            ("add-file", "*S-1-5-4:(WD)"),
+            ("delete-child", "*S-1-5-11:(DC)"),
+            ("inherited-modify", "*S-1-5-11:(OI)(CI)M"),
+        ] {
+            let folder = dir.join(name);
+            fs::create_dir_all(folder.join("EBWebView")).unwrap();
+            make_private(&folder);
+            icacls(&folder, &["/grant", grant]);
+            let before = platform::dacl_sddl(&folder).unwrap();
+            let error = prepare_shared_dir(&folder).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{name}");
+            assert!(
+                write_endpoint(&folder, DirKind::Shared, 1, 2, &token).is_err(),
+                "{name}"
+            );
+            assert!(!folder.join(ENDPOINT_FILE).exists(), "{name}");
+            assert_eq!(platform::dacl_sddl(&folder).unwrap(), before, "{name}");
+        }
+        // Read for others and full access for Administrators pass.
+        let fine = dir.join("fine");
+        fs::create_dir_all(&fine).unwrap();
+        make_private(&fine);
+        icacls(
+            &fine,
+            &[
+                "/grant",
+                "*S-1-5-11:(OI)(CI)RX",
+                "/grant",
+                "*S-1-5-32-544:(OI)(CI)F",
+            ],
+        );
+        prepare_shared_dir(&fine).unwrap();
+        write_endpoint(&fine, DirKind::Shared, 1, 2, &token).unwrap();
+    }
+
+    /// The same rule on Unix: a shared folder the group or others may write to is refused and
+    /// keeps its mode; one they may only read and enter passes and is not narrowed.
+    #[cfg(unix)]
+    #[test]
+    fn a_shared_folder_others_may_write_to_is_refused_and_keeps_its_mode() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = ScratchDir::new("shared-mode");
+        let token = Token::generate().unwrap();
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        for open in [0o775, 0o757, 0o777, 0o730] {
+            let folder = dir.join(format!("open-{open:o}"));
+            fs::create_dir(&folder).unwrap();
+            fs::set_permissions(&folder, fs::Permissions::from_mode(open)).unwrap();
+            let error = prepare_shared_dir(&folder).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{open:o}");
+            assert!(write_endpoint(&folder, DirKind::Shared, 1, 2, &token).is_err());
+            assert!(!folder.join(ENDPOINT_FILE).exists());
+            assert_eq!(mode(&folder), open, "never changed");
+        }
+        let fine = dir.join("fine");
+        fs::create_dir(&fine).unwrap();
+        fs::set_permissions(&fine, fs::Permissions::from_mode(0o755)).unwrap();
+        prepare_shared_dir(&fine).unwrap();
+        write_endpoint(&fine, DirKind::Shared, 1, 2, &token).unwrap();
+        assert_eq!(mode(&fine), 0o755, "read, never set");
+        assert_eq!(mode(&fine.join(ENDPOINT_FILE)), 0o600);
+        // A folder made by the check itself is 0700 and passes.
+        let made = dir.join("made").join("drive");
+        prepare_shared_dir(&made).unwrap();
+        assert_eq!(mode(&made), 0o700);
     }
 
     /// Security review N-3: a link in the place of the folder is refused and receives nothing:

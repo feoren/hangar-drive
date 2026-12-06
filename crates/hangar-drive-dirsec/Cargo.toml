@@ -1,0 +1,31 @@
+[package]
+name = "hangar-drive-dirsec"
+version = "0.2.3"
+description = "Whether a folder opened as a handle is a plain folder of this user that nobody else may write to: owner and write allow list of a Windows DACL, owner and mode on Unix"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# One rule for two places that must judge a folder alike (security review of step 4): the levels
+# of Hangar's notes folder in the sync crate (ADR 0003, section 5) and Drive's own folder in the
+# local data, where the local contract crate writes `install.json` and `endpoint.json`. Neither
+# of those crates may depend on the other, and the rule reads a Windows DACL with unsafe code
+# that should exist once, so it lives here on its own.
+
+[dependencies]
+# Error type (project rule). MIT/Apache-2.0, see the workspace manifest.
+thiserror.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# The attributes of the open handle (`GetFileInformationByHandleEx`), its owner and DACL
+# (`GetKernelObjectSecurity`, `GetSecurityDescriptorOwner`, `GetSecurityDescriptorDacl`,
+# `GetAce`), the well-known SIDs (`IsWellKnownSid`) and the token's user (`OpenProcessToken`,
+# `GetTokenInformation`). Bindings only, MIT OR Apache-2.0, Microsoft; already in the tree at this
+# version through Tauri, the sync crate and the local contract crate, with these features.
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Threading"] }
+
+[target.'cfg(unix)'.dependencies]
+# `fstat` on the open descriptor and `geteuid`. MIT OR Apache-2.0, the Rust project; already in
+# the tree through the sync crate, the local contract crate and others.
+libc = "0.2"

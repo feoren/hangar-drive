@@ -1,7 +1,7 @@
 # Allowlist: only what the server image is built from enters the build context. Everything else
 # (local configuration, build output, node_modules, documentation) stays out. Of the app and the
-# sync and local crates only the manifests come in, which Cargo needs to read the workspace: a
-# change to their code does not touch the image's build cache (server/Dockerfile).
+# sync, local and dirsec crates only the manifests come in, which Cargo needs to read the
+# workspace: a change to their code does not touch the image's build cache (server/Dockerfile).
 *
 !Cargo.toml
 !Cargo.lock
@@ -14,6 +14,7 @@
 !crates/hangar-drive-crypto/src/
 !crates/hangar-drive-sync/Cargo.toml
 !crates/hangar-drive-local/Cargo.toml
+!crates/hangar-drive-dirsec/Cargo.toml
 !server/Cargo.toml
 !server/src/
 !server/migrations/

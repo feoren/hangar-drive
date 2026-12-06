@@ -9,6 +9,7 @@ members = [
     "crates/hangar-drive-crypto",
     "crates/hangar-drive-sync",
     "crates/hangar-drive-local",
+    "crates/hangar-drive-dirsec",
     "server",
 ]
 # The fuzz targets need nightly and cargo-fuzz; they are a package of their own.
@@ -25,6 +26,7 @@ license = "MIT"
 [workspace.dependencies]
 hangar-drive-protocol = { path = "crates/hangar-drive-protocol" }
 hangar-drive-crypto = { path = "crates/hangar-drive-crypto" }
+hangar-drive-dirsec = { path = "crates/hangar-drive-dirsec" }
 # Wire types (JSON). MIT/Apache-2.0, the de facto standard, maintained by serde-rs; already in
 # the app's tree through Tauri.
 serde = { version = "1", features = ["derive"] }

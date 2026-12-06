@@ -18,6 +18,10 @@ test-support = []
 hangar-drive-protocol.workspace = true
 # Objects, commits, the verified chain, the device log, epochs and key rings. This repository, MIT.
 hangar-drive-crypto.workspace = true
+# The rule each level of Hangar's notes folder must pass (owner and the write allow list of the
+# DACL, owner and mode on Unix; ADR 0003, section 5), shared with the local contract crate,
+# which judges Drive's own data folder by it. This repository, MIT.
+hangar-drive-dirsec.workspace = true
 # Error types of every module (project rule). MIT/Apache-2.0, see the workspace manifest.
 thiserror.workspace = true
 # The public API's types are JSON for the app's window, and the server API is JSON.
@@ -107,10 +111,7 @@ dirs = "7"
 # Microsoft for user mode and exported by ntdll. MIT OR Apache-2.0, Microsoft; already in the tree
 # through Tauri and notify, the same version, so only features are added. (The NTFS file IDs come
 # from GetFileInformationByHandleEx here as well, so the `file-id` crate is not needed.)
-# `Win32_System_Threading` for OpenProcessToken and GetCurrentProcess: the root exception of
-# Hangar Note's notes folder compares each folder's owner with the token's user (ADR 0003,
-# section 5, `src/roots/notes.rs`). A feature of the same crate, no new crate.
-windows-sys = { version = "0.61", features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Registry", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Registry"] }
 # The recycle bin for files that other devices deleted (security review M2): `IFileOperation`
 # with `FOFX_RECYCLEONDELETE` is the shell's own way to recycle, the one Explorer uses, and it
 # reports per item whether the item went to the recycle bin, so a drive without one is detected

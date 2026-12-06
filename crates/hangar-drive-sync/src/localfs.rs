@@ -69,8 +69,8 @@ use hangar_drive_protocol::name::check_name;
 
 use crate::names::{conflict_copy_name, date_label, LabelWords};
 use crate::ports::{
-    DirLister, EntryType, Expect, FileSystem, FsError, ListEntry, OpenFile, PartialCheck,
-    PartialFile, ScopeHold, ScopeLockError, Stat,
+    DirIdentity, DirLister, EntryType, Expect, FileSystem, FsError, ListEntry, OpenFile,
+    PartialCheck, PartialFile, ScopeHold, ScopeLockError, Stat,
 };
 use crate::trash::{Trashed, QUARANTINE_DIR};
 
@@ -149,6 +149,9 @@ pub struct LocalFs {
     /// How long [`FileSystem::lock_scope`] waits for another program
     /// ([`crate::scope_lock::LOCK_WAIT`]; shorter in tests).
     scope_lock_wait: Duration,
+    /// The identity of the root's directory when the root was made, read on the handle the
+    /// root was opened by ([`FileSystem::root_identity`]).
+    root_identity: Option<DirIdentity>,
     /// File IDs of directories below the root as the index knows them (L1). The map sits in an
     /// `Arc` of its own, so every operation takes a snapshot by cloning that `Arc` under the
     /// lock (O(1)) instead of copying the whole map; the rare writers copy on write
@@ -258,9 +261,11 @@ impl LocalFs {
         }
         let root = fs::canonicalize(root).map_err(|e| io_error(&e))?;
         let tolerance_ms = volume_tolerance_ms(&root);
+        let root_identity = plat::root_identity(&root);
         let me = Self {
             root,
             tolerance_ms,
+            root_identity,
             scope_lock_wait: crate::scope_lock::LOCK_WAIT,
             dirs: Arc::new(Mutex::new(Arc::new(BTreeMap::new()))),
         };
@@ -816,6 +821,10 @@ fn volume_is_fat(path: &Path) -> bool {
 }
 
 impl FileSystem for LocalFs {
+    fn root_identity(&self) -> Option<DirIdentity> {
+        self.root_identity
+    }
+
     fn stat(&self, path: &[String]) -> Result<Option<Stat>, FsError> {
         if path.is_empty() {
             return self.folder(path)?.stat();

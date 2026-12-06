@@ -140,6 +140,11 @@ impl Dir {
         self.0.as_handle()
     }
 
+    /// The identity of this directory, in the form of the notes folder's checks.
+    fn identity(&self) -> Option<crate::ports::DirIdentity> {
+        crate::roots::notes::identity_of(&self.0).ok()
+    }
+
     /// The directory `name` in this one, opened as itself. `Ok(None)` when it does not exist; a
     /// reparse point or a file in its place is [`FsError::Changed`].
     fn open_dir(&self, name: &OsStr, share: Share) -> Result<Option<(Dir, Info)>, FsError> {
@@ -746,6 +751,12 @@ pub(super) fn pin(
 /// `.hangar-drive/<parts>` below the root, each level created or opened in one step relative to
 /// the one above (`FILE_OPEN_IF | FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT`, security review
 /// N5): a junction or link at any level is opened as itself and refused, never followed.
+/// The identity of the root's directory, opened as the operations open it ([`Dir::open_root`]);
+/// `None` when it cannot be opened or tells no file ID.
+pub(super) fn root_identity(root: &Path) -> Option<crate::ports::DirIdentity> {
+    Dir::open_root(root, Share::All).ok()?.identity()
+}
+
 pub(super) fn reserved_dir(root: &Path, parts: &[&str]) -> Result<Folder, FsError> {
     let refused = || FsError::CannotSync("the reserved directory is not a plain directory".into());
     let mut dir = Dir::open_root(root, Share::All)?;
