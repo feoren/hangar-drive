@@ -254,6 +254,30 @@ describe("tauri backend", () => {
     expect(forced.calls[0]?.command).toBe("reset_device_discarding_recovery");
   });
 
+  // Folders a newer app version set up: the names as the engine writes them (serde tag "kind",
+  // camelCase); a wrong shape is refused instead of showing an empty banner.
+  it("decodes the folders that need a newer version", async () => {
+    for (const scenario of ["foldersNeedUpdate", "foldersNeedUpdateMany"] as const) {
+      const state = await new MockBackend({ scenario }).getSnapshot();
+      const bridge = backendWith({ get_snapshot: JSON.parse(JSON.stringify(state)) });
+      await expect(bridge.backend.getSnapshot()).resolves.toEqual(state);
+    }
+    const snapshot = await new MockBackend({ scenario: "upToDate" }).getSnapshot();
+    const warning = { kind: "foldersNeedUpdate", id: "foldersNeedUpdate", folders: ["Notes"] };
+    const decoded = await backendWith({
+      get_snapshot: { ...snapshot, warnings: [warning] },
+    }).backend.getSnapshot();
+    expect(decoded.warnings).toEqual([warning]);
+    for (const wrong of [
+      { ...warning, folders: "Notes" },
+      { ...warning, folders: [1] },
+    ]) {
+      await expect(
+        backendWith({ get_snapshot: { ...snapshot, warnings: [wrong] } }).backend.getSnapshot(),
+      ).rejects.toMatchObject({ code: "badResponse" });
+    }
+  });
+
   // A newer engine may add a banner this window does not know: the snapshot still arrives
   // (instead of an empty window), without that banner. A known kind of the wrong shape, an item
   // without a kind and a wrong list still fail.

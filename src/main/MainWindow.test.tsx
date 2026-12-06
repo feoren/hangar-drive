@@ -341,6 +341,8 @@ describe("banners", () => {
       ["Neuen Wiederherstellungscode erstellen"],
     ],
     ["foldersUnreadable", "Noch nicht erreichbar: Fotos und Musik", []],
+    ["foldersNeedUpdate", "Neuere Version nötig: Fotos", ["Jetzt aktualisieren"]],
+    ["foldersNeedUpdateMany", "Neuere Version nötig: Fotos und Musik", []],
     [
       "recoveryOldSheet",
       "Neues Wiederherstellungsblatt empfohlen",
@@ -692,6 +694,30 @@ describe("banners", () => {
       "Diese Ordner ließen sich nach der Wiederherstellung noch nicht öffnen. Sobald dein Server oder ein anderes Gerät sie liefert, sind sie von selbst wieder da.",
     );
     expect(shown?.textContent).not.toContain("Ordnerliste");
+  });
+
+  // Folders another device set up with a newer version wait here until the update; the banner
+  // says so in one sentence per case, offers the existing update and cannot be hidden.
+  it("names the folders that need a newer version and offers the update", async () => {
+    const { mock } = await renderApp("foldersNeedUpdate");
+    const shown = banner();
+    expect(shown?.className).toContain("banner-attention");
+    expect(shown?.getAttribute("role")).toBe("alert");
+    expect(shown?.textContent).toContain(
+      "Diesen Ordner kann erst eine neuere Version von Hangar Drive öffnen. Auf diesem Gerät ist er angehalten, bis du Hangar Drive aktualisierst. Alle anderen Ordner synchronisieren weiter.",
+    );
+    expect(document.body.textContent).toContain("Aktualisierung nötig");
+    await click("Jetzt aktualisieren");
+    expect(mock.calls).toContain("installUpdate");
+    expect(banner()?.textContent).toContain("Version 0.2.0 ist installiert.");
+  });
+
+  it("names several folders that need a newer version without an update button", async () => {
+    await renderApp("foldersNeedUpdateMany");
+    expect(banner()?.textContent).toContain(
+      "Diese Ordner kann erst eine neuere Version von Hangar Drive öffnen. Auf diesem Gerät sind sie angehalten, bis du Hangar Drive aktualisierst.",
+    );
+    expect(maybeButton("Jetzt aktualisieren")).toBeUndefined();
   });
 
   it("hides the started-over folder list on request", async () => {

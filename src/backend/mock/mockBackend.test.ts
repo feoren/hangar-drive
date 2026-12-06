@@ -22,6 +22,7 @@ describe("mock scenarios", () => {
       [
         "conflicts",
         "diskFull",
+        "foldersNeedUpdate",
         "foldersUnreadable",
         "generated",
         "generatedExcluded",

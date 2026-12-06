@@ -343,6 +343,17 @@ export type Warning =
       readonly folders: readonly string[];
       readonly folderList: boolean;
     }
+  /**
+   * Folders (by name, never empty) that another device set up with a newer version of the app:
+   * this one cannot open them yet. They stay stopped on this device (their status says
+   * `stopped`/`unknown`), every other folder syncs. Cannot be dismissed; it goes once the app is
+   * updated.
+   */
+  | {
+      readonly kind: "foldersNeedUpdate";
+      readonly id: string;
+      readonly folders: readonly string[];
+    }
   | {
       readonly kind: "suspect";
       readonly id: string;

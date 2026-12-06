@@ -35,6 +35,7 @@ const PRIORITY = [
   "olderState",
   "treeLimit",
   "missingFolder",
+  "foldersNeedUpdate",
   "noRecoveryCode",
   "quotaFull",
   "quota",
@@ -101,7 +102,8 @@ export function shownWarnings(snapshot: Snapshot, now: Millis): ShownWarning[] {
   const list: ShownWarning[] = snapshot.warnings.filter(
     (warning) =>
       (!("count" in warning) || warning.count > 0) &&
-      (warning.kind !== "foldersUnreadable" || warning.folders.length > 0 || warning.folderList),
+      (warning.kind !== "foldersUnreadable" || warning.folders.length > 0 || warning.folderList) &&
+      (warning.kind !== "foldersNeedUpdate" || warning.folders.length > 0),
   );
   const connection = snapshot.sync.connection;
   if (connection.kind === "serverSilent" && now - connection.since >= SERVER_SILENT_PROBLEM_MS) {

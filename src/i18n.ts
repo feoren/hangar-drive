@@ -296,6 +296,11 @@ const de = {
   "unreadable.list":
     "Die Liste deiner Ordner ließ sich nach der Wiederherstellung nicht lesen und wurde leer neu begonnen. Ordner, die dir fehlen, kannst du neu hinzufügen.",
   "unreadable.dismiss": "Ausblenden",
+  "needUpdate.title": "Neuere Version nötig: {folders}",
+  "needUpdate.bodyOne":
+    "Diesen Ordner kann erst eine neuere Version von {app} öffnen. Auf diesem Gerät ist er angehalten, bis du {app} aktualisierst. Alle anderen Ordner synchronisieren weiter.",
+  "needUpdate.bodyMany":
+    "Diese Ordner kann erst eine neuere Version von {app} öffnen. Auf diesem Gerät sind sie angehalten, bis du {app} aktualisierst. Alle anderen Ordner synchronisieren weiter.",
   "recover.restart": "Von vorn beginnen",
   "recover.cleanup.changed":
     "Die Geräte deines Kontos haben sich gerade geändert. Prüfe die Liste noch einmal.",
@@ -1558,6 +1563,11 @@ const en: Dictionary = {
   "unreadable.list":
     "The list of your folders could not be read after the recovery and was started empty. You can add any folders you miss again.",
   "unreadable.dismiss": "Hide",
+  "needUpdate.title": "Newer version needed: {folders}",
+  "needUpdate.bodyOne":
+    "Only a newer version of {app} can open this folder. On this device it is on hold until you update {app}. All other folders keep syncing.",
+  "needUpdate.bodyMany":
+    "Only a newer version of {app} can open these folders. On this device they are on hold until you update {app}. All other folders keep syncing.",
   "recover.restart": "Start again",
   "recover.cleanup.changed": "The devices of your account just changed. Check the list again.",
   "recover.newCode": "The old code is used up now. Here is your new one.",
@@ -2768,6 +2778,11 @@ const el: Dictionary = {
   "unreadable.list":
     "Η λίστα των φακέλων σου δεν διαβάστηκε μετά την ανάκτηση και ξεκίνησε κενή. Μπορείς να προσθέσεις ξανά τους φακέλους που σου λείπουν.",
   "unreadable.dismiss": "Απόκρυψη",
+  "needUpdate.title": "Χρειάζεται νεότερη έκδοση: {folders}",
+  "needUpdate.bodyOne":
+    "Αυτόν τον φάκελο μπορεί να τον ανοίξει μόνο μια νεότερη έκδοση του {app}. Σε αυτή τη συσκευή έχει σταματήσει μέχρι να ενημερώσεις το {app}. Όλοι οι άλλοι φάκελοι συνεχίζουν τον συγχρονισμό.",
+  "needUpdate.bodyMany":
+    "Αυτούς τους φακέλους μπορεί να τους ανοίξει μόνο μια νεότερη έκδοση του {app}. Σε αυτή τη συσκευή έχουν σταματήσει μέχρι να ενημερώσεις το {app}. Όλοι οι άλλοι φάκελοι συνεχίζουν τον συγχρονισμό.",
   "recover.restart": "Νέα έναρξη",
   "recover.cleanup.changed": "Οι συσκευές του λογαριασμού σου μόλις άλλαξαν. Έλεγξε ξανά τη λίστα.",
   "recover.newCode": "Ο παλιός κωδικός χρησιμοποιήθηκε. Ορίστε ο νέος σου κωδικός.",
@@ -4002,6 +4017,11 @@ const es: Dictionary = {
   "unreadable.list":
     "La lista de tus carpetas no se pudo leer tras la recuperación y se empezó vacía. Puedes volver a añadir las carpetas que te falten.",
   "unreadable.dismiss": "Ocultar",
+  "needUpdate.title": "Hace falta una versión más nueva: {folders}",
+  "needUpdate.bodyOne":
+    "Solo una versión más nueva de {app} puede abrir esta carpeta. En este dispositivo está detenida hasta que actualices {app}. Las demás carpetas siguen sincronizando.",
+  "needUpdate.bodyMany":
+    "Solo una versión más nueva de {app} puede abrir estas carpetas. En este dispositivo están detenidas hasta que actualices {app}. Las demás carpetas siguen sincronizando.",
   "recover.restart": "Empezar de nuevo",
   "recover.cleanup.changed":
     "Los dispositivos de tu cuenta acaban de cambiar. Revisa la lista otra vez.",
@@ -5311,6 +5331,11 @@ const fr: Dictionary = {
   "unreadable.list":
     "La liste de tes dossiers n’a pas pu être lue après la récupération et a été recommencée vide. Tu peux ajouter de nouveau les dossiers qui te manquent.",
   "unreadable.dismiss": "Masquer",
+  "needUpdate.title": "Version plus récente requise : {folders}",
+  "needUpdate.bodyOne":
+    "Seule une version plus récente de {app} peut ouvrir ce dossier. Sur cet appareil, il est arrêté jusqu’à ce que tu mettes à jour {app}. Tous les autres dossiers continuent de se synchroniser.",
+  "needUpdate.bodyMany":
+    "Seule une version plus récente de {app} peut ouvrir ces dossiers. Sur cet appareil, ils sont arrêtés jusqu’à ce que tu mettes à jour {app}. Tous les autres dossiers continuent de se synchroniser.",
   "recover.restart": "Recommencer",
   "recover.cleanup.changed":
     "Les appareils de ton compte viennent de changer. Vérifie la liste à nouveau.",
@@ -6630,6 +6655,11 @@ const it: Dictionary = {
   "unreadable.list":
     "L’elenco delle tue cartelle non si è potuto leggere dopo il recupero ed è ricominciato vuoto. Puoi aggiungere di nuovo le cartelle che ti mancano.",
   "unreadable.dismiss": "Nascondi",
+  "needUpdate.title": "Serve una versione più recente: {folders}",
+  "needUpdate.bodyOne":
+    "Solo una versione più recente di {app} può aprire questa cartella. Su questo dispositivo è ferma finché non aggiorni {app}. Tutte le altre cartelle continuano a sincronizzarsi.",
+  "needUpdate.bodyMany":
+    "Solo una versione più recente di {app} può aprire queste cartelle. Su questo dispositivo sono ferme finché non aggiorni {app}. Tutte le altre cartelle continuano a sincronizzarsi.",
   "recover.restart": "Ricomincia",
   "recover.cleanup.changed":
     "I dispositivi del tuo account sono appena cambiati. Controlla di nuovo l’elenco.",
@@ -7947,6 +7977,11 @@ const ja: Dictionary = {
   "unreadable.list":
     "復元後にフォルダー一覧を読み取れなかったため、空の一覧から作り直しました。足りないフォルダーはもう一度追加できます。",
   "unreadable.dismiss": "非表示",
+  "needUpdate.title": "新しいバージョンが必要です: {folders}",
+  "needUpdate.bodyOne":
+    "このフォルダーは、新しいバージョンの {app} でのみ開けます。このデバイスでは、{app} を更新するまで停止しています。ほかのフォルダーは同期を続けています。",
+  "needUpdate.bodyMany":
+    "これらのフォルダーは、新しいバージョンの {app} でのみ開けます。このデバイスでは、{app} を更新するまで停止しています。ほかのフォルダーは同期を続けています。",
   "recover.restart": "やり直す",
   "recover.cleanup.changed":
     "アカウントのデバイスが変更されました。もう一度一覧を確認してください。",
@@ -9084,6 +9119,11 @@ const pl: Dictionary = {
   "unreadable.list":
     "Po odzyskiwaniu nie udało się odczytać listy twoich folderów, więc zaczęto ją od nowa pustą. Brakujące foldery możesz dodać ponownie.",
   "unreadable.dismiss": "Ukryj",
+  "needUpdate.title": "Potrzebna nowsza wersja: {folders}",
+  "needUpdate.bodyOne":
+    "Ten folder może otworzyć dopiero nowsza wersja {app}. Na tym urządzeniu jest zatrzymany, dopóki nie zaktualizujesz {app}. Wszystkie inne foldery synchronizują się dalej.",
+  "needUpdate.bodyMany":
+    "Te foldery może otworzyć dopiero nowsza wersja {app}. Na tym urządzeniu są zatrzymane, dopóki nie zaktualizujesz {app}. Wszystkie inne foldery synchronizują się dalej.",
   "recover.restart": "Zacznij od nowa",
   "recover.cleanup.changed":
     "Urządzenia twojego konta właśnie się zmieniły. Sprawdź listę jeszcze raz.",
@@ -10496,6 +10536,11 @@ const pt: Dictionary = {
   "unreadable.list":
     "A lista das suas pastas não pôde ser lida após a recuperação e foi recomeçada vazia. Você pode adicionar de novo as pastas que estiverem faltando.",
   "unreadable.dismiss": "Ocultar",
+  "needUpdate.title": "É preciso uma versão mais nova: {folders}",
+  "needUpdate.bodyOne":
+    "Só uma versão mais nova do {app} consegue abrir esta pasta. Neste dispositivo, ela fica parada até você atualizar o {app}. Todas as outras pastas continuam sincronizando.",
+  "needUpdate.bodyMany":
+    "Só uma versão mais nova do {app} consegue abrir estas pastas. Neste dispositivo, elas ficam paradas até você atualizar o {app}. Todas as outras pastas continuam sincronizando.",
   "recover.restart": "Começar de novo",
   "recover.cleanup.changed":
     "Os dispositivos da sua conta acabaram de mudar. Confira a lista de novo.",
@@ -11820,6 +11865,11 @@ const ru: Dictionary = {
   "unreadable.list":
     "Список твоих папок не удалось прочитать после восстановления, поэтому он начат заново пустым. Недостающие папки можно добавить снова.",
   "unreadable.dismiss": "Скрыть",
+  "needUpdate.title": "Нужна более новая версия: {folders}",
+  "needUpdate.bodyOne":
+    "Эту папку может открыть только более новая версия {app}. На этом устройстве она остановлена, пока ты не обновишь {app}. Все остальные папки синхронизируются дальше.",
+  "needUpdate.bodyMany":
+    "Эти папки может открыть только более новая версия {app}. На этом устройстве они остановлены, пока ты не обновишь {app}. Все остальные папки синхронизируются дальше.",
   "recover.restart": "Начать заново",
   "recover.cleanup.changed":
     "Устройства твоей учётной записи только что изменились. Проверь список ещё раз.",
@@ -13218,6 +13268,11 @@ const tr: Dictionary = {
   "unreadable.list":
     "Klasör listen kurtarmadan sonra okunamadı ve boş olarak yeniden başlatıldı. Eksik klasörleri yeniden ekleyebilirsin.",
   "unreadable.dismiss": "Gizle",
+  "needUpdate.title": "Daha yeni bir sürüm gerekli: {folders}",
+  "needUpdate.bodyOne":
+    "Bu klasörü yalnızca {app} uygulamasının daha yeni bir sürümü açabilir. Bu cihazda, {app} uygulamasını güncelleyene kadar durdurulmuş durumda. Diğer tüm klasörler eşitlenmeye devam ediyor.",
+  "needUpdate.bodyMany":
+    "Bu klasörleri yalnızca {app} uygulamasının daha yeni bir sürümü açabilir. Bu cihazda, {app} uygulamasını güncelleyene kadar durdurulmuş durumdalar. Diğer tüm klasörler eşitlenmeye devam ediyor.",
   "recover.restart": "Yeniden başlat",
   "recover.cleanup.changed": "Hesabındaki cihazlar az önce değişti. Listeyi yeniden kontrol et.",
   "recover.newCode": "Eski kod artık kullanıldı. İşte yeni kodun.",
@@ -14399,6 +14454,11 @@ const zh: Dictionary = {
   "unreadable.listTitle": "文件夹列表已重新开始",
   "unreadable.list": "恢复后无法读取文件夹列表，已从空列表重新开始。可以重新添加缺少的文件夹。",
   "unreadable.dismiss": "隐藏",
+  "needUpdate.title": "需要更新版本：{folders}",
+  "needUpdate.bodyOne":
+    "只有更新版本的 {app} 才能打开此文件夹。在此设备上，它会停止，直到你更新 {app}。其他文件夹会继续同步。",
+  "needUpdate.bodyMany":
+    "只有更新版本的 {app} 才能打开这些文件夹。在此设备上，它们会停止，直到你更新 {app}。其他文件夹会继续同步。",
   "recover.restart": "重新开始",
   "recover.cleanup.changed": "账户中的设备刚刚发生了变化。请再检查一遍列表。",
   "recover.newCode": "旧恢复码现已失效。这是新的恢复码。",

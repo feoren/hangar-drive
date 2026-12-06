@@ -80,6 +80,27 @@ function content(
       return t("common.reportCopied");
     },
   };
+  /** "Update now", for the banners an update answers; only while this build can update itself. */
+  const updateNow: BannerButton = {
+    label: t("update.now"),
+    primary: true,
+    onClick: async () => {
+      try {
+        const outcome = await updates.install();
+        // "No" in the native question installs nothing and says nothing; null: an install from
+        // elsewhere runs already, and the header shows it.
+        if (outcome === null || outcome.kind === "declined") return null;
+        return outcome.kind === "upToDate"
+          ? t("update.upToDate")
+          : t("update.installed", { version: outcome.version, app });
+      } catch (error) {
+        // A build without an updater key: no error, the button just goes away.
+        if (errorCode(error) !== "updatesOff") throw error;
+        updates.turnedOff();
+        return null;
+      }
+    },
+  };
   switch (warning.kind) {
     // Files on this disk look encrypted (UX 9.6): taking the server's state back is the primary
     // button, since it loses nothing (the changed files go to the recycle bin), and the shell
@@ -253,31 +274,20 @@ function content(
       return {
         title: null,
         body: t("update.body", { app }),
-        buttons: [
-          {
-            label: t("update.now"),
-            primary: true,
-            onClick: async () => {
-              try {
-                const outcome = await updates.install();
-                // "No" in the native question installs nothing and says nothing; null: an
-                // install from elsewhere runs already, and the header shows it.
-                if (outcome === null || outcome.kind === "declined") return null;
-                return outcome.kind === "upToDate"
-                  ? t("update.upToDate")
-                  : t("update.installed", { version: outcome.version, app });
-              } catch (error) {
-                // A build without an updater key: no error, the button just goes away.
-                if (errorCode(error) !== "updatesOff") throw error;
-                updates.turnedOff();
-                return null;
-              }
-            },
-          },
-          retry,
-        ],
+        buttons: [updateNow, retry],
       };
     }
+    // Folders another device set up with a newer version (a folder profile this build predates):
+    // they wait on this device, every other folder syncs. Only an update helps, so the banner
+    // cannot be hidden; without a self-update the text says what to do and no button is shown.
+    case "foldersNeedUpdate":
+      return {
+        title: t("needUpdate.title", { folders: list(warning.folders) }),
+        body: t(warning.folders.length === 1 ? "needUpdate.bodyOne" : "needUpdate.bodyMany", {
+          app,
+        }),
+        buttons: updates.state === "on" ? [updateNow] : [],
+      };
     case "serverIdentity": {
       const compare: BannerButton = {
         label: t("server.fix.compare"),
@@ -789,7 +799,9 @@ export function BannerArea({
   const autoOpened = useRef(new Set<string>());
   const handledHeads = useRef(0);
   // Only a needed update asks whether this build can update itself.
-  const needsUpdate = warnings.some((item) => item.kind === "updateRequired");
+  const needsUpdate = warnings.some(
+    (item) => item.kind === "updateRequired" || item.kind === "foldersNeedUpdate",
+  );
   const [about] = useLoad(
     () => (needsUpdate ? backend.getAbout() : Promise.resolve(null)),
     [backend, needsUpdate],

@@ -104,6 +104,8 @@ export const SCENARIOS = [
   { id: "incomingDeleteUnknown", label: "Unknown device deleted 342 files" },
   { id: "missingFolder", label: "Folder missing" },
   { id: "folderUnopened", label: "Folder stopped by a newer version" },
+  { id: "foldersNeedUpdate", label: "A folder needs a newer app version" },
+  { id: "foldersNeedUpdateMany", label: "Two folders need a newer app version, updates off" },
   { id: "serverIdentity", label: "Server identity changed" },
   { id: "serverIdentityAlone", label: "Server identity, no other device" },
   { id: "quota", label: "Server quota full" },
@@ -740,6 +742,21 @@ export function scenarioState(id: ScenarioId, now: Millis): MockState {
       break;
     case "folderUnopened":
       setFolderStatus(state, "f-photos", { kind: "stopped", reason: "unknown" });
+      break;
+    case "foldersNeedUpdate":
+      // Another device set "Fotos" up with a newer app (a folder profile this one predates): it
+      // waits here until the update, every other folder syncs.
+      setFolderStatus(state, "f-photos", { kind: "stopped", reason: "unknown" });
+      state.warnings = [{ kind: "foldersNeedUpdate", id: "foldersNeedUpdate", folders: ["Fotos"] }];
+      break;
+    case "foldersNeedUpdateMany":
+      // "Musik" is not synced here, so only "Fotos" shows the stopped status; this build cannot
+      // update itself, so the banner offers no button.
+      setFolderStatus(state, "f-photos", { kind: "stopped", reason: "unknown" });
+      state.warnings = [
+        { kind: "foldersNeedUpdate", id: "foldersNeedUpdate", folders: ["Fotos", "Musik"] },
+      ];
+      state.updates = false;
       break;
     case "serverIdentity":
       state.warnings = [{ kind: "serverIdentity", id: "w-identity", hasOtherDevice: true }];

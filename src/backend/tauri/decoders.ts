@@ -176,6 +176,7 @@ const warningVariants = {
   noRecoveryCode: { id: str },
   recoveryPending: { id: str },
   foldersUnreadable: { id: str, folders: array(str), folderList: bool },
+  foldersNeedUpdate: { id: str, folders: array(str) },
   suspect: {
     id: str,
     deviceId: str,

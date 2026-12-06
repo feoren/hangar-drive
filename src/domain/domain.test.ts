@@ -169,6 +169,25 @@ describe("warnings", () => {
     expect(shownWarnings(snapshot([nothing]), NOW)).toEqual([]);
   });
 
+  // Only an update opens folders a newer version set up: the person has to act, so the tray says
+  // "needs you", behind a missing folder and before the storage banners.
+  it("ranks folders that need a newer version as needing the person", () => {
+    const update: Warning = {
+      kind: "foldersNeedUpdate",
+      id: "foldersNeedUpdate",
+      folders: ["Notes"],
+    };
+    expect(needsAttention(update)).toBe(true);
+    expect(tone(update)).toBe("attention");
+    expect(anyAttention(snapshot([update]), NOW)).toBe(true);
+    expect(shownWarnings(snapshot([conflicts, update, missing]), NOW).map((w) => w.kind)).toEqual([
+      "missingFolder",
+      "foldersNeedUpdate",
+      "conflicts",
+    ]);
+    expect(shownWarnings(snapshot([{ ...update, folders: [] }]), NOW)).toEqual([]);
+  });
+
   it("drops banners whose count fell to zero", () => {
     expect(shownWarnings(snapshot([{ kind: "names", id: "n", count: 0 }]), NOW)).toEqual([]);
   });
