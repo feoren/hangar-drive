@@ -35,9 +35,10 @@ pub const TRASH_DIR: &str = ".trash";
 pub const TRASH_INDEX: &str = "trash.json";
 
 /// The rule set of a folder.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum FolderProfile {
     /// Number 0: every entry the name policy and the ignore list allow.
+    #[default]
     Plain,
     /// Number 1, `hangar-note-1`: the notes folder of Hangar and Hangar Note.
     HangarNote1,
@@ -92,6 +93,32 @@ impl FolderProfile {
         }
     }
 
+    /// Whether `path` (names from the sync root) is an index file of the profile
+    /// (`<scope>/folder.json`, `<scope>/.trash/trash.json`). A conflict on one makes no copy
+    /// (ADR 0003, section 6): the losing version stays in the side commit, and both apps
+    /// rebuild the index from the notes, so a copy would only be ignored.
+    pub fn is_index_file(self, path: &[String]) -> bool {
+        match self {
+            Self::Plain => false,
+            Self::HangarNote1 => match path {
+                [scope, name] => is_scope_key(scope) && name == FOLDER_INDEX,
+                [scope, trash, name] => {
+                    is_scope_key(scope) && trash == TRASH_DIR && name == TRASH_INDEX
+                }
+                _ => false,
+            },
+        }
+    }
+
+    /// The most UTF-8 bytes a name the sync core makes up (a conflict copy) may have, where
+    /// the profile is stricter than the name policy: a note copy must stay on the list.
+    pub const fn max_name_bytes(self) -> Option<usize> {
+        match self {
+            Self::Plain => None,
+            Self::HangarNote1 => Some(MAX_NOTE_NAME_BYTES),
+        }
+    }
+
     /// Whether the entries of the directory at `parent` are subject to a count limit, and which.
     fn count_limit(self, parent: &[String]) -> Option<usize> {
         match self {
@@ -135,19 +162,22 @@ impl FolderProfile {
         let Some(limit) = self.count_limit(parent) else {
             return Vec::new();
         };
+        let counts = |(name, kind, verdict): &&(&'a str, EntryKind, Verdict)| {
+            *verdict == Verdict::Included && self.counts(parent, name, *kind)
+        };
+        // The sync core asks for every directory of every tree it filters; the comparison keys
+        // are only computed where the limit is passed.
+        if entries.iter().filter(counts).count() <= limit {
+            return Vec::new();
+        }
         let mut counted: Vec<(bool, String, &'a str)> = entries
             .iter()
-            .filter(|(name, kind, verdict)| {
-                *verdict == Verdict::Included && self.counts(parent, name, *kind)
-            })
+            .filter(counts)
             .map(|(name, _, _)| {
                 let pinned = parent.is_empty() && *name == GENERAL_SCOPE;
                 (!pinned, comparison_key(name), *name)
             })
             .collect();
-        if counted.len() <= limit {
-            return Vec::new();
-        }
         counted.sort_by(|a, b| match (a.0, &a.1).cmp(&(b.0, &b.1)) {
             Ordering::Equal => a.2.cmp(b.2),
             other => other,
@@ -470,6 +500,23 @@ mod tests {
         let wide = format!("{}.md", "ä".repeat(127));
         assert!(!is_note_name(&wide));
         assert!(is_note_name(&format!("{}.md", "ä".repeat(126))));
+    }
+
+    #[test]
+    fn index_files_and_the_name_limit_belong_to_the_notes_profile_only() {
+        let notes = FolderProfile::HangarNote1;
+        for scope in [GENERAL_SCOPE, SCOPE] {
+            assert!(notes.is_index_file(&path(&[scope, FOLDER_INDEX])));
+            assert!(notes.is_index_file(&path(&[scope, TRASH_DIR, TRASH_INDEX])));
+            assert!(!notes.is_index_file(&path(&[scope, "Plan.md"])));
+            assert!(!notes.is_index_file(&path(&[scope, TRASH_INDEX])));
+            assert!(!notes.is_index_file(&path(&[scope, TRASH_DIR, FOLDER_INDEX])));
+        }
+        assert!(!notes.is_index_file(&path(&["allgemein", FOLDER_INDEX])));
+        assert!(!notes.is_index_file(&path(&[FOLDER_INDEX])));
+        assert!(!FolderProfile::Plain.is_index_file(&path(&[GENERAL_SCOPE, FOLDER_INDEX])));
+        assert_eq!(notes.max_name_bytes(), Some(MAX_NOTE_NAME_BYTES));
+        assert_eq!(FolderProfile::Plain.max_name_bytes(), None);
     }
 
     #[test]
