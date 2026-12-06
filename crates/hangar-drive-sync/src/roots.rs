@@ -32,8 +32,13 @@
 //!   own (a reserved Windows name, an 8.3 shape, a macOS bundle ending) stay allowed for a
 //!   folder they pick themselves; the app proposes none of them (`root_dir_name` of the app)
 //!   and its file manager never runs one.
+//! - **One exception:** Hangar Note's notes folder below the local application data, computed
+//!   and checked on directory handles by [`notes`] (ADR 0003, section 5), skips the system rule
+//!   and nothing else, and only when its key equals the candidate's.
 
 use std::path::{Path, PathBuf};
+
+pub mod notes;
 
 /// Why a folder cannot become a sync root.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -316,6 +321,20 @@ pub fn check_key(
     system: &[(String, bool)],
     clouds: &[(&'static str, String)],
 ) -> Result<(), RootError> {
+    check_key_with(candidate, existing, index_dir, system, clouds, None)
+}
+
+/// [`check_key`] with the root exception of [`notes`] (ADR 0003, section 5): when `exception`
+/// is the key of the checked notes folder and `candidate` equals it, the system rule is skipped;
+/// a key below or above it, and every other rule, is checked as for any root.
+pub fn check_key_with(
+    candidate: &str,
+    existing: &[String],
+    index_dir: Option<&str>,
+    system: &[(String, bool)],
+    clouds: &[(&'static str, String)],
+    exception: Option<&str>,
+) -> Result<(), RootError> {
     if is_drive_root(candidate) {
         return Err(RootError::DriveRoot);
     }
@@ -325,7 +344,8 @@ pub fn check_key(
     if index_dir.is_some_and(|i| within(i, candidate)) {
         return Err(RootError::HoldsIndex);
     }
-    for (dir, below) in system {
+    let excepted = exception == Some(candidate);
+    for (dir, below) in system.iter().filter(|_| !excepted) {
         // The folder itself, anything below it where that is forbidden too, and any folder
         // that holds it.
         if candidate == dir || (*below && within(candidate, dir)) || within(dir, candidate) {
@@ -348,7 +368,7 @@ pub fn check_root(candidate: &Path, existing: &[PathBuf]) -> Result<PathBuf, Roo
     if !resolved.is_dir() {
         return Err(RootError::Unresolved("not a directory".into()));
     }
-    check_resolved(&resolved, existing)?;
+    check_resolved(&resolved, existing, None)?;
     Ok(resolved)
 }
 
@@ -390,12 +410,17 @@ pub fn check_planned_root(candidate: &Path, existing: &[PathBuf]) -> Result<Path
     for name in missing.iter().rev() {
         resolved.push(name);
     }
-    check_resolved(&resolved, existing)?;
+    check_resolved(&resolved, existing, None)?;
     Ok(resolved)
 }
 
-/// The rules of [`check_root`] for a resolved path.
-fn check_resolved(resolved: &Path, existing: &[PathBuf]) -> Result<(), RootError> {
+/// The rules of [`check_root`] for a resolved path, with the key of the root exception where
+/// [`notes`] checked it.
+fn check_resolved(
+    resolved: &Path,
+    existing: &[PathBuf],
+    exception: Option<&str>,
+) -> Result<(), RootError> {
     if has_shell_junction(resolved) {
         return Err(RootError::ShellJunction);
     }
@@ -414,12 +439,13 @@ fn check_resolved(resolved: &Path, existing: &[PathBuf]) -> Result<(), RootError
         .into_iter()
         .map(|(p, below)| (key(&std::fs::canonicalize(&p).unwrap_or(p)), below))
         .collect();
-    check_key(
+    check_key_with(
         &key(resolved),
         &existing,
         index.as_deref(),
         &system,
         &clouds,
+        exception,
     )
 }
 

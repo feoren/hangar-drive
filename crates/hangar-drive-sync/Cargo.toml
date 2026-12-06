@@ -97,7 +97,10 @@ dirs = "7"
 # Microsoft for user mode and exported by ntdll. MIT OR Apache-2.0, Microsoft; already in the tree
 # through Tauri and notify, the same version, so only features are added. (The NTFS file IDs come
 # from GetFileInformationByHandleEx here as well, so the `file-id` crate is not needed.)
-windows-sys = { version = "0.61", features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Registry"] }
+# `Win32_System_Threading` for OpenProcessToken and GetCurrentProcess: the root exception of
+# Hangar Note's notes folder compares each folder's owner with the token's user (ADR 0003,
+# section 5, `src/roots/notes.rs`). A feature of the same crate, no new crate.
+windows-sys = { version = "0.61", features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Registry", "Win32_System_Threading"] }
 # The recycle bin for files that other devices deleted (security review M2): `IFileOperation`
 # with `FOFX_RECYCLEONDELETE` is the shell's own way to recycle, the one Explorer uses, and it
 # reports per item whether the item went to the recycle bin, so a drive without one is detected
