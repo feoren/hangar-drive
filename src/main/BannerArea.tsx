@@ -365,26 +365,30 @@ function content(
         ],
       };
     case "missingFolder":
+      // The notes folder is only ever Hangar's own: it is neither moved nor created again here
+      // (ADR 0003, section 5), so the banner explains that instead of offering either.
+      if (warning.folderId === notesFolderId) {
+        return {
+          title: t("missing.title", { folder: warning.folderName }),
+          body: `${t("missing.body", { app })} ${t("missing.notes", { app })}`,
+          buttons: [],
+        };
+      }
       return {
         title: t("missing.title", { folder: warning.folderName }),
         body: t("missing.body", { app }),
         buttons: [
-          // The notes folder cannot be moved to another place: it is only ever Hangar's own.
-          ...(warning.folderId === notesFolderId
-            ? []
-            : [
-                {
-                  label: t("missing.find"),
-                  primary: true,
-                  onClick: async () => {
-                    const result = await backend.findMissingFolder(warning.folderId);
-                    if (result.kind !== "refused") return null;
-                    return result.reason === "wrongFolder"
-                      ? t("missing.wrongFolder", { folder: warning.folderName })
-                      : folderRefusalText(result.reason, result.folder, t);
-                  },
-                },
-              ]),
+          {
+            label: t("missing.find"),
+            primary: true,
+            onClick: async () => {
+              const result = await backend.findMissingFolder(warning.folderId);
+              if (result.kind !== "refused") return null;
+              return result.reason === "wrongFolder"
+                ? t("missing.wrongFolder", { folder: warning.folderName })
+                : folderRefusalText(result.reason, result.folder, t);
+            },
+          },
           {
             label: t("missing.redownload"),
             onClick: async () => {

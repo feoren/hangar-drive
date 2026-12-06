@@ -36,7 +36,7 @@
 //! | `pause`, `resume`, `pauseFolder`, `resumeFolder` | `pause`, `resume`, `set_folder_paused` |
 //! | `stopFolder`, `deleteFolderEverywhere`, `restoreDeletedFolder` | same names; deleted folders are `snapshot().deleted_folders` |
 //! | `restoreRemoteDeleted` | same name, for a `remoteDeleted` activity entry |
-//! | `redownloadFolder` | `folder_path`, the app creates the place, then `redownload_folder` |
+//! | `redownloadFolder` | `redownload_path` (refuses the notes folder and every folder that is not missing), the app creates the place, then `redownload_folder` |
 //! | `getServerNumber`, `confirmServerNumber`, `fixServerWithOffer` | `server_number`, `confirm_server_number` (after the app's native confirmation), `fix_server_with_offer` |
 //! | `undo`, `cancelRestore` | same names; the tokens come with "keep this" and every restore, the job IDs with `waitBudget` |
 //! | `disconnectThisDevice` | `disconnect_this_device` |

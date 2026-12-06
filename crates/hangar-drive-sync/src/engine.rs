@@ -3953,10 +3953,31 @@ impl EngineCore {
 
     /// Syncs an existing folder of the account at `path` (`addAccountFolder`, `joinFolders`).
     /// A place that already holds files is joined (ADR 0001, section 3).
+    ///
+    /// Refused for the folder of this device's notes root: joined at another place it would be
+    /// moved, which it never is (ADR 0003, section 5, step 7). The account's notes folder itself
+    /// may be joined anywhere while this device does not sync it as its notes root (section 6,
+    /// devices without Hangar Note).
     pub fn add_account_folder(&mut self, folder: &str, path: &str) -> Result<(), SyncError> {
-        let id = parse_folder(folder)?;
+        let id = self.joinable_folder(folder)?;
         self.check_root(path, Some(id))?;
         self.attach(id, path)
+    }
+
+    /// Whether `folder` may be joined at a place of the person's choice
+    /// ([`Self::add_account_folder`]); the app asks before it creates the place.
+    pub fn check_join(&self, folder: &str) -> Result<(), SyncError> {
+        self.joinable_folder(folder).map(drop)
+    }
+
+    fn joinable_folder(&self, folder: &str) -> Result<FolderId, SyncError> {
+        let id = parse_folder(folder)?;
+        if self.persisted.notes_root == Some(id) {
+            return Err(SyncError::Invalid(
+                "the notes folder is joined only at the notes path",
+            ));
+        }
+        Ok(id)
     }
 
     fn attach(&mut self, id: FolderId, path: &str) -> Result<(), SyncError> {
@@ -4405,22 +4426,8 @@ impl EngineCore {
     /// anywhere; files that are at the place already are joined as at a first sync (ADR 0001,
     /// section 3). Only for a folder that stopped because its place went missing.
     pub fn redownload_folder(&mut self, folder: &str) -> Result<(), SyncError> {
+        let path = self.redownload_path(folder)?;
         let id = parse_folder(folder)?;
-        self.refuse_held(&id)?;
-        let f = self
-            .folders
-            .get(&id)
-            .ok_or(SyncError::Invalid("unknown folder"))?;
-        if f.sync.state() != FolderState::Stopped(StopReason::MarkerMissing) {
-            return Err(SyncError::Invalid("the folder is not missing"));
-        }
-        // Before the app creates the place again ([`FolderSync::forget_disk`] refuses as well).
-        if !f.sync.meta().suspicious.is_empty() {
-            return Err(SyncError::Invalid(
-                "files that look encrypted wait for a decision",
-            ));
-        }
-        let path = f.path.clone();
         self.check_root(&path, Some(id))?;
         let (fs, watcher) = (self.ports.fs)(Path::new(&path))?;
         let f = self
@@ -4436,10 +4443,39 @@ impl EngineCore {
         f.sync.write_marker(&*f.fs)
     }
 
-    /// The path of a synced folder, for the app to create its place again
-    /// (`redownloadFolder`).
+    /// The path of a synced folder (`editIgnoreFile`). "Download again" takes
+    /// [`Self::redownload_path`] instead, which refuses first.
     pub fn folder_path(&self, folder: &str) -> Result<String, SyncError> {
         Ok(self.folder(folder)?.path.clone())
+    }
+
+    /// The old place of a missing folder, for the app to create again before
+    /// [`Self::redownload_folder`] (`redownloadFolder`); refused, before anything is created,
+    /// for every folder "download again" is not for. The notes folder is one of them: Drive
+    /// never creates its place and opens it only through the check of ADR 0003, section 5
+    /// ([`Self::attach_notes_folder`], or a start with the consent).
+    pub fn redownload_path(&self, folder: &str) -> Result<String, SyncError> {
+        let id = parse_folder(folder)?;
+        if self.persisted.notes_root == Some(id) {
+            return Err(SyncError::Invalid(
+                "the notes folder is never downloaded again",
+            ));
+        }
+        self.refuse_held(&id)?;
+        let f = self
+            .folders
+            .get(&id)
+            .ok_or(SyncError::Invalid("unknown folder"))?;
+        if f.sync.state() != FolderState::Stopped(StopReason::MarkerMissing) {
+            return Err(SyncError::Invalid("the folder is not missing"));
+        }
+        // Before the app creates the place again ([`FolderSync::forget_disk`] refuses as well).
+        if !f.sync.meta().suspicious.is_empty() {
+            return Err(SyncError::Invalid(
+                "files that look encrypted wait for a decision",
+            ));
+        }
+        Ok(f.path.clone())
     }
 
     /// Checks `path` as a sync root against every other folder's root (security review M4);

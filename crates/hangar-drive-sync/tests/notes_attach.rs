@@ -355,6 +355,134 @@ fn the_notes_folder_is_never_moved() {
     assert_eq!(engine.notes_root_id().as_deref(), Some(id.as_str()));
 }
 
+/// The notes folder attached, then a start that stops it as missing: without the consent when
+/// `granted` is false, or with Hangar's folder gone.
+fn notes_folder_stopped_as_missing(rig: &Rig, granted: bool) -> (EngineCore, String) {
+    rig.make_notes_folder();
+    let mut engine = rig.account();
+    rig.set_minimum(Some(GATE));
+    let id = engine.attach_notes_folder().expect("attached");
+    drop(engine);
+    let engine = rig.start(granted);
+    assert_stopped_as_missing(&engine, &id);
+    (engine, id)
+}
+
+/// Still the notes folder, still stopped as missing: no local root was opened for it.
+fn assert_stopped_as_missing(engine: &EngineCore, id: &str) {
+    assert_eq!(engine.notes_root_id().as_deref(), Some(id));
+    let status = &engine.snapshot().folders[0].status;
+    assert!(
+        matches!(
+            status,
+            FolderStatus::Stopped {
+                reason: StopReasonApi::Missing
+            }
+        ),
+        "{status:?}"
+    );
+}
+
+/// "Erneut herunterladen" must never open the notes folder around its check (ADR 0003, section
+/// 5): without the consent the root stays closed although Hangar's folder is there.
+#[test]
+fn download_again_never_opens_the_notes_folder_without_consent() {
+    let rig = Rig::new("attach-redownload-declined");
+    let (mut engine, id) = notes_folder_stopped_as_missing(&rig, false);
+    let marker = rig.notes_dir().join(".hangar-drive");
+    std::fs::remove_dir_all(&marker).unwrap();
+
+    let error = engine.redownload_path(&id).unwrap_err();
+    assert!(matches!(error, SyncError::Invalid(_)), "{error:?}");
+    let error = engine.redownload_folder(&id).unwrap_err();
+    assert!(matches!(error, SyncError::Invalid(_)), "{error:?}");
+    assert_stopped_as_missing(&engine, &id);
+    assert!(!marker.exists(), "nothing was written to Hangar's folder");
+}
+
+/// The same with Hangar's folder gone: Drive never creates either level (ADR 0003, section 5,
+/// step 2), and the path the app would create is refused before it asks for it.
+#[test]
+fn download_again_never_creates_a_missing_notes_folder() {
+    let rig = Rig::new("attach-redownload-missing");
+    rig.make_notes_folder();
+    let mut engine = rig.account();
+    rig.set_minimum(Some(GATE));
+    let id = engine.attach_notes_folder().expect("attached");
+    drop(engine);
+    std::fs::remove_dir_all(rig.base.join(APP_DIR)).unwrap();
+    let mut engine = rig.start(true);
+    assert_stopped_as_missing(&engine, &id);
+
+    let error = engine.redownload_path(&id).unwrap_err();
+    assert!(matches!(error, SyncError::Invalid(_)), "{error:?}");
+    let error = engine.redownload_folder(&id).unwrap_err();
+    assert!(matches!(error, SyncError::Invalid(_)), "{error:?}");
+    assert_stopped_as_missing(&engine, &id);
+    assert!(!rig.base.join(APP_DIR).exists(), "no level was made");
+}
+
+/// Joining the folder of the notes root again at a place picked freely would move it around
+/// "Ordner verschieben" (ADR 0003, section 5, step 7).
+#[test]
+fn the_notes_folder_is_never_joined_again_at_another_place() {
+    let rig = Rig::new("attach-join-elsewhere");
+    let (mut engine, id) = notes_folder_stopped_as_missing(&rig, false);
+    let elsewhere = rig.dir.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+
+    let error = engine.check_join(&id).unwrap_err();
+    assert!(matches!(error, SyncError::Invalid(_)), "{error:?}");
+    let error = engine
+        .add_account_folder(&id, elsewhere.to_str().unwrap())
+        .unwrap_err();
+    assert!(matches!(error, SyncError::Invalid(_)), "{error:?}");
+    assert_stopped_as_missing(&engine, &id);
+    assert!(
+        !elsewhere.join(".hangar-drive").exists(),
+        "no marker at the other place"
+    );
+}
+
+/// The way out the banner names: Hangar made its folder again, empty, so the stored stop stays
+/// at every start (the marker is gone with the old folder); turning the notes switch off and on
+/// again (stop, then attach through the check) syncs it again.
+#[test]
+fn a_notes_folder_hangar_made_again_syncs_after_the_switch_is_turned_off_and_on() {
+    let rig = Rig::new("attach-made-again");
+    rig.make_notes_folder();
+    let mut engine = rig.account();
+    rig.set_minimum(Some(GATE));
+    let id = engine.attach_notes_folder().expect("attached");
+    engine.tick();
+    std::fs::remove_dir_all(rig.notes_dir()).unwrap();
+    engine.tick();
+    assert_stopped_as_missing(&engine, &id);
+    rig.make_notes_folder();
+    drop(engine);
+
+    let mut engine = rig.start(true);
+    engine.tick();
+    assert_stopped_as_missing(&engine, &id);
+
+    engine.detach_notes_folder().expect("switched off");
+    let again = engine.attach_notes_folder().expect("switched on");
+    assert_eq!(again, id, "the account's notes folder is joined again");
+    engine.tick();
+    assert!(
+        !matches!(
+            engine.snapshot().folders[0].status,
+            FolderStatus::Stopped { .. }
+        ),
+        "{:?}",
+        engine.snapshot().folders[0].status
+    );
+    assert_eq!(
+        marker_on_disk(&rig.notes_dir()).as_deref(),
+        Some(id.as_str())
+    );
+}
+
 #[test]
 fn stopping_the_folder_takes_the_notes_root_and_the_consent_away() {
     let rig = Rig::new("attach-stop");

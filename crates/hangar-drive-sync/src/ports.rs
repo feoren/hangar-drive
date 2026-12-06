@@ -268,10 +268,14 @@ pub trait FileSystem: Sync {
         executable: bool,
         expect: Expect,
     ) -> Result<(), FsError>;
-    /// The identity of the directory the root's handle was opened on when this root was made,
-    /// `None` where it is not known (the in-memory file system, or a volume without file IDs).
-    /// The notes folder's root is compared by it with the directory its checks ran on
-    /// ([`crate::roots::notes::NotesFolder::identity`]), without opening the path again.
+    /// The identity of the directory the root path named when this root was made, read once
+    /// then and never again; `None` where it is not known (the in-memory file system, or a
+    /// volume without file IDs). The root keeps no handle on that directory: every later
+    /// operation opens the root by its path again. So the identity proves only what the root
+    /// was made on; the notes folder's root is compared by it with the directory its checks ran
+    /// on ([`crate::roots::notes::NotesFolder::identity`]) right after it is made, without
+    /// opening the path a second time, and a root made for the notes folder any other way skips
+    /// that comparison.
     fn root_identity(&self) -> Option<DirIdentity> {
         None
     }

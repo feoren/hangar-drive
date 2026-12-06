@@ -265,7 +265,7 @@ describe("the notes switch in the settings", () => {
 });
 
 describe("the notes folder gone from its place", () => {
-  it("offers no 'Ordner suchen', since its place is Hangar's own, but still a new download", async () => {
+  it("offers no 'Ordner suchen' and no new download, since its place is Hangar's own", async () => {
     // "Fotos" of the missing folder scenario stands in for the notes folder this device syncs.
     class NotesMissing extends MockBackend {
       override async getNotes(): Promise<NotesView> {
@@ -279,7 +279,19 @@ describe("the notes folder gone from its place", () => {
     expect(shown?.textContent).toContain("„Fotos“ ist nicht mehr da");
     const buttons = all(".banner .banner-actions button").map((button) => button.textContent);
     expect(buttons).not.toContain("Ordner suchen");
+    expect(buttons).not.toContain("Neu herunterladen");
+    expect(shown?.textContent).toContain("Das ist der Notizordner von Hangar");
+    expect(mock.calls).not.toContain("redownloadFolder");
+  });
+
+  it("still offers both for any other missing folder", async () => {
+    const mock = new MockBackend({ scenario: "missingFolder" });
+    await mock.setLanguage("de");
+    await renderWith(mock);
+    const buttons = all(".banner .banner-actions button").map((button) => button.textContent);
+    expect(buttons).toContain("Ordner suchen");
     expect(buttons).toContain("Neu herunterladen");
+    expect(document.querySelector(".banner")?.textContent).not.toContain("Notizordner");
   });
 });
 

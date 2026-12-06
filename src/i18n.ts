@@ -836,6 +836,8 @@ const de = {
     "{app} hat den Ordner angehalten. Auf dem Server und auf deinen anderen Geräten ist nichts gelöscht.",
   "missing.find": "Ordner suchen",
   "missing.redownload": "Neu herunterladen",
+  "missing.notes":
+    "Das ist der Notizordner von Hangar: {app} legt ihn nicht selbst an. Sobald Hangar ihn wieder angelegt hat, schalte in den Einstellungen „Notizen von Hangar Note synchronisieren“ aus und wieder ein.",
   "missing.wrongFolder":
     "Das ist nicht der Ordner „{folder}“. Wähle den Ordner, in den du ihn verschoben hast.",
   "offline.noNetwork": "Offline. Deine Dateien sind hier, Änderungen gehen später raus.",
@@ -2143,6 +2145,8 @@ const en: Dictionary = {
     "{app} has paused the folder. Nothing was deleted on the server or on your other devices.",
   "missing.find": "Find folder",
   "missing.redownload": "Download again",
+  "missing.notes":
+    "This is Hangar’s notes folder: {app} does not create it itself. Once Hangar has created it again, turn “Sync notes from Hangar Note” off and on again in the settings.",
   "missing.wrongFolder": "That is not the folder “{folder}”. Choose the folder you moved it to.",
   "offline.noNetwork": "Offline. Your files are here, changes go out later.",
   "offline.server": "Your server is not answering right now. {app} keeps trying.",
@@ -3417,6 +3421,8 @@ const el: Dictionary = {
     "Το {app} έθεσε τον φάκελο σε παύση. Δεν διαγράφηκε τίποτα στον διακομιστή ή στις άλλες συσκευές σου.",
   "missing.find": "Εύρεση φακέλου",
   "missing.redownload": "Νέα λήψη",
+  "missing.notes":
+    "Αυτός είναι ο φάκελος σημειώσεων του Hangar: το {app} δεν τον δημιουργεί μόνο του. Μόλις το Hangar τον δημιουργήσει ξανά, απενεργοποίησε και ενεργοποίησε ξανά το «Συγχρονισμός σημειώσεων από το Hangar Note» στις ρυθμίσεις.",
   "missing.wrongFolder":
     "Αυτός δεν είναι ο φάκελος «{folder}». Επίλεξε τον φάκελο στον οποίο τον μετέφερες.",
   "offline.noNetwork": "Εκτός σύνδεσης. Τα αρχεία σου είναι εδώ, οι αλλαγές θα σταλούν αργότερα.",
@@ -4781,6 +4787,8 @@ const es: Dictionary = {
     "{app} ha pausado la carpeta. No se ha eliminado nada en el servidor ni en tus otros dispositivos.",
   "missing.find": "Buscar carpeta",
   "missing.redownload": "Descargar de nuevo",
+  "missing.notes":
+    "Es la carpeta de notas de Hangar: {app} no la crea por su cuenta. En cuanto Hangar la vuelva a crear, desactiva y vuelve a activar «Sincronizar las notas de Hangar Note» en los ajustes.",
   "missing.wrongFolder": "Esa no es la carpeta «{folder}». Elige la carpeta a la que la moviste.",
   "offline.noNetwork": "Sin conexión. Tus archivos están aquí, los cambios se enviarán más tarde.",
   "offline.server": "Tu servidor no responde ahora mismo. {app} lo sigue intentando.",
@@ -6158,6 +6166,8 @@ const fr: Dictionary = {
     "{app} a mis le dossier en pause. Rien n’a été supprimé sur le serveur ni sur tes autres appareils.",
   "missing.find": "Retrouver le dossier",
   "missing.redownload": "Télécharger à nouveau",
+  "missing.notes":
+    "C’est le dossier de notes de Hangar : {app} ne le crée pas lui-même. Dès que Hangar l’a recréé, désactive puis réactive « Synchroniser les notes de Hangar Note » dans les paramètres.",
   "missing.wrongFolder":
     "Ce n’est pas le dossier « {folder} ». Choisis le dossier où tu l’as déplacé.",
   "offline.noNetwork": "Hors ligne. Tes fichiers sont là, les modifications partiront plus tard.",
@@ -7542,6 +7552,8 @@ const it: Dictionary = {
     "{app} ha messo in pausa la cartella. Non è stato eliminato nulla sul server né sugli altri tuoi dispositivi.",
   "missing.find": "Trova la cartella",
   "missing.redownload": "Scarica di nuovo",
+  "missing.notes":
+    "È la cartella delle note di Hangar: {app} non la crea da sé. Appena Hangar l’avrà ricreata, disattiva e riattiva «Sincronizza le note di Hangar Note» nelle impostazioni.",
   "missing.wrongFolder":
     "Questa non è la cartella «{folder}». Scegli la cartella in cui l’hai spostata.",
   "offline.noNetwork": "Offline. I tuoi file sono qui, le modifiche partono più tardi.",
@@ -8778,6 +8790,8 @@ const ja: Dictionary = {
     "{app} はこのフォルダーを一時停止しました。サーバーとほかのデバイスでは何も削除されていません。",
   "missing.find": "フォルダーを探す",
   "missing.redownload": "もう一度ダウンロード",
+  "missing.notes":
+    "これは Hangar のメモフォルダーです。{app} が自分で作成することはありません。Hangar がもう一度作成したら、設定の「Hangar Note のメモを同期」をいったんオフにしてからオンに戻してください。",
   "missing.wrongFolder":
     "これはフォルダー「{folder}」ではありません。移動先のフォルダーを選んでください。",
   "offline.noNetwork": "オフラインです。ファイルは手元にあり、変更はあとで送られます。",
@@ -10182,6 +10196,8 @@ const pl: Dictionary = {
     "{app} wstrzymuje ten folder. Nic nie zostało usunięte ani na serwerze, ani na twoich innych urządzeniach.",
   "missing.find": "Znajdź folder",
   "missing.redownload": "Pobierz ponownie",
+  "missing.notes":
+    "To folder notatek Hangar: {app} nie tworzy go samodzielnie. Gdy Hangar utworzy go ponownie, wyłącz i włącz ponownie „Synchronizuj notatki z Hangar Note” w ustawieniach.",
   "missing.wrongFolder":
     "To nie jest folder „{folder}”. Wybierz folder, do którego go przeniesiono.",
   "offline.noNetwork": "Brak sieci. Twoje pliki są tutaj, zmiany zostaną wysłane później.",
@@ -11592,6 +11608,8 @@ const pt: Dictionary = {
     "O {app} pausou a pasta. Nada foi excluído no servidor nem nos seus outros dispositivos.",
   "missing.find": "Encontrar pasta",
   "missing.redownload": "Baixar de novo",
+  "missing.notes":
+    "Esta é a pasta de notas do Hangar: o {app} não a cria sozinho. Assim que o Hangar a criar de novo, desative e ative de novo “Sincronizar notas do Hangar Note” nas configurações.",
   "missing.wrongFolder": "Esta não é a pasta “{folder}”. Escolha a pasta para onde você a moveu.",
   "offline.noNetwork": "Offline. Seus arquivos estão aqui, as alterações são enviadas depois.",
   "offline.server": "Seu servidor não está respondendo agora. O {app} continua tentando.",
@@ -13043,6 +13061,8 @@ const ru: Dictionary = {
     "{app} приостановил эту папку. Ни на сервере, ни на других твоих устройствах ничего не удалено.",
   "missing.find": "Найти папку",
   "missing.redownload": "Скачать заново",
+  "missing.notes":
+    "Это папка заметок Hangar: {app} не создаёт её сам. Как только Hangar создаст её снова, выключи и снова включи «Синхронизировать заметки из Hangar Note» в настройках.",
   "missing.wrongFolder": "Это не папка «{folder}». Выбери папку, в которую её переместили.",
   "offline.noNetwork": "Нет сети. Твои файлы здесь, изменения уйдут позже.",
   "offline.server": "Твой сервер сейчас не отвечает. {app} продолжает попытки.",
@@ -14364,6 +14384,8 @@ const tr: Dictionary = {
     "{app} klasörü duraklattı. Sunucuda veya diğer cihazlarında hiçbir şey silinmedi.",
   "missing.find": "Klasörü bul",
   "missing.redownload": "Yeniden indir",
+  "missing.notes":
+    "Bu, Hangar’ın not klasörü: {app} onu kendisi oluşturmaz. Hangar onu yeniden oluşturduğunda ayarlarda “Hangar Note notlarını eşitle” seçeneğini kapatıp yeniden aç.",
   "missing.wrongFolder": "Bu, “{folder}” klasörü değil. Klasörü taşıdığın yeri seç.",
   "offline.noNetwork": "Çevrimdışı. Dosyaların burada, değişiklikler sonra gönderilir.",
   "offline.server": "Sunucun şu an yanıt vermiyor. {app} denemeye devam ediyor.",
@@ -15499,6 +15521,8 @@ const zh: Dictionary = {
   "missing.body": "{app} 已暂停此文件夹。服务器和其他设备上没有删除任何内容。",
   "missing.find": "查找文件夹",
   "missing.redownload": "重新下载",
+  "missing.notes":
+    "这是 Hangar 的笔记文件夹：{app} 不会自行创建它。Hangar 重新创建它后，请在设置中关闭再重新打开“同步 Hangar Note 的笔记”。",
   "missing.wrongFolder": "这不是文件夹“{folder}”。请选择它被移动到的文件夹。",
   "offline.noNetwork": "离线。文件都在本机，更改稍后发送。",
   "offline.server": "服务器暂时没有响应。{app} 会继续尝试。",

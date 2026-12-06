@@ -1917,6 +1917,9 @@ async fn join_account_folder(
         token,
         |purpose| matches!(purpose, PickPurpose::Account { folder_id: f } if f == folder_id),
     )?;
+    // Refused before the place is created (the notes folder is joined only at its own path).
+    let probe = folder_id.to_owned();
+    shell.engine(move |core| core.check_join(&probe)).await?;
     let created = ready_place(shell, place).await?;
     // Every way out below but the joined folder takes a folder made just now away again (L3).
     let fresh = FreshFolder::of(&created);
@@ -2426,12 +2429,15 @@ pub async fn find_missing_folder(
         .await
 }
 
-/// "Download again" (UX 8.2): the folder's old place is checked as a sync root and created
-/// again (security review L4), then the engine fills it from the server.
+/// "Download again" (UX 8.2): the engine refuses a folder it is not for (the notes folder among
+/// them) before anything is created; otherwise the folder's old place is checked as a sync root
+/// and created again (security review L4), then the engine fills it from the server.
 #[tauri::command]
 pub async fn redownload_folder(shell: State<'_, Shell>, folder_id: String) -> Answer<()> {
     let probe = folder_id.clone();
-    let path = shell.engine(move |core| core.folder_path(&probe)).await?;
+    let path = shell
+        .engine(move |core| core.redownload_path(&probe))
+        .await?;
     check_then_create(&shell, Path::new(&path), Some(folder_id.clone()))
         .await?
         .map_err(refused)?;
