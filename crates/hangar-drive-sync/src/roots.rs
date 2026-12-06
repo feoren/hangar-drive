@@ -14,7 +14,9 @@
 //!   in both directions, and if it holds the app's own index.
 //! - **No drive roots, no system folders:** a drive or volume root (`C:\`, `/`, a UNC share),
 //!   the Windows, program and program data folders, the user's application data, the home
-//!   folder itself, and the usual Unix and macOS system folders.
+//!   folder itself, the usual Unix and macOS system folders, and Hangar's own folder below the
+//!   local application data on every platform, with every folder that holds it (on Linux
+//!   `~/.local/share` and `~/.local` are refused for that reason alone).
 //! - **No other cloud's folder:** two sync clients on one folder fight over every change. The
 //!   roots this module can see are refused in both directions: OneDrive from the environment
 //!   variables its client sets for the session (`OneDrive`, `OneDriveConsumer`,
@@ -179,6 +181,10 @@ fn system_folders() -> Vec<(PathBuf, bool)> {
         add(dirs::home_dir(), false);
         add(dirs::home_dir().map(|h| h.join("Library")), true);
     }
+    // Hangar's own folder, on every platform: on Linux the local application data
+    // (`~/.local/share`) is no system folder, and Drive never creates any level of Hangar's
+    // place (ADR 0003, section 5). The notes folder in it passes only through the exception.
+    add(dirs::data_local_dir().map(|d| d.join(notes::APP_DIR)), true);
     out
 }
 
@@ -658,6 +664,51 @@ mod tests {
             check("/home/x/Dropbox"),
             Err(RootError::OtherCloud("Dropbox"))
         );
+    }
+
+    // Security review O2: Hangar's own folder below the local application data is a system
+    // folder on every platform, with everything below it. On Windows and macOS the folder that
+    // holds it is refused already; on Linux `~/.local/share` is not. Drive never creates any of
+    // it, so a place there is never a root the person picks. The notes folder itself passes
+    // only through the exception of its own check.
+    #[test]
+    fn hangars_own_folder_is_a_system_folder_on_every_platform() {
+        let hangar = dirs::data_local_dir()
+            .expect("a local data folder")
+            .join(notes::APP_DIR);
+        let system: Vec<(String, bool)> = system_folders()
+            .into_iter()
+            .map(|(p, below)| (key(&p), below))
+            .collect();
+        assert!(
+            system.contains(&(key(&hangar), true)),
+            "named on its own, not only through a folder that holds it"
+        );
+        let notes = hangar.join(notes::NOTES_DIR);
+        let holder = hangar
+            .parent()
+            .expect("the local data folder")
+            .to_path_buf();
+        for candidate in [
+            holder,
+            hangar.clone(),
+            notes.clone(),
+            notes.join("inner"),
+            hangar.join("other"),
+        ] {
+            assert_eq!(
+                check_key(&key(&candidate), &[], None, &system, &[]),
+                Err(RootError::System),
+                "{candidate:?}"
+            );
+        }
+        let exception = key(&notes);
+        let excepted = |candidate: &Path| {
+            check_key_with(&key(candidate), &[], None, &system, &[], Some(&exception))
+        };
+        assert_eq!(excepted(&notes), Ok(()), "the checked notes folder itself");
+        assert_eq!(excepted(&notes.join("inner")), Err(RootError::System));
+        assert_eq!(excepted(&hangar.join("other")), Err(RootError::System));
     }
 
     #[test]
