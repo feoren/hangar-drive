@@ -106,6 +106,8 @@ export const SCENARIOS = [
   { id: "folderUnopened", label: "Folder stopped by a newer version" },
   { id: "foldersNeedUpdate", label: "A folder needs a newer app version" },
   { id: "foldersNeedUpdateMany", label: "Two folders need a newer app version, updates off" },
+  { id: "profileMismatch", label: "Folder stopped, its keys contradict its profile" },
+  { id: "notesFolder", label: "Hangar Note's notes folder, a second one stopped" },
   { id: "serverIdentity", label: "Server identity changed" },
   { id: "serverIdentityAlone", label: "Server identity, no other device" },
   { id: "quota", label: "Server quota full" },
@@ -750,13 +752,26 @@ export function scenarioState(id: ScenarioId, now: Millis): MockState {
       state.warnings = [{ kind: "foldersNeedUpdate", id: "foldersNeedUpdate", folders: ["Fotos"] }];
       break;
     case "foldersNeedUpdateMany":
-      // "Musik" is not synced here, so only "Fotos" shows the stopped status; this build cannot
-      // update itself, so the banner offers no button.
+      // Both folders the banner names have their row, each stopped; this build cannot update
+      // itself, so the banner offers no button.
       setFolderStatus(state, "f-photos", { kind: "stopped", reason: "unknown" });
+      state.folders = [...state.folders, fx.musicFolder({ kind: "stopped", reason: "unknown" })];
+      // "Musik" is on this device here, so "Add folder" does not offer it from the other devices.
+      state.remoteFolders = [];
       state.warnings = [
         { kind: "foldersNeedUpdate", id: "foldersNeedUpdate", folders: ["Fotos", "Musik"] },
       ];
       state.updates = false;
+      break;
+    case "profileMismatch":
+      // The folder's key ring names another profile than this device saw first (ADR 0003): it
+      // stays stopped, nothing goes out, and there is nothing the person could change here.
+      setFolderStatus(state, "f-photos", { kind: "stopped", reason: "profileMismatch" });
+      break;
+    case "notesFolder":
+      // The account's notes folder syncs, two notes beyond its limits stay here; a second notes
+      // folder from another device stays stopped.
+      state.folders = [...state.folders, ...fx.notesFolders()];
       break;
     case "serverIdentity":
       state.warnings = [{ kind: "serverIdentity", id: "w-identity", hasOtherDevice: true }];

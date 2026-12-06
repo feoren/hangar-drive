@@ -97,6 +97,8 @@ describe("folder look", () => {
       "tooLarge",
       "unknown",
       "unreadable",
+      "profileMismatch",
+      "secondNotesFolder",
     ] as const) {
       for (const online of [true, false]) {
         expect(look({ kind: "stopped", reason }, online)).toEqual({ tone: "error", sign: "alert" });
@@ -323,6 +325,11 @@ describe("folder status line", () => {
     );
     expect(unopened(damaged) && unopened(newer)).toBe(true);
     expect(unopened(folder({ kind: "stopped", reason: "missing" }))).toBe(false);
+    // Held by its profile (ADR 0003, section 6): the engine answers, but a pause would hide
+    // behind the stop and a restore would publish past it.
+    expect(unopened(folder({ kind: "stopped", reason: "profileMismatch" }))).toBe(true);
+    expect(unopened(folder({ kind: "stopped", reason: "secondNotesFolder" }))).toBe(true);
+    expect(unopened(folder({ kind: "paused" }))).toBe(false);
   });
 
   it("names a stopped folder's reason in a few words", () => {
@@ -350,6 +357,8 @@ describe("folder status line", () => {
           "suspicious",
           "unknown",
           "unreadable",
+          "profileMismatch",
+          "secondNotesFolder",
         ] as const
       ).map((reason) => ({ kind: "stopped", reason }) as const),
     ] as const;

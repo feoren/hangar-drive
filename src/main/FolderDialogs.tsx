@@ -106,6 +106,8 @@ export function notSyncedReason(entry: NotSyncedEntry, language: Language, t: Tr
       return t("names.notSynced.suspicious", {
         time: formatLongDateTime(language, entry.until ?? Date.now()),
       });
+    case "tooLargeForNotes":
+      return t("names.notSynced.tooLargeForNotes");
   }
 }
 

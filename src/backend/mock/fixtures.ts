@@ -87,6 +87,57 @@ export function folders(): Folder[] {
   ];
 }
 
+/** The music folder of the scenarios that sync it, with the given status. */
+export function musicFolder(status: Folder["status"]): Folder {
+  return {
+    id: "f-music",
+    name: "Musik",
+    path: "D:\\Musik",
+    status,
+    phase: { kind: "idle" },
+    freezeDays: null,
+    notSyncedCount: 0,
+    heldCount: 0,
+    bytes: 18_300_000_000,
+    fileCount: 4_210,
+    excludedCount: 0,
+    oldGitBytes: 0,
+  };
+}
+
+/**
+ * Hangar Note's notes folder, with two notes beyond its limits, and a second notes folder another
+ * device set up, which stays stopped (ADR 0003, section 6).
+ */
+export function notesFolders(): Folder[] {
+  const notes: Folder = {
+    id: NOTES_FOLDER_ID,
+    name: "Notizen",
+    path: `${HOME}\\Notizen`,
+    status: { kind: "upToDate" },
+    phase: { kind: "idle" },
+    freezeDays: null,
+    notSyncedCount: notesNotSynced().length,
+    heldCount: 0,
+    bytes: 3_400_000,
+    fileCount: 212,
+    excludedCount: 0,
+    oldGitBytes: 0,
+  };
+  return [
+    notes,
+    {
+      ...notes,
+      id: "f-notes-2",
+      path: "D:\\Notizen",
+      status: { kind: "stopped", reason: "secondNotesFolder" },
+      notSyncedCount: 0,
+      bytes: 1_100_000,
+      fileCount: 48,
+    },
+  ];
+}
+
 /**
  * The largest files of the example folders, as the engine walks their current trees: one long
  * name and one deep path, so the list can be judged at 320 px.
@@ -614,6 +665,17 @@ export function notSynced(): NotSyncedEntry[] {
     { path: "Projekte\\Verknüpfung zu Server.lnk", reason: "link", until: null },
     { path: "Projekte\\Archiv", reason: "link", until: null },
     { path: "desktop.ini", reason: "system", until: null },
+  ];
+}
+
+/** The notes folder of Hangar Note (`notesFolder`), whose entries beyond its limits stay here. */
+export const NOTES_FOLDER_ID = "f-notes";
+
+/** Entries of the notes folder beyond its profile's limits: one too large, one too many. */
+export function notesNotSynced(): NotSyncedEntry[] {
+  return [
+    { path: "Anhänge\\Scan Mietvertrag.pdf", reason: "tooLargeForNotes", until: null },
+    { path: "Rezepte\\Brot.md", reason: "tooLargeForNotes", until: null },
   ];
 }
 

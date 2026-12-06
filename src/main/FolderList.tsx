@@ -60,6 +60,8 @@ const STOP_REASON_TEXT: Readonly<Record<StopReason, MessageKey>> = {
   suspicious: "folder.reason.suspicious",
   unknown: "folder.reason.unknown",
   unreadable: "folder.reason.unreadable",
+  profileMismatch: "folder.reason.profileMismatch",
+  secondNotesFolder: "folder.reason.secondNotesFolder",
 };
 
 /**
@@ -76,6 +78,8 @@ const STOP_SHORT_TEXT: Readonly<Record<StopReason, MessageKey>> = {
   suspicious: "folder.short.stopped.suspicious",
   unknown: "folder.short.stopped.unknown",
   unreadable: "folder.short.stopped.unreadable",
+  profileMismatch: "folder.short.stopped.profileMismatch",
+  secondNotesFolder: "folder.short.stopped.secondNotesFolder",
 };
 
 /** The percent of a preparing folder as text ("38 %"), null in any other phase. */
@@ -347,15 +351,22 @@ export interface FolderHint {
   readonly warn: boolean;
 }
 
+/** The stops that keep every command off a folder ({@link unopened}). */
+const UNOPENED_REASONS: ReadonlySet<StopReason> = new Set<StopReason>([
+  "unknown",
+  "unreadable",
+  "profileMismatch",
+  "secondNotesFolder",
+]);
+
 /**
- * Whether the engine could not open the folder at all (a newer version stopped it, or its stored
- * state does not read): it takes no command, so its menu offers none that would change it.
+ * Whether the folder takes no command that would change it: the engine could not open it (its
+ * stored state does not read), or holds it whatever its own state says (a newer version stopped
+ * it, or its profile does, ADR 0003, section 6). A held folder still answers, but a pause would
+ * stay invisible behind the stop and a restore would publish past it, so its menu offers neither.
  */
 export function unopened(folder: Folder): boolean {
-  return (
-    folder.status.kind === "stopped" &&
-    (folder.status.reason === "unknown" || folder.status.reason === "unreadable")
-  );
+  return folder.status.kind === "stopped" && UNOPENED_REASONS.has(folder.status.reason);
 }
 
 /** Whether the row's status names the skipped entries, because files are held back. */
@@ -708,7 +719,8 @@ function FolderRowView({
 
   // A folder the engine could not open is not in the engine at all: every other command on it
   // ends in "unknown folder", and removing it would throw away the stored state a newer version
-  // left (ADR 0001, amendment "suspicious local changes").
+  // left (ADR 0001, amendment "suspicious local changes"). A folder held by its profile takes
+  // none either (`unopened`).
   const items: MenuItem[] = unopened(folder)
     ? always
     : [

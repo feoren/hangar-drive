@@ -99,6 +99,8 @@ const folderStatus = union("kind", {
       "suspicious",
       "unknown",
       "unreadable",
+      "profileMismatch",
+      "secondNotesFolder",
     ),
   },
 });
@@ -413,7 +415,7 @@ export const generatedFiles = array(
 export const notSynced = array(
   object({
     path: str,
-    reason: literal("link", "system", "suspicious"),
+    reason: literal("link", "system", "suspicious", "tooLargeForNotes"),
     until: nullable(num),
   }) satisfies Decoder<NotSyncedEntry>,
 );

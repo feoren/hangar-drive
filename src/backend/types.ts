@@ -116,6 +116,9 @@ export type FolderPhase =
  * `unknown`: a newer version of the app stopped the folder for a reason this one does not know;
  * it stays stopped until the app is updated. `unreadable`: the folder's stored state on this
  * device does not read. Neither takes a command.
+ * `profileMismatch`: the folder's key ring contradicts the profile this device saw first or the
+ * folder list names (ADR 0003, section 6); nothing goes out, and the person cannot resolve it here.
+ * `secondNotesFolder`: the account has a notes folder of Hangar Note already; this one stays stopped.
  */
 export type StopReason =
   | "missing"
@@ -125,7 +128,9 @@ export type StopReason =
   | "tooLarge"
   | "suspicious"
   | "unknown"
-  | "unreadable";
+  | "unreadable"
+  | "profileMismatch"
+  | "secondNotesFolder";
 
 export interface Folder {
   readonly id: FolderId;
@@ -810,8 +815,11 @@ export type RenameError = "invalid" | "exists";
 
 export interface NotSyncedEntry {
   readonly path: string;
-  /** `suspicious`: a file held back for looking encrypted, until `until`. */
-  readonly reason: "link" | "system" | "suspicious";
+  /**
+   * `suspicious`: a file held back for looking encrypted, until `until`. `tooLargeForNotes`: an
+   * entry of the notes folder beyond a limit of its profile, by size or by count (ADR 0003).
+   */
+  readonly reason: "link" | "system" | "suspicious" | "tooLargeForNotes";
   /** Until when a `suspicious` file is held back; null for the others. */
   readonly until: Millis | null;
 }

@@ -633,6 +633,7 @@ const de = {
   "folder.status.held.one": "Aktuell, {count} Datei zurückgehalten",
   "folder.status.held.other": "Aktuell, {count} Dateien zurückgehalten",
   "names.notSynced.suspicious": "Wirkt verschlüsselt, wird bis {time} zurückgehalten.",
+  "names.notSynced.tooLargeForNotes": "Zu groß für den Notizordner oder zu viele Dateien darin.",
 
   // Generated directories excluded per device (UX 6.3, ADR 0001)
   "generated.title.one": "{count} erzeugter Ordner in „{folder}“",
@@ -1108,6 +1109,10 @@ const de = {
   "folder.short.stopped.unknown": "Aktualisierung nötig",
   "folder.reason.unreadable": "gespeicherter Zustand nicht lesbar",
   "folder.short.stopped.unreadable": "Zustand beschädigt",
+  "folder.reason.profileMismatch": "aus Sicherheitsgründen, nichts wird hochgeladen",
+  "folder.short.stopped.profileMismatch": "Sicherheitsstopp",
+  "folder.reason.secondNotesFolder": "es gibt schon einen Notizordner von Hangar Note",
+  "folder.short.stopped.secondNotesFolder": "Zweiter Notizordner",
 
   // Devices (UX 13.9)
   "devices.title": "Deine Geräte",
@@ -1891,6 +1896,7 @@ const en: Dictionary = {
   "folder.status.held.one": "Up to date, {count} file held back",
   "folder.status.held.other": "Up to date, {count} files held back",
   "names.notSynced.suspicious": "Looks encrypted, held back until {time}.",
+  "names.notSynced.tooLargeForNotes": "Too large for the notes folder, or too many files in it.",
 
   // Generated directories excluded per device (UX 6.3, ADR 0001)
   "generated.title.one": "{count} generated folder in “{folder}”",
@@ -2355,6 +2361,10 @@ const en: Dictionary = {
   "folder.short.stopped.unknown": "Update needed",
   "folder.reason.unreadable": "stored state does not read",
   "folder.short.stopped.unreadable": "State damaged",
+  "folder.reason.profileMismatch": "for security reasons, nothing is uploaded",
+  "folder.short.stopped.profileMismatch": "Security stop",
+  "folder.reason.secondNotesFolder": "there is already a notes folder of Hangar Note",
+  "folder.short.stopped.secondNotesFolder": "Second notes folder",
 
   "devices.title": "Your devices",
   "devices.add": "Add device",
@@ -3107,6 +3117,8 @@ const el: Dictionary = {
   "folder.status.held.one": "Ενημερωμένο, {count} αρχείο σε αναμονή",
   "folder.status.held.other": "Ενημερωμένο, {count} αρχεία σε αναμονή",
   "names.notSynced.suspicious": "Φαίνεται κρυπτογραφημένο, κρατιέται έως {time}.",
+  "names.notSynced.tooLargeForNotes":
+    "Πολύ μεγάλο για τον φάκελο σημειώσεων ή υπάρχουν πολλά αρχεία σε αυτόν.",
 
   // Generated directories excluded per device (UX 6.3, ADR 0001)
   "generated.title.one": "{count} παραγόμενος φάκελος στο «{folder}»",
@@ -3585,6 +3597,10 @@ const el: Dictionary = {
   "folder.short.stopped.unknown": "Χρειάζεται ενημέρωση",
   "folder.reason.unreadable": "η αποθηκευμένη κατάσταση δεν διαβάζεται",
   "folder.short.stopped.unreadable": "Χαλασμένη κατάσταση",
+  "folder.reason.profileMismatch": "για λόγους ασφαλείας, δεν ανεβαίνει τίποτα",
+  "folder.short.stopped.profileMismatch": "Διακοπή ασφαλείας",
+  "folder.reason.secondNotesFolder": "υπάρχει ήδη φάκελος σημειώσεων του Hangar Note",
+  "folder.short.stopped.secondNotesFolder": "Δεύτερο σημειωματάριο",
   "devices.title": "Οι συσκευές σου",
   "devices.add": "Προσθήκη συσκευής",
   "devices.this": "Αυτή η συσκευή",
@@ -4383,6 +4399,8 @@ const es: Dictionary = {
   "folder.status.held.many": "Al día, {count} de archivos retenidos",
   "folder.status.held.other": "Al día, {count} archivos retenidos",
   "names.notSynced.suspicious": "Parece cifrado, retenido hasta {time}.",
+  "names.notSynced.tooLargeForNotes":
+    "Demasiado grande para la carpeta de notas, o hay demasiados archivos en ella.",
 
   // Generated directories excluded per device (UX 6.3, ADR 0001)
   "generated.title.one": "{count} carpeta generada en «{folder}»",
@@ -4907,6 +4925,10 @@ const es: Dictionary = {
   "folder.short.stopped.unknown": "Hay que actualizar",
   "folder.reason.unreadable": "el estado guardado no se puede leer",
   "folder.short.stopped.unreadable": "Estado dañado",
+  "folder.reason.profileMismatch": "por seguridad, no se sube nada",
+  "folder.short.stopped.profileMismatch": "Parada de seguridad",
+  "folder.reason.secondNotesFolder": "ya hay una carpeta de notas de Hangar Note",
+  "folder.short.stopped.secondNotesFolder": "Otra carpeta de notas",
   "devices.title": "Tus dispositivos",
   "devices.add": "Añadir dispositivo",
   "devices.this": "Este dispositivo",
@@ -5696,6 +5718,8 @@ const fr: Dictionary = {
   "folder.status.held.many": "À jour, {count} de fichiers retenus",
   "folder.status.held.other": "À jour, {count} fichiers retenus",
   "names.notSynced.suspicious": "Semble chiffré, retenu jusqu’à {time}.",
+  "names.notSynced.tooLargeForNotes":
+    "Trop grand pour le dossier de notes, ou trop de fichiers dedans.",
 
   // Generated directories excluded per device (UX 6.3, ADR 0001)
   "generated.title.one": "{count} dossier généré dans « {folder} »",
@@ -6225,6 +6249,10 @@ const fr: Dictionary = {
   "folder.short.stopped.unknown": "Mise à jour requise",
   "folder.reason.unreadable": "l’état enregistré est illisible",
   "folder.short.stopped.unreadable": "État endommagé",
+  "folder.reason.profileMismatch": "par sécurité, rien n’est envoyé",
+  "folder.short.stopped.profileMismatch": "Arrêt de sécurité",
+  "folder.reason.secondNotesFolder": "il existe déjà un dossier de notes de Hangar Note",
+  "folder.short.stopped.secondNotesFolder": "Autre dossier de notes",
   "devices.title": "Tes appareils",
   "devices.add": "Ajouter un appareil",
   "devices.this": "Cet appareil",
@@ -7022,6 +7050,8 @@ const it: Dictionary = {
   "folder.status.held.many": "Aggiornata, {count} di file trattenuti",
   "folder.status.held.other": "Aggiornata, {count} file trattenuti",
   "names.notSynced.suspicious": "Sembra cifrato, trattenuto fino a {time}.",
+  "names.notSynced.tooLargeForNotes":
+    "Troppo grande per la cartella note, o troppi file al suo interno.",
 
   // Generated directories excluded per device (UX 6.3, ADR 0001)
   "generated.title.one": "{count} cartella generata in «{folder}»",
@@ -7552,6 +7582,10 @@ const it: Dictionary = {
   "folder.short.stopped.unknown": "Da aggiornare",
   "folder.reason.unreadable": "lo stato salvato non è leggibile",
   "folder.short.stopped.unreadable": "Stato danneggiato",
+  "folder.reason.profileMismatch": "per sicurezza, non viene caricato nulla",
+  "folder.short.stopped.profileMismatch": "Blocco di sicurezza",
+  "folder.reason.secondNotesFolder": "esiste già una cartella note di Hangar Note",
+  "folder.short.stopped.secondNotesFolder": "Altra cartella note",
 
   "devices.title": "I tuoi dispositivi",
   "devices.add": "Aggiungi dispositivo",
@@ -8271,6 +8305,7 @@ const ja: Dictionary = {
   "names.notSynced.system": "システムファイルは同期されません。",
   "folder.status.held.other": "最新、{count} 個のファイルを保留中",
   "names.notSynced.suspicious": "暗号化されたように見えるため、{time} まで保留します。",
+  "names.notSynced.tooLargeForNotes": "ノートフォルダーには大きすぎるか、ファイル数が多すぎます。",
 
   // Generated directories excluded per device (UX 6.3, ADR 0001)
   "generated.title.other": "「{folder}」に生成されたフォルダーが {count} 個あります",
@@ -8684,6 +8719,10 @@ const ja: Dictionary = {
   "folder.short.stopped.unknown": "更新が必要",
   "folder.reason.unreadable": "保存された状態を読み取れません",
   "folder.short.stopped.unreadable": "状態が破損",
+  "folder.reason.profileMismatch": "安全のため、何もアップロードされません",
+  "folder.short.stopped.profileMismatch": "安全のため停止",
+  "folder.reason.secondNotesFolder": "Hangar Note のノートフォルダーがすでにあります",
+  "folder.short.stopped.secondNotesFolder": "2つ目のノートフォルダー",
 
   "devices.title": "デバイス",
   "devices.add": "デバイスを追加",
@@ -9521,6 +9560,7 @@ const pl: Dictionary = {
   "folder.status.held.many": "Aktualny, {count} plików wstrzymanych",
   "folder.status.held.other": "Aktualny, {count} pliku wstrzymanego",
   "names.notSynced.suspicious": "Wygląda na zaszyfrowany, wstrzymany do {time}.",
+  "names.notSynced.tooLargeForNotes": "Za duży dla folderu notatek albo za dużo plików w folderze.",
 
   // Generated directories excluded per device (UX 6.3, ADR 0001)
   "generated.title.one": "{count} generowany folder w „{folder}”",
@@ -10104,6 +10144,10 @@ const pl: Dictionary = {
   "folder.short.stopped.unknown": "Wymagana aktualizacja",
   "folder.reason.unreadable": "zapisanego stanu nie da się odczytać",
   "folder.short.stopped.unreadable": "Uszkodzony stan",
+  "folder.reason.profileMismatch": "ze względów bezpieczeństwa, nic nie jest wysyłane",
+  "folder.short.stopped.profileMismatch": "Blokada bezpieczeństwa",
+  "folder.reason.secondNotesFolder": "istnieje już folder notatek Hangar Note",
+  "folder.short.stopped.secondNotesFolder": "Drugi folder notatek",
 
   "devices.title": "Twoje urządzenia",
   "devices.add": "Dodaj urządzenie",
@@ -10903,6 +10947,8 @@ const pt: Dictionary = {
   "folder.status.held.many": "Em dia, {count} de arquivos retidos",
   "folder.status.held.other": "Em dia, {count} arquivos retidos",
   "names.notSynced.suspicious": "Parece criptografado, retido até {time}.",
+  "names.notSynced.tooLargeForNotes":
+    "Grande demais para a pasta de notas, ou arquivos demais nela.",
 
   // Generated directories excluded per device (UX 6.3, ADR 0001)
   "generated.title.one": "{count} pasta gerada em “{folder}”",
@@ -11432,6 +11478,10 @@ const pt: Dictionary = {
   "folder.short.stopped.unknown": "Atualização necessária",
   "folder.reason.unreadable": "o estado salvo não pode ser lido",
   "folder.short.stopped.unreadable": "Estado danificado",
+  "folder.reason.profileMismatch": "por segurança, nada é enviado",
+  "folder.short.stopped.profileMismatch": "Parada de segurança",
+  "folder.reason.secondNotesFolder": "já existe uma pasta de notas do Hangar Note",
+  "folder.short.stopped.secondNotesFolder": "Outra pasta de notas",
 
   "devices.title": "Seus dispositivos",
   "devices.add": "Adicionar dispositivo",
@@ -12264,6 +12314,8 @@ const ru: Dictionary = {
   "folder.status.held.many": "Актуально, {count} файлов задержано",
   "folder.status.held.other": "Актуально, {count} файла задержано",
   "names.notSynced.suspicious": "Выглядит зашифрованным, задержан до {time}.",
+  "names.notSynced.tooLargeForNotes":
+    "Слишком большой для папки заметок, или в ней слишком много файлов.",
 
   // Generated directories excluded per device (UX 6.3, ADR 0001)
   "generated.title.one": "{count} создаваемая папка в «{folder}»",
@@ -12843,6 +12895,10 @@ const ru: Dictionary = {
   "folder.short.stopped.unknown": "Нужно обновление",
   "folder.reason.unreadable": "сохранённое состояние не читается",
   "folder.short.stopped.unreadable": "Состояние повреждено",
+  "folder.reason.profileMismatch": "из соображений безопасности, ничего не загружается",
+  "folder.short.stopped.profileMismatch": "Защитная остановка",
+  "folder.reason.secondNotesFolder": "папка заметок Hangar Note уже есть",
+  "folder.short.stopped.secondNotesFolder": "Вторая папка заметок",
 
   "devices.title": "Твои устройства",
   "devices.add": "Добавить устройство",
@@ -13595,6 +13651,8 @@ const tr: Dictionary = {
   "folder.status.held.one": "Güncel, {count} dosya bekletiliyor",
   "folder.status.held.other": "Güncel, {count} dosya bekletiliyor",
   "names.notSynced.suspicious": "Şifrelenmiş görünüyor, {time} saatine kadar bekletiliyor.",
+  "names.notSynced.tooLargeForNotes":
+    "Not klasörü için çok büyük veya klasörde çok fazla dosya var.",
 
   // Generated directories excluded per device (UX 6.3, ADR 0001)
   "generated.title.one": "“{folder}” içinde {count} üretilen klasör",
@@ -14059,6 +14117,10 @@ const tr: Dictionary = {
   "folder.short.stopped.unknown": "Güncelleme gerekli",
   "folder.reason.unreadable": "kayıtlı durum okunamıyor",
   "folder.short.stopped.unreadable": "Durum bozuk",
+  "folder.reason.profileMismatch": "güvenlik nedeniyle, hiçbir şey yüklenmiyor",
+  "folder.short.stopped.profileMismatch": "Güvenlik durdurması",
+  "folder.reason.secondNotesFolder": "zaten bir Hangar Note not klasörü var",
+  "folder.short.stopped.secondNotesFolder": "İkinci not klasörü",
 
   "devices.title": "Cihazların",
   "devices.add": "Cihaz ekle",
@@ -14732,6 +14794,7 @@ const zh: Dictionary = {
   "names.notSynced.system": "系统文件不会同步。",
   "folder.status.held.other": "已是最新，{count} 个文件暂扣中",
   "names.notSynced.suspicious": "看起来被加密，暂扣至 {time}。",
+  "names.notSynced.tooLargeForNotes": "对笔记文件夹来说过大，或其中文件过多。",
 
   // Generated directories excluded per device (UX 6.3, ADR 0001)
   "generated.title.other": "“{folder}”中有 {count} 个生成的文件夹",
@@ -15102,6 +15165,10 @@ const zh: Dictionary = {
   "folder.short.stopped.unknown": "需要更新",
   "folder.reason.unreadable": "无法读取保存的状态",
   "folder.short.stopped.unreadable": "状态已损坏",
+  "folder.reason.profileMismatch": "出于安全原因，不会上传任何内容",
+  "folder.short.stopped.profileMismatch": "安全停止",
+  "folder.reason.secondNotesFolder": "已有一个 Hangar Note 笔记文件夹",
+  "folder.short.stopped.secondNotesFolder": "第二个笔记文件夹",
 
   "devices.title": "设备",
   "devices.add": "添加设备",

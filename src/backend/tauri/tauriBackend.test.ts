@@ -469,6 +469,41 @@ describe("tauri backend", () => {
 });
 
 describe("the sync engine's shapes", () => {
+  // ADR 0003, section 6: the stops and the held entries of a folder profile, as the engine writes
+  // them. Before, either value failed the whole snapshot or the list.
+  it("decodes the stop reasons and held entries of a folder profile", async () => {
+    for (const scenario of ["profileMismatch", "notesFolder"] as const) {
+      const state = await new MockBackend({ scenario }).getSnapshot();
+      const bridge = backendWith({ get_snapshot: JSON.parse(JSON.stringify(state)) });
+      await expect(bridge.backend.getSnapshot()).resolves.toEqual(state);
+    }
+    const snapshot = await new MockBackend({ scenario: "upToDate" }).getSnapshot();
+    const [first] = snapshot.folders;
+    if (first === undefined) throw new Error("the scenario has a folder");
+    for (const reason of ["profileMismatch", "secondNotesFolder"] as const) {
+      const folder = { ...first, status: { kind: "stopped", reason } };
+      const decoded = await backendWith({
+        get_snapshot: { ...snapshot, folders: [folder] },
+      }).backend.getSnapshot();
+      expect(decoded.folders[0]?.status).toEqual({ kind: "stopped", reason });
+    }
+    const odd = { ...first, status: { kind: "stopped", reason: "profile" } };
+    await expect(
+      backendWith({ get_snapshot: { ...snapshot, folders: [odd] } }).backend.getSnapshot(),
+    ).rejects.toMatchObject({ code: "badResponse" });
+
+    const held = [{ path: "Anhänge\\Scan.pdf", reason: "tooLargeForNotes", until: null }];
+    const { backend, calls } = backendWith({ list_not_synced: held });
+    await expect(backend.listNotSynced("f-notes")).resolves.toEqual(held);
+    expect(calls).toEqual([{ command: "list_not_synced", args: { folderId: "f-notes" } }]);
+    const wrong = backendWith({
+      list_not_synced: [{ path: "a.md", reason: "tooLarge", until: null }],
+    });
+    await expect(wrong.backend.listNotSynced("f-notes")).rejects.toMatchObject({
+      code: "badResponse",
+    });
+  });
+
   it("decodes the removed-device warning and stop reason from the mock unchanged", async () => {
     const snapshot = await new MockBackend({ scenario: "removedHeads" }).getSnapshot();
     const { backend } = backendWith({ get_snapshot: JSON.parse(JSON.stringify(snapshot)) });

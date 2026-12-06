@@ -1328,7 +1328,8 @@ export class MockBackend implements Backend {
   async listNotSynced(folderId: FolderId): Promise<readonly NotSyncedEntry[]> {
     await this.call(`listNotSynced:${folderId}`);
     const held = this.state.folders.find((folder) => folder.id === folderId)?.heldCount ?? 0;
-    return held > 0 ? fx.heldFiles(this.now(), held) : fx.notSynced();
+    if (held > 0) return fx.heldFiles(this.now(), held);
+    return folderId === fx.NOTES_FOLDER_ID ? fx.notesNotSynced() : fx.notSynced();
   }
 
   async listExclusions(folderId: FolderId): Promise<readonly GeneratedEntry[]> {

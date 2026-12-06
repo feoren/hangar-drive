@@ -1065,6 +1065,40 @@ describe("folders", () => {
     expect(text()).toContain("Wirkt verschlüsselt, wird bis");
   });
 
+  // ADR 0003, section 6: a second notes folder says why it stopped, and the notes folder's list
+  // names the entries beyond its limits.
+  it("names a second notes folder and the notes beyond the notes folder's limits", async () => {
+    const { mock } = await renderApp("notesFolder");
+    const statuses = [...document.querySelectorAll<HTMLElement>(".row-status")];
+    const second = statuses.find((status) => status.textContent === "Zweiter Notizordner");
+    expect(second?.getAttribute("title")).toBe(
+      "Angehalten: es gibt schon einen Notizordner von Hangar Note",
+    );
+    const hint = document.querySelector<HTMLElement>('.row-hint[data-hint="notSynced"]');
+    if (hint === null) throw new Error("no hint");
+    await click(hint);
+    expect(mock.calls).toContain("listNotSynced:f-notes");
+    expect(dialogTitle()).toBe("2 Einträge werden nicht synchronisiert");
+    expect(text()).toContain("Zu groß für den Notizordner oder zu viele Dateien darin.");
+  });
+
+  it("names a folder stopped for security reasons", async () => {
+    await renderApp("profileMismatch");
+    const statuses = [...document.querySelectorAll<HTMLElement>(".row-status")];
+    const stopped = statuses.find((status) => status.textContent === "Sicherheitsstopp");
+    expect(stopped?.getAttribute("title")).toBe(
+      "Angehalten: aus Sicherheitsgründen, nichts wird hochgeladen",
+    );
+    // Held by its profile, it offers no command that would change it: no pause hidden behind
+    // the stop, no restore that would publish past it.
+    const row = stopped?.closest(".folder-row")?.querySelector<HTMLElement>(".row-main");
+    if (row === null || row === undefined) throw new Error("no row");
+    await key(row, "F10", { shiftKey: true });
+    expect(all('[role="menuitem"]').map((item) => item.textContent)).toEqual([
+      "Im Explorer öffnen",
+    ]);
+  });
+
   it("reaches the entries left out from the row menu too, for the keyboard", async () => {
     await renderApp("freeze");
     const hint = document.querySelector('.row-hint[data-hint="notSynced"]');
