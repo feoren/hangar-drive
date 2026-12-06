@@ -22,6 +22,18 @@
 //!
 //! The merge is pure and deterministic given the fresh item IDs it draws.
 //!
+//! **Folder profiles** ([`merge3_with`], ADR 0003, section 6). In a folder of the notes profile
+//! an index file (`<scope>/folder.json`, `<scope>/.trash/trash.json`) gets no conflict copy:
+//! the remote version keeps the item, and the local one stays only in the side commit, since
+//! both apps rebuild the index from the notes and would ignore a copy. The plan publishes for
+//! such a loss even when the merged tree is the server's ([`MergeOutcome::dropped_index_versions`]),
+//! so the side commit goes out and the timeline can bring the version back. At a join (no base)
+//! there is no side commit, and the local version of a colliding new index is lost; the index
+//! is rebuilt from the notes.
+//! A new local index file that collides with the remote one is taken under the remote ID, as an
+//! equal new file is. Every other copy name is cut to the profile's limit of 255 UTF-8 bytes, so
+//! a copy of a note is a note again.
+//!
 //! **Collisions in linear time** (security review HIGH 2). The rule is defined round by round:
 //! look at the directories in order (the root, then by item ID), sort the first directory's
 //! entries that has a collision by [`Merger::priority`], keep each entry that collides with no
@@ -39,7 +51,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use hangar_drive_protocol::ids::ItemId;
 use hangar_drive_protocol::name::CaseKeys;
 
-use crate::names::{case_keys, conflict_label, DirNames, LabelWords};
+use hangar_drive_protocol::profile::FolderProfile;
+
+use crate::names::{case_keys, conflict_label, DirNames, LabelWords, NameLimit};
 use crate::tree::{Node, NodeKind, Tree, ROOT};
 
 /// Draws fresh, random item IDs for conflict copies.
@@ -102,6 +116,11 @@ pub struct MergeOutcome {
     pub copies: Vec<ConflictCopy>,
     /// Local moves the remote side overrode.
     pub dropped_local_moves: usize,
+    /// Local versions of an index file of the profile the remote one replaced without a copy
+    /// (module docs, "Folder profiles"). The plan publishes for them even when the merged tree
+    /// is the server's, so the side commit keeps them; not counted at a join, which has no
+    /// side commit.
+    pub dropped_index_versions: usize,
 }
 
 struct Merger<'a> {
@@ -118,6 +137,12 @@ struct Merger<'a> {
     copies: Vec<ConflictCopy>,
     content_copies: BTreeSet<ItemId>,
     dropped_local_moves: usize,
+    /// See [`MergeOutcome::dropped_index_versions`].
+    dropped_index_versions: usize,
+    /// The folder's profile (module docs).
+    profile: FolderProfile,
+    /// How long a copy name may be.
+    name_limit: NameLimit,
 }
 
 /// Merges `local` into `remote` with `base` as the merge base (module docs).
@@ -126,6 +151,18 @@ pub fn merge3(
     remote: &Tree,
     local: &Tree,
     labels: &MergeLabels<'_>,
+    ids: &mut dyn ItemIds,
+) -> MergeOutcome {
+    merge3_with(base, remote, local, labels, FolderProfile::Plain, ids)
+}
+
+/// [`merge3`] in a folder of `profile` (module docs, "Folder profiles").
+pub fn merge3_with(
+    base: &Tree,
+    remote: &Tree,
+    local: &Tree,
+    labels: &MergeLabels<'_>,
+    profile: FolderProfile,
     ids: &mut dyn ItemIds,
 ) -> MergeOutcome {
     let mut merger = Merger {
@@ -140,6 +177,9 @@ pub fn merge3(
         copies: Vec::new(),
         content_copies: BTreeSet::new(),
         dropped_local_moves: 0,
+        dropped_index_versions: 0,
+        profile,
+        name_limit: NameLimit::of_profile(profile),
     };
     merger.split_kind_changes(ids);
     merger.apply_local(ids);
@@ -160,6 +200,7 @@ pub fn merge3(
             .collect(),
         copies: merger.copies,
         dropped_local_moves: merger.dropped_local_moves,
+        dropped_index_versions: merger.dropped_index_versions,
     }
 }
 
@@ -359,7 +400,13 @@ impl Merger<'_> {
             let local_content = bv.is_none_or(|bv| !lv.same_content(bv));
             let remote_content = bv.is_none_or(|bv| !rv.same_content(bv));
             let mut v = *rv;
-            if local_content && remote_content && !lv.same_content(rv) {
+            let conflict = local_content && remote_content && !lv.same_content(rv);
+            // An index file of the profile keeps the remote version, without a copy.
+            let index = conflict && self.is_index_file(&node.parent, &node.name);
+            if index {
+                self.dropped_index_versions += 1;
+            }
+            if conflict && !index {
                 let fresh = ids.new_item_id();
                 let mut copy_node = Node::file(node.parent, node.name.clone(), *lv);
                 copy_node.conflict_of = Some(node.conflict_of.unwrap_or(id));
@@ -372,7 +419,7 @@ impl Merger<'_> {
                     reason: CopyReason::Content,
                 });
                 copy = Some(fresh);
-            } else if let Some(bv) = bv {
+            } else if let (false, Some(bv)) = (conflict, bv) {
                 if local_content && !remote_content {
                     v.size = lv.size;
                     v.content = lv.content;
@@ -680,10 +727,18 @@ impl Merger<'_> {
                 && !self.remote.contains(&kid)
                 && !self.content_copies.contains(&kid);
             let local_can_rekey = !self.local.contains(&winner) && self.local.contains(&kid);
+            // A new local index file of the profile is taken under the remote one's ID, whatever
+            // its content: the remote version replaces it on the disk, and no copy is made.
+            let index = is_new && local_can_rekey && self.is_index_file(&dir, &node.name);
             match (&win.kind, &node.kind) {
                 (NodeKind::File(wv), NodeKind::File(nv))
-                    if is_new && local_can_rekey && wv.same_content(nv) =>
+                    if is_new && local_can_rekey && (wv.same_content(nv) || index) =>
                 {
+                    // At a join (no base) nothing keeps the local version: there is no side
+                    // commit to put it in (module docs, "Folder profiles").
+                    if !wv.same_content(nv) && !self.base.is_empty() {
+                        self.dropped_index_versions += 1;
+                    }
                     self.m.remove(&kid);
                     self.local.rekey(&kid, winner);
                     self.record_rekey(kid, winner);
@@ -720,6 +775,24 @@ impl Merger<'_> {
         WalkEnd::Done
     }
 
+    /// Whether the entry `name` of directory `parent` (in the merged tree) is an index file of
+    /// the folder's profile ([`FolderProfile::is_index_file`]).
+    fn is_index_file(&self, parent: &ItemId, name: &str) -> bool {
+        if self.profile == FolderProfile::Plain {
+            return false;
+        }
+        let mut path = if *parent == ROOT {
+            Vec::new()
+        } else {
+            match self.m.path(parent) {
+                Some(path) => path,
+                None => return false,
+            }
+        };
+        path.push(name.to_owned());
+        self.profile.is_index_file(&path)
+    }
+
     fn rename_loser(
         &mut self,
         walk: &mut DirWalk,
@@ -732,7 +805,9 @@ impl Merger<'_> {
         if let Some(keys) = walk.keys.remove(&kid) {
             walk.names.remove(&keys);
         }
-        let name = walk.names.copy_name(&node.name, &self.copy_label);
+        let name = walk
+            .names
+            .copy_name_within(&node.name, &self.copy_label, self.name_limit);
         let keys = case_keys(&name);
         walk.names.add(&keys);
         walk.keys.insert(kid, keys);
@@ -1112,6 +1187,9 @@ mod tests {
                 copies: Vec::new(),
                 content_copies: BTreeSet::new(),
                 dropped_local_moves: 0,
+                dropped_index_versions: 0,
+                profile: FolderProfile::Plain,
+                name_limit: NameLimit::WINDOWS,
             };
             merger.split_kind_changes(ids);
             merger.apply_local(ids);
@@ -1132,6 +1210,7 @@ mod tests {
                     .collect(),
                 copies: merger.copies,
                 dropped_local_moves: merger.dropped_local_moves,
+                dropped_index_versions: merger.dropped_index_versions,
             }
         }
 
@@ -1504,6 +1583,9 @@ mod tests {
                 copies: Vec::new(),
                 content_copies: BTreeSet::new(),
                 dropped_local_moves: 0,
+                dropped_index_versions: 0,
+                profile: FolderProfile::Plain,
+                name_limit: NameLimit::WINDOWS,
             };
             let mut old = BTreeMap::new();
             for _ in 0..12 {

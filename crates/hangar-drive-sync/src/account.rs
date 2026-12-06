@@ -32,6 +32,7 @@ use hangar_drive_protocol::api::{
 use hangar_drive_protocol::ids::{
     AccountId, Blob, DeviceId, Epoch, FolderId, Generation, InviteToken, LogHash, LogHead, ServerId,
 };
+use hangar_drive_protocol::profile::{FolderProfile, UnknownProfile};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -42,6 +43,11 @@ use crate::ports::{Keychain, ServerApi, Store};
 
 const KEY_IDENTITY: &str = "device-identity";
 const STORE_KEY: &str = "account";
+/// The error of an action on a folder its profile holds ([`Account::profile_hold`]).
+pub const PROFILE_HELD: &str = "the folder's profile holds it";
+/// The error of an action on a folder whose ring only a newer app reads
+/// ([`Account::needs_newer_app`]).
+pub const NEEDS_NEWER_APP: &str = "the folder's key ring needs a newer app";
 
 fn epoch_key_name(epoch: Epoch) -> String {
     format!("epoch-{}", epoch.0)
@@ -146,6 +152,29 @@ struct Persisted {
     /// (`Account::needs_newer_app`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     newer_rings: Vec<FolderId>,
+    /// The profile number of each folder's ring as this device saw it first
+    /// (`Account::profile_hold`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    profiles_seen: Vec<(FolderId, u16)>,
+    /// Folders a ring with another profile than the one seen first came for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    profile_changed: Vec<FolderId>,
+}
+
+/// Why a folder's profile keeps it from syncing on this device ([`Account::profile_hold`],
+/// ADR 0003, section 6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProfileHold {
+    /// The ring names a profile number this build does not know: the folder is never synced
+    /// without its rules and is shown as needing a newer app.
+    Unknown(u16),
+    /// The folder list mirrors another profile than the ring names.
+    MirrorMismatch,
+    /// A ring of the folder named another profile than the one this device saw first.
+    Changed,
+    /// A folder of the notes profile that is not the account's notes folder
+    /// ([`Account::notes_folder`]).
+    SecondNotesFolder,
 }
 
 /// What a refresh found besides the account state itself.
@@ -287,6 +316,17 @@ pub struct Account {
     /// held is due now (`Account::take_opened_newer_rings`; not stored, as at the next start
     /// the folder opens without the hold and takes its barrier then).
     opened_newer_rings: Vec<FolderId>,
+    /// The profile number of each folder's ring as this device saw it first (ADR 0003,
+    /// section 6). The ring that names it is stored as well, but a stored record that no
+    /// longer opens is dropped at the start and fetched again (`Account::load`), and the next
+    /// one could then name another profile unnoticed. Stored with the account.
+    profiles_seen: BTreeMap<FolderId, u16>,
+    /// Folders a ring with another profile than [`Self::profiles_seen`] came for: the folder
+    /// stops as a problem (`Account::profile_hold`) until a ring of the profile seen first
+    /// comes again. A newer ring of another profile never extends the one held
+    /// (`FolderKeyRing::extends`), so it is refused as a ring, and only this set remembers it.
+    /// Stored with the account.
+    profile_changed: std::collections::BTreeSet<FolderId>,
 }
 
 impl std::fmt::Debug for Account {
@@ -376,6 +416,8 @@ impl Account {
             newer_rings: std::collections::BTreeSet::new(),
             recheck_newer_rings: false,
             opened_newer_rings: Vec::new(),
+            profiles_seen: BTreeMap::new(),
+            profile_changed: std::collections::BTreeSet::new(),
         };
         me.save(store)?;
         Ok(me)
@@ -548,6 +590,8 @@ impl Account {
             newer_rings: std::collections::BTreeSet::new(),
             recheck_newer_rings: false,
             opened_newer_rings: Vec::new(),
+            profiles_seen: BTreeMap::new(),
+            profile_changed: std::collections::BTreeSet::new(),
         };
         match me.finish_join(server, keychain, store, anchors, entropy) {
             Ok(()) => Ok(me),
@@ -758,7 +802,10 @@ impl Account {
     pub fn folders_needing_update(&self) -> Vec<FolderEntry> {
         self.folders()
             .into_iter()
-            .filter(|f| self.newer_rings.contains(&f.folder))
+            .filter(|f| {
+                self.newer_rings.contains(&f.folder)
+                    || matches!(self.profile_hold(&f.folder), Some(ProfileHold::Unknown(_)))
+            })
             .collect()
     }
 
@@ -766,6 +813,93 @@ impl Account {
     /// left for them while they were held are due now. Clears the list.
     pub fn take_opened_newer_rings(&mut self) -> Vec<FolderId> {
         std::mem::take(&mut self.opened_newer_rings)
+    }
+
+    // -- Folder profiles (ADR 0003, section 6) ------------------------------------------------
+
+    /// Notes the profile of a ring this device opened: the first one it sees for a folder is
+    /// kept ([`Self::profiles_seen`]), and a ring of another one marks the folder.
+    fn note_profile(&mut self, folder: FolderId, profile: u16) {
+        let seen = *self.profiles_seen.entry(folder).or_insert(profile);
+        if profile == seen {
+            self.profile_changed.remove(&folder);
+        } else {
+            self.profile_changed.insert(folder);
+        }
+    }
+
+    /// The profile number of the folder's ring, once this device holds one.
+    pub fn profile_number(&self, folder: &FolderId) -> Option<u16> {
+        self.rings.get(folder).map(|r| r.ring.profile())
+    }
+
+    /// The rules the folder syncs by: the profile of its ring. A folder without a ring, or
+    /// whose ring names a number this build does not know, gets [`FolderProfile::Plain`] here;
+    /// such a folder never syncs ([`Self::profile_hold`]).
+    pub fn folder_profile(&self, folder: &FolderId) -> FolderProfile {
+        self.profile_number(folder)
+            .and_then(|number| FolderProfile::from_number(number).ok())
+            .unwrap_or_default()
+    }
+
+    /// Why the folder's profile keeps it from syncing on this device, if it does (ADR 0003,
+    /// section 6): its ring names another profile than the one this device saw first, the
+    /// folder list's mirror contradicts the ring, the ring names a number this build does not
+    /// know, or it is a second folder of the notes profile. Nothing of it is stored in the
+    /// folder: the hold ends by itself once the cause is gone, as the hold for a newer app.
+    pub fn profile_hold(&self, folder: &FolderId) -> Option<ProfileHold> {
+        if self.profile_changed.contains(folder) {
+            return Some(ProfileHold::Changed);
+        }
+        let number = self.profile_number(folder)?;
+        if self
+            .profiles_seen
+            .get(folder)
+            .is_some_and(|seen| *seen != number)
+        {
+            return Some(ProfileHold::Changed);
+        }
+        let mirrored = self
+            .folder_list()
+            .and_then(|(list, _)| list.folders().iter().find(|f| f.folder == *folder))
+            .map(|f| f.profile);
+        if mirrored.is_some_and(|m| m != number) {
+            return Some(ProfileHold::MirrorMismatch);
+        }
+        match FolderProfile::from_number(number) {
+            Err(UnknownProfile(n)) => Some(ProfileHold::Unknown(n)),
+            Ok(FolderProfile::HangarNote1) if self.notes_folder() != Some(*folder) => {
+                Some(ProfileHold::SecondNotesFolder)
+            }
+            Ok(_) => None,
+        }
+    }
+
+    /// The account's notes folder: of the listed folders of profile `hangar-note-1` (by their
+    /// ring, or by the list where this device holds no ring yet), the one with the smallest
+    /// folder ID (ADR 0003, section 6). Every device picks the same one. It may itself be held
+    /// ([`Self::profile_hold`]); every other folder of the profile is.
+    ///
+    /// Without a folder list, or with one that did not read (replaced by an empty one), the
+    /// rings this device holds name the candidates as well: otherwise the only notes folder
+    /// would be held as a second one until the list reads again.
+    pub fn notes_folder(&self) -> Option<FolderId> {
+        let notes = FolderProfile::HangarNote1.number();
+        let listed = self
+            .folder_list()
+            .map(|(list, _)| list.folders())
+            .unwrap_or_default()
+            .iter()
+            .filter(|f| f.profile == notes || self.profile_number(&f.folder) == Some(notes))
+            .map(|f| f.folder);
+        let list_missing = self.folder_list().is_none() || self.folder_list_unreadable();
+        let ringed = self
+            .rings
+            .iter()
+            .filter(|_| list_missing)
+            .filter(|(_, r)| r.ring.profile() == notes)
+            .map(|(folder, _)| *folder);
+        listed.chain(ringed).min()
     }
 
     /// Whether the folder list could not be read at the join after the own recovery: written
@@ -844,6 +978,8 @@ impl Account {
             recheck_newer_rings: !p.newer_rings.is_empty(),
             newer_rings: p.newer_rings.iter().copied().collect(),
             opened_newer_rings: Vec::new(),
+            profiles_seen: p.profiles_seen.iter().copied().collect(),
+            profile_changed: p.profile_changed.iter().copied().collect(),
         };
         for record in p.records {
             // Records were verified when they were accepted; a record that no longer opens (its
@@ -890,6 +1026,8 @@ impl Account {
             folder_list_replaced: self.folder_list_replaced,
             rings_recovered: self.rings_recovered,
             newer_rings: self.newer_rings.iter().copied().collect(),
+            profiles_seen: self.profiles_seen.iter().map(|(f, p)| (*f, *p)).collect(),
+            profile_changed: self.profile_changed.iter().copied().collect(),
         };
         let bytes = serde_json::to_vec(&p).map_err(|e| SyncError::Corrupt(e.to_string()))?;
         store.put_account_value(STORE_KEY, &bytes)?;
@@ -999,10 +1137,24 @@ impl Account {
         folder: &FolderId,
         chain_generation: Option<Generation>,
     ) -> Result<FolderCrypto, SyncError> {
+        // A folder its profile holds (ADR 0003, section 6) commits nothing: without the rules
+        // of its profile, or with the wrong ones, a commit could spread what they keep local.
+        if self.profile_hold(folder).is_some() {
+            return Err(SyncError::NotSetUp(PROFILE_HELD));
+        }
+        self.folder_crypto_any_profile(folder, chain_generation)
+    }
+
+    /// [`Self::folder_crypto`] whatever the folder's profile says: for what keeps the server's
+    /// tree as it is and adds nothing of the disk, which a folder held by its profile still
+    /// needs (the barrier after a device removal, the cache's list of objects).
+    pub fn folder_crypto_any_profile(
+        &self,
+        folder: &FolderId,
+        chain_generation: Option<Generation>,
+    ) -> Result<FolderCrypto, SyncError> {
         if self.needs_newer_app(folder) {
-            return Err(SyncError::NotSetUp(
-                "the folder's key ring needs a newer app",
-            ));
+            return Err(SyncError::NotSetUp(NEEDS_NEWER_APP));
         }
         let ring = self
             .rings
@@ -1149,6 +1301,17 @@ impl Account {
                 let ring = open_ring(&cipher, state, &folder, version, data)?;
                 if check_guard {
                     self.guard.accept(&ring.record)?;
+                    // Only a ring from the server tells news of the profile: the stored one a
+                    // restart opens again is the one this device kept, and would clear a mark
+                    // a different ring on the server left.
+                    self.note_profile(folder, ring.ring.profile());
+                } else {
+                    // The stored ring is one this device accepted before, so its profile is the
+                    // one seen first where the account was stored without that note (a build
+                    // before profiles). It never clears a mark.
+                    self.profiles_seen
+                        .entry(folder)
+                        .or_insert(ring.ring.profile());
                 }
                 if let Some(old) = self.rings.get(&folder) {
                     if !ring.ring.extends(&old.ring) {

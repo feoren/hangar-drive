@@ -34,8 +34,8 @@ use hangar_drive_protocol::ids::ItemId;
 
 use crate::exclusions::Excluded;
 use crate::ignored::{ignored_items, leaving_for_ignored, remove_ignored, with_ignored_of};
-use crate::merge::{merge3, ConflictCopy, CopyReason, ItemIds, MergeLabels, Rekey};
-use crate::names::{conflict_label, first_free};
+use crate::merge::{merge3_with, ConflictCopy, CopyReason, ItemIds, MergeLabels, Rekey};
+use crate::names::{conflict_label, first_free_within, NameLimit};
 use crate::tree::{Node, Tree, ROOT};
 
 /// The deletes of one round from which the engine asks the person first (ADR 0001, section 5;
@@ -85,6 +85,29 @@ pub struct PlanInput<'a> {
     pub suspended: &'a BTreeSet<ItemId>,
 }
 
+/// The local items a plan holds back as too large for the folder's profile
+/// ([`crate::profiled`]): those of `local` that are beyond a size or count limit in the local
+/// input of the merge (`local` with the ignored entries of `synced` put back), each with what
+/// lies below it, and the directories that hold nothing else that syncs
+/// ([`crate::profiled::local_holds`]). They are held like a change that looks encrypted: taken
+/// as their synced version, or left out when the base lacks them, and left alone on the disk.
+pub fn profile_holds(local: &Tree, synced: &Tree, rule: &Excluded) -> BTreeSet<ItemId> {
+    if rule.profile() == hangar_drive_protocol::profile::FolderProfile::Plain {
+        return BTreeSet::new();
+    }
+    let view = with_ignored_of(local, synced, rule);
+    let never_syncs = ignored_items(&view, rule);
+    crate::profiled::local_holds(
+        &view,
+        rule.profile(),
+        &|node| crate::ignored::ignored_node(node, rule),
+        &never_syncs,
+    )
+    .into_iter()
+    .filter(|id| local.contains(id))
+    .collect()
+}
+
 /// One planned round.
 #[derive(Debug, Clone)]
 pub struct Plan {
@@ -104,6 +127,9 @@ pub struct Plan {
     pub local_deletes: Vec<ItemId>,
     /// Items the executor must not touch.
     pub skip: BTreeSet<ItemId>,
+    /// Local items held back as too large for the folder's profile ([`profile_holds`]); also in
+    /// [`Self::skip`].
+    pub profile_held: BTreeSet<ItemId>,
 }
 
 /// The local tree with these synced items put back, with their missing parents.
@@ -130,10 +156,18 @@ fn with_present(local: &Tree, synced: &Tree, ids: &BTreeSet<ItemId>) -> (Tree, B
 fn as_synced(local: &Tree, synced: &Tree, ids: &BTreeSet<ItemId>) -> (Tree, BTreeSet<ItemId>) {
     let mut out = local.clone();
     let mut parents = BTreeSet::new();
+    // A directory the base lacks leaves once nothing is left below it: a scope beyond the count
+    // limit of a profile is held with everything in it ([`profile_holds`]), and an empty one
+    // must not go out either. Changes that look encrypted are files only.
+    let mut new_dirs: Vec<(usize, ItemId)> = Vec::new();
     for id in ids {
         let Some(node) = synced.get(id) else {
-            if out.get(id).is_some_and(|n| !n.is_dir()) {
-                out.remove(id);
+            match out.get(id) {
+                Some(n) if n.is_dir() => new_dirs.push((out.depth(id), *id)),
+                Some(_) => {
+                    out.remove(id);
+                }
+                None => {}
             }
             continue;
         };
@@ -146,6 +180,13 @@ fn as_synced(local: &Tree, synced: &Tree, ids: &BTreeSet<ItemId>) -> (Tree, BTre
             out.insert(at, parent.clone());
             parents.insert(at);
             at = parent.parent;
+        }
+    }
+    // Deepest first, so a directory below another goes before the one above it is looked at.
+    new_dirs.sort_unstable_by(|a, b| b.cmp(a));
+    for (_, id) in new_dirs {
+        if out.children(&id).next().is_none() {
+            out.remove(&id);
         }
     }
     (out, parents)
@@ -238,6 +279,8 @@ fn keep_local_work(
     ids: &mut dyn ItemIds,
 ) -> (Vec<Rekey>, Vec<ConflictCopy>) {
     let leaving = leaving_for_ignored(merged, disk, rule);
+    // A copy in a notes folder must stay a note (ADR 0003, section 6).
+    let limit = NameLimit::of_profile(rule.profile());
     let mut kept: BTreeSet<ItemId> = leaving
         .iter()
         .filter(|id| !held.contains(id) && synced.get(id) != disk.get(id))
@@ -296,7 +339,7 @@ fn keep_local_work(
                     .colliding_children(&node.parent, candidate, &other)
                     .is_empty()
             };
-            node.name = first_free(&node.name, &label, &taken);
+            node.name = first_free_within(&node.name, &label, limit, &taken);
             merged.insert(other, node);
             copies.push(ConflictCopy {
                 original: *old,
@@ -324,7 +367,7 @@ fn keep_local_work(
                         .colliding_children(&node.parent, candidate, new)
                         .is_empty()
                 };
-                placed.name = first_free(&node.name, &label, &taken);
+                placed.name = first_free_within(&node.name, &label, limit, &taken);
                 copies.push(ConflictCopy {
                     original: *original,
                     copy: *new,
@@ -356,12 +399,34 @@ pub fn plan(input: PlanInput<'_>, labels: &MergeLabels<'_>, ids: &mut dyn ItemId
     // Restored items first, so a parent both need is recreated rather than skipped.
     let (local, restored) = with_present(input.local, input.synced, input.restore);
     let (local, delayed) = with_present(&local, input.synced, input.delayed);
+    // What is too large for the folder's profile is held like a change that looks encrypted
+    // (ADR 0003, section 6: never uploaded); for a plain folder the set is empty.
+    let profile_held = profile_holds(&local, input.synced, input.excluded);
+    let held_set;
+    let suspended: &BTreeSet<ItemId> = if profile_held.is_empty() {
+        input.suspended
+    } else {
+        held_set = input
+            .suspended
+            .union(&profile_held)
+            .copied()
+            .collect::<BTreeSet<ItemId>>();
+        &held_set
+    };
+    let input = PlanInput { suspended, ..input };
     let (local, suspended_parents) = as_synced(&local, input.synced, input.suspended);
     // Ignored entries the base holds (a `.git` a device of version 0.1.0 synced) are taken as
     // present and unchanged: the scan never sees them, and that must not read as a delete
     // (`crate::ignored`).
     let local = with_ignored_of(&local, input.synced, input.excluded);
-    let out = merge3(input.synced, input.remote, &local, labels, ids);
+    let out = merge3_with(
+        input.synced,
+        input.remote,
+        &local,
+        labels,
+        input.excluded.profile(),
+        ids,
+    );
     let mut merged = out.tree;
     let mut rekeys = out.rekeys;
     // A join gives the local items the server's IDs: a place this device excludes under a
@@ -425,7 +490,9 @@ pub fn plan(input: PlanInput<'_>, labels: &MergeLabels<'_>, ids: &mut dyn ItemId
             .filter(|id| !leaving.contains(id)),
     );
     Plan {
-        publish: merged != *input.remote,
+        // A local version of an index file the merge replaced without a copy goes out in the
+        // side commit, even when the merged tree is the server's (ADR 0003, section 6).
+        publish: merged != *input.remote || out.dropped_index_versions > 0,
         merged,
         disk,
         rekeys,
@@ -433,6 +500,7 @@ pub fn plan(input: PlanInput<'_>, labels: &MergeLabels<'_>, ids: &mut dyn ItemId
         dropped_local_moves: out.dropped_local_moves,
         local_deletes,
         skip,
+        profile_held,
     }
 }
 
@@ -687,6 +755,51 @@ mod tests {
         );
         assert!(p.skip.contains(&id(2)));
         assert_eq!(held_ancestors(&p.disk, &p.merged, &held), [id(1)].into());
+    }
+
+    // ADR 0003, section 6: a copy the plan makes to keep local work in a notes folder is cut to
+    // 255 UTF-8 bytes like every other copy there, so it is a note again.
+    #[test]
+    fn a_kept_copy_in_a_notes_folder_fits_a_note_name() {
+        use hangar_drive_protocol::profile::{
+            is_note_name, FolderProfile, GENERAL_SCOPE, MAX_NOTE_NAME_BYTES,
+        };
+        let name = format!("{}.md", "\u{e4}".repeat(120));
+        let mut synced = Tree::new();
+        synced.insert(id(1), Node::dir(ROOT, GENERAL_SCOPE));
+        synced.insert(id(2), Node::file(id(1), name.clone(), file(2)));
+        // Changed here; another device moved it into a `.git` and put a new note at its name.
+        let mut local = synced.clone();
+        local.insert(id(2), Node::file(id(1), name.clone(), file(42)));
+        let mut remote = synced.clone();
+        remote.insert(id(3), Node::dir(id(1), ".git"));
+        remote.insert(id(2), Node::file(id(3), name.clone(), file(2)));
+        remote.insert(id(4), Node::file(id(1), name.clone(), file(4)));
+        let empty = BTreeSet::new();
+        let words = LabelWords::default();
+        let excluded = Excluded::none().with_profile(FolderProfile::HangarNote1);
+        let p = plan(
+            PlanInput {
+                remote: &remote,
+                synced: &synced,
+                local: &local,
+                delayed: &empty,
+                restore: &empty,
+                excluded: &excluded,
+                suspended: &empty,
+            },
+            &labels(&words),
+            &mut Ids(0),
+        );
+        let copies: Vec<&Node> = p
+            .copies
+            .iter()
+            .filter_map(|c| p.merged.get(&c.copy))
+            .collect();
+        assert_eq!(copies.len(), 1, "{:?}", p.copies);
+        let copy = &copies[0].name;
+        assert!(copy.len() <= MAX_NOTE_NAME_BYTES, "{} bytes", copy.len());
+        assert!(is_note_name(copy), "{copy}");
     }
 
     /// `d/.git/config` and `d/.git/HEAD` in the base and on the server, as a device of version

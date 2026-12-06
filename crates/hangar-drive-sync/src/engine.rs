@@ -50,7 +50,7 @@ use hangar_drive_protocol::ids::{
 use hangar_drive_protocol::name::{check_display_name, windows_problem, WindowsNameProblem};
 use serde::{Deserialize, Serialize};
 
-use crate::account::{Account, Genesis};
+use crate::account::{Account, Genesis, ProfileHold};
 use crate::api::*;
 use crate::chunker::DynEntropy;
 use crate::error::SyncError;
@@ -1943,19 +1943,28 @@ impl EngineCore {
             let held = Self::held_count(f);
             // A ring only a newer app reads holds the folder whatever its own state says
             // (`Account::needs_newer_app`); nothing of it is stored, so an update ends it.
+            // So does the folder's profile (`Account::profile_hold`, ADR 0003, section 6).
             let for_update = self.account.as_ref().is_some_and(|a| a.needs_newer_app(id));
+            let profile_hold = self.account.as_ref().and_then(|a| a.profile_hold(id));
+            let held_reason = match (for_update, profile_hold) {
+                (true, _) | (false, Some(ProfileHold::Unknown(_))) => Some(StopReasonApi::Unknown),
+                (false, Some(ProfileHold::MirrorMismatch | ProfileHold::Changed)) => {
+                    Some(StopReasonApi::ProfileMismatch)
+                }
+                (false, Some(ProfileHold::SecondNotesFolder)) => {
+                    Some(StopReasonApi::SecondNotesFolder)
+                }
+                (false, None) => None,
+            };
             folders.push(Folder {
                 id: hex_id(id),
                 name: meta.name.clone(),
                 path: f.path.clone(),
-                status: if for_update {
-                    FolderStatus::Stopped {
-                        reason: StopReasonApi::Unknown,
-                    }
-                } else {
-                    Self::folder_status(f)
+                status: match held_reason {
+                    Some(reason) => FolderStatus::Stopped { reason },
+                    None => Self::folder_status(f),
                 },
-                phase: if for_update {
+                phase: if held_reason.is_some() {
                     FolderPhase::Idle
                 } else {
                     Self::folder_phase(f)
@@ -3997,6 +4006,9 @@ impl EngineCore {
     /// Pauses or resumes one folder (`pauseFolder`, `resumeFolder`).
     pub fn set_folder_paused(&mut self, folder: &str, paused: bool) -> Result<(), SyncError> {
         let id = parse_folder(folder)?;
+        // The stop of a held folder overrides its state, so a pause would show nothing and a
+        // resume would end nothing; refused, so the person is not misled.
+        self.refuse_held(&id)?;
         let f = self
             .folders
             .get_mut(&id)
@@ -4154,6 +4166,7 @@ impl EngineCore {
         folder: &str,
         answered: &OldGitPreview,
     ) -> Result<(), SyncError> {
+        self.refuse_held(&parse_folder(folder)?)?;
         let now = self.old_git_preview(folder)?;
         if now.files == 0 && now.bytes == 0 {
             return Ok(());
@@ -4161,7 +4174,15 @@ impl EngineCore {
         if !old_git_preview_holds(&now, answered) {
             return Err(SyncError::Invalid("the folder changed since the question"));
         }
-        self.with_ctx(folder, |sync, cx| sync.remove_old_git(cx))
+        self.with_ctx_writing(folder, |sync, cx| sync.remove_old_git(cx))
+    }
+
+    /// The account's notes folder (ADR 0003, section 6): of its folders of profile
+    /// `hangar-note-1`, the one with the smallest folder ID ([`Account::notes_folder`]); `None`
+    /// without an account or without such a folder. It may be held all the same (a profile
+    /// contradiction); the snapshot's folder status says so.
+    pub fn notes_folder(&self) -> Option<FolderId> {
+        self.account.as_ref().and_then(Account::notes_folder)
     }
 
     /// Entries never synced (`listNotSynced`), and first the files an active folder holds back
@@ -4185,10 +4206,17 @@ impl EngineCore {
             }
             entries.sort_by(|a, b| a.path.cmp(&b.path));
         }
-        entries.extend(meta.not_synced.iter().map(|(path, reason)| NotSyncedEntry {
-            path: path.clone(),
-            reason: if reason == "link" { "link" } else { "system" }.into(),
-            until: None,
+        entries.extend(meta.not_synced.iter().map(|(path, reason)| {
+            NotSyncedEntry {
+                path: path.clone(),
+                reason: match reason.as_str() {
+                    "link" => "link",
+                    crate::profiled::NOT_SYNCED_TOO_LARGE => crate::profiled::NOT_SYNCED_TOO_LARGE,
+                    _ => "system",
+                }
+                .into(),
+                until: None,
+            }
         }));
         Ok(entries)
     }
@@ -4257,6 +4285,7 @@ impl EngineCore {
     /// section 3). Only for a folder that stopped because its place went missing.
     pub fn redownload_folder(&mut self, folder: &str) -> Result<(), SyncError> {
         let id = parse_folder(folder)?;
+        self.refuse_held(&id)?;
         let f = self
             .folders
             .get(&id)
@@ -4413,7 +4442,7 @@ impl EngineCore {
         revision: u64,
     ) -> Result<u64, SyncError> {
         if restore {
-            return self.with_ctx(folder, |sync, cx| sync.restore_incoming(cx));
+            return self.with_ctx_writing(folder, |sync, cx| sync.restore_incoming(cx));
         }
         let id = parse_folder(folder)?;
         let f = self
@@ -4465,7 +4494,7 @@ impl EngineCore {
         revision: u64,
     ) -> Result<u64, SyncError> {
         if revert {
-            return self.with_ctx(folder, |sync, cx| {
+            return self.with_ctx_writing(folder, |sync, cx| {
                 sync.revert_suspicious(revision, cx).map(|n| n as u64)
             });
         }
@@ -4863,6 +4892,7 @@ impl EngineCore {
     /// "Keep both" (`keepBothConflict`): every copy of the group drops its link.
     pub fn keep_both_conflict(&mut self, group_id: &str) -> Result<(), SyncError> {
         let (fid, original) = Self::split_group(group_id)?;
+        self.refuse_held(&fid)?;
         let f = self
             .folders
             .get_mut(&fid)
@@ -4903,6 +4933,7 @@ impl EngineCore {
     ) -> Result<ApiResult<String, crate::compare::KeepRefused>, SyncError> {
         use crate::compare::{read_stamp, KeepRefused, Stamp, Stamper};
         let (fid, original) = Self::split_group(group_id)?;
+        self.refuse_held(&fid)?;
         let chosen = ItemId::from_hex(version).map_err(|_| SyncError::Invalid("item id"))?;
         let id = |hex: &str| ItemId::from_hex(hex).map_err(|_| SyncError::Invalid("shown item id"));
         let stamp = |hex: &str| Stamp::parse(hex).ok_or(SyncError::Invalid("shown stamp"));
@@ -5134,6 +5165,7 @@ impl EngineCore {
             return Ok(ApiResult::Err(RenameError::Invalid));
         }
         let (fid, item) = Self::split_group(issue_id)?;
+        self.refuse_held(&fid)?;
         let (Some(account), Some(server)) = (self.account.as_mut(), self.server.as_mut()) else {
             return Err(SyncError::NotSetUp("no account"));
         };
@@ -5174,6 +5206,37 @@ impl EngineCore {
     }
 
     // -- Restore ----------------------------------------------------------------------------
+
+    /// Refuses a person's action that writes (a restore, an undo, a conflict decision, a
+    /// rename, a download again, a pause or a resume) on a folder that is held whatever its own
+    /// state says: by its profile ([`Account::profile_hold`], ADR 0003, section 6), where it
+    /// would commit or write without the folder's rules, or by a ring only a newer app reads
+    /// ([`Account::needs_newer_app`]). Reading the history stays possible, and so do stopping
+    /// the folder on this device, moving it and deleting it everywhere, which commit nothing to
+    /// it; the folder's own rounds are held already.
+    fn refuse_held(&self, folder: &FolderId) -> Result<(), SyncError> {
+        let Some(account) = self.account.as_ref() else {
+            return Ok(());
+        };
+        if account.needs_newer_app(folder) {
+            return Err(SyncError::NotSetUp(crate::account::NEEDS_NEWER_APP));
+        }
+        if account.profile_hold(folder).is_some() {
+            return Err(SyncError::NotSetUp(crate::account::PROFILE_HELD));
+        }
+        Ok(())
+    }
+
+    /// [`Self::with_ctx`] for an action that writes: refused on a folder its profile holds
+    /// ([`Self::refuse_held`]).
+    fn with_ctx_writing<T>(
+        &mut self,
+        folder: &str,
+        f: impl FnOnce(&mut FolderSync, &mut Ctx<'_>) -> Result<T, SyncError>,
+    ) -> Result<T, SyncError> {
+        self.refuse_held(&parse_folder(folder)?)?;
+        self.with_ctx(folder, f)
+    }
 
     fn with_ctx<T>(
         &mut self,
@@ -5408,7 +5471,7 @@ impl EngineCore {
     fn run_restore(&mut self, folder: FolderId, kind: &RestoreKind) -> Result<Restored, SyncError> {
         let hex = hex_id(&folder);
         match kind {
-            RestoreKind::File { entry, path } => self.with_ctx(&hex, |sync, cx| {
+            RestoreKind::File { entry, path } => self.with_ctx_writing(&hex, |sync, cx| {
                 let old = sync.tree_at(cx, entry)?;
                 let item = old.lookup(path).ok_or(SyncError::Invalid("path"))?;
                 let original = old.get(&item).map(|n| n.name.clone()).unwrap_or_default();
@@ -5416,13 +5479,13 @@ impl EngineCore {
                 let renamed = (name != original).then_some(name);
                 Ok((1, renamed, sync.take_last_action()))
             }),
-            RestoreKind::Folder { entry } => self.with_ctx(&hex, |sync, cx| {
+            RestoreKind::Folder { entry } => self.with_ctx_writing(&hex, |sync, cx| {
                 sync.restore_folder(cx, entry)?;
                 let files = crate::ignored::without_ignored(sync.remote(), &sync.excluded())
                     .count_files() as u64;
                 Ok((files, None, sync.take_last_action()))
             }),
-            RestoreKind::Trash { items } => self.with_ctx(&hex, |sync, cx| {
+            RestoreKind::Trash { items } => self.with_ctx_writing(&hex, |sync, cx| {
                 let mut by_entry: BTreeMap<CommitId, Vec<ItemId>> = BTreeMap::new();
                 for (entry, item) in items {
                     by_entry.entry(*entry).or_default().push(*item);
@@ -5558,7 +5621,7 @@ impl EngineCore {
             .get(index)
             .cloned()
             .ok_or(SyncError::Invalid("unknown undo token"))?;
-        self.with_ctx(&hex_id(&folder), |sync, cx| sync.revert(cx, &change))?;
+        self.with_ctx_writing(&hex_id(&folder), |sync, cx| sync.revert(cx, &change))?;
         self.undo.remove(index);
         Ok(())
     }
@@ -5572,7 +5635,7 @@ impl EngineCore {
             .get(activity_id)
             .cloned()
             .ok_or(SyncError::Invalid("unknown activity entry"))?;
-        self.with_ctx(&hex_id(&delete.folder), |sync, cx| {
+        self.with_ctx_writing(&hex_id(&delete.folder), |sync, cx| {
             let back = sync.restore_items(cx, &delete.commit, &delete.items)?;
             sync.take_last_action();
             Ok(back)

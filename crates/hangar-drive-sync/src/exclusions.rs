@@ -28,6 +28,8 @@ use std::sync::Arc;
 
 use hangar_drive_protocol::ids::ItemId;
 use hangar_drive_protocol::name::{is_ignored, CaseKeys};
+use hangar_drive_protocol::object::EntryKind;
+use hangar_drive_protocol::profile::{FolderProfile, Verdict};
 use serde::{Deserialize, Serialize};
 
 use crate::api::GeneratedFiles;
@@ -598,6 +600,8 @@ pub struct Excluded {
     places: Vec<(ItemId, String, CaseKeys, Option<Vec<String>>)>,
     /// The rules of the folder's ignore file ([`crate::ignore_file`]), matched by path.
     file: Option<Arc<IgnoreRules>>,
+    /// The folder's profile ([`crate::profiled`]): what is off its list is ignored as well.
+    profile: FolderProfile,
 }
 
 impl Excluded {
@@ -629,7 +633,20 @@ impl Excluded {
                 .map(|p| (p.parent, p.name.clone(), case_keys(&p.name), None))
                 .collect(),
             file: None,
+            profile: FolderProfile::Plain,
         }
+    }
+
+    /// The same rule with the folder's profile: everything off its list is left out as well
+    /// ([`crate::profiled`]).
+    pub fn with_profile(mut self, profile: FolderProfile) -> Self {
+        self.profile = profile;
+        self
+    }
+
+    /// The folder's profile.
+    pub fn profile(&self) -> FolderProfile {
+        self.profile
     }
 
     /// The same rule with the folder's ignore file as well.
@@ -645,7 +662,7 @@ impl Excluded {
 
     /// Whether nothing is excluded.
     pub fn is_empty(&self) -> bool {
-        self.places.is_empty() && self.file.is_none()
+        self.places.is_empty() && self.file.is_none() && self.profile == FolderProfile::Plain
     }
 
     /// A hash of the places and the ignore file's rules, for caches of what the rule leaves
@@ -663,6 +680,7 @@ impl Excluded {
             .as_deref()
             .map(IgnoreRules::digest)
             .hash(&mut hasher);
+        self.profile.number().hash(&mut hasher);
         hasher.finish()
     }
 
@@ -681,6 +699,7 @@ impl Excluded {
     pub fn paths_in(&self, tree: &Tree) -> ExcludedPaths {
         let mut out = ExcludedPaths {
             file: self.file.clone(),
+            profile: self.profile,
             ..ExcludedPaths::default()
         };
         for (parent, name, _, last) in &self.places {
@@ -706,6 +725,7 @@ impl Excluded {
 pub struct ExcludedPaths {
     paths: Vec<Vec<(String, CaseKeys)>>,
     file: Option<Arc<IgnoreRules>>,
+    profile: FolderProfile,
 }
 
 impl ExcludedPaths {
@@ -733,19 +753,32 @@ impl ExcludedPaths {
         if self.file.is_none() {
             self.file = other.file;
         }
+        if self.profile == FolderProfile::Plain {
+            self.profile = other.profile;
+        }
     }
 
     /// Whether nothing is excluded.
     pub fn is_empty(&self) -> bool {
-        self.paths.is_empty() && self.file.is_none()
+        self.paths.is_empty() && self.file.is_none() && self.profile == FolderProfile::Plain
     }
 
     /// Whether `path` is an excluded directory or lies below one, or the ignore file covers it
     /// as a file or below a directory it matches. Where the caller knows the entry is a
     /// directory, [`Self::covers_entry`] also finds a pattern for directories only (`build/`);
     /// the scan must, so it leaves out exactly what the trees leave out ([`crate::ignored`]).
+    ///
+    /// The folder's profile ([`crate::profiled`]) is asked with the kind unknown here: `path`
+    /// counts as off its list only when it is off as a file and as a directory, so a report of
+    /// the watcher for a new scope directory is not dropped. Every check that knows the kind
+    /// (the scan, the executor) asks [`Self::covers_entry`].
     pub fn covers(&self, path: &[String]) -> bool {
-        self.covers_entry(path, false)
+        self.covers_place(path)
+            || self
+                .file
+                .as_deref()
+                .is_some_and(|file| file.covers(path, false))
+            || (self.off_profile(path, false) && self.off_profile(path, true))
     }
 
     /// [`Self::covers`] for an entry whose kind is known: `is_dir` tells whether `path` itself
@@ -756,6 +789,33 @@ impl ExcludedPaths {
                 .file
                 .as_deref()
                 .is_some_and(|file| file.covers(path, is_dir))
+            || self.off_profile(path, is_dir)
+    }
+
+    /// Whether the profile refuses a file of `size` bytes at `path`: off its list, below an
+    /// entry off its list, or beyond its size limit. The executor's last guard before it writes
+    /// a file (ADR 0003, section 6: nothing off the list is ever written).
+    pub fn refuses_file(&self, path: &[String], size: u64) -> bool {
+        self.profile != FolderProfile::Plain
+            && (self.off_profile(path, false)
+                || self.profile.verdict(path, EntryKind::File, size) != Verdict::Included)
+    }
+
+    /// Whether `path` is off the profile's list or lies below an entry off it; every entry
+    /// above it is a directory, the last one a directory if `is_dir`. Sizes are not looked at
+    /// here: they are no matter of a path.
+    fn off_profile(&self, path: &[String], is_dir: bool) -> bool {
+        if self.profile == FolderProfile::Plain || path.is_empty() {
+            return false;
+        }
+        (1..=path.len()).any(|len| {
+            let kind = if len < path.len() || is_dir {
+                EntryKind::Directory
+            } else {
+                EntryKind::File
+            };
+            self.profile.verdict(&path[..len], kind, 0) == Verdict::Excluded
+        })
     }
 
     /// Whether `path` is an excluded directory or lies below one. The case keys of a component

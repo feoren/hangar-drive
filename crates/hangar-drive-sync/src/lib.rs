@@ -105,6 +105,7 @@ pub mod paging;
 pub mod plan_job;
 pub mod planner;
 pub mod ports;
+pub mod profiled;
 pub mod progress;
 pub mod rebuild;
 pub mod recovery;

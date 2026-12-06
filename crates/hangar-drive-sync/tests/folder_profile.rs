@@ -15,17 +15,22 @@ use hangar_drive_crypto::folder_keys::{FolderEntry, FolderList};
 use hangar_drive_crypto::identity::DeviceIdentity;
 use hangar_drive_crypto::record::RecordCipher;
 use hangar_drive_protocol::api::{RecordKey, RecordKind, RecordPut};
-use hangar_drive_protocol::ids::{AccountId, Blob, CommitId, DeviceId, FolderId, InviteToken};
-use hangar_drive_sync::account::Account;
+use hangar_drive_protocol::ids::{
+    AccountId, Blob, CommitId, DeviceId, FolderId, InviteToken, ItemId,
+};
+use hangar_drive_protocol::profile::FolderProfile;
+use hangar_drive_sync::account::{Account, ProfileHold, NEEDS_NEWER_APP, PROFILE_HELD};
 use hangar_drive_sync::api::{
-    ApiResult, BackendEvent, FolderStatus, PairResult, SetupState, StopReasonApi, Warning,
+    ActivityEntry, ApiResult, BackendEvent, FolderStatus, PairResult, RestoreOutcome, SetupState,
+    StopReasonApi, Warning,
 };
 use hangar_drive_sync::chunker::DynEntropy;
 use hangar_drive_sync::engine::{EngineCore, EnginePorts, EngineSettings};
+use hangar_drive_sync::error::SyncError;
 use hangar_drive_sync::memory::{
     ManualClock, MemFs, MemKeychain, MemServer, MemStore, SeededRandom, ServerState, SharedKeychain,
 };
-use hangar_drive_sync::ports::{FileSystem, ServerApi};
+use hangar_drive_sync::ports::{FileSystem, ServerApi, Store};
 use hangar_drive_sync::removal::load_job;
 
 const ACCOUNT: AccountId = AccountId::from_bytes([0xac; 16]);
@@ -194,6 +199,35 @@ fn put_newer_ring(a: &mut Dev) {
             &key,
             &RecordPut {
                 version: 2,
+                data: Blob(data),
+            },
+        )
+        .unwrap();
+}
+
+/// The plaintext of the ring of `NOTES` as a plain ring (version 1, no profile), same keys.
+fn plain_ring_plaintext(account: &Account) -> Vec<u8> {
+    let encoded = account.ring(&NOTES).unwrap().ring.encode();
+    assert_eq!(encoded[0], 2, "a ring with a profile is version 2");
+    // Version byte, folder ID, then the profile number this drops.
+    let mut plaintext = vec![1u8];
+    plaintext.extend_from_slice(&encoded[1..17]);
+    plaintext.extend_from_slice(&encoded[19..]);
+    plaintext
+}
+
+/// Puts the ring of `NOTES` on the server as a plain ring (version 1, no profile), with the same
+/// keys: a downgrade of the folder's rules by a device of the account.
+fn put_plain_ring(a: &mut Dev) {
+    let plaintext = plain_ring_plaintext(&a.account);
+    let key = ring_key(NOTES);
+    let (version, _) = a.server.state().stored_record(&key).unwrap();
+    let data = seal_foreign(&a.account, &mut a.rng, &key, version + 1, &plaintext);
+    a.server
+        .put_record(
+            &key,
+            &RecordPut {
+                version: version + 1,
                 data: Blob(data),
             },
         )
@@ -372,6 +406,158 @@ fn the_reseal_after_a_removal_leaves_a_ring_of_a_newer_app_alone() {
     assert!(a.account.needs_newer_app(&NOTES));
 }
 
+// ADR 0003, section 6: a ring that names another profile than the one this device saw first
+// holds the folder; so does a folder list whose mirror contradicts the ring, on a device that
+// never saw the folder before as well. Neither is fixed by itself: syncing by either profile
+// could spread what the other keeps local.
+#[test]
+fn a_changed_profile_holds_the_folder_on_every_device() {
+    let (mut a, mut b, _) = world(|_| {});
+    assert_eq!(a.account.profile_hold(&NOTES), None);
+    assert_eq!(a.account.notes_folder(), Some(NOTES));
+    put_plain_ring(&mut a);
+    a.refresh();
+    b.refresh();
+    for d in [&a, &b] {
+        assert_eq!(d.account.profile_hold(&NOTES), Some(ProfileHold::Changed));
+        assert_eq!(d.account.profile_hold(&PLAIN), None);
+        // The ring the device holds stays the one it saw first.
+        assert_eq!(d.account.ring(&NOTES).unwrap().ring.profile(), PROFILE);
+    }
+    // The hold survives a restart.
+    let again = Account::load(&a.store, &a.keys).unwrap().unwrap();
+    assert_eq!(again.profile_hold(&NOTES), Some(ProfileHold::Changed));
+}
+
+/// Puts the ring `a` holds for `NOTES` on the server again as the next version: the ring of the
+/// profile seen first comes back after a contradicting one.
+fn put_own_ring_again(a: &mut Dev) {
+    let plaintext = a.account.ring(&NOTES).unwrap().ring.encode().to_vec();
+    let key = ring_key(NOTES);
+    let (version, _) = a.server.state().stored_record(&key).unwrap();
+    let data = seal_foreign(&a.account, &mut a.rng, &key, version + 1, &plaintext);
+    a.server
+        .put_record(
+            &key,
+            &RecordPut {
+                version: version + 1,
+                data: Blob(data),
+            },
+        )
+        .unwrap();
+}
+
+#[test]
+fn the_hold_ends_once_a_ring_of_the_profile_seen_first_comes_back() {
+    let (mut a, mut b, _) = world(|_| {});
+    put_plain_ring(&mut a);
+    b.refresh();
+    assert_eq!(b.account.profile_hold(&NOTES), Some(ProfileHold::Changed));
+    put_own_ring_again(&mut a);
+    b.refresh();
+    assert_eq!(b.account.profile_hold(&NOTES), None);
+    assert_eq!(b.account.folder_profile(&NOTES), FolderProfile::HangarNote1);
+}
+
+// An account stored before the profile seen first was kept has the ring of each folder, but no
+// note of its profile: the stored ring is the one this device saw first, so it counts as such.
+// Otherwise a contradicting ring would be taken as the first one, and the folder held for good
+// once the right ring comes back.
+#[test]
+fn an_account_stored_without_the_profiles_seen_takes_its_stored_rings_as_seen_first() {
+    let (mut a, mut b, _) = world(|_| {});
+    let stored = b.store.account_value("account").unwrap().unwrap();
+    let mut value: serde_json::Value = serde_json::from_slice(&stored).unwrap();
+    let removed = value
+        .as_object_mut()
+        .unwrap()
+        .remove("profiles_seen")
+        .is_some();
+    assert!(removed, "the account stores the profiles seen");
+    b.store
+        .put_account_value("account", &serde_json::to_vec(&value).unwrap())
+        .unwrap();
+    b.account = Account::load(&b.store, &b.keys).unwrap().unwrap();
+    put_plain_ring(&mut a);
+    b.refresh();
+    assert_eq!(b.account.profile_hold(&NOTES), Some(ProfileHold::Changed));
+    put_own_ring_again(&mut a);
+    b.refresh();
+    assert_eq!(b.account.profile_hold(&NOTES), None);
+}
+
+/// `d`'s account as a restart reads it without the folder list: as if the list never came or
+/// did not read. Its rings stay.
+fn without_folder_list(d: &mut Dev) {
+    let stored = d.store.account_value("account").unwrap().unwrap();
+    let mut value: serde_json::Value = serde_json::from_slice(&stored).unwrap();
+    let records = value
+        .get_mut("records")
+        .and_then(serde_json::Value::as_array_mut)
+        .unwrap();
+    let before = records.len();
+    records.retain(|r| r["key"]["kind"] != "folders");
+    assert_eq!(records.len(), before - 1, "the list was stored");
+    d.store
+        .put_account_value("account", &serde_json::to_vec(&value).unwrap())
+        .unwrap();
+    d.account = Account::load(&d.store, &d.keys).unwrap().unwrap();
+    assert!(d.account.folder_list().is_none());
+}
+
+// ADR 0003, section 6: without a folder list the notes folder is found among the rings this
+// device holds, so the only notes folder is not held as a second one.
+#[test]
+fn without_a_folder_list_the_only_notes_folder_is_not_held() {
+    let (_, mut b, _) = world(|_| {});
+    without_folder_list(&mut b);
+    assert_eq!(b.account.notes_folder(), Some(NOTES));
+    assert_eq!(b.account.profile_hold(&NOTES), None);
+    assert_eq!(b.account.profile_hold(&PLAIN), None);
+}
+
+#[test]
+fn without_a_folder_list_the_larger_of_two_notes_folders_is_held() {
+    let second = FolderId::from_bytes([0xf9; 16]);
+    let (_, mut b, _) = world(|a| {
+        a.account
+            .create_folder_with_profile(
+                &mut a.server,
+                &mut a.store,
+                second,
+                "N2",
+                PROFILE,
+                &mut a.rng,
+            )
+            .unwrap();
+    });
+    without_folder_list(&mut b);
+    assert_eq!(b.account.notes_folder(), Some(NOTES));
+    assert_eq!(b.account.profile_hold(&NOTES), None);
+    assert_eq!(
+        b.account.profile_hold(&second),
+        Some(ProfileHold::SecondNotesFolder)
+    );
+}
+
+#[test]
+fn a_new_device_holds_a_folder_whose_ring_contradicts_the_list() {
+    // The plain ring is on the server before B first reads the folder: B sees profile 0 first,
+    // the list still mirrors 1.
+    let (_, b, _) = world(put_plain_ring);
+    assert_eq!(b.account.ring(&NOTES).unwrap().ring.profile(), 0);
+    assert_eq!(profile_of_entry(&b, NOTES), PROFILE);
+    assert_eq!(
+        b.account.profile_hold(&NOTES),
+        Some(ProfileHold::MirrorMismatch)
+    );
+    assert_eq!(b.account.profile_hold(&PLAIN), None);
+    assert!(
+        b.account.folders_needing_update().is_empty(),
+        "no newer app helps"
+    );
+}
+
 // -- Engine level: the restore of a deleted folder and the join after a recovery --------------
 
 type Disks = Rc<RefCell<BTreeMap<PathBuf, Arc<MemFs>>>>;
@@ -522,7 +708,8 @@ fn listed(world: &World, lost: &Lost) -> Vec<FolderEntry> {
 }
 
 /// Puts the ring of `NOTES` on the server as the next version, in format version `format`,
-/// written next to the engine (a newer app for 3, this build again for 2).
+/// written next to the engine (a newer app for 3, this build again for 2, a plain ring with the
+/// same keys for 1).
 fn put_ring_beside(world: &World, lost: &Lost, format: u8) {
     let mut s = side(world, lost);
     s.account
@@ -532,7 +719,10 @@ fn put_ring_beside(world: &World, lost: &Lost, format: u8) {
             &mut lost.store.clone(),
         )
         .unwrap();
-    let plaintext = ring_plaintext_with_version(&s.account, format);
+    let plaintext = match format {
+        1 => plain_ring_plaintext(&s.account),
+        other => ring_plaintext_with_version(&s.account, other),
+    };
     let (version, _) = world.stored(&ring_key(NOTES));
     let key = ring_key(NOTES);
     let data = seal_foreign(&s.account, &mut s.rng, &key, version + 1, &plaintext);
@@ -611,6 +801,17 @@ fn write_file(world: &World, root: &str, name: &str) {
     assert!(disks[Path::new(root)].user_write(&[name.to_owned()], b"marker"));
 }
 
+/// Writes the note `general/<name>`: the notes profile syncs nothing outside its layout.
+fn write_note(world: &World, root: &str, name: &str) {
+    let disks = world.disks.borrow();
+    let fs = &disks[Path::new(root)];
+    let dir = vec!["general".to_owned()];
+    if fs.read_all(&dir).is_none() && !fs.snapshot().contains_key(&dir) {
+        assert!(fs.user_mkdir(&dir));
+    }
+    assert!(fs.user_write(&["general".to_owned(), name.to_owned()], b"marker"));
+}
+
 fn head(world: &World, folder: FolderId) -> Option<CommitId> {
     world.shared.borrow().head(&folder)
 }
@@ -630,7 +831,7 @@ fn a_ring_of_a_newer_app_stops_its_folder_on_a_device_that_held_it() {
     world.rounds(&mut [&mut a.engine], 3);
 
     let (notes_head, docs_head) = (head(&world, NOTES), head(&world, docs));
-    write_file(&world, "mem:/a/Notes", "held.txt");
+    write_note(&world, "mem:/a/Notes", "Held.md");
     write_file(&world, "mem:/a/Docs", "goes.txt");
     world.rounds(&mut [&mut a.engine], 4);
     assert_eq!(
@@ -682,13 +883,458 @@ fn a_ring_of_a_newer_app_stops_its_folder_on_a_device_that_held_it() {
         .any(|w| matches!(w, Warning::FoldersNeedUpdate { .. })));
 }
 
+// ADR 0003, section 6: a ring that names another profile than the one this device saw first
+// stops the folder as a problem of its own, not as a matter of a newer app; nothing goes up in
+// it, the other folder syncs, and a ring of the profile seen first ends the stop.
+#[test]
+fn a_changed_profile_stops_its_folder_as_a_problem() {
+    let world = World::new();
+    let (mut a, docs) = laptop_with_notes(&world);
+    put_ring_beside(&world, &a, 1);
+    world.rounds(&mut [&mut a.engine], 3);
+    let (notes_head, docs_head) = (head(&world, NOTES), head(&world, docs));
+    write_note(&world, "mem:/a/Notes", "Held.md");
+    write_file(&world, "mem:/a/Docs", "goes.txt");
+    world.rounds(&mut [&mut a.engine], 4);
+    assert_eq!(
+        status_of(&a.engine, NOTES),
+        FolderStatus::Stopped {
+            reason: StopReasonApi::ProfileMismatch
+        }
+    );
+    assert_eq!(head(&world, NOTES), notes_head, "nothing went up");
+    assert_ne!(head(&world, docs), docs_head, "the other folder syncs");
+    assert!(!a
+        .engine
+        .snapshot()
+        .warnings
+        .iter()
+        .any(|w| matches!(w, Warning::FoldersNeedUpdate { .. })));
+    put_ring_beside(&world, &a, 2);
+    world.rounds(&mut [&mut a.engine], 4);
+    assert!(!matches!(
+        status_of(&a.engine, NOTES),
+        FolderStatus::Stopped { .. }
+    ));
+    assert_ne!(head(&world, NOTES), notes_head, "the held note goes up");
+}
+
+// ADR 0003, section 6: a profile number this build does not know stops the folder as needing a
+// newer app, with the same banner as a ring of a newer format; nothing of it syncs.
+#[test]
+fn a_folder_of_an_unknown_profile_stops_for_a_newer_app() {
+    let world = World::new();
+    let mut a = lost_laptop(&world);
+    let later = FolderId::from_bytes([0xf5; 16]);
+    {
+        let mut s = side(&world, &a);
+        s.account
+            .create_folder_with_profile(
+                &mut s.server,
+                &mut a.store.clone(),
+                later,
+                "Later",
+                7,
+                &mut s.rng,
+            )
+            .unwrap();
+    }
+    world.rounds(&mut [&mut a.engine], 2);
+    a.engine
+        .add_account_folder(&later.to_hex(), "mem:/a/Later")
+        .unwrap();
+    world.rounds(&mut [&mut a.engine], 2);
+    write_file(&world, "mem:/a/Later", "held.txt");
+    world.rounds(&mut [&mut a.engine], 4);
+    assert_eq!(
+        status_of(&a.engine, later),
+        FolderStatus::Stopped {
+            reason: StopReasonApi::Unknown
+        }
+    );
+    assert_eq!(head(&world, later), None, "nothing went up");
+    let warnings = a.engine.snapshot().warnings;
+    assert!(
+        warnings.iter().any(|w| matches!(
+            w,
+            Warning::FoldersNeedUpdate { folders, .. } if folders == &vec!["Later".to_owned()]
+        )),
+        "{warnings:?}"
+    );
+    assert_eq!(a.engine.notes_folder(), None);
+}
+
+// ADR 0003, section 6: one notes folder per account, the one with the smallest folder ID. A
+// second one stops with its own reason and syncs nothing; the first one goes on.
+#[test]
+fn a_second_notes_folder_stops_and_the_first_one_syncs() {
+    let world = World::new();
+    let (mut a, _) = laptop_with_notes(&world);
+    assert_eq!(a.engine.notes_folder(), Some(NOTES));
+    let first = FolderId::from_bytes([0x01; 16]);
+    {
+        let mut s = side(&world, &a);
+        s.account
+            .create_folder_with_profile(
+                &mut s.server,
+                &mut a.store.clone(),
+                first,
+                "Notes 2",
+                PROFILE,
+                &mut s.rng,
+            )
+            .unwrap();
+    }
+    world.rounds(&mut [&mut a.engine], 2);
+    a.engine
+        .add_account_folder(&first.to_hex(), "mem:/a/Notes2")
+        .unwrap();
+    world.rounds(&mut [&mut a.engine], 2);
+    assert_eq!(a.engine.notes_folder(), Some(first));
+    assert_eq!(
+        status_of(&a.engine, NOTES),
+        FolderStatus::Stopped {
+            reason: StopReasonApi::SecondNotesFolder
+        }
+    );
+    assert!(!matches!(
+        status_of(&a.engine, first),
+        FolderStatus::Stopped { .. }
+    ));
+    let held = head(&world, NOTES);
+    write_note(&world, "mem:/a/Notes", "Held.md");
+    write_note(&world, "mem:/a/Notes2", "Goes.md");
+    world.rounds(&mut [&mut a.engine], 3);
+    assert_eq!(
+        head(&world, NOTES),
+        held,
+        "nothing went up in the held folder"
+    );
+    assert!(head(&world, first).is_some(), "the notes folder syncs");
+    // Not a matter of a newer app.
+    assert!(!a
+        .engine
+        .snapshot()
+        .warnings
+        .iter()
+        .any(|w| matches!(w, Warning::FoldersNeedUpdate { .. })));
+}
+
+/// The disk of `root` as it is now.
+fn disk_of(world: &World, root: &str) -> BTreeMap<Vec<String>, Option<Vec<u8>>> {
+    world.disks.borrow()[Path::new(root)].snapshot()
+}
+
+/// `NOTES` synced with `general/Plan.md` in two versions: returns the head that holds the first
+/// one, a version a restore would bring back.
+fn notes_with_history(world: &World, a: &mut Lost) -> CommitId {
+    write_note(world, "mem:/a/Notes", "Plan.md");
+    world.rounds(&mut [&mut a.engine], 3);
+    let first = head(world, NOTES).expect("first head");
+    {
+        let disks = world.disks.borrow();
+        assert!(disks[Path::new("mem:/a/Notes")]
+            .user_write(&["general".to_owned(), "Plan.md".to_owned()], b"marker two"));
+    }
+    world.rounds(&mut [&mut a.engine], 3);
+    assert_ne!(head(world, NOTES), Some(first));
+    first
+}
+
+/// A person's action that writes is refused on a held folder: the restore fails, the server's
+/// head and the disk stay as they are; reading the history still works where `entry` is one.
+fn writes_are_refused(world: &World, a: &mut Lost, entry: CommitId, on_timeline: bool) {
+    let before = (head(world, NOTES), disk_of(world, "mem:/a/Notes"));
+    let outcome = a
+        .engine
+        .restore_file(&NOTES.to_hex(), &entry.to_hex(), "general/Plan.md")
+        .unwrap();
+    assert_eq!(outcome, RestoreOutcome::Failed);
+    assert!(matches!(
+        a.engine
+            .reset_folder(&NOTES.to_hex(), &entry.to_hex())
+            .unwrap(),
+        RestoreOutcome::Failed
+    ));
+    assert!(matches!(
+        a.engine.resolve_incoming_delete(&NOTES.to_hex(), true, 0),
+        Err(SyncError::NotSetUp(_))
+    ));
+    world.rounds(&mut [&mut a.engine], 2);
+    assert_eq!(
+        (head(world, NOTES), disk_of(world, "mem:/a/Notes")),
+        before,
+        "nothing written"
+    );
+    if on_timeline {
+        assert!(a
+            .engine
+            .get_tree_at(&NOTES.to_hex(), &entry.to_hex())
+            .is_ok());
+    }
+}
+
+// A folder held by its profile takes no person's action that writes (a restore, an undo, a
+// conflict decision, a rename): it would commit without the folder's rules.
+#[test]
+fn a_folder_held_for_a_changed_profile_takes_no_restore() {
+    let world = World::new();
+    let (mut a, _) = laptop_with_notes(&world);
+    let entry = notes_with_history(&world, &mut a);
+    put_ring_beside(&world, &a, 1);
+    world.rounds(&mut [&mut a.engine], 3);
+    assert_eq!(
+        status_of(&a.engine, NOTES),
+        FolderStatus::Stopped {
+            reason: StopReasonApi::ProfileMismatch
+        }
+    );
+    writes_are_refused(&world, &mut a, entry, true);
+}
+
+#[test]
+fn a_second_notes_folder_takes_no_restore() {
+    let world = World::new();
+    let (mut a, _) = laptop_with_notes(&world);
+    let entry = notes_with_history(&world, &mut a);
+    {
+        let mut s = side(&world, &a);
+        s.account
+            .create_folder_with_profile(
+                &mut s.server,
+                &mut a.store.clone(),
+                FolderId::from_bytes([0x01; 16]),
+                "Notes 0",
+                PROFILE,
+                &mut s.rng,
+            )
+            .unwrap();
+    }
+    world.rounds(&mut [&mut a.engine], 3);
+    assert_eq!(
+        status_of(&a.engine, NOTES),
+        FolderStatus::Stopped {
+            reason: StopReasonApi::SecondNotesFolder
+        }
+    );
+    writes_are_refused(&world, &mut a, entry, true);
+}
+
+#[test]
+fn a_folder_of_an_unknown_profile_takes_no_action_that_writes() {
+    let world = World::new();
+    let mut a = lost_laptop(&world);
+    {
+        let mut s = side(&world, &a);
+        s.account
+            .create_folder_with_profile(
+                &mut s.server,
+                &mut a.store.clone(),
+                NOTES,
+                "Notes",
+                7,
+                &mut s.rng,
+            )
+            .unwrap();
+    }
+    world.rounds(&mut [&mut a.engine], 2);
+    a.engine
+        .add_account_folder(&NOTES.to_hex(), "mem:/a/Notes")
+        .unwrap();
+    write_note(&world, "mem:/a/Notes", "Plan.md");
+    world.rounds(&mut [&mut a.engine], 2);
+    assert_eq!(
+        status_of(&a.engine, NOTES),
+        FolderStatus::Stopped {
+            reason: StopReasonApi::Unknown
+        }
+    );
+    // The folder never synced, so there is no entry to restore; any commit ID stands in.
+    let entry = CommitId::from_bytes([0x42; 32]);
+    writes_are_refused(&world, &mut a, entry, false);
+}
+
+/// Every person's action that writes, one by one, on the held folder `NOTES`: each is refused
+/// with `reason`, and afterwards the server holds no new commit of the folder and the disk is as
+/// it was. `entry` is a commit to restore from, `undo` an undo token taken before the hold.
+fn every_write_is_refused(
+    world: &World,
+    a: &mut Lost,
+    entry: CommitId,
+    undo: Option<&str>,
+    reason: &'static str,
+) {
+    let hex = NOTES.to_hex();
+    let item = ItemId::from_bytes([0x33; 16]).to_hex();
+    let group = format!("{hex}:{item}");
+    let commits = world.shared.borrow().folder_commits(&NOTES).len();
+    let before = (head(world, NOTES), disk_of(world, "mem:/a/Notes"));
+    let refused = |what: &str, result: Result<(), SyncError>| match result {
+        Err(SyncError::NotSetUp(got)) => assert_eq!(got, reason, "{what}"),
+        other => panic!("{what}: {other:?}"),
+    };
+    let e = a
+        .engine
+        .restore_file(&hex, &entry.to_hex(), "general/Plan.md");
+    assert_eq!(e.unwrap(), RestoreOutcome::Failed, "restore_file");
+    let e = a.engine.reset_folder(&hex, &entry.to_hex());
+    assert_eq!(e.unwrap(), RestoreOutcome::Failed, "reset_folder");
+    let e = a
+        .engine
+        .restore_trash(&hex, &[format!("{}:{item}", entry.to_hex())]);
+    assert_eq!(e.unwrap(), RestoreOutcome::Failed, "restore_trash");
+    if let Some(token) = undo {
+        refused("undo", a.engine.undo(token));
+    }
+    refused("pause", a.engine.set_folder_paused(&hex, true));
+    refused("resume", a.engine.set_folder_paused(&hex, false));
+    refused(
+        "restore incoming",
+        a.engine.resolve_incoming_delete(&hex, true, 0).map(|_| ()),
+    );
+    refused(
+        "revert suspicious",
+        a.engine.resolve_suspicious(&hex, true, 0).map(|_| ()),
+    );
+    refused("keep both", a.engine.keep_both_conflict(&group));
+    refused(
+        "keep version",
+        a.engine
+            .keep_conflict_version(&group, &item, None)
+            .map(|_| ()),
+    );
+    refused(
+        "rename",
+        a.engine.rename_name_issue(&group, "Name.md").map(|_| ()),
+    );
+    refused("download again", a.engine.redownload_folder(&hex));
+    if let Ok(preview) = a.engine.old_git_preview(&hex) {
+        refused("remove old git", a.engine.remove_old_git(&hex, &preview));
+    }
+    world.rounds(&mut [&mut a.engine], 2);
+    assert_eq!(
+        world.shared.borrow().folder_commits(&NOTES).len(),
+        commits,
+        "no new commit"
+    );
+    assert_eq!(
+        (head(world, NOTES), disk_of(world, "mem:/a/Notes")),
+        before,
+        "nothing written"
+    );
+}
+
+/// An undo token for `NOTES`: a restore of `entry` before the hold.
+fn undo_token(a: &mut Lost, entry: CommitId) -> String {
+    match a
+        .engine
+        .restore_file(&NOTES.to_hex(), &entry.to_hex(), "general/Plan.md")
+        .unwrap()
+    {
+        RestoreOutcome::Done {
+            undo_token: Some(token),
+            ..
+        } => token,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn every_write_on_a_folder_held_for_a_changed_profile_is_refused() {
+    let world = World::new();
+    let (mut a, _) = laptop_with_notes(&world);
+    let entry = notes_with_history(&world, &mut a);
+    let token = undo_token(&mut a, entry);
+    world.rounds(&mut [&mut a.engine], 2);
+    put_ring_beside(&world, &a, 1);
+    world.rounds(&mut [&mut a.engine], 3);
+    every_write_is_refused(&world, &mut a, entry, Some(&token), PROFILE_HELD);
+}
+
+#[test]
+fn every_write_on_a_second_notes_folder_is_refused() {
+    let world = World::new();
+    let (mut a, _) = laptop_with_notes(&world);
+    let entry = notes_with_history(&world, &mut a);
+    let token = undo_token(&mut a, entry);
+    world.rounds(&mut [&mut a.engine], 2);
+    {
+        let mut s = side(&world, &a);
+        s.account
+            .create_folder_with_profile(
+                &mut s.server,
+                &mut a.store.clone(),
+                FolderId::from_bytes([0x01; 16]),
+                "Notes 0",
+                PROFILE,
+                &mut s.rng,
+            )
+            .unwrap();
+    }
+    world.rounds(&mut [&mut a.engine], 3);
+    every_write_is_refused(&world, &mut a, entry, Some(&token), PROFILE_HELD);
+}
+
+// The hold for a newer app had the same gap: its restore failed only at the commit, and an
+// undo, a conflict decision or a pause went through.
+#[test]
+fn every_write_on_a_folder_held_for_a_newer_app_is_refused() {
+    let world = World::new();
+    let (mut a, _) = laptop_with_notes(&world);
+    let entry = notes_with_history(&world, &mut a);
+    let token = undo_token(&mut a, entry);
+    world.rounds(&mut [&mut a.engine], 2);
+    put_ring_beside(&world, &a, 3);
+    world.rounds(&mut [&mut a.engine], 3);
+    every_write_is_refused(&world, &mut a, entry, Some(&token), NEEDS_NEWER_APP);
+}
+
+// A delete another device made comes back from the activity list only where the folder is
+// not held.
+#[test]
+fn a_remote_delete_is_not_restored_in_a_held_folder() {
+    let world = World::new();
+    let (mut a, _) = laptop_with_notes(&world);
+    write_note(&world, "mem:/a/Notes", "Plan.md");
+    world.rounds(&mut [&mut a.engine], 3);
+    let mut b = pair_with(&world, &mut a, 2);
+    b.add_account_folder(&NOTES.to_hex(), "mem:/b/Notes")
+        .unwrap();
+    world.rounds(&mut [&mut a.engine, &mut b], 4);
+    assert!(world.disks.borrow()[Path::new("mem:/b/Notes")]
+        .user_delete(&["general".to_owned(), "Plan.md".to_owned()]));
+    world.rounds(&mut [&mut b, &mut a.engine], 6);
+    let activity = a
+        .engine
+        .snapshot()
+        .activity
+        .into_iter()
+        .find_map(|e| match e {
+            ActivityEntry::RemoteDeleted { id, .. } => Some(id),
+            _ => None,
+        })
+        .expect("a remote delete");
+    put_ring_beside(&world, &a, 1);
+    world.rounds(&mut [&mut a.engine], 3);
+    let commits = world.shared.borrow().folder_commits(&NOTES).len();
+    assert!(matches!(
+        a.engine.restore_remote_deleted(&activity),
+        Err(SyncError::NotSetUp(PROFILE_HELD))
+    ));
+    world.rounds(&mut [&mut a.engine], 2);
+    assert_eq!(world.shared.borrow().folder_commits(&NOTES).len(), commits);
+    assert!(world.disks.borrow()[Path::new("mem:/a/Notes")]
+        .read_all(&["general".to_owned(), "Plan.md".to_owned()])
+        .is_none());
+}
+
 // Removing a device while a folder is held for a newer app: the removal goes through, the held
 // folder gets no barrier and its ring is not re-sealed, the other folder's ring is.
 #[test]
 fn removing_a_device_leaves_a_folder_of_a_newer_app_alone() {
     let world = World::new();
     let (mut a, docs) = laptop_with_notes(&world);
-    write_file(&world, "mem:/a/Notes", "first.txt");
+    write_note(&world, "mem:/a/Notes", "First.md");
     world.rounds(&mut [&mut a.engine], 3);
     assert!(head(&world, NOTES).is_some());
     let mut b = pair_with(&world, &mut a, 2);

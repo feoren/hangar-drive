@@ -33,6 +33,7 @@ use hangar_drive_protocol::ids::{
 };
 use hangar_drive_protocol::name::{is_ignored, is_ignored_path, RESERVED_ROOT_DIR};
 use hangar_drive_protocol::object::ObjectType;
+use hangar_drive_protocol::profile::FolderProfile;
 use serde::{Deserialize, Serialize};
 
 mod ignore;
@@ -1012,6 +1013,13 @@ pub struct FolderSync {
     cut: bool,
     /// The ignore file's rules in effect ([`ignore::IgnoreState`]).
     ignore: ignore::IgnoreState,
+    /// The folder's profile, from its ring ([`Account::folder_profile`]); taken again at the
+    /// start of every round. Not stored: the ring is the authority.
+    profile: FolderProfile,
+    /// The local items the last plan held back as too large for the profile
+    /// ([`crate::planner::Plan::profile_held`]): they keep the folder from no "in sync". Not
+    /// stored; every plan finds them again.
+    profile_held: BTreeSet<ItemId>,
 }
 
 /// The objects one upload still has to send, kept across rounds, so a round cut at its budget
@@ -1830,6 +1838,13 @@ impl FsDisk<'_> {
         expect: Option<&FileVersion>,
     ) -> Result<(), ActionError> {
         self.refuse(path)?;
+        // Nothing beyond a limit of the folder's profile is written (ADR 0003, section 6); the
+        // plan never asks for it, this is the last guard.
+        if self.excluded.refuses_file(path, version.size) {
+            return Err(ActionError::CannotSync(
+                crate::profiled::CANNOT_SYNC_TOO_LARGE.into(),
+            ));
+        }
         // The run was cut (budget, a waiting command): no other download starts in it, so the
         // files still to come do not each wait for their content.
         if self.cut {
@@ -2533,6 +2548,18 @@ impl FsDisk<'_> {
     }
 }
 
+/// The items of `tree` beyond a limit of the profile of `rule` ([`crate::profiled`]), each with
+/// everything below it; empty for a plain folder.
+fn too_large_items(tree: &Tree, rule: &Excluded) -> BTreeSet<ItemId> {
+    if rule.profile() == FolderProfile::Plain {
+        return BTreeSet::new();
+    }
+    crate::profiled::cut(tree, rule.profile(), &|node| {
+        crate::ignored::ignored_node(node, rule)
+    })
+    .too_large_items(tree)
+}
+
 /// Whether a disk operation on `path` is refused: an ignored name, or a place `excluded` covers
 /// as the kind of entry the disk holds at `probe`. A kind that cannot be read is refused when
 /// either kind would be, so a pattern for directories only (`cache/`) also stops the rename of a
@@ -2796,6 +2823,8 @@ impl FolderSync {
             round_commits: 0,
             cut: false,
             ignore: ignore::IgnoreState::default(),
+            profile: account.folder_profile(&folder),
+            profile_held: BTreeSet::new(),
         }
     }
 
@@ -2827,7 +2856,12 @@ impl FolderSync {
             meta.ignore_rules.as_deref(),
             meta.global_ignore_rules.as_deref(),
         );
-        let rule = meta.exclusions.rule().with_file(ignore.rules());
+        let profile = account.folder_profile(&folder);
+        let rule = meta
+            .exclusions
+            .rule()
+            .with_file(ignore.rules())
+            .with_profile(profile);
         let dropped = ignored_items(&local, &rule);
         remove_ignored(&mut local, &rule);
         let mut file_ids: BTreeMap<ItemId, u128> = stored.file_ids.into_iter().collect();
@@ -2895,6 +2929,8 @@ impl FolderSync {
             round_commits: 0,
             cut: false,
             ignore,
+            profile,
+            profile_held: BTreeSet::new(),
         }))
     }
 
@@ -2998,7 +3034,10 @@ impl FolderSync {
     pub fn prune_cache(&self, cx: &mut Ctx<'_>) -> Result<u64, SyncError> {
         let now = cx.clock.now_ms();
         let chain_generation = self.view.frontier().map(|f| f.generation);
-        let crypto = cx.account.folder_crypto(&self.folder, chain_generation)?;
+        // Only the cache: a folder its profile holds keeps it pruned as well.
+        let crypto = cx
+            .account
+            .folder_crypto_any_profile(&self.folder, chain_generation)?;
         let mut objects = BTreeSet::new();
         for tree in [&self.remote, &self.local] {
             match codec::encode(tree, &crypto, cx.store, cx.entropy) {
@@ -3410,15 +3449,20 @@ impl FolderSync {
 
     /// [`Self::in_sync`] with the items `held` left out.
     fn in_sync_without(&self, held: &BTreeSet<ItemId>) -> bool {
-        let skip = |id: &ItemId| self.meta.cannot_sync.contains_key(id) || held.contains(id);
+        let skip = |id: &ItemId| {
+            self.meta.cannot_sync.contains_key(id)
+                || held.contains(id)
+                || self.profile_held.contains(id)
+        };
         // Ignored entries (a `.git` an older device synced) are on the server's tree and never
         // on this disk; they keep no folder from being in sync (`crate::ignored`). Nor do the
-        // directories this device excludes.
+        // directories this device excludes, nor what is too large for the folder's profile.
         let rule = self.excluded();
         let strip = |t: &Tree| -> Vec<(ItemId, Node)> {
             let ignored = ignored_items(t, &rule);
+            let too_large = too_large_items(t, &rule);
             t.iter()
-                .filter(|(id, _)| !skip(id) && !ignored.contains(id))
+                .filter(|(id, _)| !skip(id) && !ignored.contains(id) && !too_large.contains(id))
                 .map(|(id, n)| (*id, n.clone()))
                 .collect()
         };
@@ -3628,6 +3672,13 @@ impl FolderSync {
         if cx.account.needs_newer_app(&self.folder) {
             return Ok(report);
         }
+        // A profile this build does not know, a contradiction between ring and folder list, or
+        // a second notes folder (ADR 0003, section 6): nothing is scanned, pulled or written,
+        // and the hold ends by itself once the cause is gone.
+        if cx.account.profile_hold(&self.folder).is_some() {
+            return Ok(report);
+        }
+        self.profile = cx.account.folder_profile(&self.folder);
         self.refresh_ignore_rules(cx.fs, cx.clock.now_ms(), &cx.settings.global_ignore);
         let began = std::time::Instant::now();
         // A plan made in steps is finished before the next scan: a scan that changed the local
@@ -7779,6 +7830,39 @@ impl FolderSync {
 
     // -- Apply ------------------------------------------------------------------------------
 
+    /// Takes the local items a plan held back as too large for the folder's profile
+    /// ([`crate::planner::profile_holds`]) and names the topmost of them in the list of entries
+    /// never synced, with the reason [`crate::profiled::NOT_SYNCED_TOO_LARGE`], in place of the
+    /// ones the last plan named.
+    fn note_profile_held(&mut self, held: &BTreeSet<ItemId>) {
+        self.meta
+            .not_synced
+            .retain(|(_, reason)| reason != crate::profiled::NOT_SYNCED_TOO_LARGE);
+        // The topmost entries beyond a limit, not the directories held only because they hold
+        // nothing else that syncs ([`crate::profiled::local_holds`]): the note is too large,
+        // not its scope.
+        let tops: BTreeSet<ItemId> = if held.is_empty() {
+            BTreeSet::new()
+        } else {
+            let rule = self.excluded();
+            crate::profiled::cut(&self.local, self.profile, &|node| {
+                crate::ignored::ignored_node(node, &rule)
+            })
+            .too_large
+            .intersection(held)
+            .copied()
+            .collect()
+        };
+        for path in crate::profiled::paths_of(&self.local, &tops).into_values() {
+            self.meta
+                .not_synced
+                .push((path, crate::profiled::NOT_SYNCED_TOO_LARGE.into()));
+        }
+        self.meta.not_synced.sort();
+        self.meta.not_synced.dedup();
+        self.profile_held = held.clone();
+    }
+
     fn apply_plan(
         &mut self,
         cx: &mut Ctx<'_>,
@@ -7788,6 +7872,32 @@ impl FolderSync {
         let now = cx.clock.now_ms();
         let mut skip: BTreeSet<ItemId> = p.skip.clone();
         let rule = self.excluded();
+        self.note_profile_held(&p.profile_held);
+        // The entries of the target the folder's profile leaves out (ADR 0003, section 6) are
+        // never written and never deleted: off its list (the plan skips them as ignored
+        // entries already) or beyond a limit. Where this disk holds such an item under a name
+        // on the list, it is named as "cannot sync" and stays as it is. Those notes are found
+        // anew in every apply.
+        self.meta
+            .cannot_sync
+            .retain(|_, reason| !crate::profiled::is_profile_reason(reason));
+        if rule.profile() != FolderProfile::Plain {
+            let cut = crate::profiled::cut(&p.merged, rule.profile(), &|node| {
+                crate::ignored::ignored_node(node, &rule)
+            });
+            for (tops, reason) in [
+                (&cut.excluded, crate::profiled::CANNOT_SYNC_EXCLUDED),
+                (&cut.too_large, crate::profiled::CANNOT_SYNC_TOO_LARGE),
+            ] {
+                for top in tops {
+                    let below = p.merged.subtree(top);
+                    if below.iter().any(|id| p.disk.contains(id)) {
+                        self.meta.cannot_sync.insert(*top, reason.into());
+                    }
+                    skip.extend(below);
+                }
+            }
+        }
         // What the disk holds under a real name and the target moves into an ignored entry
         // leaves the disk: the executor works toward the target without those items, so it
         // deletes them as it would an incoming delete, unless the incoming guard holds them
@@ -8263,6 +8373,7 @@ impl FolderSync {
             publish: true,
             local_deletes: Vec::new(),
             skip: BTreeSet::new(),
+            profile_held: BTreeSet::new(),
         };
         // A person's publish asks the server afresh, as a new round does.
         self.round_seq = self.round_seq.wrapping_add(1);
@@ -8592,7 +8703,13 @@ impl FolderSync {
         // in the recycle bin), the held and the delayed deletes and the deletes of the originals
         // the encrypted copies were made from are taken as present. None of them goes out as a
         // delete, and the rounds after it bring the items to restore back.
-        let suspended: BTreeSet<ItemId> = self.meta.suspicious.keys().copied().collect();
+        let mut suspended: BTreeSet<ItemId> = self.meta.suspicious.keys().copied().collect();
+        // What is too large for the folder's profile stays out as in every round's plan.
+        suspended.extend(crate::planner::profile_holds(
+            &self.local,
+            &base_tree,
+            &self.excluded(),
+        ));
         let mut present: BTreeSet<ItemId> = self
             .meta
             .deleted_seen
@@ -8731,7 +8848,8 @@ impl FolderSync {
         // As in every round, the ignored entries of the base are present and unchanged, so the
         // re-anchor never publishes their absence from the scan as a delete (`crate::ignored`).
         let local = with_ignored_of(&held, base, &self.excluded());
-        let merged = crate::merge::merge3(base, remote, &local, &labels, &mut ids);
+        let merged =
+            crate::merge::merge3_with(base, remote, &local, &labels, self.profile, &mut ids);
         ids.check()?;
         Ok((merged, local))
     }
@@ -8748,7 +8866,11 @@ impl FolderSync {
         taken: Option<Vec<TimelineRec>>,
     ) -> Result<(), SyncError> {
         let chain_generation = Some(head.commit.generation);
-        let crypto = cx.account.folder_crypto(&self.folder, chain_generation)?;
+        // The barrier keeps the server's tree and adds nothing of the disk, so a folder its
+        // profile holds gets it as well: the removal must reach every folder.
+        let crypto = cx
+            .account
+            .folder_crypto_any_profile(&self.folder, chain_generation)?;
         // A full delta of the tree when it fits one commit: the removed device may have
         // broken the server's live set, and the barrier resets it to the tree it keeps (ADR
         // 0001, amendment "reference deltas bound to the tree"). If the tree cannot be read or
@@ -8952,7 +9074,16 @@ impl FolderSync {
     /// What this device leaves out now ([`crate::exclusions`]): every exclusion, every finding
     /// held for its answer, and what the folder's ignore file matches ([`crate::ignore_file`]).
     pub fn excluded(&self) -> Excluded {
-        self.meta.exclusions.rule().with_file(self.ignore.rules())
+        self.meta
+            .exclusions
+            .rule()
+            .with_file(self.ignore.rules())
+            .with_profile(self.profile)
+    }
+
+    /// The folder's profile ([`Account::folder_profile`]).
+    pub fn profile(&self) -> FolderProfile {
+        self.profile
     }
 
     /// This folder's exclusions, open findings and answers.

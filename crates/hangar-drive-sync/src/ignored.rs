@@ -21,7 +21,11 @@
 //! A directory this device excludes from the folder ([`crate::exclusions`], a generated
 //! `node_modules` and the like) is an ignored entry in exactly the same way: every function
 //! here takes the folder's rule ([`Excluded`]) next to the built-in list. So is an entry the
-//! folder's ignore file matches ([`crate::ignore_file`]), found by its path from the root down.
+//! folder's ignore file matches ([`crate::ignore_file`]), found by its path from the root down,
+//! and an entry off the list of the folder's profile ([`crate::profiled`], ADR 0003, section 6).
+//! A move off that list is no move into an ignored entry here ([`leaving_for_ignored`]): no
+//! honest device makes one, so the entry stays on this disk and the apply names it as "cannot
+//! sync" instead.
 //!
 //! [`GIT_DIR`]: hangar_drive_protocol::name::GIT_DIR
 //! [`RESERVED_ROOT_DIR`]: hangar_drive_protocol::name::RESERVED_ROOT_DIR
@@ -30,12 +34,15 @@ use std::collections::BTreeSet;
 
 use hangar_drive_protocol::ids::ItemId;
 use hangar_drive_protocol::name::{is_git_dir, is_ignored, is_reserved_dir};
+use hangar_drive_protocol::profile::FolderProfile;
 
 use crate::exclusions::Excluded;
 use crate::ignore_file::ignored_tops;
 use crate::tree::{Node, Tree, ROOT};
 
-fn ignored_node(node: &Node, rule: &Excluded) -> bool {
+/// Whether `node` is ignored by its own name or place: the ignore list or an excluded
+/// directory (the ignore file and the profile are matched by path, see [`ignored_items`]).
+pub(crate) fn ignored_node(node: &Node, rule: &Excluded) -> bool {
     is_ignored(&node.name, node.parent == ROOT) || rule.matches(&node.parent, &node.name)
 }
 
@@ -60,7 +67,22 @@ pub fn ignored_items(tree: &Tree, rule: &Excluded) -> BTreeSet<ItemId> {
     for top in file_tops(tree, rule) {
         out.extend(tree.subtree(&top));
     }
+    for top in profile_tops(tree, rule) {
+        if !out.contains(&top) {
+            out.extend(tree.subtree(&top));
+        }
+    }
     out
+}
+
+/// The topmost items of `tree` off the list of the folder's profile ([`crate::profiled`]). Only
+/// those off the list: an entry beyond a limit of the profile is held item by item, since its
+/// verdict depends on its size and its siblings and can differ between the trees of one round.
+fn profile_tops(tree: &Tree, rule: &Excluded) -> BTreeSet<ItemId> {
+    if rule.profile() == FolderProfile::Plain {
+        return BTreeSet::new();
+    }
+    crate::profiled::cut(tree, rule.profile(), &|node| ignored_node(node, rule)).excluded
 }
 
 /// Whether `node` has a name an older version synced and this one ignores: `.git` at every

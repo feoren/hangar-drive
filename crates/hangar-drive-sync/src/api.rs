@@ -168,8 +168,16 @@ pub enum StopReasonApi {
     /// changes"): nothing goes out until the person decides.
     Suspicious,
     /// A stop reason this version does not know, written by a newer version of the app: the
-    /// folder stays stopped until the app is updated.
+    /// folder stays stopped until the app is updated. Also a folder whose profile number this
+    /// version does not know (ADR 0003, section 6).
     Unknown,
+    /// The folder's profile is contradicted (ADR 0003, section 6): the folder list mirrors
+    /// another profile than the folder's key ring names, or a ring named another profile than
+    /// the one this device saw first. Nothing syncs until the contradiction is gone.
+    ProfileMismatch,
+    /// A second folder of the notes profile: the account's notes folder is the one with the
+    /// smallest folder ID (ADR 0003, section 6), every other one stays stopped.
+    SecondNotesFolder,
     /// The folder's stored state on this device does not read (a damaged index): the folder
     /// stays stopped, and nothing of its stored state is written.
     Unreadable,
@@ -1122,8 +1130,9 @@ pub enum RenameError {
 pub struct NotSyncedEntry {
     /// Path in the folder.
     pub path: String,
-    /// `link`, `system`, or `suspicious` for a file held back for looking encrypted (ADR 0001,
-    /// amendment "suspicious local changes").
+    /// `link`, `system`, `suspicious` for a file held back for looking encrypted (ADR 0001,
+    /// amendment "suspicious local changes"), or `tooLargeForNotes` for an entry beyond a limit
+    /// of the notes folder's profile (ADR 0003, section 6).
     pub reason: String,
     /// Until when a `suspicious` file is held back (Unix ms); `None` for the others.
     pub until: Option<Millis>,
@@ -1729,6 +1738,16 @@ mod tests {
             .unwrap(),
             json!({"kind": "stopped", "reason": "olderState"})
         );
+        // The stops of a folder profile (ADR 0003, section 6).
+        for (reason, name) in [
+            (StopReasonApi::ProfileMismatch, "profileMismatch"),
+            (StopReasonApi::SecondNotesFolder, "secondNotesFolder"),
+        ] {
+            assert_eq!(
+                serde_json::to_value(FolderStatus::Stopped { reason }).unwrap(),
+                json!({"kind": "stopped", "reason": name})
+            );
+        }
         assert_eq!(
             serde_json::to_value(Connection::ServerSilent { since: 5 }).unwrap(),
             json!({"kind": "serverSilent", "since": 5})

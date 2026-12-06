@@ -12,6 +12,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use hangar_drive_protocol::name::{CaseKeys, MAX_WINDOWS_NAME_UNITS};
+use hangar_drive_protocol::profile::FolderProfile;
 
 /// The words of the labels, in the merging device's UI language.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,21 +67,57 @@ pub fn split_extension(name: &str) -> (&str, &str) {
     }
 }
 
-fn utf16_len(text: &str) -> usize {
-    text.encode_utf16().count()
+/// How long a name made up here may be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameLimit {
+    /// At most this many UTF-16 units: Windows' limit for every name of the name policy.
+    Utf16Units(usize),
+    /// At most this many UTF-8 bytes: the notes folder's profile, whose note names Hangar Note
+    /// takes up to 255 bytes (ADR 0003, section 6). A name within it is within Windows' limit
+    /// of as many units as well, since no character takes more UTF-16 units than UTF-8 bytes.
+    Utf8Bytes(usize),
 }
 
-/// The longest prefix of `text` with at most `units` UTF-16 units, cut between characters, so a
-/// surrogate pair is never split.
-fn take_units(text: &str, units: usize) -> &str {
-    let mut used = 0;
-    for (at, c) in text.char_indices() {
-        if used + c.len_utf16() > units {
-            return &text[..at];
-        }
-        used += c.len_utf16();
+impl NameLimit {
+    /// Windows' limit, for every folder without a stricter profile.
+    pub const WINDOWS: Self = Self::Utf16Units(MAX_WINDOWS_NAME_UNITS);
+
+    /// The limit of a folder of `profile`.
+    pub fn of_profile(profile: FolderProfile) -> Self {
+        profile
+            .max_name_bytes()
+            .map_or(Self::WINDOWS, Self::Utf8Bytes)
     }
-    text
+
+    fn max(self) -> usize {
+        match self {
+            Self::Utf16Units(n) | Self::Utf8Bytes(n) => n,
+        }
+    }
+
+    fn of_char(self, c: char) -> usize {
+        match self {
+            Self::Utf16Units(_) => c.len_utf16(),
+            Self::Utf8Bytes(_) => c.len_utf8(),
+        }
+    }
+
+    fn len(self, text: &str) -> usize {
+        text.chars().map(|c| self.of_char(c)).sum()
+    }
+
+    /// The longest prefix of `text` within `room`, cut between characters, so a surrogate pair
+    /// or a UTF-8 sequence is never split.
+    fn take(self, text: &str, room: usize) -> &str {
+        let mut used = 0;
+        for (at, c) in text.char_indices() {
+            if used + self.of_char(c) > room {
+                return &text[..at];
+            }
+            used += self.of_char(c);
+        }
+        text
+    }
 }
 
 /// A labelled name in its parts: `<stem> (<label><number>)<ext>`, where `<number>` is empty or
@@ -99,19 +136,19 @@ impl<'a> Fit<'a> {
     /// than the limit), and the label only when it alone would not fit (a very long device
     /// name). An extension cut short loses trailing dots and spaces, which Windows strips; the
     /// stem never ends the name, since the label follows it.
-    fn new(name: &'a str, label: &'a str, number_units: usize) -> Self {
+    fn new(name: &'a str, label: &'a str, number_units: usize, limit: NameLimit) -> Self {
         let (stem, ext) = split_extension(name);
-        let first = stem.chars().next().map_or(0, char::len_utf16);
-        // " (" and ")".
-        let room = MAX_WINDOWS_NAME_UNITS.saturating_sub(3 + number_units);
-        let label = take_units(label, room.saturating_sub(first));
-        let room = room.saturating_sub(utf16_len(label));
-        let (stem_units, ext_units) = (utf16_len(stem), utf16_len(ext));
+        let first = stem.chars().next().map_or(0, |c| limit.of_char(c));
+        // " (" and ")", and the number's space and digits, are ASCII: one unit and one byte each.
+        let room = limit.max().saturating_sub(3 + number_units);
+        let label = limit.take(label, room.saturating_sub(first));
+        let room = room.saturating_sub(limit.len(label));
+        let (stem_units, ext_units) = (limit.len(stem), limit.len(ext));
         if stem_units + ext_units <= room {
             return Self { stem, label, ext };
         }
-        let stem = take_units(stem, room.saturating_sub(ext_units).max(first));
-        let mut ext = take_units(ext, room.saturating_sub(utf16_len(stem)));
+        let stem = limit.take(stem, room.saturating_sub(ext_units).max(first));
+        let mut ext = limit.take(ext, room.saturating_sub(limit.len(stem)));
         if ext.len() < split_extension(name).1.len() {
             ext = ext.trim_end_matches(['.', ' ']);
         }
@@ -123,21 +160,31 @@ impl<'a> Fit<'a> {
     }
 }
 
-/// Builds `<stem> (<label>[ n])<ext>`, shortened so the name fits Windows' limit ([`Fit::new`]).
-fn labelled(name: &str, label: &str, n: u32) -> String {
+/// Builds `<stem> (<label>[ n])<ext>`, shortened so the name fits `limit` ([`Fit::new`]).
+fn labelled(name: &str, label: &str, n: u32, limit: NameLimit) -> String {
     let number = if n <= 1 {
         String::new()
     } else {
         format!(" {n}")
     };
-    Fit::new(name, label, number.len()).name(&number)
+    Fit::new(name, label, number.len(), limit).name(&number)
 }
 
 /// The first label name for `name` that `taken` does not refuse.
 pub(crate) fn first_free(name: &str, label: &str, taken: &dyn Fn(&str) -> bool) -> String {
+    first_free_within(name, label, NameLimit::WINDOWS, taken)
+}
+
+/// [`first_free`] shortened to `limit` instead of Windows' limit alone.
+pub(crate) fn first_free_within(
+    name: &str,
+    label: &str,
+    limit: NameLimit,
+    taken: &dyn Fn(&str) -> bool,
+) -> String {
     let mut n = 1u32;
     loop {
-        let candidate = labelled(name, label, n);
+        let candidate = labelled(name, label, n, limit);
         if !taken(&candidate) || n == u32::MAX {
             return candidate;
         }
@@ -372,7 +419,12 @@ impl DirNames {
     /// The name [`conflict_copy_name`] gives `name` with the label `label` ([`conflict_label`])
     /// in a directory of these entries.
     pub fn copy_name(&mut self, name: &str, label: &str) -> String {
-        let first = labelled(name, label, 1);
+        self.copy_name_within(name, label, NameLimit::WINDOWS)
+    }
+
+    /// [`Self::copy_name`] shortened to `limit` instead of Windows' limit alone.
+    pub fn copy_name_within(&mut self, name: &str, label: &str, limit: NameLimit) -> String {
+        let first = labelled(name, label, 1, limit);
         if !self.taken(&case_keys(&first)) {
             return first;
         }
@@ -385,7 +437,7 @@ impl DirNames {
             } else {
                 10u32.pow(digits)
             };
-            let fit = Fit::new(name, label, digits as usize + 1);
+            let fit = Fit::new(name, label, digits as usize + 1, limit);
             let prefix = case_keys(&format!("{} ({} ", fit.stem, fit.label));
             let tail = case_keys(&format!("){}", fit.ext));
             let (prefix, tail) = (key_parts(&prefix), key_parts(&tail));
@@ -442,7 +494,7 @@ impl DirNames {
                 }
             }
         }
-        labelled(name, label, u32::MAX)
+        labelled(name, label, u32::MAX, limit)
     }
 }
 
@@ -585,7 +637,8 @@ pub(crate) mod tests {
                     }
                     1 => {
                         // An entry that looks like a numbered copy.
-                        let taken = labelled(&name, &label, 2 + rng.below(6) as u32);
+                        let taken =
+                            labelled(&name, &label, 2 + rng.below(6) as u32, NameLimit::WINDOWS);
                         index.add(&case_keys(&taken));
                         names.push(taken);
                     }
@@ -724,5 +777,40 @@ pub(crate) mod tests {
         assert_eq!(date_label(1_795_651_200_000, 0), "2026-11-26");
         assert_eq!(date_label(1_795_651_200_000 - 1, 0), "2026-11-25");
         assert_eq!(date_label(1_795_651_200_000 - 1, 60), "2026-11-26");
+    }
+
+    // ADR 0003, section 6: a note's conflict copy is cut to 255 UTF-8 bytes, not 255 UTF-16
+    // units, so it stays a note Hangar Note adopts.
+    #[test]
+    fn a_note_copy_is_cut_to_255_utf8_bytes_and_stays_a_note() {
+        use hangar_drive_protocol::profile::{is_note_name, MAX_NOTE_NAME_BYTES};
+        let limit = NameLimit::of_profile(FolderProfile::HangarNote1);
+        assert_eq!(limit, NameLimit::Utf8Bytes(MAX_NOTE_NAME_BYTES));
+        assert_eq!(
+            NameLimit::of_profile(FolderProfile::Plain),
+            NameLimit::WINDOWS
+        );
+        let label = conflict_label(&LabelWords::default(), "Laptop", "2026-12-06");
+        // 120 two-byte letters: 243 bytes with `.md`, but only 123 UTF-16 units.
+        let name = format!("{}.md", "\u{e4}".repeat(120));
+        assert!(is_note_name(&name));
+        let mut names = DirNames::default();
+        names.add(&case_keys(&name));
+        let copy = names.copy_name_within(&name, &label, limit);
+        assert!(copy.len() <= MAX_NOTE_NAME_BYTES, "{} bytes", copy.len());
+        assert!(copy.ends_with(" (conflict Laptop 2026-12-06).md"), "{copy}");
+        assert!(is_note_name(&copy), "{copy}");
+        // Windows' limit alone leaves it longer than a note may be.
+        let wide = DirNames::default().copy_name(&name, &label);
+        assert!(wide.len() > MAX_NOTE_NAME_BYTES);
+        // A numbered copy is cut the same way.
+        names.add(&case_keys(&copy));
+        let second = names.copy_name_within(&name, &label, limit);
+        assert!(second.ends_with(" 2).md") && second.len() <= MAX_NOTE_NAME_BYTES);
+        assert!(is_note_name(&second), "{second}");
+        // A cut never splits a character.
+        let mixed = format!("a{}.md", "\u{1f600}".repeat(60));
+        let cut = DirNames::default().copy_name_within(&mixed, &label, limit);
+        assert!(cut.len() <= MAX_NOTE_NAME_BYTES && cut.ends_with(".md"));
     }
 }
