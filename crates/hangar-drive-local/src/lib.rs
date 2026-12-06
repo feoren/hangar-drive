@@ -14,6 +14,8 @@
 //! - [`wire`]: the path rule, the error codes and the bodies of requests and answers.
 //! - [`state`]: [`DriveState`], the interface to the sync engine, with the states of section 3
 //!   and 8 as enums.
+//! - [`consent`] and [`notes`]: consent and folder state as two enums with their transition table,
+//!   and the service behind [`DriveState`] that combines them with the app's folder check.
 //! - [`events`]: the event buffer of the `events` long poll, filled through [`EventSink`].
 //! - [`server`]: [`LocalServer`], which ties them together.
 //!
@@ -23,9 +25,12 @@
 #![warn(missing_docs)]
 #![deny(unsafe_code)]
 
+pub mod consent;
 pub mod events;
 pub mod files;
 mod http;
+mod limit;
+pub mod notes;
 mod platform;
 pub mod proof;
 pub mod server;

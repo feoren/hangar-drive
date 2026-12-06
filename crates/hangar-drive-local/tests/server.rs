@@ -826,3 +826,72 @@ fn the_server_answers_with_the_known_proof_vector_shape() {
     );
     assert_eq!(exchange.reply.header(PROOF_HEADER), Some(expected.as_str()));
 }
+
+#[test]
+fn a_flood_of_items_requests_is_answered_busy_beyond_the_burst() {
+    let rig = Harness::start("items-flood");
+    let client = rig.client();
+    let body = json!({ "version": 1, "items": [] });
+    let started = std::time::Instant::now();
+    let errors: Vec<Option<String>> = (0..80)
+        .map(|_| client.call("/v1/items/status", &body).error())
+        .collect();
+    let busy = errors
+        .iter()
+        .filter(|e| e.as_deref() == Some("busy"))
+        .count();
+    // Burst 30 plus 10 per second while the calls ran (one more for the rounding): on a slow
+    // machine more pass, never fewer are refused than the bucket allows.
+    let earned = (started.elapsed().as_secs_f64() * 10.0).ceil() as usize + 1;
+    let allowed = (30 + earned).min(80);
+    assert!(
+        busy >= 80 - allowed,
+        "only {busy} of 80 were refused, at most {allowed} may pass"
+    );
+    assert!(busy > 0, "the flood was not limited at all");
+    // The first requests of the burst are served: the answer is the notes' state, not `busy`.
+    assert_ne!(errors[0].as_deref(), Some("busy"));
+    // Other routes keep their own limits and are not affected.
+    assert_eq!(
+        client.call("/v1/status", &json!({ "version": 1 })).error(),
+        None
+    );
+}
+
+/// N-4 of the security review: every authenticated route but `events` has a bucket of its own,
+/// so a flood of `status` or `folders/request` is answered `busy` beyond the burst, and a flood
+/// of one route leaves the others' budget alone.
+#[test]
+fn a_flood_of_status_or_folder_requests_is_answered_busy_and_keeps_the_other_routes_open() {
+    let rig = Harness::start("status-flood");
+    let client = rig.client();
+    let busy_of = |path: &str, body: &serde_json::Value| {
+        let started = std::time::Instant::now();
+        let busy = (0..80)
+            .filter(|_| client.call(path, body).error().as_deref() == Some("busy"))
+            .count();
+        let earned = (started.elapsed().as_secs_f64() * 10.0).ceil() as usize + 1;
+        (busy, (30 + earned).min(80))
+    };
+    let status = json!({ "version": 1 });
+    let (busy, allowed) = busy_of("/v1/status", &status);
+    assert!(busy > 0 && busy >= 80 - allowed, "status: {busy} busy");
+    let request = json!({ "version": 1, "profile": "hangar-note-1" });
+    let (busy, allowed) = busy_of("/v1/folders/request", &request);
+    assert!(
+        busy > 0 && busy >= 80 - allowed,
+        "folders/request: {busy} busy"
+    );
+    // The two floods did not use up the budget of `items/status`, and `events` has no bucket.
+    assert_ne!(
+        client
+            .call("/v1/items/status", &json!({ "version": 1, "items": [] }))
+            .error()
+            .as_deref(),
+        Some("busy")
+    );
+    for _ in 0..40 {
+        let answer = client.events(None, 0);
+        assert!(answer["events"].is_array(), "{answer}");
+    }
+}

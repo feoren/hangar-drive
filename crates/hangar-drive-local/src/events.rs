@@ -35,10 +35,16 @@ pub trait EventSink: Send + Sync {
     fn status_changed(&self);
     /// The `items/status` answers of these paths may have changed.
     fn items_changed(&self, paths: &[RelPath]);
+    /// Any `items/status` answer may have changed and the engine cannot name which (a sync round
+    /// finished, the connection or the pause changed): Hangar Note asks for everything it shows
+    /// (`reset`, with `status`).
+    fn everything_changed(&self);
 }
 
 enum Change {
     Status,
+    /// Every item may have changed.
+    All,
     Item(RelPath),
 }
 
@@ -97,6 +103,7 @@ impl Log {
         let mut paths = Vec::new();
         for change in self.changes.iter().skip(skip) {
             match change {
+                Change::All => return vec![Event::Reset, Event::Status],
                 Change::Status => status = true,
                 Change::Item(path) => {
                     if seen.insert(path.as_str()) {
@@ -235,6 +242,10 @@ impl EventSink for EventLog {
         self.record([Change::Status]);
     }
 
+    fn everything_changed(&self) {
+        self.record([Change::All]);
+    }
+
     fn items_changed(&self, paths: &[RelPath]) {
         if paths.is_empty() {
             return;
@@ -256,6 +267,16 @@ mod tests {
         Event::Items {
             paths: paths.iter().map(|p| path(p)).collect(),
         }
+    }
+
+    #[test]
+    fn a_change_of_everything_is_a_reset_with_the_status() {
+        let log = EventLog::new().unwrap();
+        let first = log.poll(None, Duration::ZERO);
+        log.items_changed(&[path("general/a.md")]);
+        log.everything_changed();
+        let answer = log.poll(Some(&first.cursor), Duration::ZERO);
+        assert_eq!(answer.events, vec![Event::Reset, Event::Status]);
     }
 
     #[test]

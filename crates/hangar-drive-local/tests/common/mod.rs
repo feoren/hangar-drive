@@ -61,6 +61,7 @@ impl Harness {
 pub fn start_on(dir: &ScratchDir, state: Arc<dyn DriveState>) -> (LocalServer, u16, String) {
     let config = ServerConfig {
         dir: dir.join("drive"),
+        dir_kind: hangar_drive_local::files::DirKind::Exclusive,
         app_version: APP_VERSION.to_owned(),
     };
     let server = LocalServer::start(config, state).unwrap();

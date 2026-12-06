@@ -15,7 +15,7 @@
 //! Every write goes to a temporary file in the same folder first and is renamed over the target,
 //! so a reader sees the old or the new file, never half of one.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -52,9 +52,62 @@ const RENAME_STEP: Duration = Duration::from_millis(10);
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+/// What else a folder of the contract's files holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DirKind {
+    /// Nothing but `install.json` and `endpoint.json`: the folder gets a protected DACL for
+    /// SYSTEM and the user on Windows ([`prepare_private_dir`]), which everything in it inherits.
+    Exclusive,
+    /// Other things too: the contract puts the files in the app's own folder in the local data
+    /// (section 1), where the web view keeps its cache (`EBWebView`). A DACL there would be
+    /// propagated over that whole tree, so the folder keeps its rights ([`prepare_shared_dir`])
+    /// and the files carry their own.
+    Shared,
+}
+
+/// Creates `dir` (and its parents) and makes it private to the user: mode 0700 on Unix, a
+/// protected DACL for SYSTEM and the user on Windows. The folder is opened as itself and must
+/// be a plain folder of the user; the rights are set on that handle, never by path. `install.json`
+/// and `endpoint.json` lie in it (ADR 0003, section 1). The DACL reaches everything below the
+/// folder, so use it only for [`DirKind::Exclusive`].
+pub fn prepare_private_dir(dir: &Path) -> io::Result<()> {
+    platform::prepare_private_dir(dir)
+}
+
+/// Creates `dir` (and its parents) and checks it is a plain folder of the user, without
+/// changing its rights on Windows (mode 0700 on Unix). For [`DirKind::Shared`].
+pub fn prepare_shared_dir(dir: &Path) -> io::Result<()> {
+    platform::prepare_shared_dir(dir)
+}
+
+/// [`prepare_private_dir`] or [`prepare_shared_dir`], as `kind` says.
+pub fn prepare_dir(dir: &Path, kind: DirKind) -> io::Result<()> {
+    match kind {
+        DirKind::Exclusive => prepare_private_dir(dir),
+        DirKind::Shared => prepare_shared_dir(dir),
+    }
+}
+
 /// Drive's local data folder, `dirs::data_local_dir()/com.feoren.hangar-drive`.
 pub fn drive_dir() -> Option<PathBuf> {
     dirs::data_local_dir().map(|base| base.join(DRIVE_IDENTIFIER))
+}
+
+/// The name of the folder a development build keeps the contract's files in, below its own data
+/// folder: another folder than the installed app's, so a build from source never replaces its
+/// `install.json` or `endpoint.json` (owner's decision of 2026-12-06).
+pub const DEV_DIR_NAME: &str = "drive-local";
+
+/// Where the contract's files are written: for a release build Drive's folder in the local data
+/// ([`drive_dir`], [`DirKind::Shared`]); for a development build `drive-local` inside `dev_data`,
+/// the folder the build keeps all its data in ([`DirKind::Exclusive`]). The two never name the
+/// same folder.
+pub fn contract_dir(development: bool, dev_data: Option<&Path>) -> Option<(PathBuf, DirKind)> {
+    if development {
+        dev_data.map(|dir| (dir.join(DEV_DIR_NAME), DirKind::Exclusive))
+    } else {
+        drive_dir().map(|dir| (dir, DirKind::Shared))
+    }
 }
 
 /// Hangar Note's local data folder, `dirs::data_local_dir()/com.feoren.hangar-note`.
@@ -108,7 +161,8 @@ pub fn install_json(exe: &Path, app_version: &str) -> Result<Vec<u8>, FileError>
     .map_err(|_| FileError::ExeNotUtf8)
 }
 
-/// Writes Drive's `install.json` into `dir` (created if missing). `exe` is this program,
+/// Writes Drive's `install.json` into `dir` (created if missing, private to the user as for
+/// `endpoint.json`: it names the program path and tells nobody else anything). `exe` is this program,
 /// `app_version` the version shown (`X.Y.Z-B`).
 pub fn write_install(dir: &Path, exe: &Path, app_version: &str) -> Result<(), FileError> {
     let bytes = install_json(exe, app_version)?;
@@ -116,8 +170,8 @@ pub fn write_install(dir: &Path, exe: &Path, app_version: &str) -> Result<(), Fi
         file: INSTALL_FILE,
         source,
     };
-    fs::create_dir_all(dir).map_err(io)?;
-    write_atomic(&dir.join(INSTALL_FILE), &bytes, create_plain).map_err(io)
+    platform::prepare_private_dir(dir).map_err(io)?;
+    write_atomic(&dir.join(INSTALL_FILE), &bytes, platform::create_owner_only).map_err(io)
 }
 
 #[derive(Deserialize)]
@@ -153,9 +207,11 @@ fn endpoint_json(port: u16, pid: u32, token: &Token) -> Zeroizing<Vec<u8>> {
     bytes
 }
 
-/// Writes `endpoint.json` into `dir` (created if missing, 0700 on Unix), owner-only.
+/// Writes `endpoint.json` into `dir` (created if missing, 0700 on Unix), owner-only: the file
+/// itself carries the protection, whatever `kind` leaves of the folder's rights.
 pub(crate) fn write_endpoint(
     dir: &Path,
+    kind: DirKind,
     port: u16,
     pid: u32,
     token: &Token,
@@ -164,7 +220,7 @@ pub(crate) fn write_endpoint(
         file: ENDPOINT_FILE,
         source,
     };
-    platform::prepare_private_dir(dir).map_err(io)?;
+    prepare_dir(dir, kind).map_err(io)?;
     let bytes = endpoint_json(port, pid, token);
     write_atomic(
         &dir.join(ENDPOINT_FILE),
@@ -221,10 +277,6 @@ fn read_capped(path: &Path, max: u64) -> io::Result<Zeroizing<Vec<u8>>> {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "file too large"));
     }
     Ok(bytes)
-}
-
-fn create_plain(path: &Path) -> io::Result<File> {
-    OpenOptions::new().write(true).create_new(true).open(path)
 }
 
 /// Writes `data` to a new temporary file next to `path` (made by `create`), then renames it over
@@ -347,7 +399,7 @@ mod tests {
         let dir = ScratchDir::new("endpoint");
         let folder = dir.join("drive");
         let token = Token::from_hex(TOKEN).unwrap();
-        write_endpoint(&folder, 51234, 9876, &token).unwrap();
+        write_endpoint(&folder, DirKind::Exclusive, 51234, 9876, &token).unwrap();
         let value: serde_json::Value =
             serde_json::from_slice(&fs::read(folder.join(ENDPOINT_FILE)).unwrap()).unwrap();
         assert_eq!(
@@ -371,9 +423,9 @@ mod tests {
     fn endpoint_json_is_owner_only_with_the_medium_label() {
         let dir = ScratchDir::new("endpoint-acl");
         let token = Token::generate().unwrap();
-        write_endpoint(&dir, 1, 2, &token).unwrap();
+        write_endpoint(&dir, DirKind::Exclusive, 1, 2, &token).unwrap();
         // Written twice: the rename over an existing file keeps the new descriptor.
-        write_endpoint(&dir, 3, 4, &token).unwrap();
+        write_endpoint(&dir, DirKind::Exclusive, 3, 4, &token).unwrap();
         let path = dir.join(ENDPOINT_FILE);
         let sid = platform::current_user_sid().unwrap();
         let dacl = platform::dacl_sddl(&path).unwrap();
@@ -397,10 +449,152 @@ mod tests {
         fs::create_dir(&folder).unwrap();
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
         let token = Token::generate().unwrap();
-        write_endpoint(&folder, 1, 2, &token).unwrap();
+        write_endpoint(&folder, DirKind::Exclusive, 1, 2, &token).unwrap();
         let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&folder), 0o700);
         assert_eq!(mode(&folder.join(ENDPOINT_FILE)), 0o600);
+    }
+
+    /// `install.json` is as private as `endpoint.json` (ADR 0003, section 1), and so is the
+    /// folder that holds both.
+    #[cfg(windows)]
+    #[test]
+    fn install_json_and_the_folder_are_private_to_the_user() {
+        let dir = ScratchDir::new("install-acl");
+        let folder = dir.join("drive");
+        let exe = PathBuf::from(r"C:\Program Files\Hangar Drive\hangar-drive.exe");
+        write_install(&folder, &exe, "0.1.0-1").unwrap();
+        write_install(&folder, &exe, "0.1.0-2").unwrap();
+        let sid = platform::current_user_sid().unwrap();
+        let file = platform::dacl_sddl(&folder.join(INSTALL_FILE)).unwrap();
+        assert_eq!(file, format!("D:P(A;;FA;;;SY)(A;;FA;;;{sid})"), "{file}");
+        let folder_dacl = platform::dacl_sddl(&folder).unwrap();
+        assert_eq!(
+            folder_dacl,
+            // `AI`: the system marks the descriptor auto inherited; the protected flag stays.
+            format!("D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;{sid})"),
+            "{folder_dacl}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn install_json_is_0600_in_a_0700_folder() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = ScratchDir::new("install-mode");
+        let folder = dir.join("drive");
+        write_install(
+            &folder,
+            Path::new("/opt/hangar-drive/hangar-drive"),
+            "0.1.0-1",
+        )
+        .unwrap();
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&folder), 0o700);
+        assert_eq!(mode(&folder.join(INSTALL_FILE)), 0o600);
+    }
+
+    /// Owner's decision of 2026-12-06: a development build writes its `install.json` and
+    /// `endpoint.json` into a folder of its own, never into the installed app's.
+    #[test]
+    fn a_development_build_keeps_its_files_apart_from_the_installed_apps() {
+        let dev_data = Path::new("dev-data");
+        let (dev, dev_kind) = contract_dir(true, Some(dev_data)).unwrap();
+        assert_eq!(dev, dev_data.join(DEV_DIR_NAME));
+        assert_eq!(dev_kind, DirKind::Exclusive);
+        assert_eq!(contract_dir(true, None), None, "no data folder, no files");
+        if let Some(installed) = drive_dir() {
+            let (release, release_kind) = contract_dir(false, Some(dev_data)).unwrap();
+            assert_eq!(release, installed);
+            assert_eq!(release_kind, DirKind::Shared);
+            assert_ne!(dev, release);
+            assert!(!dev.starts_with(&release) && !release.starts_with(&dev));
+        }
+    }
+
+    /// The folder of the installed app also holds the web view's cache: a DACL set there would be
+    /// propagated over it. The shared kind leaves the rights of the folder and of what lies in it
+    /// as they are; the exclusive kind sets them.
+    #[cfg(windows)]
+    #[test]
+    fn a_shared_folder_keeps_its_rights_and_its_children_theirs() {
+        let dir = ScratchDir::new("shared-dir");
+        let folder = dir.join("drive");
+        let cache = folder.join("EBWebView").join("Default");
+        fs::create_dir_all(&cache).unwrap();
+        let before = (
+            platform::dacl_sddl(&folder).unwrap(),
+            platform::dacl_sddl(&cache).unwrap(),
+        );
+        prepare_shared_dir(&folder).unwrap();
+        write_endpoint(&folder, DirKind::Shared, 1, 2, &Token::generate().unwrap()).unwrap();
+        let after = (
+            platform::dacl_sddl(&folder).unwrap(),
+            platform::dacl_sddl(&cache).unwrap(),
+        );
+        assert_eq!(before, after);
+        // The file still protects itself.
+        let sid = platform::current_user_sid().unwrap();
+        let file = platform::dacl_sddl(&folder.join(ENDPOINT_FILE)).unwrap();
+        assert_eq!(file, format!("D:P(A;;FA;;;SY)(A;;FA;;;{sid})"), "{file}");
+
+        // The exclusive kind protects the folder and what it holds.
+        let own = dir.join("own");
+        fs::create_dir_all(own.join("child")).unwrap();
+        prepare_private_dir(&own).unwrap();
+        let own_dacl = platform::dacl_sddl(&own).unwrap();
+        assert_eq!(
+            own_dacl,
+            format!("D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;{sid})"),
+            "{own_dacl}"
+        );
+        // The child inherits exactly that.
+        let child = platform::dacl_sddl(&own.join("child")).unwrap();
+        assert_eq!(
+            child,
+            format!("D:AI(A;OICIID;FA;;;SY)(A;OICIID;FA;;;{sid})"),
+            "{child}"
+        );
+    }
+
+    /// Security review N-3: a link in the place of the folder is refused and receives nothing:
+    /// its target keeps its rights (Windows) or its mode (Unix).
+    #[test]
+    fn a_link_in_place_of_the_folder_is_refused_and_its_target_is_left_alone() {
+        let dir = ScratchDir::new("private-dir-link");
+        let target = dir.join("target");
+        fs::create_dir(&target).unwrap();
+        let link = dir.join("link");
+        #[cfg(windows)]
+        {
+            let status = std::process::Command::new("cmd")
+                .args(["/c", "mklink", "/J"])
+                .arg(&link)
+                .arg(&target)
+                .stdout(std::process::Stdio::null())
+                .status()
+                .unwrap();
+            assert!(status.success(), "mklink /J");
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            fs::set_permissions(&target, fs::Permissions::from_mode(0o755)).unwrap();
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+        }
+        #[cfg(windows)]
+        let before = platform::dacl_sddl(&target).unwrap();
+        for kind in [DirKind::Exclusive, DirKind::Shared] {
+            assert!(prepare_dir(&link, kind).is_err(), "{kind:?}");
+        }
+        #[cfg(windows)]
+        assert_eq!(platform::dacl_sddl(&target).unwrap(), before);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o755);
+        }
     }
 
     #[test]

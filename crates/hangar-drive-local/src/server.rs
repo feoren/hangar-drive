@@ -33,8 +33,9 @@ use hangar_drive_protocol::profile::FolderProfile;
 use zeroize::Zeroizing;
 
 use crate::events::EventLog;
-use crate::files::{self, FileError};
+use crate::files::{self, DirKind, FileError};
 use crate::http::{self, Head, HeadError, Status, WipingReader};
+use crate::limit::RateLimit;
 use crate::lock;
 use crate::platform;
 use crate::proof::{self, Token};
@@ -81,8 +82,11 @@ const STOP_WAIT: Duration = Duration::from_secs(3);
 /// What the server needs besides the engine.
 #[derive(Debug, Clone)]
 pub struct ServerConfig {
-    /// Drive's local data folder ([`crate::files::drive_dir`]); `endpoint.json` goes there.
+    /// The folder of the contract's files ([`crate::files::contract_dir`]); `endpoint.json`
+    /// goes there.
     pub dir: PathBuf,
+    /// What else the folder holds, which decides how it is protected.
+    pub dir_kind: DirKind,
     /// The version `/v1/status` names (`X.Y.Z-B`).
     pub app_version: String,
 }
@@ -158,6 +162,7 @@ impl LocalServer {
             heads: Arc::default(),
             authenticated: Arc::default(),
             event_waits: Arc::default(),
+            limits: RouteLimits::new(),
             lingering: Arc::default(),
             stopping: AtomicBool::new(false),
             connections: Mutex::new(0),
@@ -171,13 +176,17 @@ impl LocalServer {
         let mut server = Self {
             port,
             pid: std::process::id(),
-            dir: config.dir,
+            dir: config.dir.clone(),
             shared,
             accept: Some(accept),
         };
-        if let Err(error) =
-            files::write_endpoint(&server.dir, port, server.pid, &server.shared.token)
-        {
+        if let Err(error) = files::write_endpoint(
+            &server.dir,
+            config.dir_kind,
+            port,
+            server.pid,
+            &server.shared.token,
+        ) {
             server.shutdown();
             return Err(StartError::Endpoint(error));
         }
@@ -245,12 +254,49 @@ struct Server {
     heads: Arc<HeadSlots>,
     authenticated: Arc<AtomicUsize>,
     event_waits: Arc<AtomicUsize>,
+    /// A bucket per route for the one token of this run.
+    limits: RouteLimits,
     /// Answers without a valid token waiting for their client to finish.
     lingering: Arc<AtomicUsize>,
     stopping: AtomicBool,
     /// Connection threads alive, for the wait in [`LocalServer::stop`].
     connections: Mutex<usize>,
     ended: Condvar,
+}
+
+/// The rate limits of the authenticated routes but `events` (ADR 0003, section 2; security review
+/// N-4): a bucket per route, so a flood of one route cannot use up the others' budget. Any
+/// process that holds the token can still empty the bucket of the route it floods and so keep
+/// Hangar Note from that route for as long as it floods: the server cannot tell two callers with
+/// the same token apart (no peer check in contract 1), so a per-caller share is not possible.
+/// What the buckets do guarantee is the cost: no route can keep the engine busy beyond the burst
+/// and the rate, and `status` and `folders/request` answer from a cache of the folder check
+/// ([`crate::notes`]) instead of reading the disk at every request.
+struct RouteLimits {
+    status: RateLimit,
+    folders_request: RateLimit,
+    items_status: RateLimit,
+}
+
+impl RouteLimits {
+    fn new() -> Self {
+        Self {
+            status: RateLimit::new(),
+            folders_request: RateLimit::new(),
+            items_status: RateLimit::new(),
+        }
+    }
+
+    /// The bucket of `path`, `None` for a route without one (`events` waits on its own slots, a
+    /// path no route has costs nothing).
+    fn of(&self, path: &str) -> Option<&RateLimit> {
+        match path {
+            STATUS_PATH => Some(&self.status),
+            FOLDERS_REQUEST_PATH => Some(&self.folders_request),
+            ITEMS_STATUS_PATH => Some(&self.items_status),
+            _ => None,
+        }
+    }
 }
 
 /// What a request head is admitted to.
@@ -463,6 +509,9 @@ impl Server {
 
     fn route(&self, path: &str, bytes: &[u8]) -> Result<Vec<u8>, ErrorCode> {
         let internal = |_| ErrorCode::Internal;
+        if self.limits.of(path).is_some_and(|limit| !limit.allow()) {
+            return Err(ErrorCode::Busy);
+        }
         match path {
             STATUS_PATH => {
                 let _: wire::StatusIn = wire::parse(bytes)?;
@@ -624,6 +673,7 @@ mod tests {
         let dir = crate::scratch::ScratchDir::new("exclusive");
         let config = ServerConfig {
             dir: dir.join("drive"),
+            dir_kind: DirKind::Exclusive,
             app_version: "0.0.0-0".to_owned(),
         };
         let server = LocalServer::start(config, Arc::new(crate::fake::FakeDrive::new())).unwrap();

@@ -9,13 +9,22 @@
 //!   Ported from Hangar Note's `winsec.rs` (MIT, same owner).
 //! - **Unix:** the file is created with mode 0600 and `O_NOFOLLOW`, in a folder of mode 0700.
 //!   Elevated means effective UID 0.
+//! - **The folder** is opened as a handle (Windows `FILE_FLAG_OPEN_REPARSE_POINT`, Unix
+//!   `O_NOFOLLOW | O_DIRECTORY`), must be a plain folder owned by the user (Windows: the owner is
+//!   the token's user; Unix: `st_uid` is the effective user), and everything done to it is done
+//!   on that handle (`SetSecurityInfo`, `fchmod`), never again by path: a link or a folder of
+//!   someone else swapped in after the check receives nothing. [`prepare_private_dir`] also
+//!   narrows its rights; [`prepare_shared_dir`] only checks, for a folder that also holds other
+//!   things (see there).
 
 use std::fs::File;
 use std::io;
 use std::net::TcpListener;
 use std::path::Path;
 
-pub(crate) use imp::{bind_loopback, create_owner_only, is_elevated, prepare_private_dir};
+pub(crate) use imp::{
+    bind_loopback, create_owner_only, is_elevated, prepare_private_dir, prepare_shared_dir,
+};
 
 #[cfg(windows)]
 #[allow(unsafe_code)]
@@ -25,7 +34,8 @@ mod imp {
     use std::ffi::OsStr;
     use std::net::{Ipv4Addr, SocketAddr};
     use std::os::windows::ffi::OsStrExt as _;
-    use std::os::windows::io::{AsRawSocket, FromRawHandle as _};
+    use std::os::windows::fs::OpenOptionsExt as _;
+    use std::os::windows::io::{AsRawHandle as _, AsRawSocket, FromRawHandle as _};
 
     use windows_sys::Win32::Foundation::{
         CloseHandle, LocalFree, GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE,
@@ -203,10 +213,171 @@ mod imp {
         Ok(unsafe { File::from_raw_handle(handle) })
     }
 
-    /// Creates the folder (and its parents) if missing. Its ACL is inherited from the user's
-    /// profile; the file's own protected descriptor is what keeps others out.
+    /// The descriptor of the private folder: protected, inherited by what it holds, full access
+    /// for SYSTEM and `sid` only.
+    pub(crate) fn private_dir_sddl(sid: &str) -> String {
+        format!("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;{sid})")
+    }
+
+    /// The string form of a SID.
+    fn sid_string(sid: windows_sys::Win32::Security::PSID) -> io::Result<String> {
+        let mut text: *mut u16 = std::ptr::null_mut();
+        // SAFETY: the SID is valid for the call; `text` is a valid out pointer.
+        if unsafe { ConvertSidToStringSidW(sid, &mut text) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let text = Local(text.cast());
+        // SAFETY: the system returned a NUL-terminated UTF-16 string, freed only by `text`.
+        let units = unsafe {
+            let start = text.0.cast::<u16>();
+            let len = (0..).take_while(|&i| *start.add(i) != 0).count();
+            std::slice::from_raw_parts(start, len)
+        };
+        Ok(String::from_utf16_lossy(units))
+    }
+
+    /// Opens `dir` as itself (a link or junction in its place is opened as the link, not
+    /// followed) with `access`, and checks that it is a plain folder owned by the user. Every
+    /// later step uses this handle, so what is checked is what is changed.
+    fn open_user_dir(dir: &Path, access: u32) -> io::Result<File> {
+        use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT};
+        use windows_sys::Win32::Security::OWNER_SECURITY_INFORMATION;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FileAttributeTagInfo, GetFileInformationByHandleEx, FILE_ATTRIBUTE_DIRECTORY,
+            FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS,
+            FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+            READ_CONTROL,
+        };
+        let not_plain = || {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the data folder is not a plain folder",
+            )
+        };
+        std::fs::create_dir_all(dir)?;
+        let handle = std::fs::OpenOptions::new()
+            .access_mode(access | FILE_READ_ATTRIBUTES | READ_CONTROL)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(dir)?;
+        let mut tag = std::mem::MaybeUninit::<FILE_ATTRIBUTE_TAG_INFO>::zeroed();
+        // SAFETY: `tag` is writable memory of exactly the size passed, for the structure the
+        // call fills for `FileAttributeTagInfo`; the handle is open for the call.
+        let ok = unsafe {
+            GetFileInformationByHandleEx(
+                handle.as_raw_handle() as HANDLE,
+                FileAttributeTagInfo,
+                tag.as_mut_ptr().cast(),
+                std::mem::size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32,
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: the call succeeded and wrote the structure (zeroed before anyway).
+        let attributes = unsafe { tag.assume_init() }.FileAttributes;
+        if attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
+            || attributes & FILE_ATTRIBUTE_DIRECTORY == 0
+        {
+            return Err(not_plain());
+        }
+        let mut owner: windows_sys::Win32::Security::PSID = std::ptr::null_mut();
+        let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        // SAFETY: the handle is open with READ_CONTROL; `owner` and `descriptor` are valid out
+        // pointers; `owner` points into `descriptor`, which is freed after the comparison.
+        let status = unsafe {
+            GetSecurityInfo(
+                handle.as_raw_handle() as HANDLE,
+                SE_FILE_OBJECT,
+                OWNER_SECURITY_INFORMATION,
+                &mut owner,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut descriptor,
+            )
+        };
+        if status != 0 {
+            return Err(io::Error::from_raw_os_error(status as i32));
+        }
+        let descriptor = Local(descriptor);
+        if owner.is_null() {
+            return Err(io::Error::other("the data folder has no owner"));
+        }
+        let owner = sid_string(owner)?;
+        drop(descriptor);
+        if owner != current_user_sid()? {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "the data folder belongs to someone else",
+            ));
+        }
+        Ok(handle)
+    }
+
+    /// Creates the folder (and its parents) if missing, checks it is a plain folder of the user
+    /// and gives it a protected DACL for SYSTEM and the user, set on the handle that was
+    /// checked. The DACL is inherited by everything in it, existing children included (the
+    /// system propagates it), so this is for a folder that holds nothing but our files.
     pub(crate) fn prepare_private_dir(dir: &Path) -> io::Result<()> {
-        std::fs::create_dir_all(dir)
+        use windows_sys::Win32::Security::Authorization::{SetSecurityInfo, SE_FILE_OBJECT};
+        use windows_sys::Win32::Security::{
+            GetSecurityDescriptorDacl, ACL, DACL_SECURITY_INFORMATION,
+            PROTECTED_DACL_SECURITY_INFORMATION,
+        };
+        use windows_sys::Win32::Storage::FileSystem::WRITE_DAC;
+        let handle = open_user_dir(dir, WRITE_DAC)?;
+        let sddl = wide(OsStr::new(&private_dir_sddl(&current_user_sid()?)));
+        let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        // SAFETY: `sddl` is NUL-terminated and outlives the call; `descriptor` is a valid out
+        // pointer.
+        let ok = unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.as_ptr(),
+                SDDL_REVISION_1,
+                &mut descriptor,
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let descriptor = Local(descriptor);
+        let mut present = 0;
+        let mut defaulted = 0;
+        let mut acl: *mut ACL = std::ptr::null_mut();
+        // SAFETY: the descriptor is valid and alive; the out pointers are valid.
+        let ok = unsafe {
+            GetSecurityDescriptorDacl(descriptor.0, &mut present, &mut acl, &mut defaulted)
+        };
+        if ok == 0 || present == 0 || acl.is_null() {
+            return Err(io::Error::other("the folder descriptor has no DACL"));
+        }
+        // SAFETY: the handle is open with WRITE_DAC; `acl` points into `descriptor`, which is
+        // alive. The owner, group and SACL arguments are not used with this information flag.
+        let status = unsafe {
+            SetSecurityInfo(
+                handle.as_raw_handle() as HANDLE,
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                acl,
+                std::ptr::null_mut(),
+            )
+        };
+        if status != 0 {
+            return Err(io::Error::from_raw_os_error(status as i32));
+        }
+        Ok(())
+    }
+
+    /// Creates the folder (and its parents) if missing and checks it is a plain folder of the
+    /// user; its rights stay as they are. For the app's own folder in the local data, which also
+    /// holds what the web view keeps (`EBWebView`): a DACL set there would be propagated over
+    /// that whole cache tree. The files in it protect themselves ([`create_owner_only`]).
+    pub(crate) fn prepare_shared_dir(dir: &Path) -> io::Result<()> {
+        open_user_dir(dir, 0).map(drop)
     }
 
     fn set_exclusive_address(socket: &impl AsRawSocket) -> io::Result<()> {
@@ -316,7 +487,9 @@ mod imp {
 
     use std::fs::{self, OpenOptions};
     use std::net::Ipv4Addr;
-    use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _};
+    use std::os::unix::fs::{
+        DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _,
+    };
 
     /// Whether this process runs with effective UID 0.
     pub(crate) fn is_elevated() -> io::Result<bool> {
@@ -335,24 +508,48 @@ mod imp {
             .open(path)
     }
 
-    /// Creates the folder (and its parents) with mode 0700, and narrows an existing one that
-    /// others may enter to 0700. A link in its place is refused.
+    /// Creates the folder (and its parents) with mode 0700, checks it is a plain folder of the
+    /// effective user (opened without following a link, and checked on the open descriptor) and
+    /// narrows one that others may enter to 0700, by `fchmod` on that descriptor.
     pub(crate) fn prepare_private_dir(dir: &Path) -> io::Result<()> {
         fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(dir)?;
-        let meta = fs::symlink_metadata(dir)?;
-        if !meta.is_dir() {
+        let handle = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY | libc::O_CLOEXEC)
+            .open(dir)
+            .map_err(|error| {
+                // A link in its place (ELOOP) or a file (ENOTDIR) is no plain folder.
+                if matches!(error.raw_os_error(), Some(libc::ELOOP | libc::ENOTDIR)) {
+                    io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "the data folder is not a plain folder",
+                    )
+                } else {
+                    error
+                }
+            })?;
+        let meta = handle.metadata()?;
+        // SAFETY: geteuid takes no arguments, cannot fail and only reads the credentials of the
+        // calling process.
+        if meta.uid() != unsafe { libc::geteuid() } {
             return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "the data folder is not a plain folder",
+                io::ErrorKind::PermissionDenied,
+                "the data folder belongs to someone else",
             ));
         }
         if meta.permissions().mode() & 0o077 != 0 {
-            fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+            handle.set_permissions(fs::Permissions::from_mode(0o700))?;
         }
         Ok(())
+    }
+
+    /// The same as [`prepare_private_dir`]: the folder of mode 0700 holds nothing the mode
+    /// could harm.
+    pub(crate) fn prepare_shared_dir(dir: &Path) -> io::Result<()> {
+        prepare_private_dir(dir)
     }
 
     pub(crate) fn bind_loopback() -> io::Result<TcpListener> {
