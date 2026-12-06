@@ -4,7 +4,9 @@ Run: py -3 -m unittest discover tools
 """
 
 import base64
+import contextlib
 import datetime
+import io
 import json
 import os
 import shutil
@@ -351,7 +353,8 @@ class SignTest(Base):
             self.sign(never, password="")
         other = TMP / "elsewhere.key"
         other.write_text("FAKE", encoding="utf-8")
-        self.assertEqual(um.signing_key({"HANGAR_DRIVE_SIGNING_KEY": str(other)}, TMP), other)
+        with mock.patch.object(um, "sync_root", return_value=None):
+            self.assertEqual(um.signing_key({"HANGAR_DRIVE_SIGNING_KEY": str(other)}, TMP), other)
 
     def test_a_changed_installer_or_a_wrong_signature_leaves_no_signature(self) -> None:
         installer = self.release(signed=False)
@@ -414,6 +417,85 @@ class SignTest(Base):
             with mock.patch.object(Path, "resolve", lambda self, strict=False: planted if self.name == "cargo" else self):
                 with self.assertRaisesRegex(um.ManifestError, "refusing to run it"):
                     um.safe_program("cargo", cwd=TMP)
+
+
+class SyncFolderTest(Base):
+    """A synced folder is written by every device of the account: nothing secret or signed there."""
+
+    def synced(self) -> Path:
+        folder = TMP / "synced folder"
+        (folder / um.SYNC_MARKER).mkdir(parents=True)
+        return folder
+
+    def run_main(self, *argv: str) -> tuple[int, str]:
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            code = um.main(list(argv))
+        return code, err.getvalue()
+
+    def test_every_mode_refuses_a_release_folder_in_a_sync_root(self) -> None:
+        folder = self.synced()
+        (folder / "Hangar.Drive_1.2.3_x64-setup.exe").write_bytes(PAYLOAD)
+        modes = (
+            ["--hash"],
+            ["--sign", "--version", "1.2.3+45", "--tag", "v1.2.3", "--expect-sha256", PAYLOAD_SHA],
+            ["--check", "--version", "1.2.3+45", "--tag", "v1.2.3", "--expect-sha256", PAYLOAD_SHA],
+            ["--version", "1.2.3+45", "--tag", "v1.2.3", "--expect-sha256", PAYLOAD_SHA],
+        )
+        for mode in modes:
+            with self.subTest(mode[0]):
+                code, message = self.run_main(*mode, "--folder", str(folder))
+                self.assertEqual(code, 1)
+                self.assertIn("sync root", message)
+
+    def test_a_release_folder_outside_every_sync_root_still_hashes(self) -> None:
+        self.release(signed=False)
+        with mock.patch.object(um, "sync_root", return_value=None):
+            self.assertEqual(self.run_main("--hash", "--folder", str(TMP))[0], 0)
+
+    def test_a_signing_key_in_a_sync_root_is_refused(self) -> None:
+        folder = self.synced()
+        with self.assertRaisesRegex(um.ManifestError, "sync root"):
+            um.signing_key({"HANGAR_DRIVE_SIGNING_KEY": str(folder / "any.key")}, TMP / "home")
+        with self.assertRaisesRegex(um.ManifestError, "sync root"):
+            um.signing_key({}, folder / "home")
+
+
+class CargoConfigTest(Base):
+    """Cargo reads .cargo/config.toml of every parent folder; the root of C: is writable for all users."""
+
+    def test_finds_a_cargo_folder_above_the_clone(self) -> None:
+        clone = TMP / "above" / "inner" / "clone"
+        clone.mkdir(parents=True)
+        (TMP / "above" / ".cargo").mkdir()
+        found = um.ancestor_cargo_configs(clone, cargo_home=TMP / "home" / ".cargo")
+        self.assertEqual(found, [(TMP / "above" / ".cargo").resolve()])
+
+    def test_the_clones_own_cargo_folder_and_cargo_home_are_fine(self) -> None:
+        clone = TMP / "above" / "clone"
+        (clone / ".cargo").mkdir(parents=True)
+        home = TMP / "above" / ".cargo"
+        home.mkdir()
+        self.assertEqual(um.ancestor_cargo_configs(clone, cargo_home=home), [])
+
+    def test_the_verifier_is_not_built_below_a_foreign_cargo_folder(self) -> None:
+        clone = TMP / "above" / "clone"
+        clone.mkdir(parents=True)
+        (TMP / "above" / ".cargo").mkdir()
+
+        def never(*args, **kwargs):
+            raise AssertionError("cargo must not start")
+
+        with mock.patch.object(um, "sync_root", return_value=None), mock.patch.object(um.subprocess, "run", never):
+            with self.assertRaisesRegex(um.ManifestError, r"\.cargo"):
+                um.build_verifier("cargo", root=clone)
+
+    def test_the_child_gets_no_rustc_wrapper(self) -> None:
+        env = {"PATH": "x", "RUSTC_WRAPPER": "evil", "cargo_build_rustc_wrapper": "evil",
+               "RUSTC_WORKSPACE_WRAPPER": "evil", "RUSTC": "evil", "CARGO_BUILD_RUSTC": "evil",
+               "rustflags": "evil", "CARGO_ENCODED_RUSTFLAGS": "evil",
+               "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER": "evil", "TAURI_SIGNING_PRIVATE_KEY": "k"}
+        self.assertEqual(um.build_environment(env), {"PATH": "x"})
 
 
 class VerifierTest(Base):

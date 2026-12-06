@@ -30,7 +30,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 pnpm format:check && pnpm lint && pnpm test && pnpm build
 py -3 crates/hangar-drive-crypto/test_vectors.py
-py -3 -m unittest discover tools
+py -3 -B -m unittest discover tools
 py -3 tools/third_party_notices.py --check
 ```
 

@@ -14,8 +14,8 @@ section "Signed updates"):
    root, with its own `pnpm install --frozen-lockfile` and its own `target`. A synced working copy
    shares node_modules and target with every device of the account without git seeing them, so
    one device could swap the Tauri CLI that gets the key or the verifier that checks its output.
-   Every step except --hash refuses to run when the repository or a folder above it holds
-   `.hangar-drive`.
+   Every step, --hash included, refuses to run when the repository, a folder above it, the
+   release folder (--folder) or the signing key lies in a folder that holds `.hangar-drive`.
 1. `pnpm tauri build` builds the installer. The build never gets the updater key:
    `bundle.createUpdaterArtifacts` stays off and no TAURI_SIGNING_PRIVATE_KEY* variable is set,
    so no build script or dependency can read it.
@@ -81,6 +81,11 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+
+# The tools run from a synced working copy: no bytecode there (it would reach every device).
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import safe_exec  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 TAURI_CONF = ROOT / "src-tauri" / "tauri.conf.json"
@@ -240,26 +245,11 @@ def check_hash(installer: Path, expected: str, when: str) -> None:
 
 
 def safe_program(name: str, cwd: Path | None = None) -> str:
-    """The absolute path of `name` from PATH, never from the working folder or the repository.
-
-    On Windows a bare name would also match a program in the current folder, which a checkout
-    could carry; NoDefaultCurrentDirectoryInExePath switches that lookup off for this process.
-    """
-    os.environ["NoDefaultCurrentDirectoryInExePath"] = "1"
-    found = shutil.which(name)
-    if found is None:
-        raise ManifestError(f"{name} is not on PATH")
-    # The program runs under the name PATH found, not its link target: on Linux and macOS
-    # ~/.cargo/bin/cargo links to rustup, which picks the tool by that name. Both the link and
-    # its target must lie outside the working folder and the repository.
-    path = Path(found).absolute()
-    for candidate in (path, path.resolve()):
-        for folder in (Path(cwd or Path.cwd()).resolve(), ROOT):
-            if candidate == folder or folder in candidate.parents:
-                raise ManifestError(
-                    f"{name} resolves to {candidate}, inside {folder}; refusing to run it"
-                )
-    return str(path)
+    """The absolute path of `name` from PATH, never from the working folder or the repository."""
+    try:
+        return safe_exec.safe_program(name, (Path(cwd or Path.cwd()), ROOT))
+    except safe_exec.UnsafeProgram as error:
+        raise ManifestError(str(error)) from None
 
 
 def sync_root(folder: Path) -> Path | None:
@@ -285,6 +275,41 @@ def refuse_sync_root(root: Path) -> None:
             "its node_modules and target come from every synced device. Build, verify and sign "
             "in a fresh clone outside of every sync root; nothing was built or signed"
         )
+
+
+def ancestor_cargo_configs(root: Path, cargo_home: Path | None = None) -> list[Path]:
+    """The `.cargo` folders above `root` that Cargo would read a configuration from.
+
+    Cargo merges `.cargo/config.toml` of every parent folder up to the drive root, and on Windows
+    anyone may create a `.cargo` folder in the root of C:. Such a file can name a build wrapper or a linker. Cargo's own
+    home (CARGO_HOME, else ~/.cargo) is the owner's and does not count; `root`'s own `.cargo`
+    belongs to the clone that git verified.
+    """
+    home = Path(cargo_home or os.environ.get("CARGO_HOME") or Path.home() / ".cargo").resolve()
+    found = []
+    for parent in Path(root).resolve().parents:
+        candidate = parent / ".cargo"
+        if candidate.exists() and candidate.resolve() != home:
+            found.append(candidate)
+    return found
+
+
+# What changes the compiler Cargo starts or the flags and linker it passes: the exact names, and
+# the prefixes of Cargo's build and per-target settings (CARGO_BUILD_*, CARGO_TARGET_<triple>_*).
+BUILD_NAMES = frozenset(
+    ("RUSTC", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS")
+)
+BUILD_PREFIXES = ("CARGO_BUILD_", "CARGO_TARGET_")
+
+
+def build_environment(environ: dict) -> dict:
+    """The environment of the verifier build: no updater key and nothing that swaps the compiler,
+    adds a wrapper, flags or a linker (names compared without regard to case)."""
+    return {
+        name: value
+        for name, value in without_updater_key(environ).items()
+        if name.upper() not in BUILD_NAMES and not name.upper().startswith(BUILD_PREFIXES)
+    }
 
 
 def without_updater_key(environ: dict) -> dict:
@@ -330,6 +355,12 @@ def verifier_from_cargo_output(output: str) -> Path | None:
 def build_verifier(cargo: str, root: Path = ROOT) -> Verifier:
     """Builds src-tauri/examples/verify_update_sig.rs, without any key in Cargo's environment."""
     refuse_sync_root(root)
+    foreign = ancestor_cargo_configs(root)
+    if foreign:
+        raise ManifestError(
+            f"Cargo would read its configuration from {foreign[0]}, a folder above {root}; "
+            "remove it or build in a clone that has no .cargo folder above it. Nothing was built"
+        )
     command = [
         cargo, "build", "--locked", "--offline", "--message-format=json",
         "--manifest-path", str(root / APP_MANIFEST.relative_to(ROOT)), "--example", VERIFIER_NAME,
@@ -337,7 +368,7 @@ def build_verifier(cargo: str, root: Path = ROOT) -> Verifier:
     result = subprocess.run(
         command,
         cwd=root,
-        env=without_updater_key(dict(os.environ)),
+        env=build_environment(dict(os.environ)),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         text=True,
@@ -435,7 +466,14 @@ def password_variable_problem(environ: dict) -> str | None:
 def signing_key(environ: dict, home: Path) -> Path:
     """The private key: HANGAR_DRIVE_SIGNING_KEY, else ~/.tauri/hangar-drive.key."""
     override = environ.get(KEY_OVERRIDE, "").strip()
-    return Path(override) if override else home / ".tauri" / KEY_NAME
+    path = Path(override) if override else home / ".tauri" / KEY_NAME
+    synced = sync_root(path.parent)
+    if synced is not None:
+        raise ManifestError(
+            f"the signing key {path} lies in the Hangar Drive sync root {synced}: it would reach "
+            "every device of the account. Keep it outside of every sync root, e.g. in ~/.tauri"
+        )
+    return path
 
 
 def signer_environment(environ: dict) -> dict:
@@ -607,6 +645,9 @@ def main(argv: list[str]) -> int:
     mode.add_argument("--check", action="store_true", help="check an existing latest.json")
     args = parser.parse_args(argv)
     try:
+        # The release folder holds the installer and the signature: not in a folder that other
+        # devices write to, in any mode (the hash would otherwise vouch for a swapped file).
+        refuse_sync_root(args.folder)
         if args.hash:
             installer = find_installer(args.folder, signed=False)
             print(f"{sha256_hex(installer)}  {installer.name}")

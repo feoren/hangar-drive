@@ -40,6 +40,12 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
+# The tools run from a synced working copy: no bytecode there (it would reach every device).
+# The folder of this script is added by hand because `python -I` leaves it out.
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import safe_exec  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 OUTPUT = ROOT / "THIRD_PARTY_NOTICES.md"
 EXTRAS = ROOT / "tools" / "third_party" / "components.toml"
@@ -321,9 +327,15 @@ def license_files(directory: Path, extra: tuple[str, ...]) -> list[Path]:
 
 
 def cargo(args: list[str]) -> str:
+    # By absolute path: on Windows a bare `cargo` would start a cargo.exe of the working folder,
+    # which is a synced folder that other devices write to.
+    try:
+        program = safe_exec.safe_program("cargo", (Path.cwd(), ROOT))
+    except safe_exec.UnsafeProgram as error:
+        raise SystemExit(str(error)) from None
     try:
         result = subprocess.run(
-            ["cargo", *args, "--locked", "--offline"],
+            [program, *args, "--locked", "--offline"],
             cwd=ROOT,
             capture_output=True,
             text=True,
