@@ -391,6 +391,7 @@ pub fn identify(request: IdentifyRequest<'_>) -> Identified {
                     compare: None,
                     pausable: may_wait,
                     resume: partial_hashes.get(path).cloned(),
+                    plain_sha256: false,
                 });
                 job_items.push((*item, prev, *stat));
                 before_of.push(None);
@@ -432,6 +433,7 @@ pub fn identify(request: IdentifyRequest<'_>) -> Identified {
             compare: None,
             pausable: may_wait,
             resume: partial_hashes.get(path).cloned(),
+            plain_sha256: false,
         });
         job_items.push((*item, prev, *stat));
         // A content an upload could not seal is hashed anew, not matched again.

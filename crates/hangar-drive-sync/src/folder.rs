@@ -1037,7 +1037,49 @@ pub struct FolderSync {
     /// ([`crate::planner::Plan::profile_held`]): they keep the folder from no "in sync". Not
     /// stored; every plan finds them again.
     profile_held: BTreeSet<ItemId>,
+    /// `k_local` of the content MACs ([`crate::content_mac`]), taken from the keychain at the
+    /// first round of a notes folder. Only notes folders hold one. Not stored.
+    mac_key: Option<crate::content_mac::MacKey>,
+    /// Content MACs computed from plaintexts in hand (a scan's read, a download), by item, until
+    /// their version becomes the synced one ([`FolderSync::store_pending_macs`]). Not stored: a
+    /// restart leaves the rows to the background pass.
+    pending_macs: BTreeMap<ItemId, PendingMac>,
+    /// The background pass that fills missing content MACs goes on from this clock time
+    /// ([`FolderSync::fill_content_macs`]); `None` while nothing is missing. Not stored.
+    mac_fill_due: Option<i64>,
+    /// Contents the background pass could not make a MAC for in this run (the file changed or
+    /// its chunk list is unknown): not read again until the scan gives them a new version. Not
+    /// stored.
+    mac_tried: BTreeSet<ContentKey>,
 }
+
+/// A content MAC computed from a plaintext in hand, waiting for its version to become the
+/// synced one ([`FolderSync::pending_macs`]): the content it belongs to, the MAC, and the file's
+/// metadata when the plaintext was read or written, which the disk must still show when the
+/// MAC is stored.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PendingMac {
+    content: ContentKey,
+    mac: [u8; 32],
+    stat: Stat,
+}
+
+// The MAC stays out of every print.
+impl std::fmt::Debug for PendingMac {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PendingMac")
+            .field("content", &self.content)
+            .field("stat", &self.stat)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Files the background pass of the content MACs reads at most per call.
+const MAC_FILL_FILES: usize = 32;
+/// The time the background pass of the content MACs takes at most per call.
+const MAC_FILL_MS: u128 = 50;
+/// The pause between two calls of the background pass while rows are missing.
+const MAC_FILL_PAUSE_MS: i64 = 2_000;
 
 /// The objects one upload still has to send, kept across rounds, so a round cut at its budget
 /// goes on where it stopped instead of asking the server about every object again (finding A of
@@ -1819,6 +1861,11 @@ struct FsDisk<'a> {
     locks: crate::scope_lock::ScopeLocks<'a>,
     /// The order of each scope kept when an operation fails ([`crate::scope_lock::OrderGate`]).
     gate: crate::scope_lock::OrderGate,
+    /// `k_local` in a notes folder: each file written from a plaintext in hand gets its content
+    /// MAC ([`Self::macs`]). `None` elsewhere, so other folders pay nothing.
+    mac_key: Option<&'a crate::content_mac::MacKey>,
+    /// The content MACs of the files this run wrote, with the metadata each landed with.
+    macs: Vec<(ItemId, PendingMac)>,
 }
 
 /// Whether the directory listing `entries` holds an entry the scan will see under `name` or a
@@ -2008,6 +2055,25 @@ impl FsDisk<'_> {
             Ok(stat) => {
                 if let Some(id) = stat.file_id {
                     self.landed(item, id);
+                }
+                // The plaintext written is in hand: a notes file is one chunk at most, an empty
+                // file none.
+                if let Some(key) = self.mac_key {
+                    let plain: Option<&[u8]> = match &single {
+                        Some(p) => Some(p.as_slice()),
+                        None if count == 0 => Some(&[]),
+                        None => None,
+                    };
+                    if let Some(mac) = plain.and_then(|p| key.mac(&digest(p))) {
+                        self.macs.push((
+                            *item,
+                            PendingMac {
+                                content: version.content,
+                                mac,
+                                stat,
+                            },
+                        ));
+                    }
                 }
                 if single.is_some() {
                     self.progress.moved(size);
@@ -2957,6 +3023,10 @@ impl FolderSync {
             ignore: ignore::IgnoreState::default(),
             profile: account.folder_profile(&folder),
             profile_held: BTreeSet::new(),
+            mac_key: None,
+            pending_macs: BTreeMap::new(),
+            mac_fill_due: None,
+            mac_tried: BTreeSet::new(),
         }
     }
 
@@ -3065,6 +3135,10 @@ impl FolderSync {
             ignore,
             profile,
             profile_held: BTreeSet::new(),
+            mac_key: None,
+            pending_macs: BTreeMap::new(),
+            mac_fill_due: None,
+            mac_tried: BTreeSet::new(),
         }))
     }
 
@@ -3642,6 +3716,9 @@ impl FolderSync {
         };
         self.commits_sent = 0;
         let result = self.round_inner(cx);
+        // Whatever the round made synced takes its content MAC now, also from a round that
+        // failed after its commit or its writes.
+        self.store_pending_macs(cx.fs, cx.store);
         // The walk is over either way, unless it waits for the next round; a live snapshot
         // showed it while it ran.
         if !matches!(
@@ -3678,6 +3755,11 @@ impl FolderSync {
                         && self.in_sync_without(&self.held_suspicious()));
                 report.commits = self.round_commits;
                 report.held_until = self.hold_until;
+                // In sync: the background pass fills the MACs older entries lack, a few at a
+                // time ([`Self::fill_content_macs`]).
+                if report.in_sync {
+                    self.fill_content_macs(cx);
+                }
                 Ok(report)
             }
             Err(e) => {
@@ -3813,6 +3895,7 @@ impl FolderSync {
             return Ok(report);
         }
         self.profile = cx.account.folder_profile(&self.folder);
+        self.prepare_mac_key(cx);
         self.refresh_ignore_rules(cx.fs, cx.clock.now_ms(), &cx.settings.global_ignore);
         let began = std::time::Instant::now();
         // A plan made in steps is finished before the next scan: a scan that changed the local
@@ -5738,7 +5821,8 @@ impl FolderSync {
                 batch.push(i);
                 h.queue.pop_front();
             }
-            let batch_jobs: Vec<HashJob> = batch.iter().map(|i| h.jobs[*i].clone()).collect();
+            let batch_jobs: Vec<HashJob> =
+                batch.iter().map(|i| self.hash_job(&h.jobs[*i])).collect();
             let hashed = hash_many(cx.fs, &batch_jobs, reader.all_keys(), threads, &stop);
             hashed_here = true;
             for (&index, result) in batch.iter().zip(hashed) {
@@ -5781,7 +5865,8 @@ impl FolderSync {
                 // is hashed now.
                 let rest: Vec<usize> = h.queue.drain(..).collect();
                 let must: Vec<usize> = rest.into_iter().filter(|i| !h.deferrable[*i]).collect();
-                let must_jobs: Vec<HashJob> = must.iter().map(|i| h.jobs[*i].clone()).collect();
+                let must_jobs: Vec<HashJob> =
+                    must.iter().map(|i| self.hash_job(&h.jobs[*i])).collect();
                 let hashed = hash_many(cx.fs, &must_jobs, reader.all_keys(), threads, &|| false);
                 for (&index, result) in must.iter().zip(hashed) {
                     self.take_hash(cx, &mut h, index, result, exec_supported, tolerance)?;
@@ -6162,6 +6247,20 @@ impl FolderSync {
                             chunks: hashed.chunks,
                         },
                     )?;
+                }
+                // The plaintext's hash came with the same read (notes folders only): its MAC
+                // waits until this version is the synced one ([`Self::store_pending_macs`]).
+                if let (Some(key), Some(sha)) = (&self.mac_key, hashed.plain_sha256) {
+                    if let Some(mac) = key.mac(&sha) {
+                        self.pending_macs.insert(
+                            item,
+                            PendingMac {
+                                content,
+                                mac,
+                                stat: hashed.stat,
+                            },
+                        );
+                    }
                 }
                 let executable = if exec_supported {
                     hashed.stat.executable
@@ -8345,15 +8444,19 @@ impl FolderSync {
             landing_stored: false,
             locks: crate::scope_lock::ScopeLocks::new(cx.fs, cx.clock, rule.profile()),
             gate,
+            mac_key: self.mac_key.as_ref(),
+            macs: Vec::new(),
         };
         let result = apply(&target, &mut work, &mut self.synced, &skip, &mut disk);
         let cut = disk.cut;
+        let macs = std::mem::take(&mut disk.macs);
         // Released before anything else happens; what the run found decides whether a scope
         // counts as locked.
         disk.locks.release();
         let scopes_taken = disk.locks.taken().clone();
         let scopes_failed = disk.locks.failed().clone();
         drop(disk);
+        self.pending_macs.extend(macs);
         if cut {
             report.more = true;
         }
@@ -9548,6 +9651,268 @@ impl FolderSync {
                 self.file_ids_dirty.insert(id, None);
             }
         }
+    }
+}
+
+/// Whether `a` and `b` are the same file as it was: kind, size, modification time within
+/// `tolerance` and file ID.
+fn same_read(a: &Stat, b: &Stat, tolerance: i64) -> bool {
+    a.kind == b.kind
+        && a.size == b.size
+        && (a.mtime_ms - b.mtime_ms).abs() <= tolerance
+        && a.file_id == b.file_id
+}
+
+/// The content MACs and the item status of a notes folder (ADR 0003, section 8).
+impl FolderSync {
+    /// Takes `k_local` from the keychain for a notes folder, made there if it has none yet, and
+    /// binds the index's MACs to it ([`crate::content_mac::MacKey::bind`]). Every other folder
+    /// holds no key and computes no MAC. A keychain that fails leaves the folder without MACs
+    /// (its notes answer `pending`) and is asked again at the next round.
+    fn prepare_mac_key(&mut self, cx: &mut Ctx<'_>) {
+        if self.profile != FolderProfile::HangarNote1 {
+            self.mac_key = None;
+            self.pending_macs.clear();
+            self.mac_fill_due = None;
+            return;
+        }
+        if self.mac_key.is_some() {
+            return;
+        }
+        let Ok(key) = crate::content_mac::MacKey::load_or_create(cx.keychain, cx.entropy) else {
+            return;
+        };
+        if key.bind(cx.store).is_ok() {
+            self.mac_key = Some(key);
+            self.mac_fill_due = Some(cx.clock.now_ms());
+        }
+    }
+
+    /// `job` as this folder hashes it: in a notes folder with its key, the same read also
+    /// hashes the plaintext for the content MAC.
+    fn hash_job(&self, job: &HashJob) -> HashJob {
+        let mut job = job.clone();
+        job.plain_sha256 = self.mac_key.is_some();
+        job
+    }
+
+    /// `k_local`, once a round of this notes folder took it from the keychain.
+    pub fn mac_key(&self) -> Option<&crate::content_mac::MacKey> {
+        self.mac_key.as_ref()
+    }
+
+    /// Stores the content MACs whose version became the synced one, and only while the file
+    /// is still what was read or written: the local tree holds that content for the item and
+    /// the disk shows the metadata of that read (a look at the entry, no read of its content).
+    /// A MAC whose version no tree holds for its item any more goes; one whose version may
+    /// still become the synced one waits. Best effort: a row that fails to land comes from the
+    /// background pass.
+    fn store_pending_macs(&mut self, fs: &dyn FileSystem, store: &mut dyn Store) {
+        if self.pending_macs.is_empty() {
+            return;
+        }
+        let tolerance = fs.mtime_tolerance_ms();
+        let holds = |tree: &Tree, item: &ItemId, content: &ContentKey| {
+            tree.get(item)
+                .and_then(|n| n.kind.file())
+                .is_some_and(|v| v.content == *content)
+        };
+        let mut rows = Vec::new();
+        let mut done = Vec::new();
+        for (item, pending) in &self.pending_macs {
+            if holds(&self.synced, item, &pending.content) {
+                let unchanged = holds(&self.local, item, &pending.content)
+                    && self
+                        .local
+                        .path(item)
+                        .and_then(|path| fs.stat(&path).ok().flatten())
+                        .is_some_and(|now| same_read(&now, &pending.stat, tolerance));
+                if unchanged {
+                    rows.push((pending.content, pending.mac));
+                }
+                done.push(*item);
+            } else if !holds(&self.local, item, &pending.content)
+                && !holds(&self.remote, item, &pending.content)
+            {
+                done.push(*item);
+            }
+        }
+        for item in done {
+            self.pending_macs.remove(&item);
+        }
+        let _ = store.put_content_macs(&self.folder, &rows);
+    }
+
+    /// Whether the background pass of the content MACs is due ([`Self::fill_content_macs`]).
+    pub fn mac_fill_due(&self, now_ms: i64) -> bool {
+        self.mac_fill_due.is_some_and(|at| now_ms >= at)
+    }
+
+    /// The background pass of a notes folder: computes the content MACs that synced files lack
+    /// (index entries from before the MACs, or a MAC that failed to land), reading at most
+    /// [`MAC_FILL_FILES`] files or for [`MAC_FILL_MS`] per call, and comes back after
+    /// [`MAC_FILL_PAUSE_MS`] while more are missing. Only a file the disk holds as the synced
+    /// version is read (local and synced tree agree, the metadata matches the index), and its
+    /// MAC is stored only when the same read gave the chunk IDs of the synced content, so a MAC
+    /// always names the bytes of its content.
+    pub fn fill_content_macs(&mut self, cx: &mut Ctx<'_>) {
+        let now = cx.clock.now_ms();
+        self.mac_fill_due = None;
+        let Some(key) = self.mac_key.clone() else {
+            return;
+        };
+        if self.profile != FolderProfile::HangarNote1 || self.meta.state != FolderState::Active {
+            return;
+        }
+        let Ok(reader) = cx.account.folder_reader(&self.folder) else {
+            return;
+        };
+        let synced_contents: BTreeSet<ContentKey> = self
+            .synced
+            .iter()
+            .filter_map(|(_, n)| n.kind.file().map(|v| v.content))
+            .collect();
+        self.mac_tried.retain(|c| synced_contents.contains(c));
+        let started = std::time::Instant::now();
+        let mut candidates: Vec<(ItemId, FileVersion)> = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut more = false;
+        for (id, node) in self.synced.iter() {
+            let Some(version) = node.kind.file() else {
+                continue;
+            };
+            if self.mac_tried.contains(&version.content)
+                || seen.contains(&version.content)
+                || self.local.get(id) != Some(node)
+                || self.meta.cannot_sync.contains_key(id)
+            {
+                continue;
+            }
+            if !matches!(
+                cx.store.content_mac(&self.folder, &version.content),
+                Ok(None)
+            ) {
+                continue;
+            }
+            if candidates.len() >= MAC_FILL_FILES {
+                more = true;
+                break;
+            }
+            seen.insert(version.content);
+            candidates.push((*id, *version));
+        }
+        let tolerance = cx.fs.mtime_tolerance_ms();
+        let mut rows = Vec::new();
+        for (index, (id, version)) in candidates.iter().enumerate() {
+            if started.elapsed().as_millis() >= MAC_FILL_MS {
+                more |= index < candidates.len();
+                break;
+            }
+            match self.mac_from_disk(cx, &reader, &key, id, version, tolerance) {
+                Some(mac) => rows.push((version.content, mac)),
+                None => {
+                    self.mac_tried.insert(version.content);
+                }
+            }
+        }
+        let _ = cx.store.put_content_macs(&self.folder, &rows);
+        if more {
+            self.mac_fill_due = Some(now.saturating_add(MAC_FILL_PAUSE_MS));
+        }
+    }
+
+    /// The content MAC of the synced file `id` of `version`, read from the disk in one pass
+    /// with its chunk IDs ([`Self::fill_content_macs`]); `None` when the disk does not hold
+    /// exactly that version.
+    fn mac_from_disk(
+        &self,
+        cx: &mut Ctx<'_>,
+        reader: &FolderCrypto,
+        key: &crate::content_mac::MacKey,
+        id: &ItemId,
+        version: &FileVersion,
+        tolerance: i64,
+    ) -> Option<[u8; 32]> {
+        let path = self.local.path(id)?;
+        let stat = cx.fs.stat(&path).ok()??;
+        let expected = Stat {
+            kind: EntryType::File,
+            size: version.size,
+            mtime_ms: version.mtime_ms,
+            file_id: self.file_ids.get(id).copied().or(stat.file_id),
+            executable: stat.executable,
+        };
+        if !same_read(&stat, &expected, tolerance) {
+            return None;
+        }
+        let list = cx.store.chunk_list(&self.folder, &version.content).ok()??;
+        let job = HashJob {
+            path,
+            generation: Generation(list.generation?),
+            compare: None,
+            pausable: false,
+            resume: None,
+            plain_sha256: true,
+        };
+        let hashed = hash_many(cx.fs, &[job], reader.all_keys(), 1, &|| false)
+            .into_iter()
+            .next()?
+            .ok()?;
+        if hashed.chunks != list.chunks || !same_read(&hashed.stat, &stat, tolerance) {
+            return None;
+        }
+        key.mac(&hashed.plain_sha256?)
+    }
+
+    /// What this folder knows for the item status ([`crate::item_status`]), at `now_ms`.
+    pub fn status_look(
+        &self,
+        fs: &dyn FileSystem,
+        now_ms: i64,
+    ) -> crate::item_status::FolderLook<'_> {
+        crate::item_status::FolderLook {
+            folder: self.folder,
+            profile: self.profile,
+            remote: &self.remote,
+            synced: &self.synced,
+            local: &self.local,
+            file_ids: &self.file_ids,
+            cannot_sync: &self.meta.cannot_sync,
+            profile_held: &self.profile_held,
+            excluded: self.excluded(),
+            state: self.meta.state,
+            attention: self
+                .meta
+                .held
+                .iter()
+                .chain(&self.meta.incoming_held)
+                .chain(self.meta.suspicious.keys())
+                .copied()
+                .collect(),
+            locked_scopes: self.locked_scopes(now_ms),
+            tolerance_ms: fs.mtime_tolerance_ms(),
+        }
+    }
+
+    /// The state of each of `items` ([`crate::item_status::items_status`]) on the root `fs`,
+    /// with the folder's own `k_local` or else `key`.
+    pub fn items_status(
+        &self,
+        fs: &dyn FileSystem,
+        store: &dyn Store,
+        key: Option<&crate::content_mac::MacKey>,
+        conditions: crate::item_status::Conditions,
+        now_ms: i64,
+        items: &[crate::item_status::ItemQuery],
+    ) -> Result<Vec<crate::item_status::ItemStatus>, crate::item_status::ItemStatusError> {
+        crate::item_status::items_status(
+            &self.status_look(fs, now_ms),
+            fs,
+            store,
+            self.mac_key.as_ref().or(key),
+            conditions,
+            items,
+        )
     }
 }
 

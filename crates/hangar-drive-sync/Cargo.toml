@@ -30,6 +30,16 @@ sha2 = "0.11"
 # Wipes secrets the engine holds briefly (exported keys, keychain values). MIT OR Apache-2.0, no
 # dependencies; the crypto crate uses the same version.
 zeroize = "1"
+# The content MAC of the notes profile, `HMAC-SHA256(k_local, sha256(plaintext))` (ADR 0003,
+# section 8). MIT/Apache-2.0, RustCrypto; the version and features the crypto crate, the local
+# contract crate and the server already use, so the lock file gains no crate. The `zeroize`
+# feature wipes the keyed state on drop. Alternative: an HMAC written here over `sha2`, which
+# is exactly the kind of code that should not be written twice.
+hmac = { version = "0.13", features = ["zeroize"] }
+# Constant-time comparison of a computed content MAC with the stored one. BSD-3-Clause, dalek
+# cryptography, no dependencies; already in the tree through the crypto crate, the same version
+# and features.
+subtle = { version = "2", default-features = false }
 # The change watcher (ADR 0001, section 3: the trigger; the hourly scan is the truth). Version 9
 # raises the Windows buffer to 64 KiB per watch and reports a rescan event when
 # ReadDirectoryChangesW drops details, which starts a full scan here.

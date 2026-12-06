@@ -34,6 +34,8 @@ use hangar_drive_crypto::Entropy;
 use hangar_drive_protocol::ids::{Generation, ObjectId};
 use hangar_drive_protocol::object::{ObjectType, CHUNK_SIZE};
 
+use sha2::{Digest, Sha256};
+
 use crate::ports::{EntryType, FileSystem, FsError, Stat};
 use crate::shape::Sample;
 
@@ -115,7 +117,7 @@ impl PartialHash {
 }
 
 /// The chunks of one file.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Hashed {
     /// The file's metadata when it was read.
     pub stat: Stat,
@@ -127,6 +129,24 @@ pub struct Hashed {
     /// The start of the file from the buffer of its first chunk, for the check whether it looks
     /// encrypted ([`crate::shape`]); no extra read. `None` for an empty file.
     pub sample: Option<Sample>,
+    /// The SHA-256 of the file's plaintext, from the same read ([`HashJob::plain_sha256`]):
+    /// only for a job that asked for it and read the whole file in this one call. A hash that
+    /// went on from a pause has none, since the bytes before the pause are not in hand any more.
+    pub plain_sha256: Option<[u8; 32]>,
+}
+
+// The plaintext hash stays out of every print (ADR 0003, section 8: Drive never gives a hash
+// away, not even in a log line or an error that formats a result).
+impl std::fmt::Debug for Hashed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Hashed")
+            .field("stat", &self.stat)
+            .field("chunks", &self.chunks)
+            .field("compare_chunks", &self.compare_chunks)
+            .field("sample", &self.sample)
+            .field("plain_sha256", &self.plain_sha256.map(|_| ".."))
+            .finish()
+    }
 }
 
 fn same_file(a: &Stat, b: &Stat) -> bool {
@@ -181,13 +201,15 @@ pub fn hash_file(
     path: &[String],
     keys: &ObjectKeys,
 ) -> Result<Hashed, ChunkError> {
-    hash_file_from(fs, path, keys, 0, None, None, &|| false)
+    hash_file_from(fs, path, keys, 0, None, None, false, &|| false)
 }
 
 /// [`hash_file`], going on from `resume` when the file is still what it was then, and stopping
 /// between two chunks once `stop` holds ([`ChunkError::Paused`]); at least one chunk is hashed
 /// per call, so every call moves the file on. With `compare`, each chunk's ID under that
-/// generation's keys is computed from the same read as well ([`Hashed::compare_chunks`]).
+/// generation's keys is computed from the same read as well ([`Hashed::compare_chunks`]), and with
+/// `plain` the SHA-256 of the plaintext ([`Hashed::plain_sha256`]).
+#[allow(clippy::too_many_arguments)]
 fn hash_file_from(
     fs: &dyn FileSystem,
     path: &[String],
@@ -195,6 +217,7 @@ fn hash_file_from(
     generation: u32,
     compare: Option<(u32, &ObjectKeys)>,
     resume: Option<&PartialHash>,
+    plain: bool,
     stop: &dyn Fn() -> bool,
 ) -> Result<Hashed, ChunkError> {
     let compare_generation = compare.map(|(g, _)| g);
@@ -229,6 +252,8 @@ fn hash_file_from(
             None,
         ),
     };
+    // The plaintext hash needs every byte from the start: none for a hash that goes on.
+    let mut plain_hash = (plain && first == 0).then(Sha256::new);
     let mut buf = Vec::with_capacity(CHUNK_LEN);
     // Every chunk before `first` was a whole one.
     let mut total = first.saturating_mul(CHUNK_SIZE);
@@ -270,6 +295,9 @@ fn hash_file_from(
         if index == 0 {
             sample = Some(Sample::of(&buf));
         }
+        if let Some(h) = &mut plain_hash {
+            h.update(&buf);
+        }
         chunks.push(keys.object_id(ObjectType::Chunk, &buf)?);
         if let Some((_, old)) = compare {
             compare_chunks.push(old.object_id(ObjectType::Chunk, &buf)?);
@@ -284,6 +312,7 @@ fn hash_file_from(
         chunks,
         compare_chunks: compare.map(|_| compare_chunks),
         sample,
+        plain_sha256: plain_hash.map(|h| h.finalize().into()),
     })
 }
 
@@ -330,6 +359,10 @@ pub struct HashJob {
     pub pausable: bool,
     /// The chunks an earlier scan hashed, to go on from.
     pub resume: Option<PartialHash>,
+    /// Whether the read also computes the SHA-256 of the plaintext ([`Hashed::plain_sha256`]):
+    /// only for folders of the notes profile, whose content MACs need it (ADR 0003, section 8),
+    /// so every other folder pays nothing for it.
+    pub plain_sha256: bool,
 }
 
 impl HashJob {
@@ -341,6 +374,7 @@ impl HashJob {
             compare: None,
             pausable: false,
             resume: None,
+            plain_sha256: false,
         }
     }
 }
@@ -443,6 +477,7 @@ fn hash_one(
         job.generation.0,
         compare,
         job.resume.as_ref(),
+        job.plain_sha256,
         stop,
     )
 }
@@ -485,7 +520,7 @@ mod tests {
 
     /// A hash paused after its first chunk.
     fn paused(fs: &dyn FileSystem, keys: &ObjectKeys) -> PartialHash {
-        match hash_file_from(fs, &path(), keys, 1, None, None, &|| true) {
+        match hash_file_from(fs, &path(), keys, 1, None, None, false, &|| true) {
             Err(ChunkError::Paused(p)) => *p,
             other => panic!("not paused: {other:?}"),
         }
@@ -502,8 +537,10 @@ mod tests {
         let partial = paused(&fs, &keys);
         assert_eq!(partial.chunks.len(), 1);
         fs.overwrite_in_place(&path(), &content(2));
-        let resumed =
-            hash_file_from(&fs, &path(), &keys, 1, None, Some(&partial), &|| false).unwrap();
+        let resumed = hash_file_from(&fs, &path(), &keys, 1, None, Some(&partial), false, &|| {
+            false
+        })
+        .unwrap();
         let fresh = hash_file(&fs, &path(), &keys).unwrap();
         assert_eq!(
             resumed.chunks, fresh.chunks,
@@ -511,8 +548,10 @@ mod tests {
         );
         // Unchanged, it goes on from the chunks so far.
         let partial = paused(&fs, &keys);
-        let resumed =
-            hash_file_from(&fs, &path(), &keys, 1, None, Some(&partial), &|| false).unwrap();
+        let resumed = hash_file_from(&fs, &path(), &keys, 1, None, Some(&partial), false, &|| {
+            false
+        })
+        .unwrap();
         assert_eq!(resumed.chunks, fresh.chunks);
         assert_eq!(resumed.chunks[0], partial.chunks[0]);
     }
@@ -635,5 +674,36 @@ mod tests {
             "another generation"
         );
         assert_eq!(stat.size, size);
+    }
+
+    /// The plaintext hash of a notes file comes from the same read, over every chunk; a job
+    /// that did not ask for it or a hash that goes on from a pause has none, and no print of
+    /// the result holds it.
+    #[test]
+    fn the_plaintext_hash_comes_from_the_same_read_and_stays_out_of_prints() {
+        let fs = MemFs::new(true);
+        let keys = keys();
+        let data = content(3);
+        assert!(fs.user_write(&path(), &data));
+        let expected: [u8; 32] = Sha256::digest(&data).into();
+        let with = hash_file_from(&fs, &path(), &keys, 1, None, None, true, &|| false).unwrap();
+        assert_eq!(with.plain_sha256, Some(expected));
+        assert_eq!(with.chunks, hash_file(&fs, &path(), &keys).unwrap().chunks);
+        assert_eq!(hash_file(&fs, &path(), &keys).unwrap().plain_sha256, None);
+        let partial = paused(&fs, &keys);
+        let resumed = hash_file_from(&fs, &path(), &keys, 1, None, Some(&partial), true, &|| {
+            false
+        })
+        .unwrap();
+        assert_eq!(resumed.plain_sha256, None);
+        let printed = format!("{with:?}");
+        let hex: String = expected.iter().map(|b| format!("{b:02x}")).collect();
+        assert!(!printed.contains(&hex[..16]));
+        let decimal = format!(
+            "{}, {}, {}, {}",
+            expected[0], expected[1], expected[2], expected[3]
+        );
+        assert!(!printed.contains(&decimal), "{printed}");
+        assert!(printed.contains("plain_sha256: Some(\"..\")"), "{printed}");
     }
 }

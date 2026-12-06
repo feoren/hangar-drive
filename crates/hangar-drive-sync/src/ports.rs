@@ -980,10 +980,26 @@ pub trait Store {
         }
         Ok(())
     }
+    /// The content MAC of `content` in `folder` ([`crate::content_mac`]), if one is stored.
+    fn content_mac(
+        &self,
+        folder: &FolderId,
+        content: &ContentKey,
+    ) -> Result<Option<[u8; 32]>, StoreError>;
+    /// Stores content MACs of `folder`, replacing what a content had, in one write.
+    fn put_content_macs(
+        &mut self,
+        folder: &FolderId,
+        macs: &[(ContentKey, [u8; 32])],
+    ) -> Result<(), StoreError>;
+    /// Drops every content MAC of every folder: the key they were made with is gone
+    /// ([`crate::content_mac::MacKey::bind`]).
+    fn clear_content_macs(&mut self) -> Result<(), StoreError>;
     /// Keeps of a folder's caches only the plaintexts and object IDs of `objects` and the chunk
-    /// lists of `contents`; returns how many rows went (security review, MEDIUM 3: the caches
-    /// grew without a bound). Everything dropped is a cache: a plaintext is fetched from the
-    /// server again, a chunk list comes again from its manifest.
+    /// lists and content MACs of `contents`; returns how many rows went (security review,
+    /// MEDIUM 3: the caches grew without a bound). Everything dropped is a cache: a plaintext is
+    /// fetched from the server again, a chunk list comes again from its manifest, and a content
+    /// MAC no tree references any more names no version Drive syncs.
     fn retain_cache(
         &mut self,
         folder: &FolderId,

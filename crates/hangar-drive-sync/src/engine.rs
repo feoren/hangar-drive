@@ -1679,8 +1679,78 @@ impl EngineCore {
         if all_in_sync && !self.more_work {
             self.last_sync = Some(now);
         }
+        self.fill_content_macs();
         self.run_restore_jobs();
         Ok(())
+    }
+
+    /// The background pass of the content MACs in notes folders that are due
+    /// ([`FolderSync::fill_content_macs`]): a few files each, never while a command waits.
+    fn fill_content_macs(&mut self) {
+        let now = self.ports.clock.now_ms();
+        let due: Vec<FolderId> = self
+            .folders
+            .iter()
+            .filter(|(_, f)| f.sync.mac_fill_due(now))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in due {
+            if self.folder_settings.interrupt.pending() {
+                return;
+            }
+            let (Some(account), Some(server)) = (self.account.as_mut(), self.server.as_mut())
+            else {
+                return;
+            };
+            let Some(folder) = self.folders.get_mut(&id) else {
+                continue;
+            };
+            let mut cx = Ctx {
+                account,
+                server: server.as_mut(),
+                keychain: &mut *self.ports.keychain,
+                fs: &*folder.fs,
+                store: &mut *self.ports.store,
+                clock: &*self.ports.clock,
+                entropy: &mut *self.ports.entropy,
+                settings: &self.folder_settings,
+            };
+            folder.sync.fill_content_macs(&mut cx);
+        }
+    }
+
+    /// The state of each of `items` in the folder `folder` (the local contract's
+    /// `items/status`, ADR 0003, section 8; [`crate::item_status`]): answered from what the
+    /// engine holds and a look at each path on the disk, never from a content read. Paused and
+    /// offline come from the engine, the rest from the folder.
+    pub fn items_status(
+        &self,
+        folder: &FolderId,
+        items: &[crate::item_status::ItemQuery],
+    ) -> Result<Vec<crate::item_status::ItemStatus>, crate::item_status::ItemStatusError> {
+        let f = self
+            .folders
+            .get(folder)
+            .ok_or(crate::item_status::ItemStatusError::UnknownFolder)?;
+        // Before a round of the folder took the key, the keychain's (never made here).
+        let key = match f.sync.mac_key() {
+            Some(_) => None,
+            None => crate::content_mac::MacKey::load(&*self.ports.keychain)
+                .ok()
+                .flatten(),
+        };
+        let conditions = crate::item_status::Conditions {
+            paused: self.paused(),
+            online: matches!(self.connection, Connection::Online),
+        };
+        f.sync.items_status(
+            &*f.fs,
+            &*self.ports.store,
+            key.as_ref(),
+            conditions,
+            self.now(),
+            items,
+        )
     }
 
     /// Notices folders that left the account's folder list (deleted everywhere, here or on

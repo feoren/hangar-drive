@@ -1231,6 +1231,7 @@ struct MemStoreInner {
     committed: BTreeSet<(FolderId, ContentKey)>,
     objects: BTreeMap<(FolderId, [u8; 32]), ObjectId>,
     plaintexts: BTreeMap<(FolderId, ObjectId), Vec<u8>>,
+    content_macs: BTreeMap<(FolderId, ContentKey), [u8; 32]>,
     account: BTreeMap<String, Vec<u8>>,
     saves: u64,
     /// Folder saves still to refuse ([`MemStore::fail_folder_saves`]).
@@ -1371,6 +1372,7 @@ impl Store for MemStore {
         inner.committed.retain(|(f, _)| f != folder);
         inner.objects.retain(|(f, _), _| f != folder);
         inner.plaintexts.retain(|(f, _), _| f != folder);
+        inner.content_macs.retain(|(f, _), _| f != folder);
         // A pull of the folder stored between pages goes with it, as in the SQLite index.
         let pull = format!("pull/{}", folder.to_hex());
         inner
@@ -1481,8 +1483,47 @@ impl Store for MemStore {
         inner
             .committed
             .retain(|(f, c)| f != folder || contents.contains(c));
+        // Not counted, as in the SQLite index: a MAC is no cache entry of its own.
+        inner
+            .content_macs
+            .retain(|(f, c), _| f != folder || contents.contains(c));
         let after = inner.plaintexts.len() + inner.objects.len() + inner.chunks.len();
         Ok((before - after) as u64)
+    }
+
+    fn content_mac(
+        &self,
+        folder: &FolderId,
+        content: &ContentKey,
+    ) -> Result<Option<[u8; 32]>, StoreError> {
+        Ok(self
+            .0
+            .borrow()
+            .content_macs
+            .get(&(*folder, *content))
+            .copied())
+    }
+
+    fn put_content_macs(
+        &mut self,
+        folder: &FolderId,
+        macs: &[(ContentKey, [u8; 32])],
+    ) -> Result<(), StoreError> {
+        if macs.is_empty() {
+            return Ok(());
+        }
+        self.before_write();
+        let mut inner = self.0.borrow_mut();
+        for (content, mac) in macs {
+            inner.content_macs.insert((*folder, *content), *mac);
+        }
+        Ok(())
+    }
+
+    fn clear_content_macs(&mut self) -> Result<(), StoreError> {
+        self.before_write();
+        self.0.borrow_mut().content_macs.clear();
+        Ok(())
     }
 
     fn account_value(&self, key: &str) -> Result<Option<Vec<u8>>, StoreError> {

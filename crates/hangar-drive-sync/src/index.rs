@@ -14,7 +14,7 @@
 use std::path::{Path, PathBuf};
 
 use hangar_drive_protocol::ids::{FolderId, ItemId, ObjectId};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 
 use crate::ports::{ChunkList, SaveBatch, Store, StoreError, StoredFolder};
 use crate::tree::{ContentKey, FileVersion, Node, NodeKind, TreeDelta};
@@ -135,11 +135,26 @@ CREATE TABLE IF NOT EXISTS plaintexts (
 
 /// Tables added after version 1 that older versions of the app ignore; they alone would not
 /// need a version bump.
-/// `committed`: the contents a commit named ([`Store::mark_committed`]).
+///
+/// - `committed`: the contents a commit named ([`Store::mark_committed`]).
+/// - `content_mac`: per synced content of a notes folder, `HMAC-SHA256(k_local, sha256)` of
+///   its plaintext (ADR 0003, section 8, [`crate::content_mac`]), keyed by the content key of
+///   the synced node. ADR 0003 calls the index with it "schema version 2"; this index was at
+///   version 2 already (the exclusions), and the table needs no bump of its own: an app of
+///   version 2 without it ignores the table, and a row stays true for its content (the content
+///   key names the bytes the MAC was made from), so opening the index with that app and back
+///   with this one loses nothing. The rows an older app leaves behind go with the next pruning
+///   ([`Store::retain_cache`]).
 const SCHEMA_ADDITIVE: &str = "
 CREATE TABLE IF NOT EXISTS committed (
     folder BLOB NOT NULL,
     content BLOB NOT NULL,
+    PRIMARY KEY (folder, content)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS content_mac (
+    folder BLOB NOT NULL,
+    content BLOB NOT NULL,
+    mac BLOB NOT NULL,
     PRIMARY KEY (folder, content)
 ) WITHOUT ROWID;
 ";
@@ -291,7 +306,19 @@ impl SqliteStore {
         Self::init(Connection::open_in_memory().map_err(db)?)
     }
 
-    fn init(conn: Connection) -> Result<Self, StoreError> {
+    /// Opens the index on `conn` and migrates it.
+    ///
+    /// An index of a newer schema is refused before anything is written to it, not even the
+    /// journal mode, so the newer app finds its file as it left it. The migration is one
+    /// transaction (`BEGIN IMMEDIATE`, so a second process waits instead of migrating at the
+    /// same time): the tables and the new version land together or not at all, and every step
+    /// only adds (`CREATE TABLE IF NOT EXISTS`), so a migration cut short or run twice leaves
+    /// a valid index.
+    fn init(mut conn: Connection) -> Result<Self, StoreError> {
+        let version: i64 = conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .map_err(db)?;
+        check_version(version, SCHEMA_VERSION)?;
         conn.pragma_update(None, "journal_mode", "WAL")
             .map_err(db)?;
         // Deleted rows are overwritten, so the paths and names of a folder removed or of a
@@ -300,19 +327,24 @@ impl SqliteStore {
             .map_err(db)?;
         conn.pragma_update(None, "synchronous", "NORMAL")
             .map_err(db)?;
-        let version: i64 = conn
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db)?;
+        // Read again under the lock: another process may have migrated in between.
+        let version: i64 = tx
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .map_err(db)?;
         check_version(version, SCHEMA_VERSION)?;
         if version < 1 {
-            conn.execute_batch(SCHEMA_V1).map_err(db)?;
-            conn.pragma_update(None, "user_version", 1).map_err(db)?;
+            tx.execute_batch(SCHEMA_V1).map_err(db)?;
         }
         // Version 2: no table changes (see [`SCHEMA_VERSION`]).
-        if version < 2 {
-            conn.pragma_update(None, "user_version", 2).map_err(db)?;
+        tx.execute_batch(SCHEMA_ADDITIVE).map_err(db)?;
+        if version < SCHEMA_VERSION {
+            tx.pragma_update(None, "user_version", SCHEMA_VERSION)
+                .map_err(db)?;
         }
-        conn.execute_batch(SCHEMA_ADDITIVE).map_err(db)?;
+        tx.commit().map_err(db)?;
         Ok(Self {
             conn,
             space: SpaceGuard::new(None),
@@ -594,6 +626,7 @@ impl Store for SqliteStore {
             "file_ids",
             "chunks",
             "committed",
+            "content_mac",
             "objects",
             "plaintexts",
         ] {
@@ -872,10 +905,61 @@ impl Store for SqliteStore {
         let mut gone = Self::retain_rows(&tx, "plaintexts", "id", folder, &object)?;
         gone += Self::retain_rows(&tx, "objects", "id", folder, &object)?;
         gone += Self::retain_rows(&tx, "chunks", "content", folder, &content)?;
-        // Not counted: a marker is no cache entry of its own.
+        // Not counted: a marker or a MAC is no cache entry of its own.
         Self::retain_rows(&tx, "committed", "content", folder, &content)?;
+        Self::retain_rows(&tx, "content_mac", "content", folder, &content)?;
         tx.commit().map_err(db)?;
         Ok(gone)
+    }
+
+    fn content_mac(
+        &self,
+        folder: &FolderId,
+        content: &ContentKey,
+    ) -> Result<Option<[u8; 32]>, StoreError> {
+        let row: Option<Vec<u8>> = self
+            .conn
+            .prepare_cached("SELECT mac FROM content_mac WHERE folder = ?1 AND content = ?2")
+            .map_err(db)?
+            .query_row(
+                params![folder.as_bytes().as_slice(), content.0.as_slice()],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(db)?;
+        row.map(|b| blob32(&b)).transpose()
+    }
+
+    fn put_content_macs(
+        &mut self,
+        folder: &FolderId,
+        macs: &[(ContentKey, [u8; 32])],
+    ) -> Result<(), StoreError> {
+        if macs.is_empty() {
+            return Ok(());
+        }
+        self.space.ensure(macs.len().saturating_mul(96))?;
+        let f = folder.as_bytes().as_slice();
+        let tx = self.conn.transaction().map_err(db)?;
+        {
+            let mut put = tx
+                .prepare_cached(
+                    "INSERT OR REPLACE INTO content_mac (folder, content, mac) VALUES (?1, ?2, ?3)",
+                )
+                .map_err(db)?;
+            for (content, mac) in macs {
+                put.execute(params![f, content.0.as_slice(), mac.as_slice()])
+                    .map_err(db)?;
+            }
+        }
+        tx.commit().map_err(db)
+    }
+
+    fn clear_content_macs(&mut self) -> Result<(), StoreError> {
+        self.conn
+            .execute("DELETE FROM content_mac", [])
+            .map_err(db)?;
+        Ok(())
     }
 
     fn account_value(&self, key: &str) -> Result<Option<Vec<u8>>, StoreError> {
@@ -1271,6 +1355,160 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         conn.pragma_update(None, "user_version", 99).unwrap();
         assert!(SqliteStore::init(conn).is_err());
+    }
+
+    /// Writes an index file as an app of schema version 1 left it: its tables, one row of a
+    /// tree, a chunk list and an account value, in rollback journal mode.
+    fn write_v1_index(path: &Path) {
+        let conn = Connection::open(path).unwrap();
+        conn.execute_batch(SCHEMA_V1).unwrap();
+        conn.execute(
+            "INSERT INTO folders (folder, meta) VALUES (?1, ?2)",
+            params![[1u8; 16].as_slice(), b"{}".as_slice()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO nodes (folder, tree, item, parent, name, kind, size, mtime, exec, content,
+             conflict_of) VALUES (?1, 1, ?2, ?3, 'Plan.md', 1, 5, 7, 0, ?4, NULL)",
+            params![
+                [1u8; 16].as_slice(),
+                [2u8; 16].as_slice(),
+                [0u8; 16].as_slice(),
+                [3u8; 32].as_slice()
+            ],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO chunks (folder, content, generation, chunks) VALUES (?1, ?2, 1, ?3)",
+            params![
+                [1u8; 16].as_slice(),
+                [3u8; 32].as_slice(),
+                [4u8; 32].as_slice()
+            ],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO account (key, value) VALUES ('account', x'7b7d')",
+            [],
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 1).unwrap();
+    }
+
+    fn tables(store: &SqliteStore) -> Vec<String> {
+        let mut stmt = store
+            .conn
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+            .unwrap();
+        stmt.query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    }
+
+    /// A real index file of schema version 1 opens as version 2 with the content MAC table,
+    /// every row it held still there, and opens again unchanged: the migration only adds.
+    #[test]
+    fn a_version_one_index_file_gains_the_content_mac_table_and_keeps_its_rows() {
+        let dir = crate::scratch::ScratchDir::new("index-v1-content-mac");
+        let path = dir.join("index.sqlite3");
+        write_v1_index(&path);
+        let folder = FolderId::from_bytes([1; 16]);
+        let content = ContentKey([3; 32]);
+        for _ in 0..2 {
+            let mut store = SqliteStore::open(&path).unwrap();
+            let version: i64 = store
+                .conn
+                .pragma_query_value(None, "user_version", |r| r.get(0))
+                .unwrap();
+            assert_eq!(version, SCHEMA_VERSION);
+            assert!(tables(&store).contains(&"content_mac".to_owned()));
+            let loaded = store.load_folder(&folder).unwrap().unwrap();
+            assert_eq!(loaded.synced.len(), 1);
+            assert_eq!(loaded.synced[0].1.name, "Plan.md");
+            assert_eq!(
+                store.chunk_list(&folder, &content).unwrap().unwrap().chunks,
+                vec![ObjectId::from_bytes([4; 32])]
+            );
+            assert_eq!(store.account_value("account").unwrap().unwrap(), b"{}");
+            if store.content_mac(&folder, &content).unwrap().is_none() {
+                store
+                    .put_content_macs(&folder, &[(content, [8; 32])])
+                    .unwrap();
+            }
+            assert_eq!(store.content_mac(&folder, &content).unwrap(), Some([8; 32]));
+        }
+    }
+
+    /// An index of version 2 without the table (every index before this change, the owner's
+    /// included) gains it the same way, its version unchanged.
+    #[test]
+    fn a_version_two_index_without_the_table_gains_it() {
+        let dir = crate::scratch::ScratchDir::new("index-v2-content-mac");
+        let path = dir.join("index.sqlite3");
+        write_v1_index(&path);
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE committed (folder BLOB NOT NULL, content BLOB NOT NULL,
+                 PRIMARY KEY (folder, content)) WITHOUT ROWID;",
+            )
+            .unwrap();
+            conn.pragma_update(None, "user_version", 2).unwrap();
+        }
+        let store = SqliteStore::open(&path).unwrap();
+        assert!(tables(&store).contains(&"content_mac".to_owned()));
+        assert!(store
+            .load_folder(&FolderId::from_bytes([1; 16]))
+            .unwrap()
+            .is_some());
+    }
+
+    /// An index of a newer schema is refused and left byte for byte as it was: not even the
+    /// journal mode is written.
+    #[test]
+    fn a_newer_index_file_is_refused_untouched() {
+        let dir = crate::scratch::ScratchDir::new("index-newer-untouched");
+        let path = dir.join("index.sqlite3");
+        write_v1_index(&path);
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.pragma_update(None, "user_version", SCHEMA_VERSION + 1)
+                .unwrap();
+        }
+        let before = std::fs::read(&path).unwrap();
+        let refused = SqliteStore::open(&path).unwrap_err();
+        assert!(refused.to_string().contains("schema version"));
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        let mut wal = path.as_os_str().to_owned();
+        wal.push("-wal");
+        assert!(!Path::new(&wal).exists());
+    }
+
+    /// Content MACs go with the contents no tree references (the pruning of the other content
+    /// rows), with their folder, and all at once when the key changed; other folders keep theirs.
+    #[test]
+    fn content_macs_go_with_their_content_rows() {
+        let dir = crate::scratch::ScratchDir::new("index-content-mac-prune");
+        let mut store = SqliteStore::open(&dir.join("index.sqlite3")).unwrap();
+        let (a, b) = (FolderId::from_bytes([1; 16]), FolderId::from_bytes([2; 16]));
+        let (kept, gone) = (ContentKey([1; 32]), ContentKey([2; 32]));
+        for folder in [a, b] {
+            store
+                .put_content_macs(&folder, &[(kept, [1; 32]), (gone, [2; 32])])
+                .unwrap();
+        }
+        store
+            .retain_cache(&a, &std::collections::BTreeSet::new(), &[kept].into())
+            .unwrap();
+        assert_eq!(store.content_mac(&a, &kept).unwrap(), Some([1; 32]));
+        assert_eq!(store.content_mac(&a, &gone).unwrap(), None);
+        assert_eq!(store.content_mac(&b, &gone).unwrap(), Some([2; 32]));
+        store.delete_folder(&b).unwrap();
+        assert_eq!(store.content_mac(&b, &kept).unwrap(), None);
+        assert_eq!(store.content_mac(&a, &kept).unwrap(), Some([1; 32]));
+        store.clear_content_macs().unwrap();
+        assert_eq!(store.content_mac(&a, &kept).unwrap(), None);
     }
 
     #[test]

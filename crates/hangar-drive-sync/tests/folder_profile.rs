@@ -1626,3 +1626,69 @@ fn a_recovery_removing_the_writer_replaces_its_list_whatever_the_format() {
     assert!(snapshot.account.is_some());
     assert!(snapshot.folders.is_empty() && snapshot.remote_folders.is_empty());
 }
+
+// The engine's service of the local contract's `items/status` (ADR 0003, section 8): the notes
+// folder answers `synced` only for the note's hash, a waiting change is `paused` while the person
+// paused, an unknown folder is refused, and an engine opened again answers before its first
+// round with the key of the keychain.
+#[test]
+fn the_engine_answers_the_item_status_of_the_notes_folder() {
+    use hangar_drive_sync::api::PauseDuration;
+    use hangar_drive_sync::item_status::{
+        Direction, ItemQuery, ItemState, ItemStatusError, PauseReason,
+    };
+    use sha2::{Digest, Sha256};
+
+    let ask = |engine: &EngineCore, data: &[u8]| {
+        let sha256 = Sha256::digest(data)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let items = [ItemQuery {
+            path: "general/Plan.md".into(),
+            sha256,
+        }];
+        let mut out = engine.items_status(&NOTES, &items).unwrap();
+        assert_eq!(out.len(), 1);
+        out.remove(0).state
+    };
+    let world = World::new();
+    let (mut a, docs) = laptop_with_notes(&world);
+    write_note(&world, "mem:/a/Notes", "Plan.md");
+    world.rounds(&mut [&mut a.engine], 3);
+    assert_eq!(ask(&a.engine, b"marker"), ItemState::Synced);
+    assert_eq!(
+        ask(&a.engine, b"another version"),
+        ItemState::Pending { direction: None }
+    );
+    assert_eq!(
+        a.engine
+            .items_status(&FolderId::from_bytes([0x99; 16]), &[])
+            .unwrap_err(),
+        ItemStatusError::UnknownFolder
+    );
+    assert!(a.engine.items_status(&docs, &[]).unwrap().is_empty());
+
+    // An engine opened again on the same keychain and index, before any round.
+    let again = world.device(1, &a.keys, &a.store);
+    assert_eq!(ask(&again, b"marker"), ItemState::Synced);
+    drop(again);
+
+    a.engine.pause(PauseDuration::Manual, None).unwrap();
+    assert_eq!(ask(&a.engine, b"marker"), ItemState::Synced);
+    {
+        let disks = world.disks.borrow();
+        let fs = &disks[Path::new("mem:/a/Notes")];
+        assert!(fs.user_write(
+            &["general".to_owned(), "Plan.md".to_owned()],
+            b"marker edited"
+        ));
+    }
+    assert_eq!(
+        ask(&a.engine, b"marker edited"),
+        ItemState::Paused {
+            reason: PauseReason::Paused,
+            direction: Direction::Up
+        }
+    );
+}

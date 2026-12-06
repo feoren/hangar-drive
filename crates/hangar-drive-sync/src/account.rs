@@ -58,11 +58,15 @@ fn epoch_key_name(epoch: Epoch) -> String {
 /// between leaves a secret the stored log does not know of.
 const FORGET_MARGIN: u32 = 8;
 
-/// Deletes this device's secrets from the keychain (security review L1): the device identity
-/// and the epoch secrets 1 to `newest`. Every key is tried, so one failure does not keep the
+/// Deletes this device's secrets from the keychain (security review L1): the device identity,
+/// the epoch secrets 1 to `newest` and the local key of the content MACs
+/// ([`crate::content_mac::KEY_LOCAL_MAC`]). Every key is tried, so one failure does not keep the
 /// others; the first failure is returned.
 pub fn forget_secrets(keychain: &mut dyn Keychain, newest: u32) -> Result<(), SyncError> {
     let mut first = keychain.delete(KEY_IDENTITY).err();
+    if let Err(e) = keychain.delete(crate::content_mac::KEY_LOCAL_MAC) {
+        first.get_or_insert(e);
+    }
     for epoch in 1..=newest {
         if let Err(e) = keychain.delete(&epoch_key_name(Epoch(epoch))) {
             first.get_or_insert(e);
@@ -2162,6 +2166,20 @@ fn next_record_version(held: Option<u64>) -> Result<u64, SyncError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Forgetting the device also deletes `k_local` of the content MACs (ADR 0003, section 8):
+    /// no key of this device stays in the keychain.
+    #[test]
+    fn forgetting_the_secrets_deletes_the_local_mac_key() {
+        let mut keychain = crate::memory::MemKeychain::default();
+        keychain.store(KEY_IDENTITY, &[1; 32]).unwrap();
+        keychain.store(&epoch_key_name(Epoch(1)), &[2; 32]).unwrap();
+        keychain
+            .store(crate::content_mac::KEY_LOCAL_MAC, &[3; 32])
+            .unwrap();
+        forget_secrets(&mut keychain, 1).unwrap();
+        assert_eq!(keychain.keys(), Vec::<String>::new());
+    }
 
     // Follow-up review LOW 2: only a record that does not open counts as unreadable; the replay
     // guard, a version the server named wrongly, a record ahead of the log, an unknown epoch and
