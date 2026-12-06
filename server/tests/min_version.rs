@@ -90,3 +90,23 @@ async fn without_a_minimum_every_version_is_served() {
         .await;
     assert_eq!(reply.status, 200);
 }
+
+#[tokio::test]
+async fn the_health_check_tells_the_minimum_so_an_app_can_gate_records_old_apps_cannot_read() {
+    let server = TestServer::with(
+        "min-version-health",
+        Options {
+            configure: Some(minimum_0_2_0),
+            ..Options::default()
+        },
+    )
+    .await;
+    let reply = Client::new(server.addr).get(HEALTH_PATH).await;
+    let info: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    assert_eq!(info["min_client_version"], "0.2.0");
+    // Without the setting the field is left out.
+    let plain = TestServer::start("min-version-health-off").await;
+    let reply = Client::new(plain.addr).get(HEALTH_PATH).await;
+    let info: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    assert!(info.get("min_client_version").is_none(), "{info}");
+}

@@ -81,6 +81,15 @@ pub enum SyncError {
     /// A stored value does not decode.
     #[error("stored state is invalid: {0}")]
     Corrupt(String),
+    /// The server's minimum app version does not cover folder profiles yet, so the notes folder
+    /// is not created (owner's decision of 2026-12-06): apps without profiles would stop their
+    /// sync on it.
+    #[error("the server still admits apps that do not know folder profiles")]
+    ServerMinimumTooLow,
+    /// The server's minimum app version could not be read (the health check failed), so it is
+    /// not known whether the notes folder may be created.
+    #[error("the server's minimum app version could not be read")]
+    ServerMinimumUnknown,
     /// The engine thread is gone.
     #[error("the sync engine stopped")]
     Stopped,

@@ -671,6 +671,15 @@ impl NetError {
 /// The server API of `hangar-drive-protocol::api`, one method per call. The session (token,
 /// renewal by a new proof) is the implementation's concern.
 pub trait ServerApi {
+    /// The operator's minimum app version from the health check; `None` when none is set or the
+    /// server does not tell (an older server). The default is `None`, the answer that keeps an
+    /// app from writing records older apps cannot read.
+    fn minimum_client_version(
+        &mut self,
+    ) -> Result<Option<hangar_drive_protocol::version::AppVersion>, NetError> {
+        Ok(None)
+    }
+
     /// `POST /accounts`.
     fn create_account(
         &mut self,

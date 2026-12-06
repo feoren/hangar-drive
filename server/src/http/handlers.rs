@@ -136,8 +136,8 @@ fn folder_of(params: &PathParams) -> ApiResult<FolderId> {
     params.get("folder", |v| FolderId::from_hex(v).ok())
 }
 
-pub async fn health() -> Json<ServerInfo> {
-    Json(ServerInfo::new(crate::VERSION))
+pub async fn health(State(app): State<AppState>) -> Json<ServerInfo> {
+    Json(ServerInfo::new(crate::VERSION).with_min_client_version(app.min_client_version))
 }
 
 pub async fn create_account(

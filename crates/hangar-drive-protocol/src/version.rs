@@ -15,6 +15,12 @@ use std::fmt;
 /// The product token of the `User-Agent` every app sends: `hangar-drive/X.Y.Z`.
 pub const USER_AGENT_PRODUCT: &str = "hangar-drive";
 
+/// The first release that knows folder profiles (ADR 0003, section 6). Earlier releases stop the
+/// whole sync on a folder list of version 2, and a lone old device could replace the account's
+/// folder list. An app creates the notes folder only once the operator's minimum app version is
+/// at least this (owner's decision of 2026-12-06).
+pub const FIRST_FOLDER_PROFILE_VERSION: AppVersion = AppVersion::new(0, 2, 3);
+
 /// A release version `X.Y.Z`, compared part by part.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AppVersion {

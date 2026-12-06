@@ -1105,6 +1105,16 @@ pub fn parse_sse(
 }
 
 impl ServerApi for HttpServer {
+    fn minimum_client_version(
+        &mut self,
+    ) -> Result<Option<hangar_drive_protocol::version::AppVersion>, NetError> {
+        let info = self.check_health()?;
+        Ok(info
+            .min_client_version
+            .as_deref()
+            .and_then(hangar_drive_protocol::version::AppVersion::parse))
+    }
+
     fn create_account(
         &mut self,
         request: &CreateAccountRequest,

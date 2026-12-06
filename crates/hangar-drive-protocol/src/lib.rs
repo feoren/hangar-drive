@@ -49,6 +49,12 @@ pub struct ServerInfo {
     pub version: String,
     /// The [`PROTOCOL_VERSION`] the server speaks.
     pub protocol_version: u16,
+    /// The operator's minimum app version (`X.Y.Z`, `HANGAR_DRIVE_MIN_CLIENT_VERSION`), left out
+    /// when none is set. An app reads it to know which apps are still admitted before it writes
+    /// a record older apps cannot read (the notes folder profile, ADR 0003). Older servers do
+    /// not send it, which an app reads as "no minimum".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_client_version: Option<String>,
 }
 
 impl ServerInfo {
@@ -58,7 +64,14 @@ impl ServerInfo {
         Self {
             version: version.into(),
             protocol_version: PROTOCOL_VERSION,
+            min_client_version: None,
         }
+    }
+
+    /// The same info with the operator's minimum app version.
+    pub fn with_min_client_version(mut self, minimum: Option<version::AppVersion>) -> Self {
+        self.min_client_version = minimum.map(|v| v.to_string());
+        self
     }
 }
 
@@ -104,6 +117,19 @@ mod tests {
     fn rejects_a_reply_without_protocol_version() {
         let result = serde_json::from_str::<ServerInfo>(r#"{ "version": "0.1.0" }"#);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn the_minimum_version_is_optional_on_the_wire() {
+        let with = ServerInfo::new("0.2.3")
+            .with_min_client_version(Some(version::AppVersion::new(0, 2, 3)));
+        let json = serde_json::to_value(&with).unwrap();
+        assert_eq!(json["min_client_version"], "0.2.3");
+        let old: ServerInfo =
+            serde_json::from_str(r#"{ "version": "0.2.2", "protocol_version": 1 }"#).unwrap();
+        assert_eq!(old.min_client_version, None);
+        let without = serde_json::to_value(ServerInfo::new("0.2.3")).unwrap();
+        assert!(without.get("min_client_version").is_none());
     }
 
     #[test]

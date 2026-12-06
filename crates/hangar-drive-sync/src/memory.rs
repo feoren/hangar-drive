@@ -1602,6 +1602,10 @@ pub struct ServerState {
     /// While set, every call is refused with this code before anything else, as the real
     /// server refuses an app below its minimum version (`client_outdated`).
     pub refuse_all: Option<ErrorCode>,
+    /// The operator's minimum app version the health check reports; `None`: the server sets none.
+    pub minimum_client_version: Option<hangar_drive_protocol::version::AppVersion>,
+    /// While set, the health check fails (the server does not answer it).
+    pub health_fails: bool,
     /// The server time it stamps on accepted calls and reports in the delta pull (`None`: no
     /// time, like a commit whose time expired).
     pub server_time_ms: Option<u64>,
@@ -1844,6 +1848,8 @@ impl ServerState {
             presented_pin: None,
             refuse_removed: false,
             refuse_all: None,
+            minimum_client_version: None,
+            health_fails: false,
             server_time_ms: None,
             server: ServerId::from_bytes([0x5e; 16]),
             account: None,
@@ -2149,6 +2155,16 @@ fn refuse(code: ErrorCode) -> NetError {
 }
 
 impl ServerApi for MemServer {
+    fn minimum_client_version(
+        &mut self,
+    ) -> Result<Option<hangar_drive_protocol::version::AppVersion>, NetError> {
+        let s = self.shared.borrow();
+        if s.health_fails || !s.online {
+            return Err(NetError::Unreachable);
+        }
+        Ok(s.minimum_client_version)
+    }
+
     fn create_account(
         &mut self,
         request: &CreateAccountRequest,
