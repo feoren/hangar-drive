@@ -142,6 +142,10 @@ struct Persisted {
     /// of the recovery's removals (`Account::take_recovered_rings`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     rings_recovered: bool,
+    /// Folders whose key ring on the server is in a format only a newer app reads
+    /// (`Account::needs_newer_app`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    newer_rings: Vec<FolderId>,
 }
 
 /// What a refresh found besides the account state itself.
@@ -268,6 +272,21 @@ pub struct Account {
     /// barriers of the recovery's removals (`Account::take_recovered_rings`). Stored with the
     /// account, so an end of the app before the barriers does not lose them.
     rings_recovered: bool,
+    /// Folders whose key ring on the server is in a format only a newer app reads (a folder
+    /// profile this build predates): the folder is held until the app is updated
+    /// (`Account::needs_newer_app`). Not the recovery's `unreadable`: the ring opens and is
+    /// signed by a current device, only its format is unknown, so no leniency and no barriers
+    /// of a recovery follow from it. Stored with the account: the feed cursor has moved past
+    /// the newer ring and the ring this device held before is stored too, so after a restart
+    /// the folder would otherwise run again with that older ring.
+    newer_rings: std::collections::BTreeSet<FolderId>,
+    /// The held rings are read again at the first refresh after the account was loaded, which
+    /// is where an updated app finds them readable (not stored).
+    recheck_newer_rings: bool,
+    /// Folders whose held ring opened in this run: a barrier left for them while they were
+    /// held is due now (`Account::take_opened_newer_rings`; not stored, as at the next start
+    /// the folder opens without the hold and takes its barrier then).
+    opened_newer_rings: Vec<FolderId>,
 }
 
 impl std::fmt::Debug for Account {
@@ -354,6 +373,9 @@ impl Account {
             unreadable: std::collections::BTreeSet::new(),
             folder_list_replaced: false,
             rings_recovered: false,
+            newer_rings: std::collections::BTreeSet::new(),
+            recheck_newer_rings: false,
+            opened_newer_rings: Vec::new(),
         };
         me.save(store)?;
         Ok(me)
@@ -523,6 +545,9 @@ impl Account {
             unreadable: std::collections::BTreeSet::new(),
             folder_list_replaced: false,
             rings_recovered: false,
+            newer_rings: std::collections::BTreeSet::new(),
+            recheck_newer_rings: false,
+            opened_newer_rings: Vec::new(),
         };
         match me.finish_join(server, keychain, store, anchors, entropy) {
             Ok(()) => Ok(me),
@@ -719,6 +744,30 @@ impl Account {
             .collect()
     }
 
+    /// Whether `folder` is held until the app is updated: its key ring on the server is in a
+    /// format only a newer app reads. Nothing is written to it meanwhile, neither files nor a
+    /// barrier nor a re-sealed ring, even when this device still holds the ring it read before:
+    /// the newer ring may carry generations that one lacks, and a re-sealed older ring would
+    /// replace the newer app's.
+    pub fn needs_newer_app(&self, folder: &FolderId) -> bool {
+        self.newer_rings.contains(folder)
+    }
+
+    /// The folders of the list held until the app is updated ([`Self::needs_newer_app`]), with
+    /// their names.
+    pub fn folders_needing_update(&self) -> Vec<FolderEntry> {
+        self.folders()
+            .into_iter()
+            .filter(|f| self.newer_rings.contains(&f.folder))
+            .collect()
+    }
+
+    /// The folders whose held ring opened since the last call: the barriers a device removal
+    /// left for them while they were held are due now. Clears the list.
+    pub fn take_opened_newer_rings(&mut self) -> Vec<FolderId> {
+        std::mem::take(&mut self.opened_newer_rings)
+    }
+
     /// Whether the folder list could not be read at the join after the own recovery: written
     /// anew empty, or still unreadable.
     pub fn folder_list_unreadable(&self) -> bool {
@@ -792,6 +841,9 @@ impl Account {
             unreadable: p.unreadable.iter().copied().collect(),
             folder_list_replaced: p.folder_list_replaced,
             rings_recovered: p.rings_recovered,
+            recheck_newer_rings: !p.newer_rings.is_empty(),
+            newer_rings: p.newer_rings.iter().copied().collect(),
+            opened_newer_rings: Vec::new(),
         };
         for record in p.records {
             // Records were verified when they were accepted; a record that no longer opens (its
@@ -837,6 +889,7 @@ impl Account {
             unreadable: self.unreadable.iter().copied().collect(),
             folder_list_replaced: self.folder_list_replaced,
             rings_recovered: self.rings_recovered,
+            newer_rings: self.newer_rings.iter().copied().collect(),
         };
         let bytes = serde_json::to_vec(&p).map_err(|e| SyncError::Corrupt(e.to_string()))?;
         store.put_account_value(STORE_KEY, &bytes)?;
@@ -946,6 +999,11 @@ impl Account {
         folder: &FolderId,
         chain_generation: Option<Generation>,
     ) -> Result<FolderCrypto, SyncError> {
+        if self.needs_newer_app(folder) {
+            return Err(SyncError::NotSetUp(
+                "the folder's key ring needs a newer app",
+            ));
+        }
         let ring = self
             .rings
             .get(folder)
@@ -1152,6 +1210,30 @@ impl Account {
         self.open_fetched(server, keychain, key, &response, lenient)
     }
 
+    /// [`Self::fetch_record`] for a refresh: a folder's key ring in a format only a newer app
+    /// reads (a folder profile this build predates) holds its own folder until the app is
+    /// updated ([`Self::needs_newer_app`]), while every other folder goes on. The join after a
+    /// recovery takes such a ring as unreadable instead (`unreadable`), as its folder then
+    /// also needs the barriers of the recovery once it opens.
+    fn fetch_record_or_newer_ring(
+        &mut self,
+        server: &mut dyn ServerApi,
+        keychain: &mut dyn Keychain,
+        key: &RecordKey,
+    ) -> Result<bool, SyncError> {
+        match self.fetch_record(server, keychain, key) {
+            Err(SyncError::FolderKeys(
+                hangar_drive_crypto::folder_keys::FolderKeysError::Version(_),
+            )) if key.kind == RecordKind::FolderKeys => {
+                if let Some(folder) = key.folder {
+                    self.newer_rings.insert(folder);
+                }
+                Ok(false)
+            }
+            other => other,
+        }
+    }
+
     /// Takes a fetched record: its epoch secret, then the record itself. `lenient`: a record
     /// this device cannot read counts as missing (`unreadable`).
     fn open_fetched(
@@ -1165,7 +1247,7 @@ impl Account {
         if let Some(header) = record_header(response.data.as_bytes()) {
             match self.ensure_secret(server, keychain, header.epoch) {
                 Ok(()) => {}
-                Err(error) if lenient && unreadable(&error) => {
+                Err(error) if lenient && unreadable(key, &error) => {
                     self.skipped.insert(*key, response.version);
                     return Ok(false);
                 }
@@ -1178,9 +1260,15 @@ impl Account {
                 if opened && self.unreadable.remove(key) && key.kind == RecordKind::FolderKeys {
                     self.rings_recovered = true;
                 }
+                // A held ring that reads now, in whatever outcome: the format is known again.
+                if let Some(folder) = key.folder.filter(|_| key.kind == RecordKind::FolderKeys) {
+                    if self.newer_rings.remove(&folder) {
+                        self.opened_newer_rings.push(folder);
+                    }
+                }
                 Ok(opened)
             }
-            Err(error) if lenient && unreadable(&error) => {
+            Err(error) if lenient && unreadable(key, &error) => {
                 self.skipped.insert(*key, response.version);
                 Ok(false)
             }
@@ -1258,10 +1346,20 @@ impl Account {
             });
             records.push(device_names_key());
         }
+        // A held ring is read again where an updated app may read it: at the first refresh
+        // after the start, and whenever every ring is read again. A changed one comes with the
+        // feed anyway.
+        if std::mem::take(&mut self.recheck_newer_rings) || self.feed_cursor == 0 || out.log_changed
+        {
+            records.extend(self.newer_rings.iter().map(|folder| RecordKey {
+                kind: RecordKind::FolderKeys,
+                folder: Some(*folder),
+            }));
+        }
         records.sort();
         records.dedup();
         for key in &records {
-            let changed = self.fetch_record(server, keychain, key)?;
+            let changed = self.fetch_record_or_newer_ring(server, keychain, key)?;
             if changed && key.kind == RecordKind::Folders {
                 out.folders_changed = true;
             }
@@ -1278,7 +1376,7 @@ impl Account {
                 kind: RecordKind::FolderKeys,
                 folder: Some(folder),
             };
-            self.fetch_record(server, keychain, &key)?;
+            self.fetch_record_or_newer_ring(server, keychain, &key)?;
         }
         // A folder that left the list takes its unreadable ring along.
         if self.folders.is_some() {
@@ -1467,7 +1565,7 @@ impl Account {
         self.save(store)
     }
 
-    /// Creates a folder: its key ring with generation 1 and the folder list with it.
+    /// Creates a plain folder: its key ring with generation 1 and the folder list with it.
     pub fn create_folder(
         &mut self,
         server: &mut dyn ServerApi,
@@ -1476,8 +1574,23 @@ impl Account {
         name: &str,
         entropy: &mut dyn Entropy,
     ) -> Result<(), SyncError> {
+        self.create_folder_with_profile(server, store, folder, name, 0, entropy)
+    }
+
+    /// Creates a folder of profile number `profile` (ADR 0003, section 6): the number goes into
+    /// its signed key ring, where it stays for good, and is mirrored in the folder list.
+    pub fn create_folder_with_profile(
+        &mut self,
+        server: &mut dyn ServerApi,
+        store: &mut dyn Store,
+        folder: FolderId,
+        name: &str,
+        profile: u16,
+        entropy: &mut dyn Entropy,
+    ) -> Result<(), SyncError> {
         let head = self.log_head()?;
-        let ring = FolderKeyRing::new(folder, head.index, &mut DynEntropy(entropy))?;
+        let ring =
+            FolderKeyRing::with_profile(folder, profile, head.index, &mut DynEntropy(entropy))?;
         let cipher = self.cipher()?;
         let data = seal_ring(
             &cipher,
@@ -1498,6 +1611,7 @@ impl Account {
         entries.push(FolderEntry {
             folder,
             name: name.to_owned(),
+            profile,
         });
         self.put_folder_list(server, FolderList::new(entries)?, entropy)?;
         self.save(store)
@@ -1547,10 +1661,13 @@ impl Account {
         // A version at the top cannot take one more: sealed one below, the server refuses it
         // and the record goes out at the server's version plus one (below).
         let below_top = |v: u64| v.min(u64::MAX - 1);
+        // A held folder's ring is left as the newer app wrote it: re-sealing the older one this
+        // device holds would replace it. The newer app's devices re-seal it.
         let mut rings: Vec<(FolderKeyRing, u64)> = self
             .rings
-            .values()
-            .map(|r| (r.ring.clone(), below_top(r.version)))
+            .iter()
+            .filter(|(folder, _)| !self.newer_rings.contains(folder))
+            .map(|(_, r)| (r.ring.clone(), below_top(r.version)))
             .collect();
         let folders = self
             .folders
@@ -1770,17 +1887,23 @@ impl Account {
     /// made before the log's last removal (N1: any current device then completes the step).
     pub fn reseal_due(&self) -> bool {
         let removal = self.state.last_removal_index();
+        // A held folder's ring is not this device's to re-seal (`reseal_after_removal`).
+        let held = |key: &RecordKey| {
+            key.kind == RecordKind::FolderKeys
+                && key.folder.is_some_and(|f| self.newer_rings.contains(&f))
+        };
         removal > 0
             && !self.state.rotation_due()
             && (self
                 .rings
-                .values()
-                .any(|r| r.ring.newest_created_at() < removal)
+                .iter()
+                .filter(|(folder, _)| !self.newer_rings.contains(folder))
+                .any(|(_, r)| r.ring.newest_created_at() < removal)
                 // An account without folders has no ring, yet its device names (and folder
                 // list) were sealed before the removal and must move to the new epoch too:
                 // otherwise a device added later finds a record under an epoch it never got.
-                || self.records.values().any(|(_, data)| {
-                    record_header(data).is_some_and(|h| h.head.index < removal)
+                || self.records.iter().any(|(key, (_, data))| {
+                    !held(key) && record_header(data).is_some_and(|h| h.head.index < removal)
                 }))
     }
 }
@@ -1838,7 +1961,15 @@ const SECRET_MISSING: &str = "the record's epoch secret is missing";
 /// index, and above all the replay guard (follow-up review LOW 2: a rolled back record is never
 /// "unreadable"), a version the server named wrongly, a record ahead of the log, and the checks
 /// on what an opened record holds.
-fn unreadable(error: &SyncError) -> bool {
+///
+/// A format version this build does not know counts only for a folder's key ring, which is
+/// never written anew and stops only its folder. The folder list and the device names of a
+/// newer format stop the join instead, until this device runs an app that reads them. A lone
+/// device only meets them when their writer is still a device of the account; a record whose
+/// writer the recovery removed fails on its sender before its format is read and is replaced
+/// as any record of a removed writer (`replace_unreadable`). Old builds are kept away from a
+/// newer format by the operator's minimum app version, not here.
+fn unreadable(key: &RecordKey, error: &SyncError) -> bool {
     use hangar_drive_crypto::folder_keys::FolderKeysError as K;
     use hangar_drive_crypto::record::OpenError as O;
     match error {
@@ -1846,7 +1977,8 @@ fn unreadable(error: &SyncError) -> bool {
         SyncError::Wrap(_) => true,
         SyncError::NotSetUp(what) => *what == SECRET_MISSING,
         SyncError::Corrupt(what) => what == "record header",
-        SyncError::FolderKeys(K::Malformed | K::Version(_) | K::Key(_)) => true,
+        SyncError::FolderKeys(K::Version(_)) => key.kind == RecordKind::FolderKeys,
+        SyncError::FolderKeys(K::Malformed | K::Key(_)) => true,
         SyncError::FolderKeys(K::Open(open)) => {
             !matches!(open, O::VersionMismatch | O::AheadOfLog { .. })
         }
@@ -1883,8 +2015,16 @@ mod tests {
             SyncError::Wrap(hangar_drive_crypto::epoch::WrapError::Open),
             SyncError::Net(not_found),
         ] {
-            assert!(unreadable(&yes), "{yes:?}");
+            for key in [ring_key(), folders_key(), device_names_key()] {
+                assert!(unreadable(&key, &yes), "{yes:?} {key:?}");
+            }
         }
+        // A newer format: only a ring counts as unreadable, never the folder list or the device
+        // names, which a lone device would otherwise replace with empty ones after a recovery.
+        let newer = SyncError::FolderKeys(K::Version(3));
+        assert!(unreadable(&ring_key(), &newer));
+        assert!(!unreadable(&folders_key(), &newer));
+        assert!(!unreadable(&device_names_key(), &newer));
         for no in [
             SyncError::Guard(GuardError::Replay {
                 got: 1,
@@ -1898,7 +2038,16 @@ mod tests {
             SyncError::Corrupt("device identity".into()),
             SyncError::Net(crate::ports::NetError::Unreachable),
         ] {
-            assert!(!unreadable(&no), "{no:?}");
+            for key in [ring_key(), folders_key(), device_names_key()] {
+                assert!(!unreadable(&key, &no), "{no:?} {key:?}");
+            }
+        }
+    }
+
+    fn ring_key() -> RecordKey {
+        RecordKey {
+            kind: RecordKind::FolderKeys,
+            folder: Some(FolderId::from_bytes([7; 16])),
         }
     }
 

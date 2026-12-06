@@ -971,6 +971,11 @@ impl EngineCore {
         let (Some(account), Some(server)) = (self.account.as_mut(), self.server.as_mut()) else {
             return;
         };
+        // Held for a newer app: the barrier waits until the ring reads
+        // ([`Self::after_newer_rings_opened`]).
+        if account.needs_newer_app(&id) {
+            return;
+        }
         let Some(f) = self.folders.get_mut(&id) else {
             return;
         };
@@ -1129,6 +1134,7 @@ impl EngineCore {
             }
         }
         self.after_recovery_join();
+        self.after_newer_rings_opened();
         self.poll_joining();
         let snapshot = self.snapshot();
         if self.last_snapshot.as_ref() != Some(&snapshot) {
@@ -1207,6 +1213,20 @@ impl EngineCore {
             if let Err(e) = self.write_own_name_if_missing() {
                 self.note_net(&e);
             }
+        }
+    }
+
+    /// Folders whose key ring only a newer app read until now and that read in this run: the
+    /// barriers a device removal left for them meanwhile are written now. A failure leaves the
+    /// folder on the removal job's list, and its next opening tries again (as for any barrier
+    /// left for later).
+    fn after_newer_rings_opened(&mut self) {
+        let opened = match self.account.as_mut() {
+            Some(account) => account.take_opened_newer_rings(),
+            None => return,
+        };
+        for id in opened {
+            self.write_later_barrier(id);
         }
     }
 
@@ -1921,12 +1941,25 @@ impl EngineCore {
             pending_files += sums.up + sums.down;
             bytes_left = bytes_left.saturating_add(sums.bytes_left);
             let held = Self::held_count(f);
+            // A ring only a newer app reads holds the folder whatever its own state says
+            // (`Account::needs_newer_app`); nothing of it is stored, so an update ends it.
+            let for_update = self.account.as_ref().is_some_and(|a| a.needs_newer_app(id));
             folders.push(Folder {
                 id: hex_id(id),
                 name: meta.name.clone(),
                 path: f.path.clone(),
-                status: Self::folder_status(f),
-                phase: Self::folder_phase(f),
+                status: if for_update {
+                    FolderStatus::Stopped {
+                        reason: StopReasonApi::Unknown,
+                    }
+                } else {
+                    Self::folder_status(f)
+                },
+                phase: if for_update {
+                    FolderPhase::Idle
+                } else {
+                    Self::folder_phase(f)
+                },
                 freeze_days: None,
                 not_synced_count: (meta.not_synced.len() as u64).saturating_add(held),
                 held_count: held,
@@ -2183,6 +2216,20 @@ impl EngineCore {
                     id: "foldersUnreadable".into(),
                     folders,
                     folder_list,
+                });
+            }
+        }
+        // Folders whose key ring only a newer app reads (`Account::needs_newer_app`).
+        if let Some(account) = &self.account {
+            let folders: Vec<String> = account
+                .folders_needing_update()
+                .into_iter()
+                .map(|f| f.name)
+                .collect();
+            if !folders.is_empty() {
+                warnings.push(Warning::FoldersNeedUpdate {
+                    id: "foldersNeedUpdate".into(),
+                    folders,
                 });
             }
         }
@@ -3875,6 +3922,23 @@ impl EngineCore {
         let (Some(account), Some(server)) = (self.account.as_mut(), self.server.as_mut()) else {
             return Err(SyncError::NotSetUp("no account"));
         };
+        account.refresh(
+            server.as_mut(),
+            &mut *self.ports.keychain,
+            &mut *self.ports.store,
+        )?;
+        // The list entry mirrors the ring, which keeps the profile the folder was created with.
+        // Without a ring this build reads there is nothing to mirror (guessing a plain folder
+        // would contradict the ring of a notes folder once it opens), so nothing is undone on
+        // the server either: the folder stays deleted and can be restored again later.
+        let profile = account
+            .ring(&id)
+            .filter(|_| !account.needs_newer_app(&id))
+            .map(|r| r.ring.profile());
+        let listed = account.folders().iter().any(|f| f.folder == id);
+        if !listed && profile.is_none() {
+            return Err(SyncError::NotSetUp("the folder's key ring is not readable"));
+        }
         match server.bring_back(&id) {
             Ok(()) => {}
             // The server answers so for a folder that is not retired (any more).
@@ -3894,9 +3958,12 @@ impl EngineCore {
         )?;
         let mut list = account.folders();
         if !list.iter().any(|f| f.folder == id) {
+            let profile =
+                profile.ok_or(SyncError::NotSetUp("the folder's key ring is not readable"))?;
             list.push(FolderEntry {
                 folder: id,
                 name: name.clone(),
+                profile,
             });
             account.put_folder_list(
                 server.as_mut(),
@@ -6192,6 +6259,17 @@ impl EngineCore {
         // a removed device's heads that no barrier covers stop it there once it opens again
         // (security review H1).
         let mut later: BTreeSet<FolderId> = self.unopened.keys().copied().collect();
+        // A folder whose ring only a newer app reads gets no barrier with the older ring this
+        // device may hold; it gets it once the ring reads ([`Self::after_newer_rings_opened`]).
+        // The removal of the device goes on for every other folder.
+        later.extend(
+            account
+                .folders()
+                .into_iter()
+                .map(|f| f.folder)
+                .chain(self.folders.keys().copied())
+                .filter(|f| account.needs_newer_app(f)),
+        );
         let elsewhere: Vec<FolderId> = account
             .folders()
             .into_iter()
@@ -6199,6 +6277,7 @@ impl EngineCore {
             .filter(|f| {
                 !self.folders.contains_key(f)
                     && !self.unopened.contains_key(f)
+                    && !later.contains(f)
                     && account.ring(f).is_some()
             })
             .collect();
@@ -6227,8 +6306,9 @@ impl EngineCore {
         let nowhere = crate::ports::NoLocalRoot;
         let mut list: Vec<(&mut FolderSync, &dyn FileSystem)> = self
             .folders
-            .values_mut()
-            .map(|f| (&mut f.sync, &*f.fs))
+            .iter_mut()
+            .filter(|(id, _)| !later.contains(id))
+            .map(|(_, f)| (&mut f.sync, &*f.fs))
             .collect();
         for f in detached.iter_mut() {
             list.push((f, &nowhere));

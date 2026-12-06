@@ -3623,6 +3623,11 @@ impl FolderSync {
             report.waiting_keys = true;
             return Ok(report);
         }
+        // A ring only a newer app reads: the folder waits for the update, with nothing scanned
+        // or pulled. The ring this device may still hold could lack the newer generations.
+        if cx.account.needs_newer_app(&self.folder) {
+            return Ok(report);
+        }
         self.refresh_ignore_rules(cx.fs, cx.clock.now_ms(), &cx.settings.global_ignore);
         let began = std::time::Instant::now();
         // A plan made in steps is finished before the next scan: a scan that changed the local

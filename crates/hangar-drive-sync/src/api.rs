@@ -540,6 +540,16 @@ pub enum Warning {
         /// The folder list could not be read.
         folder_list: bool,
     },
+    /// Folders whose key ring a newer version of the app wrote in a format this one does not
+    /// read (a folder profile it predates): each stays stopped, on this device, until the
+    /// app is updated ([`StopReasonApi::Unknown`] for the ones synced here); every other folder
+    /// syncs. Cannot be dismissed; it goes once the app reads the rings.
+    FoldersNeedUpdate {
+        /// Warning ID.
+        id: String,
+        /// The names of the folders held.
+        folders: Vec<String>,
+    },
     /// The server needs a newer app.
     UpdateRequired {
         /// Warning ID.

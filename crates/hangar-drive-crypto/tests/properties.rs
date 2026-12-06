@@ -225,10 +225,13 @@ fn ring() -> impl Strategy<Value = FolderKeyRing> {
         prop::collection::vec(0u64..5, 0..6),
         1u64..100,
         prop::collection::vec(any::<u8>(), 1..32),
+        // Mostly plain folders (version 1), also known and unknown profiles (version 2).
+        prop_oneof![3 => Just(0u16), 1 => any::<u16>()],
     )
-        .prop_map(|(steps, start, seed)| {
+        .prop_map(|(steps, start, seed, profile)| {
             let mut entropy = Seeded(seed, 0);
-            let mut ring = FolderKeyRing::new(FOLDER, start, &mut entropy).expect("a ring");
+            let mut ring =
+                FolderKeyRing::with_profile(FOLDER, profile, start, &mut entropy).expect("a ring");
             let mut at = start;
             for step in steps {
                 at += step;
@@ -244,12 +247,17 @@ fn display_name() -> impl Strategy<Value = String> {
 }
 
 fn folder_list() -> impl Strategy<Value = FolderList> {
-    prop::collection::btree_map(any::<[u8; 16]>(), display_name(), 0..6).prop_map(|map| {
+    let entry = (
+        display_name(),
+        prop_oneof![3 => Just(0u16), 1 => any::<u16>()],
+    );
+    prop::collection::btree_map(any::<[u8; 16]>(), entry, 0..6).prop_map(|map| {
         FolderList::new(
             map.into_iter()
-                .map(|(id, name)| FolderEntry {
+                .map(|(id, (name, profile))| FolderEntry {
                     folder: FolderId::from_bytes(id),
                     name,
+                    profile,
                 })
                 .collect(),
         )

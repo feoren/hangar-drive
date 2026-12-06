@@ -812,6 +812,23 @@ def compute():
     out["record.folders_sealed"] = seal_record(
         account_key, b"folders", b"", 1, FOLDERS_NONCE, many, sign_seed, rotate_hash
     ).hex()
+    # Folder profiles (ADR 0003, section 6): the same ring as version 2 with profile 1
+    # (hangar-note-1), and a list of version 2 mirroring a plain folder, a notes folder and a
+    # number no build knows yet.
+    out["record.ring_plaintext_profile"] = (
+        b"\x02" + FOLDER + u16(1) + u16(1) + u32(1) + u64(2) + FOLDER_KEY
+    ).hex()
+    profiled = sorted(
+        [
+            (counting(0x31, 16), "Hangar Note", 1),
+            (FOLDER, "Photos", 0),
+            (counting(0x33, 16), "Later", 513),
+        ]
+    )
+    listed = b"\x02" + u32(len(profiled))
+    for folder_id, name, profile in profiled:
+        listed += folder_id + field(name.encode()) + u16(profile)
+    out["record.folder_list_profiles"] = listed.hex()
     names = sorted([(DEVICE2, "Laptop"), (DEVICE, "Desktop")])
     name_list = b"\x01" + u32(len(names))
     for device_id, name in names:

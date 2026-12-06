@@ -393,6 +393,7 @@ fn compute() -> BTreeMap<String, String> {
     let list = FolderList::new(vec![FolderEntry {
         folder,
         name: "Photos".into(),
+        profile: 0,
     }])
     .unwrap();
     put("record.folder_list", hex(&list.encode().unwrap()));
@@ -400,14 +401,17 @@ fn compute() -> BTreeMap<String, String> {
         FolderEntry {
             folder: FolderId::from_bytes(array(0x33)),
             name: "Caf\u{e9} \u{1f600}".into(),
+            profile: 0,
         },
         FolderEntry {
             folder,
             name: "Photos".into(),
+            profile: 0,
         },
         FolderEntry {
             folder: FolderId::from_bytes(array(0x31)),
             name: "Arbeit".into(),
+            profile: 0,
         },
     ])
     .unwrap();
@@ -423,6 +427,36 @@ fn compute() -> BTreeMap<String, String> {
     )
     .unwrap();
     put("record.folders_sealed", hex(&folders_sealed));
+    // Folder profiles: the same ring as version 2 with profile 1, and a list of version 2.
+    let profiled_ring =
+        FolderKeyRing::with_profile(folder, 1, head.index, &mut FixedEntropy::counting(0xa0, 32))
+            .unwrap();
+    put(
+        "record.ring_plaintext_profile",
+        hex(&profiled_ring.encode()),
+    );
+    let profiled = FolderList::new(vec![
+        FolderEntry {
+            folder: FolderId::from_bytes(array(0x33)),
+            name: "Later".into(),
+            profile: 513,
+        },
+        FolderEntry {
+            folder,
+            name: "Photos".into(),
+            profile: 0,
+        },
+        FolderEntry {
+            folder: FolderId::from_bytes(array(0x31)),
+            name: "Hangar Note".into(),
+            profile: 1,
+        },
+    ])
+    .unwrap();
+    put(
+        "record.folder_list_profiles",
+        hex(&profiled.encode().unwrap()),
+    );
     let names = DeviceNameList::new(vec![
         DeviceName {
             device: device2,

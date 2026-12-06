@@ -10,7 +10,16 @@
 //! ```text
 //! ring = 0x01 || folder id (16) || count (u16)
 //!        || count x ( generation (u32) || created at log index (u64) || FK (32) ), oldest first
+//! ring = 0x02 || folder id (16) || profile (u16) || count (u16) || the same entries
 //! ```
+//!
+//! Version 2 carries the folder's profile number
+//! ([`hangar_drive_protocol::profile::FolderProfile`], ADR 0003, section 6), which is fixed when
+//! the folder is created and kept by every later ring ([`FolderKeyRing::extends`]): the ring is
+//! signed, so neither the server nor a later folder list can change what the folder syncs. A
+//! ring of profile 0 is always written as version 1, so builds that predate profiles keep
+//! reading every plain folder; version 2 with profile 0 is refused, so every ring has one
+//! spelling. A number this build does not know is kept as it is.
 //!
 //! `created at log index` is the device log head index of the device that made the
 //! generation, at the moment it made it: at least 1, never decreasing along the ring, and never
@@ -42,7 +51,12 @@
 //!
 //! ```text
 //! list  = 0x01 || count (u32) || count x ( folder id (16) || field(name, UTF-8) ), sorted by folder id
+//! list  = 0x02 || count (u32) || count x ( folder id (16) || field(name, UTF-8) || profile (u16) )
 //! ```
+//!
+//! Version 2 mirrors each folder's profile from its ring, so the app can show it without opening
+//! every ring; the ring stays the authority. A list whose profiles are all 0 is written as
+//! version 1, and version 2 without a profile is refused, as for the ring.
 //!
 //! A name is 1 to [`MAX_FOLDER_NAME_LEN`] bytes and passes
 //! [`hangar_drive_protocol::name::check_display_name`] (no control, format or bidirectional
@@ -66,8 +80,10 @@ use crate::identity::DeviceIdentity;
 use crate::record::{OpenError, OpenedRecord, RecordCipher, SealError};
 
 const RING_VERSION: u8 = 1;
+const RING_VERSION_PROFILE: u8 = 2;
 const LIST_VERSION: u8 = 1;
-const RING_HEADER_LEN: usize = 1 + 16 + 2;
+const LIST_VERSION_PROFILE: u8 = 2;
+const RING_HEADER_LEN: usize = 1 + 16 + 2 + 2;
 const RING_ENTRY_LEN: usize = 4 + 8 + 32;
 /// Generations one ring may hold (one per device removal, about 180 KB at the limit).
 pub const MAX_GENERATIONS: usize = 4096;
@@ -162,6 +178,7 @@ struct RingKey {
 #[derive(Clone)]
 pub struct FolderKeyRing {
     folder: FolderId,
+    profile: u16,
     keys: Vec<RingKey>,
 }
 
@@ -169,6 +186,7 @@ impl fmt::Debug for FolderKeyRing {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("FolderKeyRing")
             .field("folder", &self.folder)
+            .field("profile", &self.profile)
             .field("generations", &self.keys.len())
             .field("newest_created_at", &self.newest_created_at())
             .finish()
@@ -183,11 +201,23 @@ impl FolderKeyRing {
         created_at: u64,
         entropy: &mut impl Entropy,
     ) -> Result<Self, FolderKeysError> {
+        Self::with_profile(folder, 0, created_at, entropy)
+    }
+
+    /// A new folder's ring of profile number `profile` (module docs), with generation 1 made at
+    /// `created_at` as in [`FolderKeyRing::new`]. The profile never changes afterwards.
+    pub fn with_profile(
+        folder: FolderId,
+        profile: u16,
+        created_at: u64,
+        entropy: &mut impl Entropy,
+    ) -> Result<Self, FolderKeysError> {
         if created_at == 0 {
             return Err(FolderKeysError::Generations);
         }
         Ok(Self {
             folder,
+            profile,
             keys: vec![RingKey {
                 created_at,
                 key: FolderKey::generate(entropy)?,
@@ -198,6 +228,11 @@ impl FolderKeyRing {
     /// The folder.
     pub fn folder(&self) -> &FolderId {
         &self.folder
+    }
+
+    /// The folder's profile number, as the ring was created with it.
+    pub fn profile(&self) -> u16 {
+        self.profile
     }
 
     /// Adds the next generation (after a device removal), made at the device's verified log
@@ -242,9 +277,11 @@ impl FolderKeyRing {
         self.keys.get(at).map(|k| &k.key)
     }
 
-    /// Whether this ring keeps every generation of `older` with the same key and index.
+    /// Whether this ring keeps every generation of `older` with the same key and index, and its
+    /// profile.
     pub fn extends(&self, older: &FolderKeyRing) -> bool {
         self.folder == older.folder
+            && self.profile == older.profile
             && self.keys.len() >= older.keys.len()
             && self.keys.iter().zip(&older.keys).all(|(a, b)| {
                 a.created_at == b.created_at && constant_time_eq(a.key.bytes(), b.key.bytes())
@@ -254,9 +291,14 @@ impl FolderKeyRing {
     /// The ring's plaintext (module docs), wiped on drop.
     pub fn encode(&self) -> Zeroizing<Vec<u8>> {
         let mut w = Writer::with_capacity(RING_HEADER_LEN + RING_ENTRY_LEN * self.keys.len());
-        w.u8(RING_VERSION)
-            .raw(self.folder.as_bytes())
-            .u16(u16::try_from(self.keys.len()).unwrap_or(u16::MAX));
+        if self.profile == 0 {
+            w.u8(RING_VERSION).raw(self.folder.as_bytes());
+        } else {
+            w.u8(RING_VERSION_PROFILE)
+                .raw(self.folder.as_bytes())
+                .u16(self.profile);
+        }
+        w.u16(u16::try_from(self.keys.len()).unwrap_or(u16::MAX));
         for (i, key) in self.keys.iter().enumerate() {
             w.u32(u32::try_from(i + 1).unwrap_or(u32::MAX))
                 .u64(key.created_at)
@@ -269,13 +311,22 @@ impl FolderKeyRing {
     pub fn decode(bytes: &[u8], folder: &FolderId) -> Result<Self, FolderKeysError> {
         let mut r = Reader::new(bytes);
         let version = r.u8().ok_or(FolderKeysError::Malformed)?;
-        if version != RING_VERSION {
+        if version != RING_VERSION && version != RING_VERSION_PROFILE {
             return Err(FolderKeysError::Version(version));
         }
         let id = FolderId::from_bytes(r.raw().ok_or(FolderKeysError::Malformed)?);
         if id != *folder {
             return Err(FolderKeysError::FolderMismatch);
         }
+        let profile = if version == RING_VERSION_PROFILE {
+            match r.u16().ok_or(FolderKeysError::Malformed)? {
+                // Profile 0 has one spelling: version 1.
+                0 => return Err(FolderKeysError::Malformed),
+                profile => profile,
+            }
+        } else {
+            0
+        };
         let count = usize::from(r.u16().ok_or(FolderKeysError::Malformed)?);
         if count == 0 {
             return Err(FolderKeysError::Generations);
@@ -304,7 +355,11 @@ impl FolderKeyRing {
             });
         }
         r.finish().ok_or(FolderKeysError::Malformed)?;
-        Ok(Self { folder: id, keys })
+        Ok(Self {
+            folder: id,
+            profile,
+            keys,
+        })
     }
 }
 
@@ -459,6 +514,8 @@ pub struct FolderEntry {
     pub folder: FolderId,
     /// Its name, shown in the app.
     pub name: String,
+    /// Its profile number, mirrored from its ring (module docs); 0 for a plain folder.
+    pub profile: u16,
 }
 
 /// The account's folder list (module docs).
@@ -501,11 +558,19 @@ impl FolderList {
     /// The list's plaintext.
     pub fn encode(&self) -> Result<Vec<u8>, FolderKeysError> {
         self.check()?;
+        let profiles = self.folders.iter().any(|f| f.profile != 0);
         let mut w = Writer::new();
-        w.u8(LIST_VERSION)
-            .u32(u32::try_from(self.folders.len()).map_err(|_| FolderKeysError::TooLarge)?);
+        w.u8(if profiles {
+            LIST_VERSION_PROFILE
+        } else {
+            LIST_VERSION
+        })
+        .u32(u32::try_from(self.folders.len()).map_err(|_| FolderKeysError::TooLarge)?);
         for entry in &self.folders {
             w.raw(entry.folder.as_bytes()).field(entry.name.as_bytes());
+            if profiles {
+                w.u16(entry.profile);
+            }
         }
         Ok(w.into_bytes())
     }
@@ -514,9 +579,10 @@ impl FolderList {
     pub fn decode(bytes: &[u8]) -> Result<Self, FolderKeysError> {
         let mut r = Reader::new(bytes);
         let version = r.u8().ok_or(FolderKeysError::Malformed)?;
-        if version != LIST_VERSION {
+        if version != LIST_VERSION && version != LIST_VERSION_PROFILE {
             return Err(FolderKeysError::Version(version));
         }
+        let profiles = version == LIST_VERSION_PROFILE;
         let count = usize::try_from(r.u32().ok_or(FolderKeysError::Malformed)?)
             .map_err(|_| FolderKeysError::TooLarge)?;
         if count > MAX_FOLDERS {
@@ -527,12 +593,22 @@ impl FolderList {
             let folder = FolderId::from_bytes(r.raw().ok_or(FolderKeysError::Malformed)?);
             let name = r.field().ok_or(FolderKeysError::Malformed)?;
             let name = std::str::from_utf8(name).map_err(|_| FolderKeysError::Name)?;
+            let profile = if profiles {
+                r.u16().ok_or(FolderKeysError::Malformed)?
+            } else {
+                0
+            };
             folders.push(FolderEntry {
                 folder,
                 name: name.to_owned(),
+                profile,
             });
         }
         r.finish().ok_or(FolderKeysError::Malformed)?;
+        // A list without a profile has one spelling: version 1.
+        if profiles && folders.iter().all(|f| f.profile == 0) {
+            return Err(FolderKeysError::Malformed);
+        }
         let list = Self { folders };
         list.check()?;
         Ok(list)
@@ -742,12 +818,128 @@ mod tests {
             FolderKeyRing::decode(&empty, &FOLDER).unwrap_err(),
             FolderKeysError::Generations
         );
-        let mut v2 = bytes;
-        v2[0] = 2;
+        let mut v3 = bytes;
+        v3[0] = 3;
         assert_eq!(
-            FolderKeyRing::decode(&v2, &FOLDER).unwrap_err(),
-            FolderKeysError::Version(2)
+            FolderKeyRing::decode(&v3, &FOLDER).unwrap_err(),
+            FolderKeysError::Version(3)
         );
+    }
+
+    #[test]
+    fn a_ring_keeps_its_profile_in_version_2_and_plain_rings_stay_version_1() {
+        let plain = FolderKeyRing::new(FOLDER, 1, &mut FixedEntropy::counting(0, 32)).unwrap();
+        let plain_bytes = plain.encode().to_vec();
+        assert_eq!(plain_bytes[0], 1, "builds without profiles keep reading it");
+        assert_eq!(plain.profile(), 0);
+
+        for profile in [1u16, 2, u16::MAX] {
+            let mut ring =
+                FolderKeyRing::with_profile(FOLDER, profile, 1, &mut FixedEntropy::counting(0, 32))
+                    .unwrap();
+            let bytes = ring.encode().to_vec();
+            assert_eq!(bytes[0], 2);
+            assert_eq!(bytes[17..19], profile.to_be_bytes());
+            // The same entries as version 1, after the profile.
+            assert_eq!(bytes[19..], plain_bytes[17..]);
+            let back = FolderKeyRing::decode(&bytes, &FOLDER).unwrap();
+            assert_eq!(
+                back.profile(),
+                profile,
+                "an unknown number is kept as it is"
+            );
+            assert_eq!(back.encode().to_vec(), bytes);
+            for cut in 0..bytes.len() {
+                assert!(FolderKeyRing::decode(&bytes[..cut], &FOLDER).is_err());
+            }
+
+            // A new generation keeps the profile, and the ring still extends the older one.
+            let older = ring.clone();
+            ring.add_generation(2, &mut OsEntropy).unwrap();
+            assert_eq!(ring.profile(), profile);
+            assert!(ring.extends(&older));
+
+            // The same keys under another profile, or none, do not extend it (ADR 0003, L6).
+            assert!(!ring.extends(&plain));
+            let mut changed = bytes.clone();
+            changed[17..19].copy_from_slice(&profile.wrapping_add(1).max(1).to_be_bytes());
+            let changed = FolderKeyRing::decode(&changed, &FOLDER).unwrap();
+            assert!(!changed.extends(&older));
+            assert!(!older.extends(&changed));
+        }
+
+        // Bytes of one version under the label of the other do not parse.
+        let mut relabelled = plain_bytes.clone();
+        relabelled[0] = 2;
+        assert!(FolderKeyRing::decode(&relabelled, &FOLDER).is_err());
+        let profiled =
+            FolderKeyRing::with_profile(FOLDER, 1, 1, &mut FixedEntropy::counting(0, 32)).unwrap();
+        let mut relabelled = profiled.encode().to_vec();
+        relabelled[0] = 1;
+        assert!(FolderKeyRing::decode(&relabelled, &FOLDER).is_err());
+
+        // Profile 0 has one spelling: version 1.
+        let mut zero = vec![2u8];
+        zero.extend_from_slice(&plain_bytes[1..17]);
+        zero.extend_from_slice(&[0, 0]);
+        zero.extend_from_slice(&plain_bytes[17..]);
+        assert_eq!(
+            FolderKeyRing::decode(&zero, &FOLDER).unwrap_err(),
+            FolderKeysError::Malformed
+        );
+    }
+
+    #[test]
+    fn a_list_mirrors_profiles_in_version_2_and_plain_lists_stay_version_1() {
+        let entry = |id: u8, name: &str, profile: u16| FolderEntry {
+            folder: FolderId::from_bytes([id; 16]),
+            name: name.into(),
+            profile,
+        };
+        let plain = FolderList::new(vec![entry(1, "Photos", 0), entry(2, "Work", 0)]).unwrap();
+        let plain_bytes = plain.encode().unwrap();
+        assert_eq!(plain_bytes[0], 1, "builds without profiles keep reading it");
+
+        let mixed = FolderList::new(vec![
+            entry(3, "Unknown", 77),
+            entry(1, "Photos", 0),
+            entry(2, "Hangar Note", 1),
+        ])
+        .unwrap();
+        let bytes = mixed.encode().unwrap();
+        assert_eq!(bytes[0], 2);
+        let back = FolderList::decode(&bytes).unwrap();
+        assert_eq!(back, mixed);
+        assert_eq!(
+            back.folders().iter().map(|f| f.profile).collect::<Vec<_>>(),
+            vec![0, 1, 77]
+        );
+        for cut in 0..bytes.len() {
+            assert!(FolderList::decode(&bytes[..cut]).is_err());
+        }
+
+        // Version 2 without any profile is not the one spelling of that list.
+        let mut zero = vec![2u8];
+        zero.extend_from_slice(&plain_bytes[1..5]);
+        let mut at = 5;
+        for _ in 0..2 {
+            let len = u32::from_be_bytes(plain_bytes[at + 16..at + 20].try_into().unwrap());
+            let end = at + 20 + len as usize;
+            zero.extend_from_slice(&plain_bytes[at..end]);
+            zero.extend_from_slice(&[0, 0]);
+            at = end;
+        }
+        assert_eq!(
+            FolderList::decode(&zero).unwrap_err(),
+            FolderKeysError::Malformed
+        );
+        // Version 1 bytes under version 2, and the reverse, do not parse.
+        let mut relabelled = plain_bytes.clone();
+        relabelled[0] = 2;
+        assert!(FolderList::decode(&relabelled).is_err());
+        let mut relabelled = bytes.clone();
+        relabelled[0] = 1;
+        assert!(FolderList::decode(&relabelled).is_err());
     }
 
     #[test]
@@ -949,10 +1141,12 @@ mod tests {
             FolderEntry {
                 folder: FOLDER,
                 name: "Photos".into(),
+                profile: 0,
             },
             FolderEntry {
                 folder: other,
                 name: "Work".into(),
+                profile: 0,
             },
         ])
         .unwrap();
@@ -1067,10 +1261,12 @@ mod tests {
         let a = FolderEntry {
             folder: FolderId::from_bytes([2; 16]),
             name: "Photos".into(),
+            profile: 0,
         };
         let b = FolderEntry {
             folder: FolderId::from_bytes([1; 16]),
             name: "Videos".into(),
+            profile: 0,
         };
         let list = FolderList::new(vec![a.clone(), b.clone()]).unwrap();
         assert_eq!(list.folders()[0], b);

@@ -1758,6 +1758,11 @@ impl ServerState {
         self.folders.get(folder).and_then(|f| f.head)
     }
 
+    /// Whether the folder is deleted everywhere (retired) and may still be brought back.
+    pub fn retired(&self, folder: &FolderId) -> bool {
+        self.folders.get(folder).is_some_and(|f| f.retired)
+    }
+
     /// The folder's sequence.
     pub fn folder_sequence(&self, folder: &FolderId) -> u64 {
         self.folders.get(folder).map_or(0, |f| f.sequence)
