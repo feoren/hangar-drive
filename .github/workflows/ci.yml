@@ -64,12 +64,15 @@ jobs:
           node-version: 24
           cache: pnpm
 
-      # The exact toolchain of rust-toolchain.toml, so CI checks with the compiler and lints of
-      # a local build.
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          toolchain: 1.100.0
-          components: rustfmt, clippy
+      # The exact toolchain of rust-toolchain.toml (version, components, profile), installed with
+      # the rustup that every runner image carries: no third-party action runs with the job's
+      # token. Without a name, `rustup toolchain install` (rustup 1.28 or later) installs what the
+      # file in the working folder says; `rustc` then resolves to it through the same file.
+      - name: Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install --no-self-update
+          rustc --version
 
       # The crates and the build folder from the last run with the same lock file: without them
       # every run compiled the whole dependency tree of the app (about 500 crates) on three
@@ -138,7 +141,7 @@ jobs:
       - name: Python tools
         if: runner.os == 'Linux'
         shell: bash
-        run: python3 -m unittest discover tools
+        run: python3 -I -B -m unittest discover tools
 
   # The crypto crate's fixed vectors (testdata/vectors.json), recomputed independently with the
   # Python standard library. One platform is enough: the script only does arithmetic.
@@ -226,9 +229,12 @@ jobs:
         with:
           node-version: 24
 
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          toolchain: 1.100.0
+      # The toolchain of rust-toolchain.toml, as in the build job.
+      - name: Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install --no-self-update
+          rustc --version
 
       - name: Install cargo-audit
         run: cargo install cargo-audit --version 0.22.2 --locked
@@ -253,9 +259,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          toolchain: 1.100.0
+      # The toolchain of rust-toolchain.toml, as in the build job.
+      - name: Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install --no-self-update
+          rustc --version
 
       - name: Install cargo-deny
         run: cargo install cargo-deny --version 0.20.2 --locked
