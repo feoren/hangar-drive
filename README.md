@@ -435,6 +435,18 @@ crypto crate as the app. All Rust packages form one Cargo workspace at the repos
 | `tools/readme-shots/`          | Renders the README screenshots                                      |
 | `docs/wiki/`                   | Design notes, the threat model and every decision with its reasons  |
 
+## The Hangar family
+
+Hangar is at the center, alongside apps for notes and files and a server of your own for teams.
+All four are open source and in beta.
+
+| Product                                                                      | What it does                                                                                                                                               | Platforms                                  |
+| ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| **[Hangar](https://github.com/feoren/hangar)**                               | Run AI coding agents in parallel and as a team, all in one window.                                                                                         | Windows, Linux                             |
+| **[Hangar Note](https://github.com/feoren/hangar-note)**                     | Your Hangar notes in an app of their own and as sticky notes on the desktop, private or end-to-end encrypted for your team.                                | Windows 10 and 11                          |
+| **[Hangar Drive](https://github.com/feoren/hangar-drive)** (this repository) | Keeps your folders the same on all your computers, end-to-end encrypted, through a server you run yourself, which also keeps earlier versions as a backup. | Windows 10 and 11; macOS and Linux planned |
+| **[hangar-server](https://github.com/feoren/hangar-server)**                 | Your team's own server, end-to-end encrypted and installed with one command.                                                                               | Docker                                     |
+
 ## Contributing
 
 Bug reports, ideas and pull requests are welcome. For larger changes, please open an issue first.
@@ -442,10 +454,6 @@ Bug reports, ideas and pull requests are welcome. For larger changes, please ope
 follows the [Code of Conduct](CODE_OF_CONDUCT.md). Hangar Drive exists to keep your files private,
 so security reports matter most: please report vulnerabilities privately as described in
 [SECURITY.md](SECURITY.md), never in a public issue.
-
-Related projects: [Hangar](https://github.com/feoren/hangar), the desktop app for running AI coding
-agents as a team, and [Hangar Note](https://github.com/feoren/hangar-note), the desktop notes app
-that can keep its notes on your server with Hangar Drive.
 
 ## Support
 
