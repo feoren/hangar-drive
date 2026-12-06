@@ -2044,6 +2044,7 @@ dependencies = [
  "base64 0.23.1",
  "dirs 7.0.0",
  "hangar-drive-crypto",
+ "hangar-drive-local",
  "hangar-drive-protocol",
  "hangar-drive-sync",
  "keyring",

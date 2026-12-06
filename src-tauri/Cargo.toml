@@ -30,6 +30,8 @@ resvg = { version = "0.50", default-features = false }
 tauri = { version = "2.12", features = ["tray-icon"] }
 # The sync engine and its real ports (index, file system, server). This repository, MIT.
 hangar-drive-sync = { path = "../crates/hangar-drive-sync" }
+# The local app contract drive-local 1 (ADR 0003): server, consent and notes service. This repository.
+hangar-drive-local = { path = "../crates/hangar-drive-local" }
 # The operating system's randomness for the engine (`OsEntropy`). This repository, MIT.
 hangar-drive-crypto.workspace = true
 # The device name rule (`check_display_name`) and the protocol version for the error report.

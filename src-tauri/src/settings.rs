@@ -66,6 +66,11 @@ pub struct Stored {
     /// without a question, named in a quiet notice with "sync again"; off asks every time. A
     /// file from before this setting reads as on.
     pub auto_exclude_generated: bool,
+    /// What the person agreed to for Hangar's notes folder on this device (ADR 0003, section 4).
+    /// An entry that does not read counts as no decision, so it never costs the other settings
+    /// and never grants anything.
+    #[serde(deserialize_with = "lenient_consent")]
+    pub notes: hangar_drive_local::consent::Consent,
 }
 
 impl Default for Stored {
@@ -81,6 +86,7 @@ impl Default for Stored {
             recovery_reminded_ms: None,
             folder_location: None,
             auto_exclude_generated: true,
+            notes: hangar_drive_local::consent::Consent::None,
         }
     }
 }
@@ -117,6 +123,17 @@ impl Stored {
         std::fs::write(&temp, bytes)?;
         std::fs::rename(&temp, path)
     }
+}
+
+/// The stored consent, or none when the entry does not read as one.
+fn lenient_consent<'de, D>(
+    deserializer: D,
+) -> Result<hangar_drive_local::consent::Consent, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
 /// Every entry that reads as a group; anything else in the list, or no list, is left out.
@@ -261,6 +278,7 @@ pub fn config_dir() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hangar_drive_local::consent::{Consent, Grant};
 
     fn dir(name: &str) -> PathBuf {
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -287,6 +305,11 @@ mod tests {
             recovery_reminded_ms: Some(1_795_651_200_000),
             folder_location: Some(dir.join("Sync")),
             auto_exclude_generated: false,
+            notes: Consent::Granted(Grant {
+                at_ms: 1_795_651_200_000,
+                profile: 1,
+                folder: "00112233445566778899aabbccddeeff".into(),
+            }),
         };
         stored.save(&path).unwrap();
         assert_eq!(Stored::load(&path), stored);
@@ -299,6 +322,22 @@ mod tests {
         assert_eq!(read.language, "system");
         assert!(read.close_hint_shown);
         assert_eq!(read.folder_view, "list");
+        // A file from before the notes setting holds no decision, and one that does not read
+        // costs only itself.
+        assert_eq!(read.notes, Consent::None);
+        std::fs::write(
+            &path,
+            b"{\"closeHintShown\": true, \"notes\": {\"state\": \"maybe\"}}",
+        )
+        .unwrap();
+        let broken = Stored::load(&path);
+        assert!(broken.close_hint_shown);
+        assert_eq!(broken.notes, Consent::None);
+        std::fs::write(
+            &path,
+            b"{\"language\": \"xx\", \"closeHintShown\": true, \"folderView\": \"tiles\"}",
+        )
+        .unwrap();
         // A file from before the traffic setting shows the tiles.
         assert!(read.show_traffic);
         std::fs::write(&path, b"{\"showTraffic\": false}").unwrap();

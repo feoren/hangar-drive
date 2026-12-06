@@ -2,10 +2,13 @@
 //! the `install.json` by which they find Hangar Drive.
 //!
 //! - Every app of the family writes `install.json` into `dirs::data_local_dir()/<identifier>/` on
-//!   every start: `{"version":1,"exe":"<absolute path>","appVersion":"X.Y.Z-B","contracts":{}}`.
+//!   every start: `{"version":1,"exe":"<absolute path>","appVersion":"X.Y.Z-B","contracts":{"drive-local":[1]}}`.
 //!   `contracts` names every local contract a build serves with its versions
-//!   (`{"drive-local":[1]}`, ADR 0003); it stays empty until Drive serves one. A development build
-//!   writes nothing, so it never replaces the installed app's entry.
+//!   (`{"drive-local":[1]}`, ADR 0003), listed whether or not the local server runs, so Hangar Note
+//!   can tell "not installed" from "not running". A development build writes into the folder
+//!   `drive-local` inside its own data folder instead (`hangar_drive_local::files::contract_dir`),
+//!   so it never replaces the installed app's entry; Hangar Note finds it only where it is told
+//!   to look (see `notes.rs`).
 //! - A sister counts as installed only when its `install.json` is a regular file (no link) of at
 //!   most [`MAX_INSTALL_BYTES`], parses, says `"version": 1` and names in `exe` an absolute path on
 //!   a local drive to a regular file (looked at without following a link) whose name is exactly
@@ -23,6 +26,7 @@
 //! - The product pages are a fixed list ([`PRODUCT_PAGES`]); the window never hands over an
 //!   address.
 
+use hangar_drive_local::files::DirKind;
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
@@ -36,6 +40,7 @@ pub use crate::family_os::CheckedProgram;
 
 /// Hangar Drive's identifier in tauri.conf.json; its `install.json` lies in the folder of this
 /// name below the local data folder, where Tauri also puts `app_local_data_dir`.
+#[cfg(test)]
 pub const OWN_IDENTIFIER: &str = "com.feoren.hangar-drive";
 pub const INSTALL_FILE: &str = "install.json";
 /// The only version of `install.json` written and understood.
@@ -143,15 +148,22 @@ pub fn render_own_install(exe: &Path, version: &str) -> Result<Vec<u8>, serde_js
         version: INSTALL_VERSION,
         exe,
         app_version: shown_version(version),
-        contracts: BTreeMap::new(),
+        contracts: BTreeMap::from([(
+            hangar_drive_local::files::CONTRACT,
+            hangar_drive_local::files::SERVED_VERSIONS.to_vec(),
+        )]),
     })
 }
 
 /// Replaces `install.json` in `dir` atomically; only this user may read it (on Unix the folder is
 /// 0700 and the file 0600, on Windows the folder in `%LOCALAPPDATA%` inherits the profile's ACL,
 /// as every local file of the app does).
-pub fn write_own_install(dir: &Path, exe: &Path, version: &str) -> io::Result<()> {
+pub fn write_own_install(dir: &Path, kind: DirKind, exe: &Path, version: &str) -> io::Result<()> {
     let bytes = render_own_install(exe, version).map_err(io::Error::other)?;
+    // The folder first, checked as a plain folder of the user. The app's own folder in the local
+    // data also holds the web view's cache, so it keeps its rights (`DirKind::Shared`); a folder
+    // of our files alone is made private as `endpoint.json`'s is.
+    hangar_drive_local::files::prepare_dir(dir, kind)?;
     crate::public_folders::replace_private(dir, INSTALL_FILE, &bytes)
 }
 
@@ -226,9 +238,16 @@ fn installed_dir() -> Option<PathBuf> {
 /// build writes nothing: it keeps its data in `dev/`, and its entry would point the sisters at a
 /// build from source instead of the installed app.
 pub fn publish_own_install(roots: &[PathBuf]) {
+    let development = cfg!(debug_assertions);
+    let (dir, dir_kind) = hangar_drive_local::files::contract_dir(
+        development,
+        crate::settings::config_dir().as_deref(),
+    )
+    .unzip();
     let place = Publish {
-        development: cfg!(debug_assertions),
-        dir: dirs::data_local_dir().map(|base| base.join(OWN_IDENTIFIER)),
+        development,
+        dir,
+        dir_kind: dir_kind.unwrap_or(DirKind::Shared),
         installed: installed_dir(),
         windows: cfg!(windows),
     };
@@ -240,10 +259,12 @@ pub fn publish_own_install(roots: &[PathBuf]) {
 /// Where and for which build [`publish_own_install`] writes, apart so a test can run it.
 #[derive(Debug)]
 pub struct Publish {
-    /// A development build, which writes nothing.
+    /// A development build, which writes into its own folder and asks nothing of its program.
     pub development: bool,
-    /// Drive's own folder below the local data folder.
+    /// The folder of the contract's files ([`hangar_drive_local::files::contract_dir`]).
     pub dir: Option<PathBuf>,
+    /// What else that folder holds.
+    pub dir_kind: DirKind,
     /// The folder the installer registered.
     pub installed: Option<PathBuf>,
     pub windows: bool,
@@ -258,16 +279,19 @@ impl Publish {
         roots: &[PathBuf],
         version: &str,
     ) -> Result<(), String> {
-        if self.development {
-            return Err("a development build".into());
-        }
         let dir = self.dir.as_deref().ok_or("no local data folder")?;
         let exe = exe().map_err(|error| error.to_string())?;
-        if let Some(reason) = publish_refusal(&exe, roots, self.installed.as_deref(), self.windows)
-        {
-            return Err(reason.into());
+        // A development build's program lies in the working copy by nature, and its file lies in
+        // a folder of its own that nothing of the installed app reads: the checks that guard the
+        // installed app's entry have nothing to protect there.
+        if !self.development {
+            if let Some(reason) =
+                publish_refusal(&exe, roots, self.installed.as_deref(), self.windows)
+            {
+                return Err(reason.into());
+            }
         }
-        write_own_install(dir, &exe, version).map_err(|error| error.to_string())
+        write_own_install(dir, self.dir_kind, &exe, version).map_err(|error| error.to_string())
     }
 }
 
@@ -1294,18 +1318,20 @@ mod tests {
     }
 
     // The documented shape, which Hangar Note's `drive::discovery` and `family.rs` read: an
-    // object of contracts (empty until "drive-local 1" is served), so a reader that looks for
-    // `contracts["drive-local"]` finds nothing rather than a type it cannot read.
+    // object of the contracts this build serves.
     #[test]
     fn drives_install_json_has_the_documented_shape_and_is_replaced_atomically() {
         let dir = dir("family-own");
         let exe = dir.join("hangar-drive.exe");
-        write_own_install(&dir, &exe, "0.2.2+93").unwrap();
+        write_own_install(&dir, DirKind::Exclusive, &exe, "0.2.2+93").unwrap();
         let read = fs::read(dir.join(INSTALL_FILE)).unwrap();
         let value: Value = serde_json::from_slice(&read).unwrap();
         assert_eq!(
             value,
-            json!({ "version": 1, "exe": exe, "appVersion": "0.2.2-93", "contracts": {} })
+            json!({
+                "version": 1, "exe": exe, "appVersion": "0.2.2-93",
+                "contracts": { "drive-local": [1] }
+            })
         );
         let text = String::from_utf8(read).unwrap();
         assert!(
@@ -1314,7 +1340,7 @@ mod tests {
             "{text}"
         );
         // Written again at the next start, with nothing left over.
-        write_own_install(&dir, &exe, "0.2.3").unwrap();
+        write_own_install(&dir, DirKind::Exclusive, &exe, "0.2.3").unwrap();
         let value: Value =
             serde_json::from_slice(&fs::read(dir.join(INSTALL_FILE)).unwrap()).unwrap();
         assert_eq!(value["appVersion"], "0.2.3");
@@ -1339,7 +1365,13 @@ mod tests {
         let base = dir("family-blocked");
         let blocked = base.join(OWN_IDENTIFIER);
         fs::write(&blocked, b"x").unwrap();
-        assert!(write_own_install(&blocked, Path::new("/x/hangar-drive"), "0.2.2").is_err());
+        assert!(write_own_install(
+            &blocked,
+            DirKind::Exclusive,
+            Path::new("/x/hangar-drive"),
+            "0.2.2"
+        )
+        .is_err());
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -1361,10 +1393,11 @@ mod tests {
         assert!(first < opened);
     }
 
-    // A development build, a program in a synced folder and one outside the installation write
-    // nothing; the installed program writes.
+    // A program in a synced folder and one outside the installation write nothing; the installed
+    // program writes. A development build writes into the folder it was given, whatever its
+    // program is, and that folder is never the installed app's.
     #[test]
-    fn only_the_installed_release_build_writes_its_entry() {
+    fn only_the_installed_release_build_writes_the_installed_entry() {
         let base = dir("family-publish-run");
         let dir_of = |name: &str| base.join(name).join(OWN_IDENTIFIER);
         let installed = base.join("Programs").join("Hangar Drive");
@@ -1374,24 +1407,20 @@ mod tests {
         let place = |name: &str, development: bool| Publish {
             development,
             dir: Some(dir_of(name)),
+            dir_kind: DirKind::Exclusive,
             installed: Some(installed.clone()),
             windows: cfg!(windows),
         };
         let program = || Ok(exe.clone());
-        let asked = std::cell::Cell::new(false);
-        let watched = || {
-            asked.set(true);
-            Ok(exe.clone())
-        };
-        assert_eq!(
-            place("dev", true).publish(watched, &[], "0.2.2"),
-            Err("a development build".into())
-        );
+        // A development build, with its program inside a synced folder, writes its own file.
+        place("dev", true)
+            .publish(program, std::slice::from_ref(&base), "0.2.2")
+            .unwrap();
+        assert!(dir_of("dev").join(INSTALL_FILE).is_file());
         assert!(
-            !asked.get(),
-            "a development build does not even look at its program"
+            !dir_of("installed").exists(),
+            "the installed app's is untouched"
         );
-        assert!(!dir_of("dev").exists());
         assert!(place("synced", false)
             .publish(program, std::slice::from_ref(&base), "0.2.2")
             .is_err());

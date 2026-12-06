@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-notes-grant"
+description = "Enables the notes_grant command without any pre-configured scope."
+commands.allow = ["notes_grant"]
+
+[[permission]]
+identifier = "deny-notes-grant"
+description = "Denies the notes_grant command without any pre-configured scope."
+commands.deny = ["notes_grant"]

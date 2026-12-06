@@ -68,6 +68,9 @@ use crate::traffic::TrafficCounter;
 use crate::tree::{FileVersion, NodeKind, Tree, ROOT};
 use crate::watch::{ChangeSource, FolderWatcher, Waker};
 
+mod notes;
+pub use notes::{NotesLook, NotesLookState, NotesRefusalInfo, NOTES_FOLDER_NAME};
+
 const ENGINE_KEY: &str = "engine";
 /// A full scan of every folder at least this often (ADR 0001, section 3).
 pub const FULL_SCAN_INTERVAL_MS: i64 = 60 * 60 * 1000;
@@ -236,10 +239,23 @@ pub struct EngineSettings {
     /// The global ignore list of this device ([`FolderSettings::global_ignore`]); the app hands
     /// in the file in its configuration folder.
     pub global_ignore: Arc<crate::global_ignore::GlobalIgnore>,
+    /// The person agreed to sync the notes folder on this device (ADR 0003, section 4): only
+    /// then the notes root opens at start. Later changes go through
+    /// [`EngineCore::attach_notes_folder`] and [`EngineCore::detach_notes_folder`].
+    pub notes_granted: bool,
+    /// Another place for the notes folder than Hangar's own, for builds with debug assertions
+    /// only (a release build ignores it, ADR 0003, I6): the app's development build keeps clear
+    /// of Hangar's real notes, tests work below `tests/.tmp/`.
+    pub notes_base: Option<crate::roots::notes::NotesBase>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Persisted {
+    /// The account's notes folder (profile `hangar-note-1`) this device syncs at Hangar's notes
+    /// folder (ADR 0003, section 5): its root is checked by the exception at every start and
+    /// is never moved.
+    #[serde(default)]
+    notes_root: Option<FolderId>,
     server_url: Option<String>,
     pin: Option<[u8; 32]>,
     folders: Vec<(FolderId, String)>,
@@ -559,6 +575,9 @@ pub struct EngineCore {
     settings: EngineSettings,
     folder_settings: FolderSettings,
     persisted: Persisted,
+    /// The person agreed to sync the notes folder on this device; only then the root exception
+    /// applies when the notes root opens (ADR 0003, section 5).
+    notes_granted: bool,
     account: Option<Account>,
     server: Option<Box<dyn ServerApi>>,
     folders: BTreeMap<FolderId, LocalFolder>,
@@ -767,6 +786,7 @@ impl EngineCore {
         let now = ports.clock.now_ms();
         let mut core = Self {
             ports,
+            notes_granted: settings.notes_granted,
             settings,
             folder_settings,
             persisted,
@@ -924,7 +944,14 @@ impl EngineCore {
                 return;
             }
         };
-        match (self.ports.fs)(Path::new(path)) {
+        // The notes folder is opened at the path its own check returns, and only with the
+        // person's consent (ADR 0003, section 5, step 7); anything else stops it as missing.
+        let opened = if self.persisted.notes_root == Some(id) {
+            self.open_notes_root_checked()
+        } else {
+            (self.ports.fs)(Path::new(path))
+        };
+        match opened {
             Ok((fs, watcher)) => self.insert_folder(id, path, sync, fs, watcher),
             Err(_) => {
                 sync.stop_missing();
@@ -3934,6 +3961,12 @@ impl EngineCore {
 
     fn attach(&mut self, id: FolderId, path: &str) -> Result<(), SyncError> {
         self.open_folder_at(id, path)?;
+        self.finish_attach(id, path)
+    }
+
+    /// What follows opening an attached folder: its root marker, its place in the stored list
+    /// and the end of the setup.
+    fn finish_attach(&mut self, id: FolderId, path: &str) -> Result<(), SyncError> {
         if let Some(f) = self.folders.get(&id) {
             f.sync.write_marker(&*f.fs)?;
         }
@@ -3953,6 +3986,12 @@ impl EngineCore {
         }
         self.ports.store.delete_folder(&id)?;
         self.persisted.folders.retain(|(f, _)| *f != id);
+        // The notes folder stops with it: no root, no consent, so a start never opens it again
+        // and nothing but a new "Synchronisieren" brings it back.
+        if self.persisted.notes_root == Some(id) {
+            self.persisted.notes_root = None;
+            self.notes_granted = false;
+        }
         self.save()
     }
 
@@ -4331,6 +4370,9 @@ impl EngineCore {
     /// folder.
     pub fn relocate_folder(&mut self, folder: &str, path: &str) -> Result<bool, SyncError> {
         let id = parse_folder(folder)?;
+        if self.persisted.notes_root == Some(id) {
+            return Err(SyncError::Invalid("the notes folder is never moved"));
+        }
         self.check_root(path, Some(id))?;
         let (fs, watcher) = (self.ports.fs)(Path::new(path))?;
         let mut buf = [0u8; 64];

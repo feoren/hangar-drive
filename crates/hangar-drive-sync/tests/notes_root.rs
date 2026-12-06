@@ -229,7 +229,7 @@ fn check(dir: &ScratchDir, base: &Path) -> NotesRoot {
 
 fn refusal(root: NotesRoot) -> NotesRefusal {
     match root {
-        NotesRoot::Refused(reason) => reason,
+        NotesRoot::Refused(reason) | NotesRoot::RefusedAt { reason, .. } => reason,
         other => panic!("expected a refusal, got {other:?}"),
     }
 }
@@ -452,4 +452,88 @@ fn a_base_outside_the_home_is_refused() {
         )),
         NotesRefusal::OutsideHome
     );
+}
+
+/// A link at `link` to `target`, a junction on Windows (no privilege needed).
+fn make_link(link: &Path, target: &Path) {
+    #[cfg(windows)]
+    junction(link, target);
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+}
+
+#[test]
+fn a_refusal_of_a_level_names_that_level() {
+    let dir = ScratchDir::new("notes-root-level");
+    let base = private_base(&dir);
+    let elsewhere = base.join("elsewhere");
+    std::fs::create_dir_all(elsewhere.join(NOTES_DIR)).unwrap();
+    std::fs::create_dir(base.join(APP_DIR)).unwrap();
+    let notes = base.join(APP_DIR).join(NOTES_DIR);
+    make_link(&notes, &elsewhere.join(NOTES_DIR));
+    let root = check(&dir, &base);
+    let (reason, level) = root.refusal().expect("a refusal");
+    assert_eq!(*reason, NotesRefusal::Link);
+    assert_eq!(level, Some(notes.as_path()));
+    // A refusal that no level caused names none.
+    let plain = dir.join("plain");
+    std::fs::create_dir(&plain).unwrap();
+    make_private(&plain);
+    std::fs::create_dir(plain.join(APP_DIR)).unwrap();
+    std::fs::write(plain.join(APP_DIR).join(NOTES_DIR), b"x").unwrap();
+    assert_eq!(check(&dir, &plain).refusal().unwrap().1, None);
+}
+
+/// N-2 of the security review: the DACL of a level is an allow list for write rights. Besides
+/// the broad groups, a group such as `INTERACTIVE` or another account's SID with a write right
+/// makes the level open to others; `Administrators` and `SYSTEM` may hold one.
+#[cfg(windows)]
+#[test]
+fn only_the_named_principals_may_write_a_level_on_windows() {
+    let dir = ScratchDir::new("notes-root-allow-list");
+    let base = private_base(&dir);
+    let app = base.join(APP_DIR);
+    std::fs::create_dir_all(app.join(NOTES_DIR)).unwrap();
+    assert!(matches!(check(&dir, &base), NotesRoot::Ok(_)));
+
+    // Administrators may hold full control (the usual profile folder has it).
+    icacls(&app, &["/grant", "*S-1-5-32-544:(OI)(CI)F"]);
+    assert!(matches!(check(&dir, &base), NotesRoot::Ok(_)));
+    // Read access for INTERACTIVE stays fine.
+    icacls(&app, &["/grant", "*S-1-5-4:(OI)(CI)R"]);
+    assert!(matches!(check(&dir, &base), NotesRoot::Ok(_)));
+
+    // INTERACTIVE with modify, and another principal (the built-in Guests group, whose
+    // SID is well known) with write access: both open the level to others.
+    for who in ["*S-1-5-4", "*S-1-5-32-546"] {
+        icacls(&app, &["/grant:r", &format!("{who}:(OI)(CI)M")]);
+        let root = check(&dir, &base);
+        let (reason, level) = root.refusal().unwrap_or_else(|| panic!("{who}: {root:?}"));
+        assert_eq!(*reason, NotesRefusal::OpenToOthers, "{who}");
+        assert_eq!(level, Some(app.as_path()), "{who}");
+        icacls(&app, &["/remove:g", who]);
+        assert!(matches!(check(&dir, &base), NotesRoot::Ok(_)), "{who}");
+    }
+}
+
+/// A path names the checked directory only while it is that directory: another folder, a link
+/// to it and a swapped level do not.
+#[test]
+fn the_checked_folder_knows_whether_a_path_still_names_it() {
+    let dir = ScratchDir::new("notes-root-identity");
+    let base = private_base(&dir);
+    let notes = base.join(APP_DIR).join(NOTES_DIR);
+    std::fs::create_dir_all(&notes).unwrap();
+    let elsewhere = base.join("elsewhere");
+    std::fs::create_dir_all(elsewhere.join(NOTES_DIR)).unwrap();
+    let NotesRoot::Ok(folder) = check(&dir, &base) else {
+        panic!("expected the notes folder");
+    };
+    assert!(folder.is_at(folder.path()));
+    assert!(!folder.is_at(&elsewhere.join(NOTES_DIR)), "another folder");
+    assert!(!folder.is_at(&dir.join("no-such-folder")), "none at all");
+    // A link in the last place has an identity of its own, never the folder's.
+    let link = base.join("link-to-notes");
+    make_link(&link, &notes);
+    assert!(!folder.is_at(&link));
 }

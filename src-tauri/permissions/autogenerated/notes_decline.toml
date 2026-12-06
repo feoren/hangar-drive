@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-notes-decline"
+description = "Enables the notes_decline command without any pre-configured scope."
+commands.allow = ["notes_decline"]
+
+[[permission]]
+identifier = "deny-notes-decline"
+description = "Denies the notes_decline command without any pre-configured scope."
+commands.deny = ["notes_decline"]

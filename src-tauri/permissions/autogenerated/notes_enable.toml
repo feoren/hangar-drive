@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-notes-enable"
+description = "Enables the notes_enable command without any pre-configured scope."
+commands.allow = ["notes_enable"]
+
+[[permission]]
+identifier = "deny-notes-enable"
+description = "Denies the notes_enable command without any pre-configured scope."
+commands.deny = ["notes_enable"]

@@ -24,6 +24,7 @@ mod folder_location;
 mod handover;
 mod ignore_list;
 mod keychain;
+mod notes;
 mod notifications;
 mod platform;
 mod print;
@@ -271,6 +272,10 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         camera: false,
         auto_exclude_generated: stored.auto_exclude_generated,
         global_ignore,
+        // Only while Hangar is known to take the scope lock (ADR 0003, section 4): else the
+        // notes root never opens, whatever was agreed.
+        notes_granted: stored.notes.is_granted() && notes::hangar_ready_here(),
+        notes_base: notes::notes_base_here(),
     };
     let traffic = traffic::Traffic::default();
     let counter = traffic.counter();
@@ -290,6 +295,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         public_folders::default_dir(),
         env!("CARGO_PKG_VERSION"),
     ));
+    app.manage(notes::Runtime::default());
     app.manage(tray::TrayState::default());
     app.manage(print::PrintPage::default());
     app.manage(traffic);
@@ -376,6 +382,9 @@ fn start_engine(
                         }
                     }
                     upkeep::spawn(watch, engine.clone());
+                    let consent = lock(&app.state::<Shell>().settings).notes.clone();
+                    app.state::<notes::Runtime>()
+                        .open(&app, engine.clone(), consent);
                     slot.set(Ok(engine));
                     if show_unless_set_up && !set_up {
                         tray::show_main_window(&app);
@@ -524,7 +533,10 @@ pub fn run() -> tauri::Result<()> {
             } => api.prevent_exit(),
             // Every way out (the window's and the tray's Quit, the system ending the session)
             // passes here; a copied code must not outlive the app (security review LOW 2).
-            tauri::RunEvent::Exit => commands::clear_copied_secret(app),
+            tauri::RunEvent::Exit => {
+                commands::clear_copied_secret(app);
+                app.state::<notes::Runtime>().stop();
+            }
             _ => {}
         });
     Ok(())

@@ -1969,8 +1969,35 @@ async fn files_at(place: &Path) -> Answer<u64> {
 }
 
 #[tauri::command]
-pub async fn stop_folder(shell: State<'_, Shell>, folder_id: String) -> Answer<()> {
-    shell.engine(move |core| core.stop_folder(&folder_id)).await
+pub async fn stop_folder(app: AppHandle, shell: State<'_, Shell>, folder_id: String) -> Answer<()> {
+    let was_notes = is_notes_folder(&app, &folder_id);
+    let id = folder_id.clone();
+    shell.engine(move |core| core.stop_folder(&id)).await?;
+    if was_notes {
+        notes_folder_gone(&app).await;
+    }
+    Ok(())
+}
+
+/// Whether `folder_id` is the notes folder this device syncs at Hangar's notes path.
+fn is_notes_folder(app: &AppHandle, folder_id: &str) -> bool {
+    app.state::<crate::notes::Runtime>()
+        .notes_folder_id()
+        .is_some_and(|id| id == folder_id)
+}
+
+/// The notes folder was stopped or deleted for all devices through the general commands: the
+/// engine has already dropped its notes root and its consent, and the service now says
+/// `declined` (ADR 0003, section 4, "Revocation"), so the switch in the settings shows it and
+/// Hangar Note learns it.
+async fn notes_folder_gone(app: &AppHandle) {
+    let app = app.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        if let Some(service) = app.state::<crate::notes::Runtime>().service() {
+            let _ = service.retired();
+        }
+    })
+    .await;
 }
 
 /// Asks once more in a native dialog that names the folder (security review L2); "no" changes
@@ -2003,9 +2030,13 @@ pub async fn delete_folder_everywhere(
     if !native_confirm(&app, &shell, confirm).await? {
         return Ok(DeleteOutcome::Kept);
     }
+    let was_notes = is_notes_folder(&app, &folder_id);
     shell
         .engine(move |core| core.delete_folder_everywhere(&folder_id))
         .await?;
+    if was_notes {
+        notes_folder_gone(&app).await;
+    }
     Ok(DeleteOutcome::Deleted)
 }
 
@@ -3266,6 +3297,192 @@ fn settings_view(shell: &Shell, autostart: bool) -> SettingsView {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Hangar's notes folder (ADR 0003): the card, the switch in the settings
+
+/// What the window renders for the notes folder (`crate::notes`).
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotesViewOut {
+    /// The notes service is up (the engine has opened).
+    available: bool,
+    /// `none`, `requested`, `granted` or `declined`.
+    consent: &'static str,
+    /// `ok`, `missing`, `refused` or `hangarTooOld`.
+    folder: &'static str,
+    /// The card, while a request waits for the person.
+    card: Option<NotesCardOut>,
+    /// Why the folder is refused, with the folder that caused it.
+    refusal: Option<NotesRefusalOut>,
+    /// The folder ID of the notes folder this device syncs, whose "move folder" the window
+    /// leaves out.
+    notes_folder_id: Option<String>,
+    /// Why the last action did not apply: `serverAdmitsOldApps`, `folderNotUsable`, `failed`.
+    problem: Option<&'static str>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotesCardOut {
+    path: String,
+    joins_existing: bool,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotesRefusalOut {
+    /// `openToOthers`, `foreignOwner`, `link` or `other`.
+    kind: &'static str,
+    /// The folder on the way that caused it.
+    level: Option<String>,
+}
+
+fn notes_view_out(
+    view: &hangar_drive_local::notes::NotesView,
+    notes_folder_id: Option<String>,
+    problem: Option<&'static str>,
+) -> NotesViewOut {
+    use hangar_drive_local::consent::FolderState;
+    use hangar_drive_local::notes::{ConsentView, RefusalKind};
+    NotesViewOut {
+        available: true,
+        consent: match view.consent {
+            ConsentView::None => "none",
+            ConsentView::Requested => "requested",
+            ConsentView::Granted => "granted",
+            ConsentView::Declined => "declined",
+        },
+        folder: match view.folder {
+            FolderState::Ok => "ok",
+            FolderState::Missing => "missing",
+            FolderState::Refused => "refused",
+            FolderState::HangarTooOld => "hangarTooOld",
+        },
+        card: view.card.as_ref().map(|card| NotesCardOut {
+            path: card.path.clone(),
+            joins_existing: card.joins_existing,
+        }),
+        refusal: view.refusal.as_ref().map(|refusal| NotesRefusalOut {
+            kind: match refusal.kind {
+                RefusalKind::OpenToOthers => "openToOthers",
+                RefusalKind::ForeignOwner => "foreignOwner",
+                RefusalKind::Link => "link",
+                RefusalKind::Other => "other",
+            },
+            level: refusal.level.clone(),
+        }),
+        notes_folder_id,
+        problem,
+    }
+}
+
+fn notes_problem(error: &hangar_drive_local::notes::NotesError) -> &'static str {
+    use hangar_drive_local::notes::{AttachError, NotesError};
+    match error {
+        NotesError::Attach(AttachError::ServerAdmitsOldApps | AttachError::MinimumUnknown) => {
+            "serverAdmitsOldApps"
+        }
+        NotesError::Attach(AttachError::FolderNotUsable)
+        | NotesError::Refused(hangar_drive_local::consent::Refused::FolderNotOk) => {
+            "folderNotUsable"
+        }
+        _ => "failed",
+    }
+}
+
+/// Runs `action` on the notes service off the async threads (it talks to the engine) and
+/// returns the view after it, with the problem when it did not apply.
+async fn notes_action(
+    app: AppHandle,
+    action: impl FnOnce(
+            &hangar_drive_local::notes::NotesService,
+        ) -> Result<
+            hangar_drive_local::notes::NotesView,
+            hangar_drive_local::notes::NotesError,
+        > + Send
+        + 'static,
+) -> Answer<NotesViewOut> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let runtime = app.state::<crate::notes::Runtime>();
+        let Some(service) = runtime.service() else {
+            return Ok(NotesViewOut {
+                available: false,
+                consent: "none",
+                folder: "missing",
+                card: None,
+                refusal: None,
+                notes_folder_id: None,
+                problem: None,
+            });
+        };
+        let (view, problem) = match action(&service) {
+            Ok(view) => (view, None),
+            Err(error) => (service.view(), Some(notes_problem(&error))),
+        };
+        let notes_folder_id = runtime.notes_folder_id();
+        Ok(notes_view_out(&view, notes_folder_id, problem))
+    })
+    .await
+    .map_err(|error| CommandError::unexpected(error.to_string()))?
+}
+
+/// The notes folder as the window shows it.
+#[tauri::command]
+pub async fn get_notes(app: AppHandle) -> Answer<NotesViewOut> {
+    notes_action(app, |service| Ok(service.view())).await
+}
+
+/// The switch in the settings was turned on: a request of the person's own, which shows the card.
+#[tauri::command]
+pub async fn notes_enable(app: AppHandle) -> Answer<NotesViewOut> {
+    notes_action(app, |service| service.enable()).await
+}
+
+/// "Synchronisieren" on the card. The window's input rules (no default button, a delay, a
+/// focused window) are the window's; the backend checks the state again and creates or joins the
+/// folder only from `requested` with the folder `ok`.
+#[tauri::command]
+pub async fn notes_grant(app: AppHandle, shell: State<'_, Shell>) -> Answer<NotesViewOut> {
+    if !confirm_notes_step(&Native(&app), &shell, NotesStep::Grant).await? {
+        return notes_action(app, |service| Ok(service.view())).await;
+    }
+    notes_action(app, |service| service.grant()).await
+}
+
+/// "Nicht jetzt" on the card.
+#[tauri::command]
+pub async fn notes_decline(app: AppHandle) -> Answer<NotesViewOut> {
+    notes_action(app, |service| service.decline()).await
+}
+
+/// "Synchronisierung beenden": the folder stops on this device, its files stay.
+#[tauri::command]
+pub async fn notes_end(app: AppHandle, shell: State<'_, Shell>) -> Answer<NotesViewOut> {
+    if !confirm_notes_step(&Native(&app), &shell, NotesStep::End).await? {
+        return notes_action(app, |service| Ok(service.view())).await;
+    }
+    notes_action(app, |service| service.end()).await
+}
+
+/// The steps of the notes folder that a native question will guard, as the join of a folder with
+/// files is (security review M-A): a page that was taken over must not start or end the sync
+/// unnoticed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NotesStep {
+    /// "Synchronisieren" on the card.
+    Grant,
+    /// "Synchronisierung beenden".
+    End,
+}
+
+/// The place of the native question before a step of the notes folder, as in
+/// [`join_account_folder`]. The question and its texts come with the window of the notes card
+/// (step d); until then every step goes on, as it did before, and `false` will mean "the person
+/// said no", which changes nothing.
+async fn confirm_notes_step(_asker: &impl Ask, _shell: &Shell, _step: NotesStep) -> Answer<bool> {
+    Ok(true)
+}
+
 /// Turning autostart off asks in a native dialog first (security review M4): a page that was
 /// taken over must not stop the sync from starting unnoticed. Turning it on asks nothing.
 #[tauri::command]
@@ -3679,6 +3896,11 @@ macro_rules! command_handler {
             $crate::commands::set_show_traffic,
             $crate::commands::set_auto_update_check,
             $crate::commands::set_auto_exclude_generated,
+            $crate::commands::get_notes,
+            $crate::commands::notes_enable,
+            $crate::commands::notes_grant,
+            $crate::commands::notes_decline,
+            $crate::commands::notes_end,
             $crate::commands::edit_ignore_file,
             $crate::commands::edit_global_ignore_file,
             $crate::commands::resolve_ignore_change,
@@ -3805,6 +4027,11 @@ pub const COMMAND_NAMES: &[&str] = &[
     "set_show_traffic",
     "set_auto_update_check",
     "set_auto_exclude_generated",
+    "get_notes",
+    "notes_enable",
+    "notes_grant",
+    "notes_decline",
+    "notes_end",
     "edit_ignore_file",
     "edit_global_ignore_file",
     "resolve_ignore_change",

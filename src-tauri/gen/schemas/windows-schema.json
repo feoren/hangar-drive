@@ -429,6 +429,12 @@
           "markdownDescription": "Enables the get_licenses command without any pre-configured scope."
         },
         {
+          "description": "Enables the get_notes command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-notes",
+          "markdownDescription": "Enables the get_notes command without any pre-configured scope."
+        },
+        {
           "description": "Enables the get_recovery_reminder command without any pre-configured scope.",
           "type": "string",
           "const": "allow-get-recovery-reminder",
@@ -577,6 +583,30 @@
           "type": "string",
           "const": "allow-list-not-synced",
           "markdownDescription": "Enables the list_not_synced command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the notes_decline command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-notes-decline",
+          "markdownDescription": "Enables the notes_decline command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the notes_enable command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-notes-enable",
+          "markdownDescription": "Enables the notes_enable command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the notes_end command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-notes-end",
+          "markdownDescription": "Enables the notes_end command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the notes_grant command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-notes-grant",
+          "markdownDescription": "Enables the notes_grant command without any pre-configured scope."
         },
         {
           "description": "Enables the open_conflict command without any pre-configured scope.",
@@ -1155,6 +1185,12 @@
           "markdownDescription": "Denies the get_licenses command without any pre-configured scope."
         },
         {
+          "description": "Denies the get_notes command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-notes",
+          "markdownDescription": "Denies the get_notes command without any pre-configured scope."
+        },
+        {
           "description": "Denies the get_recovery_reminder command without any pre-configured scope.",
           "type": "string",
           "const": "deny-get-recovery-reminder",
@@ -1303,6 +1339,30 @@
           "type": "string",
           "const": "deny-list-not-synced",
           "markdownDescription": "Denies the list_not_synced command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the notes_decline command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-notes-decline",
+          "markdownDescription": "Denies the notes_decline command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the notes_enable command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-notes-enable",
+          "markdownDescription": "Denies the notes_enable command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the notes_end command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-notes-end",
+          "markdownDescription": "Denies the notes_end command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the notes_grant command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-notes-grant",
+          "markdownDescription": "Denies the notes_grant command without any pre-configured scope."
         },
         {
           "description": "Denies the open_conflict command without any pre-configured scope.",

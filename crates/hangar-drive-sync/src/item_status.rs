@@ -270,6 +270,14 @@ fn parse_path(path: &str) -> Option<Vec<String>> {
         .then_some(components)
 }
 
+/// Whether `path` follows the rule of the engine ([`parse_path`]): the rule of the local
+/// contract's `wire` module plus the names no entry of a notes folder can carry. A path the wire
+/// rule admits and this refuses names nothing the engine could hold, so the app answers it as
+/// unknown.
+pub fn path_is_valid(path: &str) -> bool {
+    parse_path(path).is_some()
+}
+
 /// 64 lowercase hex digits as 32 bytes.
 fn parse_sha256(hex: &str) -> Option<[u8; 32]> {
     let bytes = hex.as_bytes();

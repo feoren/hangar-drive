@@ -12,8 +12,9 @@
 //!    `openat` with `O_NOFOLLOW | O_DIRECTORY`. Nothing is created: a level that does not exist
 //!    makes the folder [`NotesRoot::Missing`].
 //! 2. **Plain directories of this user:** no reparse point or link; on Windows the owner is the
-//!    token's user and the DACL grants Everyone, Authenticated Users and Builtin Users no write
-//!    right (an entry for children counts too, so a scope folder made later is covered); on Unix
+//!    token's user and the DACL is an allow list for write rights: only the token's user,
+//!    `SYSTEM`, `Administrators`, `OWNER RIGHTS` and, inherit-only, `CREATOR OWNER` may hold one
+//!    (an entry for children counts too, so a scope folder made later is covered); on Unix
 //!    `st_uid` is the effective user and neither group nor others may write.
 //! 3. **Canonical equality:** on Windows `GetFinalPathNameByHandleW` of the `notes` handle,
 //!    through [`super::key`], must equal the base handle's key with both names after it. On Unix
@@ -29,7 +30,8 @@
 //! [`Exception::Allowed`] only then. The result keeps the open `notes` handle, so the sync root
 //! can be opened from the handle that was checked ([`NotesFolder::into_handle`]).
 //!
-//! Builds with debug assertions take another base for tests ([`check_notes_root_in`]); a
+//! Builds with debug assertions take another base ([`check_notes_root_for`], [`NotesBase`]): for
+//! tests, and for the app's development build, which keeps clear of Hangar's real notes. A
 //! release build has no way to move the folder (ADR 0003, I6).
 
 use std::path::{Path, PathBuf};
@@ -92,11 +94,48 @@ pub enum NotesRefusal {
     Unreadable(String),
 }
 
-/// The checked notes folder: its canonical path, its key and the open handle of `notes`.
+/// A refusal of the chain of levels, with the level that caused it where one did.
+#[derive(Debug)]
+pub(crate) struct Failure {
+    reason: NotesRefusal,
+    level: Option<PathBuf>,
+}
+
+impl Failure {
+    /// `reason`, caused by the level at `level` (the path the chain opened it by).
+    fn at(reason: NotesRefusal, level: &Path) -> Self {
+        Self {
+            reason,
+            level: Some(level.to_path_buf()),
+        }
+    }
+}
+
+impl From<NotesRefusal> for Failure {
+    fn from(reason: NotesRefusal) -> Self {
+        Self {
+            reason,
+            level: None,
+        }
+    }
+}
+
+/// The identity of a directory on disk: the volume and the ID of the directory on it (Windows:
+/// the volume serial number and the 128-bit `FILE_ID_INFO`; Unix: device and inode). Two handles
+/// or paths name the same directory exactly when their identities are equal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DirIdentity {
+    volume: u64,
+    id: u128,
+}
+
+/// The checked notes folder: its canonical path, its key, its identity and the open handle of
+/// `notes`.
 #[derive(Debug)]
 pub struct NotesFolder {
     path: PathBuf,
     key: String,
+    identity: DirIdentity,
     dir: platform::Handle,
 }
 
@@ -109,6 +148,20 @@ impl NotesFolder {
     /// The comparison key, the exception key of the checked base.
     pub fn key(&self) -> &str {
         &self.key
+    }
+
+    /// The identity of the directory the checks ran on.
+    pub fn identity(&self) -> DirIdentity {
+        self.identity
+    }
+
+    /// Whether `path` names the directory the checks ran on right now. A root that was opened by
+    /// its path (`LocalFs` does that) is compared with the checked handle this way: a swap of
+    /// one of the levels between the check and the open (a junction in place of
+    /// `com.feoren.hangar`) makes the path name another directory. Any failure to tell counts as
+    /// "not the same".
+    pub fn is_at(&self, path: &Path) -> bool {
+        platform::identity_of_path(path).is_ok_and(|found| found == self.identity)
     }
 
     /// The open directory handle of `notes`, the one every check ran on.
@@ -131,6 +184,27 @@ pub enum NotesRoot {
     Missing,
     /// It exists and was refused.
     Refused(NotesRefusal),
+    /// A level on the way was refused for being a link, belonging to someone else or being open
+    /// to other users ([`NotesRefusal::Link`], [`NotesRefusal::ForeignOwner`],
+    /// [`NotesRefusal::OpenToOthers`]); `level` is that level's path as the chain opened it, so
+    /// the person can fix exactly that folder.
+    RefusedAt {
+        /// Why.
+        reason: NotesRefusal,
+        /// The level's path.
+        level: PathBuf,
+    },
+}
+
+impl NotesRoot {
+    /// The refusal and, where a level caused it, that level's path.
+    pub fn refusal(&self) -> Option<(&NotesRefusal, Option<&Path>)> {
+        match self {
+            Self::Refused(reason) => Some((reason, None)),
+            Self::RefusedAt { reason, level } => Some((reason, Some(level))),
+            _ => None,
+        }
+    }
 }
 
 /// Checks the notes folder below the platform's local application data (module docs) next to
@@ -140,6 +214,35 @@ pub fn check_notes_root(existing: &[PathBuf], exception: Exception) -> NotesRoot
         Some(base) => check_at(&base, None, existing, exception),
         None => NotesRoot::Refused(NotesRefusal::NoBase),
     }
+}
+
+/// Another place for the notes folder than Hangar's: a base below which `com.feoren.hangar` and
+/// `notes` lie, and on Unix the home folder that base must lie below. Only builds with debug
+/// assertions use it (the app's development build keeps clear of Hangar's real notes, the tests
+/// work below `tests/.tmp/`); a release build ignores it and always checks the platform's
+/// folder (ADR 0003, I6).
+#[derive(Debug, Clone)]
+pub struct NotesBase {
+    /// The folder that takes the place of the local application data.
+    pub base: PathBuf,
+    /// On Unix the home folder in place of the one of the user database.
+    pub home: Option<PathBuf>,
+}
+
+/// [`check_notes_root`], or with `other` instead of the platform's base where that is allowed
+/// (see [`NotesBase`]).
+pub fn check_notes_root_for(
+    other: Option<&NotesBase>,
+    existing: &[PathBuf],
+    exception: Exception,
+) -> NotesRoot {
+    #[cfg(debug_assertions)]
+    if let Some(other) = other {
+        return check_at(&other.base, other.home.as_deref(), existing, exception);
+    }
+    #[cfg(not(debug_assertions))]
+    let _ = other;
+    check_notes_root(existing, exception)
 }
 
 /// [`check_notes_root`] with another base, for tests; on Unix `home` replaces the home folder
@@ -163,7 +266,17 @@ fn check_at(
     let chain = match platform::open_chain(base, home) {
         Ok(Some(chain)) => chain,
         Ok(None) => return NotesRoot::Missing,
-        Err(reason) => return NotesRoot::Refused(reason),
+        Err(Failure {
+            reason,
+            level: Some(level),
+        }) if matches!(
+            reason,
+            NotesRefusal::Link | NotesRefusal::ForeignOwner | NotesRefusal::OpenToOthers
+        ) =>
+        {
+            return NotesRoot::RefusedAt { reason, level }
+        }
+        Err(failure) => return NotesRoot::Refused(failure.reason),
     };
     let wanted = exception_key(&key(&chain.base_path));
     if key(&chain.notes_path) != wanted {
@@ -179,6 +292,7 @@ fn check_at(
     NotesRoot::Ok(NotesFolder {
         path: chain.notes_path,
         key: wanted,
+        identity: chain.identity,
         dir: chain.notes,
     })
 }
@@ -203,6 +317,8 @@ struct Chain {
     notes_path: PathBuf,
     /// The open handle of `notes`.
     notes: platform::Handle,
+    /// The identity of that handle's directory.
+    identity: DirIdentity,
 }
 
 /// Write rights in an access mask of a Windows ACE on a directory: add a file or a folder,
@@ -220,21 +336,47 @@ const WRITE_RIGHTS: u32 = 0x0000_0002 // FILE_ADD_FILE
     | 0x1000_0000 // GENERIC_ALL
     | 0x4000_0000; // GENERIC_WRITE
 
+/// Whose entry an ACE of a DACL is, as far as the check needs it: the principals that may hold
+/// a write right on a level, and everyone else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
+enum Principal {
+    /// The user of this process's token.
+    User,
+    /// `SYSTEM`.
+    System,
+    /// The `Administrators` group.
+    Administrators,
+    /// `OWNER RIGHTS`: what the owner may do, whoever the owner is.
+    OwnerRights,
+    /// `CREATOR OWNER`: a placeholder that becomes the creator of a child; it means nothing on
+    /// the level itself, so it is only expected with `inherit_only`.
+    CreatorOwner,
+    /// Anyone else, a group (`Users`, `Everyone`, `INTERACTIVE`, `Authenticated Users`, ...) or
+    /// another user, and every allow entry whose SID is not read (object and compound types).
+    Other,
+}
+
 /// One entry of a DACL, as far as the check needs it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(not(windows), allow(dead_code))]
 struct Ace {
     /// It grants rights (any allow type).
     allows: bool,
-    /// Its SID is Everyone, Authenticated Users or Builtin Users, or an allow type whose SID is
-    /// not read (object and compound entries), which counts as broad.
-    broad: bool,
+    /// Whose entry it is.
+    principal: Principal,
     mask: u32,
+    /// It applies to children only (`INHERIT_ONLY_ACE`), not to the level itself.
+    inherit_only: bool,
 }
 
-/// The Windows rule of a level (module docs): owned by the token's user, and a DACL that grants
-/// the broad groups no write right. No DACL (`None`) grants everyone everything. Entries that
-/// apply only to children count as well, and deny entries are not credited.
+/// The Windows rule of a level (module docs): owned by the token's user, and a DACL that is an
+/// allow list: a write right (an entry for children counts too, so a scope folder made later is
+/// covered) may be granted only to the token's user, `SYSTEM`, `Administrators` and `OWNER
+/// RIGHTS`, and to `CREATOR OWNER` as an inherit-only entry. Any other principal with a write
+/// right makes the level [`NotesRefusal::OpenToOthers`], named group or not (`INTERACTIVE` and
+/// another account's SID included). No DACL (`None`) grants everyone everything; deny entries are
+/// not credited.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn judge_windows(owner_is_user: bool, dacl: Option<&[Ace]>) -> Result<(), NotesRefusal> {
     if !owner_is_user {
@@ -243,10 +385,19 @@ fn judge_windows(owner_is_user: bool, dacl: Option<&[Ace]>) -> Result<(), NotesR
     let Some(aces) = dacl else {
         return Err(NotesRefusal::OpenToOthers);
     };
-    if aces
-        .iter()
-        .any(|a| a.allows && a.broad && a.mask & WRITE_RIGHTS != 0)
-    {
+    let open = aces.iter().any(|a| {
+        a.allows
+            && a.mask & WRITE_RIGHTS != 0
+            && !match a.principal {
+                Principal::User
+                | Principal::System
+                | Principal::Administrators
+                | Principal::OwnerRights => true,
+                Principal::CreatorOwner => a.inherit_only,
+                Principal::Other => false,
+            }
+    });
+    if open {
         return Err(NotesRefusal::OpenToOthers);
     }
     Ok(())
@@ -302,22 +453,25 @@ mod platform {
     use windows_sys::Win32::Security::{
         AclSizeInformation, EqualSid, GetAce, GetAclInformation, GetKernelObjectSecurity,
         GetSecurityDescriptorDacl, GetSecurityDescriptorOwner, GetTokenInformation, IsWellKnownSid,
-        TokenUser, WinAuthenticatedUserSid, WinBuiltinUsersSid, WinWorldSid, ACE_HEADER, ACL,
-        ACL_SIZE_INFORMATION, DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION,
-        PSECURITY_DESCRIPTOR, PSID, TOKEN_QUERY, TOKEN_USER,
+        TokenUser, WinBuiltinAdministratorsSid, WinCreatorOwnerRightsSid, WinCreatorOwnerSid,
+        WinLocalSystemSid, ACE_HEADER, ACL, ACL_SIZE_INFORMATION, DACL_SECURITY_INFORMATION,
+        OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, TOKEN_QUERY, TOKEN_USER,
     };
     use windows_sys::Win32::Storage::FileSystem::{
-        FileAttributeTagInfo, GetDriveTypeW, GetFileInformationByHandleEx,
+        FileAttributeTagInfo, FileIdInfo, GetDriveTypeW, GetFileInformationByHandleEx,
         GetFinalPathNameByHandleW, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
         FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-        FILE_LIST_DIRECTORY, FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
-        FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE, READ_CONTROL, SYNCHRONIZE,
-        VOLUME_NAME_DOS,
+        FILE_ID_INFO, FILE_LIST_DIRECTORY, FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES,
+        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE, READ_CONTROL,
+        SYNCHRONIZE, VOLUME_NAME_DOS,
     };
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
     use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
-    use super::{judge_windows, Ace, Chain, NotesRefusal, APP_DIR, NOTES_DIR};
+    use super::{
+        judge_windows, Ace, Chain, DirIdentity, Failure, NotesRefusal, Principal, APP_DIR,
+        NOTES_DIR,
+    };
 
     /// The handle of an opened level.
     pub type Handle = OwnedHandle;
@@ -348,15 +502,14 @@ mod platform {
     const SYSTEM_AUDIT_CALLBACK_OBJECT_ACE_TYPE: u8 = 0xF;
     const SYSTEM_ALARM_CALLBACK_OBJECT_ACE_TYPE: u8 = 0x10;
     const SYSTEM_MANDATORY_LABEL_ACE_TYPE: u8 = 0x11;
+    /// `AceFlags` bit of an entry that applies to children only.
+    const INHERIT_ONLY_ACE: u8 = 0x08;
 
     fn unreadable(e: &io::Error) -> NotesRefusal {
         NotesRefusal::Unreadable(e.kind().to_string())
     }
 
-    pub(super) fn open_chain(
-        base: &Path,
-        _home: Option<&Path>,
-    ) -> Result<Option<Chain>, NotesRefusal> {
+    pub(super) fn open_chain(base: &Path, _home: Option<&Path>) -> Result<Option<Chain>, Failure> {
         let user = TokenUserSid::current().map_err(|e| unreadable(&e))?;
         let base_dir = match std::fs::OpenOptions::new()
             .access_mode(ACCESS)
@@ -366,27 +519,70 @@ mod platform {
         {
             Ok(file) => OwnedHandle::from(file),
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(unreadable(&e)),
+            Err(e) => return Err(unreadable(&e).into()),
         };
-        check_level(&base_dir, &user)?;
-        let Some(app) = open_child(&base_dir, APP_DIR)? else {
+        check_level(&base_dir, &user).map_err(|r| Failure::at(r, base))?;
+        let app_path = base.join(APP_DIR);
+        let Some(app) = open_child(&base_dir, APP_DIR).map_err(|r| Failure::at(r, &app_path))?
+        else {
             return Ok(None);
         };
-        check_level(&app, &user)?;
-        let Some(notes) = open_child(&app, NOTES_DIR)? else {
+        check_level(&app, &user).map_err(|r| Failure::at(r, &app_path))?;
+        let notes_path_asked = app_path.join(NOTES_DIR);
+        let Some(notes) =
+            open_child(&app, NOTES_DIR).map_err(|r| Failure::at(r, &notes_path_asked))?
+        else {
             return Ok(None);
         };
-        check_level(&notes, &user)?;
+        check_level(&notes, &user).map_err(|r| Failure::at(r, &notes_path_asked))?;
         let base_path = final_path(&base_dir).map_err(|e| unreadable(&e))?;
         let notes_path = final_path(&notes).map_err(|e| unreadable(&e))?;
         if remote_drive(&notes_path) {
-            return Err(NotesRefusal::NotLocal);
+            return Err(NotesRefusal::NotLocal.into());
         }
+        let identity = identity_of(&notes).map_err(|e| unreadable(&e))?;
         Ok(Some(Chain {
             base_path,
             notes_path,
             notes,
+            identity,
         }))
+    }
+
+    /// The volume serial number and the 128-bit file ID of an open directory.
+    fn identity_of(handle: &OwnedHandle) -> io::Result<DirIdentity> {
+        let mut info = std::mem::MaybeUninit::<FILE_ID_INFO>::zeroed();
+        // SAFETY: `info` is writable memory of exactly the size passed, for the structure that
+        // `FileIdInfo` fills; `handle` is open for the call.
+        let ok = unsafe {
+            GetFileInformationByHandleEx(
+                handle.as_raw_handle() as HANDLE,
+                FileIdInfo,
+                info.as_mut_ptr().cast(),
+                std::mem::size_of::<FILE_ID_INFO>() as u32,
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: the call succeeded and filled the structure (zeroed before anyway).
+        let info = unsafe { info.assume_init() };
+        Ok(DirIdentity {
+            volume: info.VolumeSerialNumber,
+            id: u128::from_le_bytes(info.FileId.Identifier),
+        })
+    }
+
+    /// The identity of the directory `path` names, opened as itself (a link or junction in the
+    /// last place is not followed, so it has an identity of its own and never equals the
+    /// directory's).
+    pub(super) fn identity_of_path(path: &Path) -> io::Result<DirIdentity> {
+        let dir = std::fs::OpenOptions::new()
+            .access_mode(ACCESS)
+            .share_mode(SHARE)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)?;
+        identity_of(&OwnedHandle::from(dir))
     }
 
     /// `name` in `dir`, opened as itself (`FILE_OPEN_REPARSE_POINT`), a directory only.
@@ -472,7 +668,7 @@ mod platform {
         }
         let descriptor = Descriptor::of(dir).map_err(|e| unreadable(&e))?;
         let owner_is_user = descriptor.owner_is(user).map_err(|e| unreadable(&e))?;
-        let aces = descriptor.dacl().map_err(|e| unreadable(&e))?;
+        let aces = descriptor.dacl(user).map_err(|e| unreadable(&e))?;
         judge_windows(owner_is_user, aces.as_deref())
     }
 
@@ -623,7 +819,7 @@ mod platform {
 
         /// The entries of the DACL; `None` when there is none or a NULL DACL (everyone may do
         /// everything).
-        fn dacl(&self) -> io::Result<Option<Vec<Ace>>> {
+        fn dacl(&self, user: &TokenUserSid) -> io::Result<Option<Vec<Ace>>> {
             let mut present = 0;
             let mut defaulted = 0;
             let mut dacl: *mut ACL = std::ptr::null_mut();
@@ -666,7 +862,7 @@ mod platform {
                 // SAFETY: every ACE starts with an ACE_HEADER, and `ace` points at one inside
                 // the ACL, which outlives this read; `read_unaligned` needs no alignment.
                 let header = unsafe { std::ptr::read_unaligned(ace.cast::<ACE_HEADER>()) };
-                out.push(classify(ace.cast::<u8>(), header));
+                out.push(classify(ace.cast::<u8>(), header, user));
             }
             Ok(Some(out))
         }
@@ -674,8 +870,8 @@ mod platform {
 
     /// One ACE as the check sees it. Allow entries of the plain and the callback type carry
     /// their mask and SID right after the header; every other allow type (object, compound)
-    /// counts as broad, since its SID is not read here.
-    fn classify(ace: *const u8, header: ACE_HEADER) -> Ace {
+    /// counts as another principal, since its SID is not read here.
+    fn classify(ace: *const u8, header: ACE_HEADER, user: &TokenUserSid) -> Ace {
         let denies = matches!(
             header.AceType,
             ACCESS_DENIED_ACE_TYPE
@@ -695,17 +891,20 @@ mod platform {
         if denies {
             return Ace {
                 allows: false,
-                broad: false,
+                principal: Principal::Other,
                 mask: 0,
+                inherit_only: false,
             };
         }
-        // An allow entry too short to hold a mask is not read; it counts as broad write access,
-        // so the level is refused rather than trusted.
+        let inherit_only = header.AceFlags & INHERIT_ONLY_ACE != 0;
+        // An allow entry too short to hold a mask is not read; it counts as write access of
+        // another principal, so the level is refused rather than trusted.
         if header.AceSize < 8 {
             return Ace {
                 allows: true,
-                broad: true,
+                principal: Principal::Other,
                 mask: u32::MAX,
+                inherit_only,
             };
         }
         // The mask follows the 4-byte header in every ACE layout.
@@ -716,22 +915,40 @@ mod platform {
             header.AceType,
             ACCESS_ALLOWED_ACE_TYPE | ACCESS_ALLOWED_CALLBACK_ACE_TYPE
         );
-        let broad = if simple && header.AceSize >= 8 + 8 {
+        let principal = if simple && header.AceSize >= 8 + 8 {
             // SAFETY: for these two types the SID starts right after header and mask, inside
             // the ACE (`AceSize` covers it); the SID functions read it in place.
             let sid: PSID = unsafe { ace.add(8) }.cast_mut().cast();
-            [WinWorldSid, WinAuthenticatedUserSid, WinBuiltinUsersSid]
-                .into_iter()
-                // SAFETY: `sid` points at a SID inside the ACE, alive for the call.
-                .any(|kind| unsafe { IsWellKnownSid(sid, kind) } != 0)
+            principal_of(sid, user)
         } else {
-            true
+            Principal::Other
         };
         Ace {
             allows: true,
-            broad,
+            principal,
             mask,
+            inherit_only,
         }
+    }
+
+    /// Whose SID `sid` is, for the principals the rule names.
+    fn principal_of(sid: PSID, user: &TokenUserSid) -> Principal {
+        // SAFETY: both SIDs are valid and live in buffers that outlive the call.
+        if unsafe { EqualSid(sid, user.sid()) } != 0 {
+            return Principal::User;
+        }
+        for (kind, principal) in [
+            (WinLocalSystemSid, Principal::System),
+            (WinBuiltinAdministratorsSid, Principal::Administrators),
+            (WinCreatorOwnerRightsSid, Principal::OwnerRights),
+            (WinCreatorOwnerSid, Principal::CreatorOwner),
+        ] {
+            // SAFETY: `sid` points at a SID inside an ACE, alive for the call.
+            if unsafe { IsWellKnownSid(sid, kind) } != 0 {
+                return principal;
+            }
+        }
+        Principal::Other
     }
 }
 
@@ -746,7 +963,7 @@ mod platform {
     use rustix::fs::{AtFlags, FileType, Mode, OFlags};
     use rustix::io::Errno;
 
-    use super::{judge_unix, Chain, NotesRefusal, APP_DIR, NOTES_DIR};
+    use super::{judge_unix, Chain, DirIdentity, Failure, NotesRefusal, APP_DIR, NOTES_DIR};
     use crate::roots::{key, within};
 
     /// The handle of an opened level.
@@ -790,22 +1007,20 @@ mod platform {
         NotesRefusal::Unreadable(e.to_string())
     }
 
-    pub(super) fn open_chain(
-        base: &Path,
-        home: Option<&Path>,
-    ) -> Result<Option<Chain>, NotesRefusal> {
+    pub(super) fn open_chain(base: &Path, home: Option<&Path>) -> Result<Option<Chain>, Failure> {
         // SAFETY: geteuid has no arguments and cannot fail.
         let euid = unsafe { libc::geteuid() };
-        let Some(base_fd) = open_level(rustix::fs::CWD, base)? else {
+        let Some(base_fd) = open_level(rustix::fs::CWD, base).map_err(|r| Failure::at(r, base))?
+        else {
             return Ok(None);
         };
-        check_level(&base_fd, euid)?;
+        check_level(&base_fd, euid).map_err(|r| Failure::at(r, base))?;
         let base_path = std::fs::canonicalize(base).map_err(unreadable)?;
         // The canonical path must name the directory that was opened and checked.
         let opened_stat = rustix::fs::fstat(&base_fd).map_err(unreadable)?;
         let named_stat = rustix::fs::stat(&base_path).map_err(unreadable)?;
         if (opened_stat.st_dev, opened_stat.st_ino) != (named_stat.st_dev, named_stat.st_ino) {
-            return Err(NotesRefusal::NotCanonical);
+            return Err(NotesRefusal::NotCanonical.into());
         }
         let home = match home {
             Some(h) => h.to_path_buf(),
@@ -813,25 +1028,50 @@ mod platform {
         };
         let home = std::fs::canonicalize(&home).map_err(|_| NotesRefusal::OutsideHome)?;
         if !within(&key(&base_path), &key(&home)) {
-            return Err(NotesRefusal::OutsideHome);
+            return Err(NotesRefusal::OutsideHome.into());
         }
-        let Some(app) = open_level(base_fd.as_fd(), APP_DIR)? else {
+        let app_path = base.join(APP_DIR);
+        let Some(app) =
+            open_level(base_fd.as_fd(), APP_DIR).map_err(|r| Failure::at(r, &app_path))?
+        else {
             return Ok(None);
         };
-        check_level(&app, euid)?;
-        let Some(notes) = open_level(app.as_fd(), NOTES_DIR)? else {
+        check_level(&app, euid).map_err(|r| Failure::at(r, &app_path))?;
+        let asked = app_path.join(NOTES_DIR);
+        let Some(notes) = open_level(app.as_fd(), NOTES_DIR).map_err(|r| Failure::at(r, &asked))?
+        else {
             return Ok(None);
         };
-        check_level(&notes, euid)?;
+        check_level(&notes, euid).map_err(|r| Failure::at(r, &asked))?;
         if remote_volume(&notes)? {
-            return Err(NotesRefusal::NotLocal);
+            return Err(NotesRefusal::NotLocal.into());
         }
         let notes_path = base_path.join(APP_DIR).join(NOTES_DIR);
+        let identity = identity_of(&notes).map_err(unreadable)?;
         Ok(Some(Chain {
             base_path,
             notes_path,
             notes,
+            identity,
         }))
+    }
+
+    /// Device and inode of an open directory.
+    #[allow(clippy::unnecessary_cast)]
+    fn identity_of(fd: &OwnedFd) -> Result<DirIdentity, Errno> {
+        let stat = rustix::fs::fstat(fd)?;
+        // The field types differ between targets.
+        Ok(DirIdentity {
+            volume: stat.st_dev as u64,
+            id: stat.st_ino as u128,
+        })
+    }
+
+    /// The identity of the directory `path` names, opened as itself (a link in the last place
+    /// is not followed).
+    pub(super) fn identity_of_path(path: &Path) -> Result<DirIdentity, Errno> {
+        let fd = rustix::fs::openat(rustix::fs::CWD, path, flags(), Mode::empty())?;
+        identity_of(&fd)
     }
 
     /// A level must belong to the effective user and be writable by nobody else.
@@ -931,18 +1171,21 @@ mod tests {
 
     const WORLD_READ: u32 = 0x0012_00a9; // FILE_GENERIC_READ | FILE_EXECUTE
 
-    fn ace(allows: bool, broad: bool, mask: u32) -> Ace {
+    fn ace(allows: bool, principal: Principal, mask: u32) -> Ace {
         Ace {
             allows,
-            broad,
+            principal,
             mask,
+            inherit_only: false,
         }
     }
 
+    const FULL: u32 = 0x001f_01ff;
+
     #[test]
-    fn the_windows_rule_wants_the_user_as_owner_and_no_broad_write() {
-        let user_full = ace(true, false, 0x001f_01ff);
-        let users_read = ace(true, true, WORLD_READ);
+    fn the_windows_rule_wants_the_user_as_owner_and_a_write_allow_list() {
+        let user_full = ace(true, Principal::User, FULL);
+        let users_read = ace(true, Principal::Other, WORLD_READ);
         assert_eq!(judge_windows(true, Some(&[user_full, users_read])), Ok(()));
         assert_eq!(
             judge_windows(false, Some(&[user_full])),
@@ -950,7 +1193,7 @@ mod tests {
         );
         // No DACL grants everyone everything.
         assert_eq!(judge_windows(true, None), Err(NotesRefusal::OpenToOthers));
-        // Each write right alone, from a broad group, is too open.
+        // Each write right alone, from another principal, is too open.
         for bit in [
             0x2,
             0x4,
@@ -964,7 +1207,10 @@ mod tests {
             0x4000_0000,
         ] {
             assert_eq!(
-                judge_windows(true, Some(&[user_full, ace(true, true, WORLD_READ | bit)])),
+                judge_windows(
+                    true,
+                    Some(&[user_full, ace(true, Principal::Other, WORLD_READ | bit)])
+                ),
                 Err(NotesRefusal::OpenToOthers),
                 "{bit:#x}"
             );
@@ -973,15 +1219,65 @@ mod tests {
         assert_eq!(
             judge_windows(
                 true,
-                Some(&[ace(false, false, 0), ace(true, true, 0x001f_01ff)])
+                Some(&[
+                    ace(false, Principal::Other, 0),
+                    ace(true, Principal::Other, FULL)
+                ])
             ),
             Err(NotesRefusal::OpenToOthers)
         );
-        // Another named principal with write access is not one of the broad groups.
+    }
+
+    /// N-2 of the security review: a named group other than the three broad ones (`INTERACTIVE`)
+    /// and another account both count as "others" when they may write.
+    #[test]
+    fn interactive_and_a_foreign_user_with_write_access_open_the_level() {
+        let user_full = ace(true, Principal::User, FULL);
+        // Both are `Principal::Other`: the SID is neither the token's user nor one of the four
+        // named principals.
+        let interactive_modify = ace(true, Principal::Other, 0x001f_01bf);
+        let foreign_user_write = ace(true, Principal::Other, 0x0000_0002);
+        for open in [interactive_modify, foreign_user_write] {
+            assert_eq!(
+                judge_windows(true, Some(&[user_full, open])),
+                Err(NotesRefusal::OpenToOthers)
+            );
+        }
+        // Read access for them stays fine.
         assert_eq!(
-            judge_windows(true, Some(&[ace(true, false, 0x001f_01ff)])),
+            judge_windows(
+                true,
+                Some(&[user_full, ace(true, Principal::Other, WORLD_READ)])
+            ),
             Ok(())
         );
+    }
+
+    #[test]
+    fn only_the_named_principals_may_write_and_creator_owner_only_as_inherit_only() {
+        for principal in [
+            Principal::User,
+            Principal::System,
+            Principal::Administrators,
+            Principal::OwnerRights,
+        ] {
+            assert_eq!(
+                judge_windows(true, Some(&[ace(true, principal, FULL)])),
+                Ok(()),
+                "{principal:?}"
+            );
+        }
+        let creator = ace(true, Principal::CreatorOwner, FULL);
+        assert_eq!(
+            judge_windows(true, Some(&[creator])),
+            Err(NotesRefusal::OpenToOthers),
+            "CREATOR OWNER on the level itself"
+        );
+        let inherit_only = Ace {
+            inherit_only: true,
+            ..creator
+        };
+        assert_eq!(judge_windows(true, Some(&[inherit_only])), Ok(()));
     }
 
     #[test]

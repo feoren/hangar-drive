@@ -120,6 +120,7 @@ pub fn forward(app: AppHandle, events: Receiver<BackendEvent>) {
                         }
                     }
                     *lock(&shell.snapshot) = Some((**snapshot).clone());
+                    app.state::<crate::notes::Runtime>().on_snapshot(snapshot);
                     app.state::<crate::public_folders::Publisher>()
                         .publish(snapshot, now);
                     if let Some(menu) = app.try_state::<crate::explorer::MenuSync>() {
