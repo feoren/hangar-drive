@@ -133,6 +133,10 @@ pub struct Hashed {
     /// only for a job that asked for it and read the whole file in this one call. A hash that
     /// went on from a pause has none, since the bytes before the pause are not in hand any more.
     pub plain_sha256: Option<[u8; 32]>,
+    /// The file's change stamp when the read started, which the end of the read found again
+    /// ([`FileSystem::change_stamp`]); `None` when the platform cannot tell. A content MAC made
+    /// from this read is stored only while the disk still shows it (security review N3).
+    pub change_stamp: Option<u64>,
 }
 
 // The plaintext hash stays out of every print (ADR 0003, section 8: Drive never gives a hash
@@ -144,6 +148,7 @@ impl std::fmt::Debug for Hashed {
             .field("chunks", &self.chunks)
             .field("compare_chunks", &self.compare_chunks)
             .field("sample", &self.sample)
+            .field("change_stamp", &self.change_stamp)
             .field("plain_sha256", &self.plain_sha256.map(|_| ".."))
             .finish()
     }
@@ -313,6 +318,7 @@ fn hash_file_from(
         compare_chunks: compare.map(|_| compare_chunks),
         sample,
         plain_sha256: plain_hash.map(|h| h.finalize().into()),
+        change_stamp: stamp,
     })
 }
 

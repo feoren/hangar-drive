@@ -1055,13 +1055,15 @@ pub struct FolderSync {
 
 /// A content MAC computed from a plaintext in hand, waiting for its version to become the
 /// synced one ([`FolderSync::pending_macs`]): the content it belongs to, the MAC, and the file's
-/// metadata when the plaintext was read or written, which the disk must still show when the
-/// MAC is stored.
+/// metadata and change stamp when the plaintext was read or written, which the disk must still
+/// show when the MAC is stored. The stamp catches a write that keeps size, modification time
+/// and file ID (security review N3).
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct PendingMac {
     content: ContentKey,
     mac: [u8; 32],
     stat: Stat,
+    change_stamp: Option<u64>,
 }
 
 // The MAC stays out of every print.
@@ -1070,6 +1072,7 @@ impl std::fmt::Debug for PendingMac {
         f.debug_struct("PendingMac")
             .field("content", &self.content)
             .field("stat", &self.stat)
+            .field("change_stamp", &self.change_stamp)
             .finish_non_exhaustive()
     }
 }
@@ -2065,12 +2068,18 @@ impl FsDisk<'_> {
                         None => None,
                     };
                     if let Some(mac) = plain.and_then(|p| key.mac(&digest(p))) {
+                        // Taken right after the write, before any other call: a change from
+                        // here on moves it. The port's write returns no stamp, so a write by
+                        // another program in this short window that keeps size and time is
+                        // not seen.
+                        let change_stamp = fs.change_stamp(path);
                         self.macs.push((
                             *item,
                             PendingMac {
                                 content: version.content,
                                 mac,
                                 stat,
+                                change_stamp,
                             },
                         ));
                     }
@@ -6258,6 +6267,7 @@ impl FolderSync {
                                 content,
                                 mac,
                                 stat: hashed.stat,
+                                change_stamp: hashed.change_stamp,
                             },
                         );
                     }
@@ -9721,12 +9731,17 @@ impl FolderSync {
         let mut done = Vec::new();
         for (item, pending) in &self.pending_macs {
             if holds(&self.synced, item, &pending.content) {
+                // The change stamp as well: a write that keeps size, modification time and file
+                // ID moves it (security review N3). A platform without stamps has `None` on
+                // both sides.
                 let unchanged = holds(&self.local, item, &pending.content)
-                    && self
-                        .local
-                        .path(item)
-                        .and_then(|path| fs.stat(&path).ok().flatten())
-                        .is_some_and(|now| same_read(&now, &pending.stat, tolerance));
+                    && self.local.path(item).is_some_and(|path| {
+                        fs.stat(&path)
+                            .ok()
+                            .flatten()
+                            .is_some_and(|now| same_read(&now, &pending.stat, tolerance))
+                            && fs.change_stamp(&path) == pending.change_stamp
+                    });
                 if unchanged {
                     rows.push((pending.content, pending.mac));
                 }

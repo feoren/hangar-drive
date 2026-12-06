@@ -21,13 +21,17 @@
 //!   answer ever holds a hash, and no hash is logged or kept.
 //! - **Paths:** matched by the name policy, exact bytes first, else the NFC comparison key
 //!   (ADR 0001, section 7), per component.
-//! - **Requests:** at most [`MAX_ITEMS`]; one malformed path or hash fails the whole request,
-//!   so a caller's bug shows instead of answering a part.
+//! - **Requests:** at most [`MAX_ITEMS`]; one malformed path or hash, or a path asked for twice
+//!   (by the name policy), fails the whole request, so a caller's bug shows instead of answering
+//!   a part, and one request never tests more than one guess of a note's hash.
+//! - **No look off the list:** a path off the profile's list or left out by the ignore rules or
+//!   an exclusion answers `notSynced` `excluded` before the disk is looked at, whether an entry
+//!   is there or not, so the status is no oracle for what else lies in the folder.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use hangar_drive_protocol::ids::{FolderId, ItemId};
-use hangar_drive_protocol::name::{check_name, is_ignored_path};
+use hangar_drive_protocol::name::{check_name, comparison_key, is_ignored_path};
 use hangar_drive_protocol::object::EntryKind;
 use hangar_drive_protocol::profile::{FolderProfile, Verdict};
 
@@ -227,7 +231,8 @@ struct Parsed {
 /// Whether `path` follows the rule of the local contract (the one Hangar Note checks every
 /// answer with): not empty, at most [`MAX_PATH_BYTES`] bytes and [`MAX_COMPONENTS`] components,
 /// no leading `/`, no `\`, no control character, no empty, `.` or `..` component, no drive
-/// prefix, and every component a name of the name policy.
+/// prefix, no `:`, and every component a name of the name policy that the listing of this
+/// platform accepts ([`crate::localfs::name_problem`]).
 fn parse_path(path: &str) -> Option<Vec<String>> {
     if path.is_empty()
         || path.len() > MAX_PATH_BYTES
@@ -250,7 +255,18 @@ fn parse_path(path: &str) -> Option<Vec<String>> {
     }
     components
         .iter()
-        .all(|c| !c.is_empty() && c != "." && c != ".." && check_name(c).is_ok())
+        .all(|c| {
+            !c.is_empty()
+                && c != "."
+                && c != ".."
+                // A `:` names an alternate data stream on NTFS (`Plan.md:Zone.Identifier`); no
+                // name of the profile holds one, so it is refused on every platform.
+                && !c.contains(':')
+                && check_name(c).is_ok()
+                // The names the listing of this platform refuses (Windows device names, `?`,
+                // a trailing dot): no entry of the folder can carry one.
+                && crate::localfs::name_problem(c).is_none()
+        })
         .then_some(components)
 }
 
@@ -277,11 +293,19 @@ fn parse_all(items: &[ItemQuery]) -> Result<Vec<Parsed>, ItemStatusError> {
     if items.len() > MAX_ITEMS {
         return Err(ItemStatusError::TooMany);
     }
+    // The comparison keys of the paths so far: a path asked for twice (by its exact bytes or
+    // its NFC form, as paths match) refuses the request, so one request tests one guess of a
+    // note's hash, not 256 (security review M1).
+    let mut seen = BTreeSet::new();
     items
         .iter()
         .enumerate()
         .map(|(i, item)| {
             let components = parse_path(&item.path).ok_or(ItemStatusError::InvalidPath(i))?;
+            let key: Vec<String> = components.iter().map(|c| comparison_key(c)).collect();
+            if !seen.insert(key) {
+                return Err(ItemStatusError::InvalidPath(i));
+            }
             let sha256 = parse_sha256(&item.sha256).ok_or(ItemStatusError::InvalidHash(i))?;
             Ok(Parsed { components, sha256 })
         })
@@ -407,6 +431,25 @@ fn item_state(
         .as_ref()
         .and_then(|i| look.local.path(i))
         .unwrap_or_else(|| path.clone());
+
+    // 1a. Off the list or left out, by the path alone: answered before the disk is looked at,
+    // so a present and a missing entry there read the same (security review N2). Both the
+    // requested names and the disk's are checked. A path the list allows as a directory goes
+    // on, so a scope answers `notAFile`.
+    let excluded_as = |p: &[String], kind: EntryKind| {
+        look.profile.verdict(p, kind, 0) == Verdict::Excluded
+            || lookups
+                .excluded_paths
+                .covers_entry(p, kind == EntryKind::Directory)
+    };
+    let left_out = [path, &disk_path].into_iter().any(|p| {
+        is_ignored_path(p)
+            || (excluded_as(p, EntryKind::File) && excluded_as(p, EntryKind::Directory))
+    }) || id.is_some_and(|i| lookups.ignored.contains(&i));
+    if left_out {
+        return Ok(ItemState::NotSynced(R::Excluded));
+    }
+
     // `Err`: the entry could not be looked at (locked, denied); it is never `synced` then.
     let fresh = fs.stat(&disk_path);
     let on_disk = fresh.as_ref().ok().copied().flatten();
@@ -436,12 +479,14 @@ fn item_state(
         .map(|v| v.size)
         .or(on_disk.map(|s| s.size))
         .unwrap_or(0);
-    let left_out = is_ignored_path(&disk_path)
-        || id.is_some_and(|i| lookups.ignored.contains(&i))
-        || lookups.excluded_paths.covers_entry(&disk_path, false);
+    // 1b. The entry as the file it is: an exclusion of a file at the path, then the verdict
+    // with its size (a scope's name as a file is off the list; a note beyond its limit is too
+    // large).
+    if lookups.excluded_paths.covers_entry(&disk_path, false) {
+        return Ok(ItemState::NotSynced(R::Excluded));
+    }
     match look.profile.verdict(&disk_path, EntryKind::File, size) {
         Verdict::Excluded => return Ok(ItemState::NotSynced(R::Excluded)),
-        _ if left_out => return Ok(ItemState::NotSynced(R::Excluded)),
         Verdict::TooLarge => return Ok(ItemState::NotSynced(R::TooLargeForNotes)),
         Verdict::Included => {}
     }
@@ -649,7 +694,7 @@ mod tests {
             let mut setup = Self {
                 fs,
                 store: MemStore::new(),
-                key: MacKey::from_bytes([9; 32]),
+                key: MacKey::from_bytes(&[9; 32]),
                 tree: Tree::new(),
                 file_ids: BTreeMap::new(),
                 cannot_sync: BTreeMap::new(),
@@ -790,7 +835,7 @@ mod tests {
     #[test]
     fn no_mac_or_another_key_is_pending_without_direction() {
         let mut setup = Setup::new();
-        setup.key = MacKey::from_bytes([1; 32]);
+        setup.key = MacKey::from_bytes(&[1; 32]);
         assert_eq!(
             setup.ask("general/Plan.md", TEXT),
             ItemState::Pending { direction: None }
@@ -1130,5 +1175,211 @@ mod tests {
         let printed = format!("{query:?}");
         assert!(printed.contains("general/a.md"));
         assert!(!printed.contains("abab"));
+    }
+
+    fn query(path: &str, data: &[u8]) -> ItemQuery {
+        ItemQuery {
+            path: path.into(),
+            sha256: sha_hex(data),
+        }
+    }
+
+    /// Security review M1: a path asked for twice, also in two spellings of one NFC form,
+    /// refuses the request, so one request never tests many guesses of one note's hash.
+    #[test]
+    fn a_path_asked_for_twice_refuses_the_request() {
+        let items = [
+            query("general/a.md", b"one"),
+            query("general/b.md", b"two"),
+            query("general/a.md", b"three"),
+        ];
+        assert_eq!(
+            parse_all(&items).err(),
+            Some(ItemStatusError::InvalidPath(2))
+        );
+        let items = [
+            query("general/Caf\u{00e9}.md", b"one"),
+            query("general/Cafe\u{0301}.md", b"two"),
+        ];
+        assert_eq!(
+            parse_all(&items).err(),
+            Some(ItemStatusError::InvalidPath(1))
+        );
+        // Names that differ only in case are two paths of the name policy.
+        let items = [query("general/a.md", b"x"), query("general/A.md", b"x")];
+        assert!(parse_all(&items).is_ok());
+    }
+
+    /// Security review N1: a `:` in any component is refused on every platform (it reaches an
+    /// alternate data stream on NTFS), and so is every name the listing refuses here.
+    #[test]
+    fn a_colon_or_a_name_the_listing_refuses_is_an_invalid_path() {
+        for bad in [
+            "general/Plan.md:Zone.Identifier",
+            "general/Plan.md::$DATA",
+            "general:x/Plan.md",
+        ] {
+            assert!(parse_path(bad).is_none(), "{bad:?}");
+        }
+        #[cfg(windows)]
+        for bad in ["general/CON.md", "general/a?.md", "general/a.md."] {
+            assert!(parse_path(bad).is_none(), "{bad:?}");
+        }
+    }
+
+    /// Security review N1 on the real disk: a note with an alternate data stream; asking for
+    /// the stream refuses the request instead of looking at it.
+    #[cfg(windows)]
+    #[test]
+    fn an_alternate_data_stream_is_never_looked_at() {
+        let dir = crate::scratch::ScratchDir::new("item-status-ads");
+        std::fs::create_dir(dir.path().join("general")).unwrap();
+        std::fs::write(dir.path().join("general").join("Plan.md"), TEXT).unwrap();
+        std::fs::write(
+            dir.path().join("general").join("Plan.md:Zone.Identifier"),
+            b"[ZoneTransfer]",
+        )
+        .unwrap();
+        let fs = crate::localfs::LocalFs::new(dir.path()).unwrap();
+        let setup = Setup::new();
+        let empty = Tree::new();
+        let look = setup.look(&empty, &empty, &empty);
+        let items = [query("general/Plan.md:Zone.Identifier", b"[ZoneTransfer]")];
+        assert_eq!(
+            items_status(&look, &fs, &setup.store, Some(&setup.key), ONLINE, &items),
+            Err(ItemStatusError::InvalidPath(0))
+        );
+    }
+
+    /// Security review N2: a path off the profile's list or left out by the ignore rules gets
+    /// one fixed answer, whether it exists or not, and the disk is never looked at for it.
+    #[test]
+    fn a_path_off_the_list_answers_without_a_look_at_the_disk() {
+        let setup = Setup::new();
+        for dir in [".hangar-drive", "other", "general/.hangar-drive"] {
+            assert!(setup.fs.user_mkdir(&p(dir)));
+        }
+        for path in [
+            ".hangar-drive/present.md",
+            "other/present.md",
+            "general/present.txt",
+            "general/.hangar-drive/present.md",
+        ] {
+            assert!(setup.fs.user_write(&p(path), b"x"), "{path}");
+        }
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = std::sync::Arc::clone(&calls);
+        setup.fs.set_call_hook(Some(Box::new(move |_, _| {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        })));
+        let look = setup.look(&setup.tree, &setup.tree, &setup.tree);
+        let items: Vec<ItemQuery> = [
+            ".hangar-drive/present.md",
+            ".hangar-drive/missing.md",
+            "other/present.md",
+            "other/missing.md",
+            "general/present.txt",
+            "general/missing.txt",
+            "general/.hangar-drive/present.md",
+            "general/.hangar-drive/missing.md",
+        ]
+        .iter()
+        .map(|path| query(path, b"x"))
+        .collect();
+        let out = items_status(
+            &look,
+            &setup.fs,
+            &setup.store,
+            Some(&setup.key),
+            ONLINE,
+            &items,
+        )
+        .unwrap();
+        setup.fs.set_call_hook(None);
+        for status in &out {
+            assert_eq!(
+                status.state,
+                ItemState::NotSynced(NotSyncedReason::Excluded),
+                "{}",
+                status.path
+            );
+        }
+        assert_eq!(
+            calls.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "no look at the disk"
+        );
+    }
+
+    /// A link (Unix) or junction (Windows) on the way to a synced note: the real root never
+    /// follows it, and the note is never `synced`, though the bytes behind the link are the
+    /// synced version's.
+    #[test]
+    fn a_link_on_the_way_is_never_followed_and_never_synced() {
+        let dir = crate::scratch::ScratchDir::new("item-status-link");
+        let root = dir.path().join("root");
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::create_dir_all(root.join("general")).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::write(root.join("general").join("Plan.md"), TEXT).unwrap();
+        std::fs::write(elsewhere.join("Plan.md"), TEXT).unwrap();
+        let fs = crate::localfs::LocalFs::new(&root).unwrap();
+        // The trees of the plain directory, without file IDs, so only the link differs below.
+        let mut setup = Setup::new();
+        let stat = fs.stat(&p("general/Plan.md")).unwrap().unwrap();
+        setup.file_ids.clear();
+        setup.tree.insert(
+            NOTE,
+            Node::file(
+                GENERAL,
+                "Plan.md",
+                FileVersion {
+                    size: stat.size,
+                    mtime_ms: stat.mtime_ms,
+                    executable: false,
+                    content: ContentKey([5; 32]),
+                },
+            ),
+        );
+        let ask = |setup: &Setup| {
+            let mut look = setup.look(&setup.tree, &setup.tree, &setup.tree);
+            look.tolerance_ms = fs.mtime_tolerance_ms();
+            let items = [query("general/Plan.md", TEXT)];
+            items_status(&look, &fs, &setup.store, Some(&setup.key), ONLINE, &items)
+                .unwrap()
+                .remove(0)
+                .state
+        };
+        assert_eq!(ask(&setup), ItemState::Synced, "the control without a link");
+        // The same bytes, same size and time, behind a link in place of `general`.
+        let times = std::fs::metadata(root.join("general").join("Plan.md"))
+            .unwrap()
+            .modified()
+            .unwrap();
+        std::fs::remove_dir_all(root.join("general")).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(elsewhere.join("Plan.md"))
+            .unwrap()
+            .set_modified(times)
+            .unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&elsewhere, root.join("general")).unwrap();
+        #[cfg(windows)]
+        {
+            // `mklink` is a built-in of cmd; the arguments go as an argv array.
+            let made = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(crate::trash::plain_path(&root.join("general")))
+                .arg(crate::trash::plain_path(&elsewhere))
+                .output()
+                .unwrap();
+            assert!(made.status.success(), "{made:?}");
+        }
+        let read = std::fs::metadata(elsewhere.join("Plan.md")).unwrap();
+        assert_eq!(read.len(), stat.size);
+        assert_ne!(ask(&setup), ItemState::Synced);
+        // Nothing behind the link was touched.
+        assert_eq!(std::fs::read(elsewhere.join("Plan.md")).unwrap(), TEXT);
     }
 }

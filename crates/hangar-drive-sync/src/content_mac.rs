@@ -60,9 +60,10 @@ impl From<EntropyError> for MacKeyError {
     }
 }
 
-/// `k_local` in wiped memory (module docs).
+/// `k_local` in wiped memory (module docs). The bytes live on the heap, so moving a key moves
+/// a pointer and leaves no copy of them behind on the stack (security review I1).
 #[derive(Clone)]
-pub struct MacKey(Zeroizing<[u8; KEY_LEN]>);
+pub struct MacKey(Box<Zeroizing<[u8; KEY_LEN]>>);
 
 impl std::fmt::Debug for MacKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -71,9 +72,12 @@ impl std::fmt::Debug for MacKey {
 }
 
 impl MacKey {
-    /// A key of these bytes (tests, and the keychain's value).
-    pub fn from_bytes(bytes: [u8; KEY_LEN]) -> Self {
-        Self(Zeroizing::new(bytes))
+    /// A key of these bytes (tests, and the keychain's value), copied straight into its wiped
+    /// place: the caller keeps and wipes its own buffer.
+    pub fn from_bytes(bytes: &[u8; KEY_LEN]) -> Self {
+        let mut key = Box::new(Zeroizing::new([0u8; KEY_LEN]));
+        key.copy_from_slice(bytes);
+        Self(key)
     }
 
     /// The key in the keychain, if there is one. Never makes one: a caller that only reads
@@ -82,7 +86,8 @@ impl MacKey {
         let Some(value) = keychain.load(KEY_LOCAL_MAC)? else {
             return Ok(None);
         };
-        let bytes: [u8; KEY_LEN] = value
+        // A reference into the keychain's wiped buffer, never an array copied out of it.
+        let bytes: &[u8; KEY_LEN] = value
             .as_slice()
             .try_into()
             .map_err(|_| MacKeyError::Malformed(value.len()))?;
@@ -187,12 +192,12 @@ mod tests {
             .chain_update(inner)
             .finalize()
             .into();
-        let mac_key = MacKey::from_bytes(key);
+        let mac_key = MacKey::from_bytes(&key);
         assert_eq!(mac_key.mac(&sha), Some(outer));
         assert!(mac_key.matches(&sha, &outer));
         let other: [u8; 32] = Sha256::digest(b"other").into();
         assert!(!mac_key.matches(&other, &outer));
-        assert!(!MacKey::from_bytes([8; 32]).matches(&sha, &outer));
+        assert!(!MacKey::from_bytes(&[8; 32]).matches(&sha, &outer));
         assert_eq!(format!("{mac_key:?}"), "MacKey(..)");
     }
 
@@ -219,7 +224,7 @@ mod tests {
         let mut store = MemStore::new();
         let folder = FolderId::from_bytes([1; 16]);
         let content = ContentKey([2; 32]);
-        let old = MacKey::from_bytes([1; 32]);
+        let old = MacKey::from_bytes(&[1; 32]);
         old.bind(&mut store).unwrap();
         store
             .put_content_macs(&folder, &[(content, old.mac(&[5; 32]).unwrap())])
@@ -227,11 +232,21 @@ mod tests {
         // Binding the same key again keeps them.
         old.bind(&mut store).unwrap();
         assert!(store.content_mac(&folder, &content).unwrap().is_some());
-        let new = MacKey::from_bytes([2; 32]);
+        let new = MacKey::from_bytes(&[2; 32]);
         assert!(!new.is_bound(&store).unwrap());
         new.bind(&mut store).unwrap();
         assert!(new.is_bound(&store).unwrap());
         assert!(!old.is_bound(&store).unwrap());
         assert!(store.content_mac(&folder, &content).unwrap().is_none());
+    }
+
+    /// Security review I1: the key's bytes are not part of the value, so moving a key (out of
+    /// `load`, into a folder) copies a pointer, never the key, to a stack slot nobody wipes.
+    #[test]
+    fn a_key_moves_without_its_bytes() {
+        assert_eq!(std::mem::size_of::<MacKey>(), std::mem::size_of::<usize>());
+        let key = MacKey::from_bytes(&[4; 32]);
+        let moved = Some(key);
+        assert!(moved.is_some_and(|k| k.mac(&[0; 32]).is_some()));
     }
 }

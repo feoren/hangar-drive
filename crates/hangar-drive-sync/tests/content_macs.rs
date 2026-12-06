@@ -375,6 +375,37 @@ fn no_mac_when_the_file_changed_after_the_download_wrote_it() {
     assert_ne!(w.status(1, "general/Plan.md", NOTE), ItemState::Synced);
 }
 
+/// Security review N3: a program that changes the downloaded note in place, keeping its size,
+/// modification time and file ID, moves only the change stamp; no MAC is stored then either.
+#[test]
+fn no_mac_when_only_the_change_stamp_moved_after_the_download() {
+    let mut w = World::notes(7);
+    mkdir(w.fs(0), &["general"]);
+    write(w.fs(0), &["general", "Plan.md"], NOTE);
+    w.sync(0, true);
+    w.clock.advance(60_000);
+    const SAME_LENGTH: &[u8] = b"marker NOTE";
+    assert_eq!(SAME_LENGTH.len(), NOTE.len());
+    let mut written = false;
+    w.fs(1)
+        .set_call_hook(Some(Box::new(move |fs: &MemFs, call: FsCall| {
+            if written {
+                fs.overwrite_in_place(&p(&["general", "Plan.md"]), SAME_LENGTH);
+                fs.set_call_hook(None);
+            } else if call == FsCall::Write {
+                written = true;
+            }
+        })));
+    w.sync(1, true);
+    w.fs(1).set_call_hook(None);
+    assert_eq!(
+        w.fs(1).read_all(&p(&["general", "Plan.md"])).as_deref(),
+        Some(SAME_LENGTH)
+    );
+    assert_eq!(w.mac(1, &["general", "Plan.md"]), None);
+    assert_ne!(w.status(1, "general/Plan.md", NOTE), ItemState::Synced);
+}
+
 /// An ordinary folder makes no MAC and takes no key: it pays nothing for them.
 #[test]
 fn an_ordinary_folder_makes_no_mac_and_takes_no_key() {
@@ -514,6 +545,6 @@ fn the_folder_answers_256_items_without_a_hash() {
         ItemStatusError::TooMany
     );
     // A key of the keychain that the index's MACs do not belong to answers nothing `synced`.
-    let other = MacKey::from_bytes([1; 32]);
+    let other = MacKey::from_bytes(&[1; 32]);
     assert!(!other.is_bound(&d.store).unwrap());
 }
