@@ -372,6 +372,21 @@ pub enum ActivityEntry {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Warning {
+    /// Scopes of the notes folder whose lock another program (Hangar Note, Hangar) held for 10
+    /// minutes without a break (ADR 0003, section 7): their changes wait, the folder's other
+    /// scopes sync. Paused for the reason `locked`; goes by itself once a lock is free again.
+    /// Cannot be dismissed.
+    #[serde(rename_all = "camelCase")]
+    ScopeLocked {
+        /// Warning ID.
+        id: String,
+        /// The folder.
+        folder_id: String,
+        /// Its name.
+        folder_name: String,
+        /// The scope directories paused (`general` or a project's 32 hex digits).
+        scopes: Vec<String>,
+    },
     /// Many deletes wait for the person's decision.
     #[serde(rename_all = "camelCase")]
     MassDelete {

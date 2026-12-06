@@ -613,6 +613,13 @@ pub struct FolderMeta {
     pub suspicious_revision: u64,
     /// Items retried later (locked files), with the attempt count and the time to retry.
     pub backoff: BTreeMap<ItemId, (u32, i64)>,
+    /// Local versions of index files of the notes profile that lost a merge and went out in a
+    /// side commit already, as item and content ([`Plan::dropped_index_versions`]): while the
+    /// disk keeps such a version (the remote one could not replace it yet, its scope lock
+    /// held), the next rounds lose it again and must not publish a side commit for it each
+    /// time. Only those the last plan dropped are kept.
+    #[serde(default)]
+    pub sent_index_versions: BTreeSet<(ItemId, [u8; 32])>,
     /// Entries never synced (links, system files, names that are not UTF-8).
     pub not_synced: Vec<(String, String)>,
     /// Heads of removed devices waiting for the person's decision
@@ -932,6 +939,16 @@ pub struct FolderSync {
     held_up: BTreeMap<Vec<String>, crate::ports::HoldReason>,
     /// See [`Self::held_up`].
     held_down: BTreeMap<ItemId, crate::ports::HoldReason>,
+    /// The scopes of a notes folder whose lock failed without a break, and since when
+    /// ([`crate::scope_lock::LockedScopes`]). Not stored: after a restart the count starts again.
+    locked_scopes: crate::scope_lock::LockedScopes,
+    /// Items of a notes folder failing for a while without a break, with the time of their
+    /// first failure: one failing for [`crate::scope_lock::ORDER_HOLD_MAX_MS`] or longer no
+    /// longer holds back the higher places of its scope ([`crate::scope_lock::OrderGate`]).
+    /// Only items of the target that the disk does not hold as wanted are kept, and an item
+    /// leaves once it lands, so the map stays within the tree. Not stored: after a restart the
+    /// count starts again.
+    order_failing: BTreeMap<ItemId, i64>,
     /// Objects the server held or received during the uploads under way: a new upload (the plan
     /// changed while the last one ran) asks only for the others, and asks for every candidate
     /// again before its commit. Cleared with every finished publish. Not stored.
@@ -1687,7 +1704,18 @@ const BACKOFF_MAX_MS: i64 = {
 };
 
 /// How long an item waits after its `attempts`-th failed try (from 1) with `error`, `None` for
-/// an error that is not retried by waiting.
+/// an error that is not retried by waiting. An item that failed because its scope's lock was
+/// not taken (`scope_lock`) waits at most [`crate::scope_lock::SCOPE_LOCK_RETRY_MAX_MS`].
+fn retry_wait(error: &ActionError, attempts: u32, scope_lock: bool) -> Option<i64> {
+    let wait = backoff_wait(error, attempts)?;
+    Some(if scope_lock {
+        wait.min(crate::scope_lock::SCOPE_LOCK_RETRY_MAX_MS)
+    } else {
+        wait
+    })
+}
+
+/// [`retry_wait`] of an item that did not fail on a scope lock.
 fn backoff_wait(error: &ActionError, attempts: u32) -> Option<i64> {
     match error {
         ActionError::Locked => Some(LOCKED_BASE_MS << attempts.min(LOCKED_MAX_SHIFT)),
@@ -1787,6 +1815,10 @@ struct FsDisk<'a> {
     landing: Option<(ItemId, Node)>,
     /// A landing row was stored for the current step ([`DiskActions::took_landing`]).
     landing_stored: bool,
+    /// The scope locks of a notes folder ([`crate::scope_lock`]); takes none in other folders.
+    locks: crate::scope_lock::ScopeLocks<'a>,
+    /// The order of each scope kept when an operation fails ([`crate::scope_lock::OrderGate`]).
+    gate: crate::scope_lock::OrderGate,
 }
 
 /// Whether the directory listing `entries` holds an entry the scan will see under `name` or a
@@ -1898,11 +1930,21 @@ impl FsDisk<'_> {
             return self.write_in_parts(item, path, version, expect, &list.chunks);
         }
         // A file of one chunk: fetched first, so the wait for it gives way to the budget and to
-        // waiting commands, then written in one go.
+        // waiting commands, then written in one go. No scope lock is held while it is fetched:
+        // Drive never waits for anything while it holds one (ADR 0003, section 7).
         let single = match list.chunks.first() {
-            Some(id) if count == 1 => Some(self.fetch_plain(id, size, true)?),
+            Some(id) if count == 1 => {
+                if !self.lane.ready_now(id) {
+                    self.locks.release();
+                }
+                Some(self.fetch_plain(id, size, true)?)
+            }
             _ => None,
         };
+        // The bytes are in hand, so the lock is held only for the temporary file and the
+        // rename. Every file of a notes folder is one chunk at most (its limits are below
+        // `CHUNK_SIZE`), so the fill below fetches nothing while the lock is held.
+        self.hold(path)?;
         self.store_landing(item);
         // How often each chunk is still to come, so a repeated one is kept until its last use.
         let mut left: BTreeMap<ObjectId, u64> = BTreeMap::new();
@@ -2113,6 +2155,8 @@ impl FsDisk<'_> {
         }
         let mut cache: BTreeMap<ObjectId, zeroize::Zeroizing<Vec<u8>>> = BTreeMap::new();
         let mut cached = 0u64;
+        // Never waited for under a scope lock.
+        self.locks.release();
         for index in done..count {
             if index > done && self.spent() {
                 self.note_partial(content, state);
@@ -2169,6 +2213,10 @@ impl FsDisk<'_> {
         let mut stopped = false;
         let mut mismatch = false;
         let known = self.file_ids.get(item).copied();
+        if let Err(e) = self.hold(path) {
+            self.note_partial(content, state);
+            return Err(e);
+        }
         let result = {
             let digests = &state.digests;
             let mut check = |reader: &mut dyn std::io::Read| -> Result<(), FsError> {
@@ -2524,6 +2572,35 @@ impl FsDisk<'_> {
         self.refuse_entry(path, false)
     }
 
+    /// Runs the operation `op` of place `place` ([`crate::scope_lock::order`]) on `at` in the
+    /// order of its scope ([`crate::scope_lock::OrderGate`]): as [`ActionError::Blocked`]
+    /// without touching the disk while a lower place of the scope failed for a while in this
+    /// run or waits in its backoff; its own failure for a while holds back the higher places.
+    fn in_order(
+        &mut self,
+        at: &[String],
+        place: u8,
+        op: impl FnOnce(&mut Self) -> Result<(), ActionError>,
+    ) -> Result<(), ActionError> {
+        let scope = self.locks.scope_of(at).map(str::to_owned);
+        if !self.gate.allows(scope.as_deref(), place) {
+            return Err(ActionError::Blocked);
+        }
+        let result = op(self);
+        if let Err(error) = &result {
+            self.gate.failed(scope.as_deref(), place, at, error);
+        }
+        result
+    }
+
+    /// Holds the scope lock for one rename that changes `path` in a notes folder
+    /// ([`crate::scope_lock::ScopeLocks::enter`]). A lock that was not taken (held by another
+    /// program for the whole wait, or not a plain file) makes the operation fail as one on a
+    /// locked file, retried with its backoff (ADR 0003, section 7).
+    fn hold(&mut self, path: &[String]) -> Result<(), ActionError> {
+        self.locks.enter(path).map_err(|_| ActionError::Locked)
+    }
+
     /// [`Self::refuse`] for an entry known to be a directory (`is_dir`), which a pattern of the
     /// ignore file for directories only also reaches.
     fn refuse_entry(&self, path: &[String], is_dir: bool) -> Result<(), ActionError> {
@@ -2630,11 +2707,29 @@ impl DiskActions for FsDisk<'_> {
         std::mem::take(&mut self.landing_stored)
     }
 
+    fn order(&self, target: Option<&[String]>) -> u8 {
+        crate::scope_lock::order(self.locks.profile(), target)
+    }
+
+    /// A move between two scopes of a notes folder is a move away from one and an arrival in
+    /// the other: two operations, each under its own scope's lock, since only one is held at a
+    /// time.
+    fn splits_move(&self, from: &[String], to: &[String]) -> bool {
+        match (self.locks.scope_of(from), self.locks.scope_of(to)) {
+            (Some(a), Some(b)) => a != b,
+            _ => false,
+        }
+    }
+
     fn create_dir(&mut self, path: &[String]) -> Result<(), ActionError> {
-        self.refuse_entry(path, true)?;
-        self.fs
-            .create_dir(path)
-            .map_err(|e| self.taken(path, action_error(e)))
+        use crate::scope_lock::order;
+        let profile = self.locks.profile();
+        self.in_order(path, order(profile, Some(path)), |d| {
+            d.refuse_entry(path, true)?;
+            d.hold(path)?;
+            d.fs.create_dir(path)
+                .map_err(|e| d.taken(path, action_error(e)))
+        })
     }
 
     fn write_file(
@@ -2644,8 +2739,12 @@ impl DiskActions for FsDisk<'_> {
         version: &FileVersion,
         expect: Option<&FileVersion>,
     ) -> Result<(), ActionError> {
-        self.write_file_at(item, path, version, expect)
-            .map_err(|e| self.taken(path, e))
+        use crate::scope_lock::order;
+        let profile = self.locks.profile();
+        self.in_order(path, order(profile, Some(path)), |d| {
+            d.write_file_at(item, path, version, expect)
+                .map_err(|e| d.taken(path, e))
+        })
     }
 
     fn set_meta(
@@ -2667,11 +2766,30 @@ impl DiskActions for FsDisk<'_> {
     }
 
     fn rename(&mut self, from: &[String], to: &[String]) -> Result<(), ActionError> {
-        self.refuse_at(from, from)?;
-        self.refuse_at(to, from)?;
-        self.fs
-            .rename(from, to)
-            .map_err(|e| self.taken(to, action_error(e)))
+        use crate::scope_lock::order;
+        let profile = self.locks.profile();
+        let at = if self.locks.scope_of(to).is_some() {
+            to
+        } else {
+            from
+        };
+        self.in_order(at, order(profile, Some(to)), |d| {
+            d.refuse_at(from, from)?;
+            d.refuse_at(to, from)?;
+            // Within one scope (or into or out of one, which the profile never asks for): that
+            // scope's lock. Between two scopes the executor splits the move ([`Self::splits_move`]).
+            match (d.locks.scope_of(from), d.locks.scope_of(to)) {
+                (Some(a), Some(b)) if a != b => {
+                    return Err(ActionError::Io(
+                        "a move between two scopes in one step".into(),
+                    ))
+                }
+                (Some(_), _) => d.hold(from)?,
+                (None, _) => d.hold(to)?,
+            }
+            d.fs.rename(from, to)
+                .map_err(|e| d.taken(to, action_error(e)))
+        })
     }
 
     fn remove_file(
@@ -2680,44 +2798,56 @@ impl DiskActions for FsDisk<'_> {
         path: &[String],
         expect: &FileVersion,
     ) -> Result<(), ActionError> {
-        self.refuse(path)?;
-        // Another device deleted it: the recycle bin or the quarantine, never into nothing
-        // (security review M2).
-        self.fs
-            .trash_file(
-                item,
-                path,
-                expect_of(expect, self.file_ids.get(item).copied()),
-            )
-            .map(|_| ())
-            .map_err(action_error)
+        use crate::scope_lock::order;
+        let profile = self.locks.profile();
+        self.in_order(path, order(profile, None), |d| {
+            d.refuse(path)?;
+            d.hold(path)?;
+            // Another device deleted it: the recycle bin or the quarantine, never into nothing
+            // (security review M2).
+            d.fs.trash_file(item, path, expect_of(expect, d.file_ids.get(item).copied()))
+                .map(|_| ())
+                .map_err(action_error)
+        })
     }
 
     fn remove_dir(&mut self, path: &[String]) -> Result<(), ActionError> {
-        self.refuse_entry(path, true)?;
-        match self.fs.remove_dir(path) {
-            // Another device deleted the directory, and what keeps it on this disk is only what
-            // this device never syncs (a `.git`, `desktop.ini`): it stays on the disk untouched,
-            // and the delete counts as done, so the folder does not try again in every round
-            // (`holds_only_ignored`; the scan does not take it in again either).
-            Err(FsError::NotEmpty) if holds_only_ignored(self.fs, path, &self.excluded) => Ok(()),
-            other => other.map_err(action_error),
-        }
+        use crate::scope_lock::order;
+        let profile = self.locks.profile();
+        self.in_order(path, order(profile, None), |d| {
+            d.refuse_entry(path, true)?;
+            d.hold(path)?;
+            match d.fs.remove_dir(path) {
+                // Another device deleted the directory, and what keeps it on this disk is only what
+                // this device never syncs (a `.git`, `desktop.ini`): it stays on the disk untouched,
+                // and the delete counts as done, so the folder does not try again in every round
+                // (`holds_only_ignored`; the scan does not take it in again either).
+                Err(FsError::NotEmpty) if holds_only_ignored(d.fs, path, &d.excluded) => Ok(()),
+                other => other.map_err(action_error),
+            }
+        })
     }
 
     fn park(&mut self, item: &ItemId, path: &[String]) -> Result<(), ActionError> {
-        self.refuse_at(path, path)?;
-        self.ensure_park_dir();
-        self.fs
-            .rename(path, &Self::park_path(item))
-            .map_err(action_error)
+        // The first half of a move away, of the lowest place: it never waits for another.
+        self.in_order(path, 0, |d| {
+            d.refuse_at(path, path)?;
+            d.ensure_park_dir();
+            d.hold(path)?;
+            d.fs.rename(path, &Self::park_path(item))
+                .map_err(action_error)
+        })
     }
 
     fn unpark(&mut self, item: &ItemId, path: &[String]) -> Result<(), ActionError> {
-        self.refuse_at(path, &Self::park_path(item))?;
-        self.fs
-            .rename(&Self::park_path(item), path)
-            .map_err(|e| self.taken(path, action_error(e)))
+        use crate::scope_lock::order;
+        let profile = self.locks.profile();
+        self.in_order(path, order(profile, Some(path)), |d| {
+            d.refuse_at(path, &Self::park_path(item))?;
+            d.hold(path)?;
+            d.fs.rename(&Self::park_path(item), path)
+                .map_err(|e| d.taken(path, action_error(e)))
+        })
     }
 }
 
@@ -2793,6 +2923,8 @@ impl FolderSync {
             partial_downloads: BTreeMap::new(),
             held_up: BTreeMap::new(),
             held_down: BTreeMap::new(),
+            locked_scopes: crate::scope_lock::LockedScopes::default(),
+            order_failing: BTreeMap::new(),
             known_present: BTreeSet::new(),
             pending: None,
             pending_scan: None,
@@ -2899,6 +3031,8 @@ impl FolderSync {
             partial_downloads: BTreeMap::new(),
             held_up: BTreeMap::new(),
             held_down: BTreeMap::new(),
+            locked_scopes: crate::scope_lock::LockedScopes::default(),
+            order_failing: BTreeMap::new(),
             known_present: BTreeSet::new(),
             pending: None,
             pending_scan: None,
@@ -3806,6 +3940,11 @@ impl FolderSync {
                 Ok(()) => {
                     report.published = true;
                     self.note_deletes(cx.clock.now_ms(), &p.local_deletes);
+                    self.meta.sent_index_versions.extend(
+                        p.dropped_index_versions
+                            .iter()
+                            .map(|(item, content)| (*item, content.0)),
+                    );
                     planned = Some(p);
                     break;
                 }
@@ -4449,6 +4588,7 @@ impl FolderSync {
             ids.check()?;
         }
         self.guard_incoming(now, files, *cx.account.device(), &mut p);
+        self.skip_sent_index_versions(&mut p);
         report.copies.extend(p.copies.iter().copied());
         Ok(p)
     }
@@ -4541,6 +4681,7 @@ impl FolderSync {
                         }
                     }
                     self.guard_incoming(now, files, *cx.account.device(), &mut plan);
+                    self.skip_sent_index_versions(&mut plan);
                     report.copies.extend(plan.copies.iter().copied());
                     // Nothing to encode: the plan only brings the disk to the server's tree, or
                     // its target is beyond the limits, which the round checks next.
@@ -6629,6 +6770,35 @@ impl FolderSync {
             })
     }
 
+    /// Publishes no side commit again for local versions of index files that went out in one
+    /// already ([`FolderMeta::sent_index_versions`]): a plan whose merged tree is the server's
+    /// and whose dropped versions were all sent has nothing to publish. Forgets the versions
+    /// this plan no longer drops.
+    fn skip_sent_index_versions(&mut self, p: &mut Plan) {
+        let dropped: BTreeSet<(ItemId, [u8; 32])> = p
+            .dropped_index_versions
+            .iter()
+            .map(|(item, content)| (*item, content.0))
+            .collect();
+        self.meta
+            .sent_index_versions
+            .retain(|sent| dropped.contains(sent));
+        if p.publish
+            && !dropped.is_empty()
+            && dropped.is_subset(&self.meta.sent_index_versions)
+            && p.merged == self.remote
+        {
+            p.publish = false;
+        }
+    }
+
+    /// The scopes of a notes folder paused at `now_ms` because their lock was not free for
+    /// [`crate::scope_lock::PAUSED_AFTER_MS`] (ADR 0003, section 7, reason `locked`); they
+    /// resume by themselves once the lock is taken again.
+    pub fn locked_scopes(&self, now_ms: i64) -> Vec<String> {
+        self.locked_scopes.paused(now_ms)
+    }
+
     /// Whether the apply step holds `item` back from download ([`FolderSettings::transfers`]).
     pub fn holds_download(&self, item: &ItemId) -> bool {
         self.held_down.contains_key(item)
@@ -8008,6 +8178,57 @@ impl FolderSync {
                 .filter(|(_, (_, until))| *until > now && *until - now <= BACKOFF_MAX_MS)
                 .map(|(id, _)| *id),
         );
+        // An item that waits in its backoff holds back the higher places of its scope as one
+        // that fails in this run does: the index must not land before the note it names (ADR
+        // 0003, section 7). An item failing for `ORDER_HOLD_MAX_MS` or longer holds back
+        // nothing any more, in its backoff or when it fails again. Large files held back for
+        // the device's conditions (`held_down`) are left out: they start at 50 MiB, far beyond
+        // what a notes folder syncs.
+        let mut gate = crate::scope_lock::OrderGate::default();
+        if rule.profile() != FolderProfile::Plain {
+            // Only items with something left to do: one the disk holds as the target wants
+            // (written by a scan, or by another way) starts a later failure anew.
+            self.order_failing
+                .retain(|id, _| target.contains(id) && target.get(id) != p.disk.get(id));
+            // A first failure noted before the clock went back counts from now, or the jump
+            // would stretch the hold by its length.
+            for since in self.order_failing.values_mut() {
+                if *since > now {
+                    *since = now;
+                }
+            }
+            for (id, since) in &self.order_failing {
+                if now.saturating_sub(*since) >= crate::scope_lock::ORDER_HOLD_MAX_MS {
+                    for path in [target.path(id), p.disk.path(id)].into_iter().flatten() {
+                        gate.outlasted(path);
+                    }
+                }
+            }
+            let waiting: Vec<ItemId> = self
+                .meta
+                .backoff
+                .keys()
+                .filter(|id| skip.contains(id) && target.get(id) != p.disk.get(id))
+                .copied()
+                .collect();
+            for id in waiting {
+                // A wait from before a restart counts from now.
+                let since = *self.order_failing.entry(id).or_insert(now);
+                if now.saturating_sub(since) >= crate::scope_lock::ORDER_HOLD_MAX_MS {
+                    continue;
+                }
+                let place_path = target.path(&id);
+                let Some(path) = place_path.clone().or_else(|| p.disk.path(&id)) else {
+                    continue;
+                };
+                if let Some(scope) = crate::scope_lock::scope_of(rule.profile(), &path) {
+                    let place = crate::scope_lock::order(rule.profile(), place_path.as_deref());
+                    gate.hold_back(scope, place);
+                }
+            }
+        } else {
+            self.order_failing.clear();
+        }
         let reader = cx.account.folder_reader(&self.folder)?;
         let before = p.disk.clone();
         // Files the base lacks that this round may bring in: once synced, they count as just
@@ -8122,9 +8343,17 @@ impl FolderSync {
             progress: &cx.settings.progress,
             landing: None,
             landing_stored: false,
+            locks: crate::scope_lock::ScopeLocks::new(cx.fs, cx.clock, rule.profile()),
+            gate,
         };
         let result = apply(&target, &mut work, &mut self.synced, &skip, &mut disk);
         let cut = disk.cut;
+        // Released before anything else happens; what the run found decides whether a scope
+        // counts as locked.
+        disk.locks.release();
+        let scopes_taken = disk.locks.taken().clone();
+        let scopes_failed = disk.locks.failed().clone();
+        drop(disk);
         if cut {
             report.more = true;
         }
@@ -8184,14 +8413,54 @@ impl FolderSync {
                 // A locked file, and a full disk, which waits for space instead of being tried
                 // every round; the wait ends once the file is written ([`backoff_wait`]).
                 ActionError::Locked | ActionError::DiskFull => {
+                    // Failed on its scope's lock: every operation in a scope whose lock was not
+                    // taken in this run fails on it before it touches the disk.
+                    let scope_lock = matches!(error, ActionError::Locked)
+                        && target
+                            .path(id)
+                            .or_else(|| before.path(id))
+                            .and_then(|path| {
+                                crate::scope_lock::scope_of(rule.profile(), &path)
+                                    .map(|scope| scopes_failed.contains_key(scope))
+                            })
+                            .unwrap_or(false);
                     let entry = self.meta.backoff.entry(*id).or_insert((0, 0));
                     entry.0 = entry.0.saturating_add(1);
-                    if let Some(wait) = backoff_wait(error, entry.0) {
+                    if let Some(wait) = retry_wait(error, entry.0, scope_lock) {
                         entry.1 = now + wait;
                     }
                 }
                 _ => {}
             }
+        }
+        // The items failing for a while keep the time of their first failure; one that landed or
+        // failed for good leaves ([`Self::order_failing`]).
+        if rule.profile() != FolderProfile::Plain {
+            for id in &result.done {
+                self.order_failing.remove(id);
+            }
+            for (id, error) in &result.failed {
+                if crate::scope_lock::OrderGate::passing(error) {
+                    self.order_failing.entry(*id).or_insert(now);
+                } else if !matches!(error, ActionError::Blocked) {
+                    self.order_failing.remove(id);
+                }
+            }
+        }
+        // A scope still counts as locked while an item of it waits in its backoff; its first
+        // failure stays the start of the 10 minutes until its lock is taken again.
+        if rule.profile() != FolderProfile::Plain {
+            let waiting: BTreeSet<String> = self
+                .meta
+                .backoff
+                .keys()
+                .filter_map(|id| target.path(id).or_else(|| before.path(id)))
+                .filter_map(|path| {
+                    crate::scope_lock::scope_of(rule.profile(), &path).map(str::to_owned)
+                })
+                .collect();
+            self.locked_scopes
+                .note(now, &scopes_taken, &scopes_failed, &waiting);
         }
         report.failed = result.failed;
         // Items of the plan this device may hold again (for example after a rename on another
@@ -8371,6 +8640,7 @@ impl FolderSync {
             copies: Vec::new(),
             dropped_local_moves: 0,
             publish: true,
+            dropped_index_versions: Vec::new(),
             local_deletes: Vec::new(),
             skip: BTreeSet::new(),
             profile_held: BTreeSet::new(),
@@ -10173,6 +10443,26 @@ mod tests {
         assert_eq!(backoff_wait(&ActionError::Changed, 1), None);
         assert_eq!(backoff_wait(&ActionError::DiskFull, 1), Some(60_000));
         assert_eq!(backoff_wait(&ActionError::Locked, 1), Some(2_000));
+    }
+
+    #[test]
+    fn only_a_scope_lock_caps_the_backoff_of_a_locked_item() {
+        use super::{retry_wait, LOCKED_BASE_MS, LOCKED_MAX_SHIFT};
+        use crate::apply::ActionError;
+        use crate::scope_lock::SCOPE_LOCK_RETRY_MAX_MS;
+        let locked_max = LOCKED_BASE_MS << LOCKED_MAX_SHIFT;
+        let longest = |scope_lock| {
+            (1..=40)
+                .filter_map(|n| retry_wait(&ActionError::Locked, n, scope_lock))
+                .max()
+        };
+        // A file a program keeps locked waits as long as before (1024 s).
+        assert_eq!(longest(false), Some(locked_max));
+        assert!(locked_max > SCOPE_LOCK_RETRY_MAX_MS);
+        // A scope lock not taken: at most a minute, and the first tries as short as before.
+        assert_eq!(longest(true), Some(SCOPE_LOCK_RETRY_MAX_MS));
+        assert_eq!(retry_wait(&ActionError::Locked, 1, true), Some(2_000));
+        assert_eq!(retry_wait(&ActionError::Changed, 1, true), None);
     }
 
     use super::*;

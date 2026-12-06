@@ -209,6 +209,26 @@ impl Spot {
         regular(file)
     }
 
+    /// Opens the lock file at this place for reading and writing, creating it if missing
+    /// (ADR 0003, section 7, as Hangar Note opens it): `O_NOFOLLOW`, so a link, also a dangling
+    /// one, fails with `ELOOP` and is never created through; `O_NONBLOCK`, so a FIFO cannot hang
+    /// the open; mode 0600. What it opened is checked by the caller ([`lock_identity_of`]).
+    pub(super) fn open_lock_file(&self) -> io::Result<File> {
+        self.open(
+            OFlags::RDWR | OFlags::CREATE | OFlags::NONBLOCK,
+            Mode::from_bits_truncate(0o600),
+        )
+    }
+
+    /// What the name shows now, read without following a link; `None` when it is gone.
+    pub(super) fn lock_identity(&self) -> io::Result<Option<super::LockIdentity>> {
+        match raw_at(self.dir.fd(), &self.name) {
+            Ok(raw) => Ok(Some(lock_identity(&raw))),
+            Err(e) if e == Errno::NOENT => Ok(None),
+            Err(e) => Err(os(e)),
+        }
+    }
+
     /// The entry's status change time (`ctime`), which every write and metadata change moves,
     /// also one that sets the modification time back; `None` if the entry does not exist.
     pub(super) fn change_stamp(&self) -> Result<Option<u64>, FsError> {
@@ -407,6 +427,21 @@ pub(super) fn change_stamp_of_open(file: &File) -> Option<u64> {
 /// Reads up to `buf.len()` bytes of an open file at `offset` without moving its position.
 pub(super) fn read_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<usize> {
     std::os::unix::fs::FileExt::read_at(file, buf, offset)
+}
+
+/// What an open lock file is ([`Spot::open_lock_file`]).
+pub(super) fn lock_identity_of(file: &File) -> io::Result<super::LockIdentity> {
+    raw_fd(file.as_fd())
+        .map(|raw| lock_identity(&raw))
+        .map_err(os)
+}
+
+fn lock_identity(raw: &Raw) -> super::LockIdentity {
+    super::LockIdentity {
+        id: (u128::from(raw.dev) << 64) | u128::from(raw.ino),
+        regular: raw.kind == FileType::RegularFile,
+        links: raw.links,
+    }
 }
 
 /// Whether an open file has no other name: a hard link made to it from elsewhere could change
@@ -629,6 +664,8 @@ struct Raw {
     birth: Option<(i64, u32)>,
     /// Seconds and nanoseconds of the status change time (`ctime`).
     ctime: (i64, u32),
+    /// The number of names (hard links).
+    links: u64,
 }
 
 /// The stat of `name` in `dir`, without following a link. On Linux through `statx` with
@@ -676,6 +713,7 @@ fn statx_or(
                 birth: (s.stx_mask & StatxFlags::BTIME.bits() != 0)
                     .then_some((s.stx_btime.tv_sec, s.stx_btime.tv_nsec)),
                 ctime: (s.stx_ctime.tv_sec, s.stx_ctime.tv_nsec),
+                links: u64::from(s.stx_nlink),
             })
         }
         // A kernel before 4.11 or a sandbox that blocks `statx`: std falls back the same way.
@@ -712,6 +750,7 @@ fn from_stat(s: rustix::fs::Stat) -> Raw {
         ino: s.st_ino as u64,
         birth,
         ctime: (s.st_ctime as i64, s.st_ctime_nsec as u32),
+        links: s.st_nlink as u64,
     }
 }
 
@@ -869,6 +908,7 @@ mod tests {
             ino: 2,
             birth: Some((0, 0)),
             ctime: (0, 0),
+            links: 1,
         };
         assert_eq!(birth_nanos(&raw), None);
         raw.birth = Some((-1, 0));

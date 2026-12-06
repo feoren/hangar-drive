@@ -36,7 +36,7 @@ use crate::exclusions::Excluded;
 use crate::ignored::{ignored_items, leaving_for_ignored, remove_ignored, with_ignored_of};
 use crate::merge::{merge3_with, ConflictCopy, CopyReason, ItemIds, MergeLabels, Rekey};
 use crate::names::{conflict_label, first_free_within, NameLimit};
-use crate::tree::{Node, Tree, ROOT};
+use crate::tree::{ContentKey, Node, Tree, ROOT};
 
 /// The deletes of one round from which the engine asks the person first (ADR 0001, section 5;
 /// Nextcloud's default).
@@ -121,8 +121,12 @@ pub struct Plan {
     pub copies: Vec<ConflictCopy>,
     /// Local moves the remote side overrode.
     pub dropped_local_moves: usize,
-    /// `P` differs from the remote tree: publish it.
+    /// `P` differs from the remote tree, or a local version of an index file was dropped
+    /// ([`Self::dropped_index_versions`]): publish it.
     pub publish: bool,
+    /// Local versions of index files of the profile the merge replaced without a copy, each as
+    /// its item and its local content ([`crate::merge::MergeOutcome::dropped_index_versions`]).
+    pub dropped_index_versions: Vec<(ItemId, ContentKey)>,
     /// Items `P` drops because of a local delete.
     pub local_deletes: Vec<ItemId>,
     /// Items the executor must not touch.
@@ -492,7 +496,8 @@ pub fn plan(input: PlanInput<'_>, labels: &MergeLabels<'_>, ids: &mut dyn ItemId
     Plan {
         // A local version of an index file the merge replaced without a copy goes out in the
         // side commit, even when the merged tree is the server's (ADR 0003, section 6).
-        publish: merged != *input.remote || out.dropped_index_versions > 0,
+        publish: merged != *input.remote || !out.dropped_index_versions.is_empty(),
+        dropped_index_versions: out.dropped_index_versions,
         merged,
         disk,
         rekeys,

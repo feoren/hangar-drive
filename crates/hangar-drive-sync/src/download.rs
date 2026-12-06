@@ -228,6 +228,16 @@ impl FetchLane {
         self.workers.is_some()
     }
 
+    /// Whether [`Self::take`] hands out `id` without waiting: fetched by a worker already. An
+    /// inline lane fetches over the network in `take`, so nothing is ready there.
+    pub fn ready_now(&mut self, id: &ObjectId) -> bool {
+        if self.workers.is_none() {
+            return false;
+        }
+        self.pump();
+        self.ready.contains_key(id)
+    }
+
     /// Whether nothing is in flight or waiting to be taken: the lane can drop.
     pub fn idle(&self) -> bool {
         self.in_flight.is_empty() && self.ready.is_empty()

@@ -70,7 +70,7 @@ use hangar_drive_protocol::name::check_name;
 use crate::names::{conflict_copy_name, date_label, LabelWords};
 use crate::ports::{
     DirLister, EntryType, Expect, FileSystem, FsError, ListEntry, OpenFile, PartialCheck,
-    PartialFile, Stat,
+    PartialFile, ScopeHold, ScopeLockError, Stat,
 };
 use crate::trash::{Trashed, QUARANTINE_DIR};
 
@@ -114,11 +114,41 @@ fn is_backup(name: &OsStr) -> bool {
 /// file changed at the last moment).
 const LOCAL_DEVICE_LABEL: &str = "local";
 
+/// What a lock file's handle or name shows ([`FileSystem::lock_scope`]): its identity (Windows:
+/// the file ID with the volume; Unix: device and inode), whether it is a plain file (no
+/// directory, link or other reparse point) and how many names it has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct LockIdentity {
+    id: u128,
+    regular: bool,
+    links: u64,
+}
+
+impl LockIdentity {
+    /// Refuses anything but a plain file with one name (Hangar Note's security review L2: a
+    /// second name may be a hard link to a file elsewhere). A count of 0 (deleted after the open)
+    /// passes here and fails the identity check after the lock.
+    fn checked(self) -> Result<Self, ScopeLockError> {
+        if !self.regular {
+            return Err(ScopeLockError::Refused("not a plain file".into()));
+        }
+        if self.links > 1 {
+            return Err(ScopeLockError::Refused(
+                "the lock file has more than one name".into(),
+            ));
+        }
+        Ok(self)
+    }
+}
+
 /// A sync root on disk (module docs).
 #[derive(Debug, Clone)]
 pub struct LocalFs {
     root: PathBuf,
     tolerance_ms: i64,
+    /// How long [`FileSystem::lock_scope`] waits for another program
+    /// ([`crate::scope_lock::LOCK_WAIT`]; shorter in tests).
+    scope_lock_wait: Duration,
     /// File IDs of directories below the root as the index knows them (L1). The map sits in an
     /// `Arc` of its own, so every operation takes a snapshot by cloning that `Arc` under the
     /// lock (O(1)) instead of copying the whole map; the rare writers copy on write
@@ -231,6 +261,7 @@ impl LocalFs {
         let me = Self {
             root,
             tolerance_ms,
+            scope_lock_wait: crate::scope_lock::LOCK_WAIT,
             dirs: Arc::new(Mutex::new(Arc::new(BTreeMap::new()))),
         };
         me.clean_reserved();
@@ -1095,6 +1126,68 @@ impl FileSystem for LocalFs {
         // checks the same directories as the engine's own.
         Some(Arc::new(Lister(self.clone())))
     }
+
+    /// The scope lock as Hangar Note takes it (Hangar Note repository, ADR 0005, "The scope
+    /// lock" and its security review L1 and L2): `<scope>/.lock` opened or created through the
+    /// directory handles from the root down, never through a link ([`plat::Spot::open_lock_file`]);
+    /// a plain file with one name; `try_lock` every [`crate::scope_lock::LOCK_RETRY`] for at most
+    /// the wait. Once locked, the name must still be the locked file: one deleted or renamed and
+    /// created again between the open and the lock would let two programs hold "the" lock, so
+    /// that lock is dropped and the one at the name now is taken, within the same wait. Anything
+    /// else at the name is refused at once, never waited for.
+    fn lock_scope(&self, scope: &[String]) -> Result<ScopeHold, ScopeLockError> {
+        let mut path = scope.to_vec();
+        path.push(crate::scope_lock::LOCK_FILE.to_owned());
+        let deadline = std::time::Instant::now() + self.scope_lock_wait;
+        loop {
+            let spot = self.spot(&path).map_err(ScopeLockError::Fs)?;
+            let file = match spot.open_lock_file() {
+                Ok(file) => file,
+                // A link or a directory at the name fails the open (`ELOOP`, `EISDIR`, or "is a
+                // directory" for a junction): a refusal, not a lack of rights.
+                Err(e) => {
+                    return Err(match spot.stat() {
+                        Ok(Some(s)) if s.kind != EntryType::File => {
+                            ScopeLockError::Refused(format!("{:?} at the name", s.kind))
+                        }
+                        _ => ScopeLockError::Fs(io_error(&e)),
+                    })
+                }
+            };
+            let held = plat::lock_identity_of(&file)
+                .map_err(|e| ScopeLockError::Fs(io_error(&e)))?
+                .checked()?;
+            match file.try_lock() {
+                Ok(()) => {
+                    #[cfg(test)]
+                    race::after_check(&[race::SCOPE_LOCKED.to_owned()]);
+                    let now = spot
+                        .lock_identity()
+                        .map_err(|e| ScopeLockError::Fs(io_error(&e)))?;
+                    match now {
+                        Some(now) if now.regular && now.id == held.id => {
+                            now.checked()?;
+                            // The handle's own count as well: a second name made after the open.
+                            plat::lock_identity_of(&file)
+                                .map_err(|e| ScopeLockError::Fs(io_error(&e)))?
+                                .checked()?;
+                            return Ok(ScopeHold::new(file));
+                        }
+                        // Gone, or another entry at the name: closing the handle releases the
+                        // lock on the old file, and the next pass takes the one there now.
+                        _ => {}
+                    }
+                }
+                Err(fs::TryLockError::WouldBlock) => {}
+                Err(fs::TryLockError::Error(e)) => return Err(ScopeLockError::Fs(io_error(&e))),
+            }
+            drop(file);
+            if std::time::Instant::now() >= deadline {
+                return Err(ScopeLockError::Busy);
+            }
+            std::thread::sleep(crate::scope_lock::LOCK_RETRY);
+        }
+    }
 }
 
 /// [`LocalFs::lister`]: lists and does nothing else.
@@ -1668,6 +1761,10 @@ mod race {
     /// The path the hook sees between the file ID check of a rename onto the same file (a
     /// case-only rename) and the rename itself; no real name holds a colon.
     pub(super) const SAME_FILE_RENAME: &str = ":same-file-rename";
+
+    /// The path the hook sees right after a scope lock was taken and before the check that its
+    /// name still holds the locked file.
+    pub(super) const SCOPE_LOCKED: &str = ":scope-locked";
 
     thread_local! {
         static HOOK: RefCell<Option<Hook>> = const { RefCell::new(None) };
@@ -2306,6 +2403,242 @@ mod link_swap_tests {
             // Opening the root again cleans `tmp` only through plain directories.
             let _ = LocalFs::new(&scene.root).unwrap();
             assert_eq!(scene.outside_state(), before);
+        }
+    }
+}
+
+/// The scope lock on a real disk ([`FileSystem::lock_scope`]), after Hangar Note's tests of
+/// ADR 0005: it serialises two writers, ends in [`ScopeLockError::Busy`] after the wait, cannot
+/// be swapped away while held (Windows) or is taken anew when it was (Unix), and refuses a lock
+/// file with a second name, a directory and a link at its name without following the link.
+#[cfg(test)]
+mod scope_lock_tests {
+    use super::*;
+    use crate::scratch::ScratchDir;
+    use std::rc::Rc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    fn general() -> Vec<String> {
+        vec!["general".to_owned()]
+    }
+
+    /// A root with the scope directory `general`.
+    fn root(tag: &str) -> (ScratchDir, LocalFs) {
+        let dir = ScratchDir::new(tag);
+        let local = LocalFs::new(&dir).unwrap();
+        fs::create_dir(local.root().join("general")).unwrap();
+        (dir, local)
+    }
+
+    fn lock_path(local: &LocalFs) -> PathBuf {
+        local.root().join("general").join(".lock")
+    }
+
+    #[test]
+    fn the_scope_lock_serialises_two_writers() {
+        let (_dir, local) = root("scope-two");
+        let inside = Arc::new(AtomicBool::new(false));
+        let entered = Arc::new(AtomicUsize::new(0));
+        let writers: Vec<_> = (0..2)
+            .map(|_| {
+                // Each writer is its own root on the same directory, as two programs are.
+                let mine = LocalFs::new(local.root()).unwrap();
+                let inside = Arc::clone(&inside);
+                let entered = Arc::clone(&entered);
+                std::thread::spawn(move || {
+                    for _ in 0..20 {
+                        let hold = mine.lock_scope(&general()).unwrap();
+                        assert!(!inside.swap(true, Ordering::SeqCst), "two writers at once");
+                        std::thread::sleep(Duration::from_millis(2));
+                        inside.store(false, Ordering::SeqCst);
+                        entered.fetch_add(1, Ordering::SeqCst);
+                        drop(hold);
+                    }
+                })
+            })
+            .collect();
+        for writer in writers {
+            writer.join().unwrap();
+        }
+        assert_eq!(entered.load(Ordering::SeqCst), 40);
+        // The lock file stays, a plain file; the writer lock of the root is never taken.
+        assert!(fs::metadata(lock_path(&local)).unwrap().is_file());
+        assert!(!local.root().join(".writer.lock").exists());
+    }
+
+    #[test]
+    fn a_lock_another_program_holds_ends_in_busy_after_the_wait() {
+        let (_dir, mut local) = root("scope-held");
+        local.scope_lock_wait = Duration::from_millis(150);
+        let other = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(lock_path(&local))
+            .unwrap();
+        other.lock().unwrap();
+        let started = std::time::Instant::now();
+        assert_eq!(
+            local.lock_scope(&general()).unwrap_err(),
+            ScopeLockError::Busy
+        );
+        assert!(started.elapsed() >= Duration::from_millis(150));
+        other.unlock().unwrap();
+        drop(local.lock_scope(&general()).unwrap());
+        // Held by this root: another root waits in vain as well.
+        let hold = local.lock_scope(&general()).unwrap();
+        let mut second = LocalFs::new(local.root()).unwrap();
+        second.scope_lock_wait = Duration::from_millis(50);
+        assert_eq!(
+            second.lock_scope(&general()).unwrap_err(),
+            ScopeLockError::Busy
+        );
+        drop(hold);
+        drop(second.lock_scope(&general()).unwrap());
+    }
+
+    #[test]
+    fn a_held_scope_lock_cannot_be_swapped_away() {
+        let (_dir, local) = root("scope-swap");
+        let lock = lock_path(&local);
+        let aside = local.root().join("general").join("aside");
+        let calls = Rc::new(std::cell::Cell::new(0u32));
+        let seen = Rc::clone(&calls);
+        let (hook_lock, hook_aside) = (lock.clone(), aside.clone());
+        let _armed = race::arm(move |path| {
+            if path != [race::SCOPE_LOCKED] {
+                return;
+            }
+            seen.set(seen.get() + 1);
+            if seen.get() > 1 {
+                return;
+            }
+            // Another program moves the locked file away and puts a new one at the name.
+            let moved = fs::rename(&hook_lock, &hook_aside);
+            #[cfg(windows)]
+            {
+                // Opened without delete sharing: neither moved nor deleted while held.
+                assert!(moved.is_err(), "the held lock file moved");
+                assert!(
+                    fs::remove_file(&hook_lock).is_err(),
+                    "the held lock file went"
+                );
+            }
+            #[cfg(unix)]
+            {
+                moved.unwrap();
+                fs::write(&hook_lock, b"").unwrap();
+            }
+        });
+        let hold = local.lock_scope(&general()).unwrap();
+        #[cfg(windows)]
+        assert_eq!(calls.get(), 1);
+        // The swapped file is let go, and the one at the name now is taken.
+        #[cfg(unix)]
+        {
+            assert_eq!(calls.get(), 2);
+            let mut probe = LocalFs::new(local.root()).unwrap();
+            probe.scope_lock_wait = Duration::from_millis(30);
+            assert_eq!(
+                probe.lock_scope(&general()).unwrap_err(),
+                ScopeLockError::Busy
+            );
+            let old = fs::OpenOptions::new().write(true).open(&aside).unwrap();
+            assert!(old.try_lock().is_ok(), "the moved file is not held");
+        }
+        drop(hold);
+    }
+
+    #[test]
+    fn a_scope_lock_with_a_second_name_is_refused() {
+        let (_dir, local) = root("scope-hardlink");
+        let outside = local.root().join("outside.txt");
+        fs::write(&outside, b"marker outside").unwrap();
+        fs::hard_link(&outside, lock_path(&local)).unwrap();
+        assert!(matches!(
+            local.lock_scope(&general()),
+            Err(ScopeLockError::Refused(_))
+        ));
+        assert_eq!(fs::read(&outside).unwrap(), b"marker outside");
+        let file = fs::OpenOptions::new().write(true).open(&outside).unwrap();
+        assert!(file.try_lock().is_ok(), "the file elsewhere is not held");
+    }
+
+    #[test]
+    fn a_directory_at_the_name_of_the_lock_is_refused() {
+        let (_dir, local) = root("scope-dir");
+        fs::create_dir(lock_path(&local)).unwrap();
+        fs::write(lock_path(&local).join("owner"), b"marker").unwrap();
+        assert!(matches!(
+            local.lock_scope(&general()),
+            Err(ScopeLockError::Refused(_))
+        ));
+        assert_eq!(
+            fs::read(lock_path(&local).join("owner")).unwrap(),
+            b"marker"
+        );
+    }
+
+    #[test]
+    fn a_linked_scope_lock_is_never_followed() {
+        let (_dir, local) = root("scope-link");
+        let outside = local.root().join("outside");
+        fs::create_dir(&outside).unwrap();
+        let target = outside.join("lock");
+        // A link to a file that does not exist: following it would create the file.
+        #[cfg(unix)]
+        let made = {
+            std::os::unix::fs::symlink(&target, lock_path(&local)).unwrap();
+            true
+        };
+        #[cfg(windows)]
+        let made = match std::os::windows::fs::symlink_file(&target, lock_path(&local)) {
+            Ok(()) => true,
+            // ERROR_PRIVILEGE_NOT_HELD: no developer mode and no elevation.
+            Err(e) if e.raw_os_error() == Some(1314) => false,
+            Err(e) => panic!("symlink_file: {e}"),
+        };
+        if made {
+            assert!(matches!(
+                local.lock_scope(&general()),
+                Err(ScopeLockError::Refused(_))
+            ));
+            assert!(!target.exists(), "the link was followed");
+            fs::write(&target, b"marker").unwrap();
+            assert!(matches!(
+                local.lock_scope(&general()),
+                Err(ScopeLockError::Refused(_))
+            ));
+            let file = fs::OpenOptions::new().write(true).open(&target).unwrap();
+            assert!(file.try_lock().is_ok(), "the linked file is not held");
+            drop(file);
+            assert_eq!(fs::read(&target).unwrap(), b"marker");
+            fs::remove_file(lock_path(&local)).unwrap();
+        } else {
+            eprintln!("skipped: no symbolic links without the privilege");
+        }
+        // A junction at the name (Windows; any user may make one).
+        #[cfg(windows)]
+        {
+            let made = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(crate::trash::plain_path(&lock_path(&local)))
+                .arg(crate::trash::plain_path(&outside))
+                .output()
+                .unwrap();
+            assert!(made.status.success(), "{made:?}");
+            assert!(matches!(
+                local.lock_scope(&general()),
+                Err(ScopeLockError::Refused(_))
+            ));
+            let entries: Vec<_> = fs::read_dir(&outside).unwrap().collect();
+            assert!(
+                entries.len() <= 1,
+                "nothing was created through the junction: {entries:?}"
+            );
+            assert!(!outside.join(".lock").exists());
         }
     }
 }

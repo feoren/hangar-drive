@@ -120,6 +120,22 @@ pub trait DiskActions {
     fn took_landing(&mut self) -> bool {
         false
     }
+    /// The place in the order of the operation on an item whose path in the target tree is
+    /// `target` (`None`: it leaves the tree): among the operations that can run, the lowest
+    /// place runs first. The notes profile orders a scope's writes this way
+    /// ([`crate::scope_lock::order`]). The default puts everything at 0, the executor's own
+    /// order.
+    fn order(&self, target: Option<&[String]>) -> u8 {
+        let _ = target;
+        0
+    }
+    /// Whether the move from `from` to `to` goes in two steps, through the park directory: out
+    /// first, then in, each step its own operation (a move between two scopes of a notes
+    /// folder, each under its own scope's lock). The default moves in one rename.
+    fn splits_move(&self, from: &[String], to: &[String]) -> bool {
+        let _ = (from, to);
+        false
+    }
 }
 
 /// What a run of the executor did.
@@ -405,36 +421,55 @@ pub fn apply(
     }
     let mut parked = Parked::default();
     let mut names = Siblings::default();
+    // The place of each operation in the disk's order ([`DiskActions::order`]); fixed for the
+    // run, as the target is.
+    let ranks: HashMap<ItemId, u8> = pending
+        .iter()
+        .map(|id| {
+            let place = target
+                .contains(id)
+                .then(|| target.path(id).unwrap_or_default());
+            (*id, disk.order(place.as_deref()))
+        })
+        .collect();
     // Passes in ID order as before, but a pass tries only the operations that may run: all of
     // them at first, later those an event woke. One woken before the place the pass has reached
-    // runs in the next pass, as it would have.
-    let mut ready: BTreeSet<ItemId> = pending.clone();
+    // runs in the next pass, as it would have. Operations of a lower place in the disk's order
+    // run before those of a higher one whenever they can run; with every place 0 this is the
+    // order of before.
+    let mut ready: BTreeSet<(u8, ItemId)> =
+        pending.iter().map(|id| (rank(&ranks, id), *id)).collect();
     let mut waits = Waits::default();
-    let mut cursor: Option<ItemId> = None;
+    let mut cursor: Option<(u8, ItemId)> = None;
     let mut woken = Vec::new();
     // Each operation runs once and waits a few times; the bound only guards against a bug.
     let limit = 64usize.saturating_mul(pending.len() + 2);
     let mut steps = 0usize;
     while !pending.is_empty() && steps < limit {
+        let lowest = ready.first().map(|(place, _)| *place);
         let next = cursor
+            .filter(|(place, _)| Some(*place) == lowest)
             .and_then(|at| {
                 ready
                     .range((std::ops::Bound::Excluded(at), std::ops::Bound::Unbounded))
                     .next()
+                    .filter(|(place, _)| Some(*place) == lowest)
                     .copied()
             })
             .or_else(|| ready.first().copied());
-        let Some(id) = next else {
+        let Some((place, id)) = next else {
             // Nothing can run: break a cycle by parking one item, which frees its name.
             if !park_one(&pending, target, work, &mut names, &mut parked, disk) {
                 break;
             }
-            wake_all(&mut names, &mut waits, &mut woken, &pending, &mut ready);
+            wake_all(
+                &mut names, &mut waits, &mut woken, &pending, &mut ready, &ranks,
+            );
             cursor = None;
             continue;
         };
-        ready.remove(&id);
-        cursor = Some(id);
+        ready.remove(&(place, id));
+        cursor = Some((place, id));
         steps += 1;
         let before = work.get(&id).cloned();
         let outcome = step(&id, target, work, &mut names, &mut parked, disk);
@@ -455,7 +490,15 @@ pub fn apply(
         // back the row [`DiskActions::landing`] stored ahead of a write that did not land.
         let landed = disk.took_landing();
         let failed = matches!(outcome, Step::Failed(_));
-        if matches!(outcome, Step::Done) || (failed && landed) || work.get(&id) != before.as_ref() {
+        // The first half of a split move ([`DiskActions::splits_move`]) is not stored: the index
+        // keeps the item at its old place while it is in the park, as for any parked item, so a
+        // crash in between puts it back there instead of the scan taking it for deleted.
+        let split = matches!(outcome, Step::Wait(_)) && parked.roots.contains_key(&id);
+        if !split
+            && (matches!(outcome, Step::Done)
+                || (failed && landed)
+                || work.get(&id) != before.as_ref())
+        {
             disk.settled(&id, synced.get(&id), work.get(&id));
         }
         match outcome {
@@ -469,7 +512,9 @@ pub fn apply(
                 report.failed.push((id, error));
             }
         }
-        wake_all(&mut names, &mut waits, &mut woken, &pending, &mut ready);
+        wake_all(
+            &mut names, &mut waits, &mut woken, &pending, &mut ready, &ranks,
+        );
     }
     for id in pending {
         report.failed.push((id, ActionError::Blocked));
@@ -519,7 +564,8 @@ fn wake_all(
     waits: &mut Waits,
     woken: &mut Vec<ItemId>,
     pending: &BTreeSet<ItemId>,
-    ready: &mut BTreeSet<ItemId>,
+    ready: &mut BTreeSet<(u8, ItemId)>,
+    ranks: &HashMap<ItemId, u8>,
 ) {
     let events = std::mem::take(&mut names.events);
     if events.is_empty() {
@@ -531,9 +577,14 @@ fn wake_all(
     woken.append(&mut waits.again);
     for id in woken.drain(..) {
         if pending.contains(&id) {
-            ready.insert(id);
+            ready.insert((rank(ranks, &id), id));
         }
     }
+}
+
+/// The place of `id` in the disk's order ([`DiskActions::order`]).
+fn rank(ranks: &HashMap<ItemId, u8>, id: &ItemId) -> u8 {
+    ranks.get(id).copied().unwrap_or(0)
 }
 
 /// Where a parked item can go back: its old place, then free names next to it, then the root.
@@ -683,6 +734,14 @@ fn step(
                 else {
                     return Step::Wait(Reason::Again);
                 };
+                if disk.splits_move(&from, &to) {
+                    // Out into the park first; the item's next turn puts it in place as a
+                    // parked item (above), and if that fails, the end of the run puts it back.
+                    return match park_item(id, &from, work, names, parked, disk) {
+                        Ok(()) => Step::Wait(Reason::Again),
+                        Err(e) => Step::Failed(e),
+                    };
+                }
                 if let Err(e) = disk.rename(&from, &to) {
                     return Step::Failed(e);
                 }
@@ -770,24 +829,38 @@ fn park_one(
         let Some(path) = work.path(id) else {
             continue;
         };
-        if disk.park(id, &path).is_ok() {
-            // A directory takes everything below it along.
-            let subtree = work.subtree(id);
-            let mut nodes = Vec::with_capacity(subtree.len());
-            for member in subtree.iter().rev() {
-                if let Some(node) = names.remove(work, member) {
-                    nodes.push((*member, node));
-                }
-            }
-            nodes.reverse();
-            for (member, _) in nodes.iter().skip(1) {
-                parked.members.insert(*member);
-            }
-            parked.roots.insert(*id, nodes);
+        if park_item(id, &path, work, names, parked, disk).is_ok() {
             return true;
         }
     }
     false
+}
+
+/// Moves item `id` at `path` into the park directory and out of the working tree, with
+/// everything below it.
+fn park_item(
+    id: &ItemId,
+    path: &[String],
+    work: &mut Tree,
+    names: &mut Siblings,
+    parked: &mut Parked,
+    disk: &mut dyn DiskActions,
+) -> Result<(), ActionError> {
+    disk.park(id, path)?;
+    // A directory takes everything below it along.
+    let subtree = work.subtree(id);
+    let mut nodes = Vec::with_capacity(subtree.len());
+    for member in subtree.iter().rev() {
+        if let Some(node) = names.remove(work, member) {
+            nodes.push((*member, node));
+        }
+    }
+    nodes.reverse();
+    for (member, _) in nodes.iter().skip(1) {
+        parked.members.insert(*member);
+    }
+    parked.roots.insert(*id, nodes);
+    Ok(())
 }
 
 #[cfg(test)]

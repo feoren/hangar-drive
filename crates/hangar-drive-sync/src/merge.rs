@@ -54,7 +54,7 @@ use hangar_drive_protocol::name::CaseKeys;
 use hangar_drive_protocol::profile::FolderProfile;
 
 use crate::names::{case_keys, conflict_label, DirNames, LabelWords, NameLimit};
-use crate::tree::{Node, NodeKind, Tree, ROOT};
+use crate::tree::{ContentKey, Node, NodeKind, Tree, ROOT};
 
 /// Draws fresh, random item IDs for conflict copies.
 pub trait ItemIds {
@@ -117,10 +117,10 @@ pub struct MergeOutcome {
     /// Local moves the remote side overrode.
     pub dropped_local_moves: usize,
     /// Local versions of an index file of the profile the remote one replaced without a copy
-    /// (module docs, "Folder profiles"). The plan publishes for them even when the merged tree
-    /// is the server's, so the side commit keeps them; not counted at a join, which has no
-    /// side commit.
-    pub dropped_index_versions: usize,
+    /// (module docs, "Folder profiles"), each as its merged item and its local content. The
+    /// plan publishes for them even when the merged tree is the server's, so the side commit
+    /// keeps them; not counted at a join, which has no side commit.
+    pub dropped_index_versions: Vec<(ItemId, ContentKey)>,
 }
 
 struct Merger<'a> {
@@ -138,7 +138,7 @@ struct Merger<'a> {
     content_copies: BTreeSet<ItemId>,
     dropped_local_moves: usize,
     /// See [`MergeOutcome::dropped_index_versions`].
-    dropped_index_versions: usize,
+    dropped_index_versions: Vec<(ItemId, ContentKey)>,
     /// The folder's profile (module docs).
     profile: FolderProfile,
     /// How long a copy name may be.
@@ -177,7 +177,7 @@ pub fn merge3_with(
         copies: Vec::new(),
         content_copies: BTreeSet::new(),
         dropped_local_moves: 0,
-        dropped_index_versions: 0,
+        dropped_index_versions: Vec::new(),
         profile,
         name_limit: NameLimit::of_profile(profile),
     };
@@ -404,7 +404,7 @@ impl Merger<'_> {
             // An index file of the profile keeps the remote version, without a copy.
             let index = conflict && self.is_index_file(&node.parent, &node.name);
             if index {
-                self.dropped_index_versions += 1;
+                self.dropped_index_versions.push((id, lv.content));
             }
             if conflict && !index {
                 let fresh = ids.new_item_id();
@@ -737,7 +737,7 @@ impl Merger<'_> {
                     // At a join (no base) nothing keeps the local version: there is no side
                     // commit to put it in (module docs, "Folder profiles").
                     if !wv.same_content(nv) && !self.base.is_empty() {
-                        self.dropped_index_versions += 1;
+                        self.dropped_index_versions.push((winner, nv.content));
                     }
                     self.m.remove(&kid);
                     self.local.rekey(&kid, winner);
@@ -1187,7 +1187,7 @@ mod tests {
                 copies: Vec::new(),
                 content_copies: BTreeSet::new(),
                 dropped_local_moves: 0,
-                dropped_index_versions: 0,
+                dropped_index_versions: Vec::new(),
                 profile: FolderProfile::Plain,
                 name_limit: NameLimit::WINDOWS,
             };
@@ -1583,7 +1583,7 @@ mod tests {
                 copies: Vec::new(),
                 content_copies: BTreeSet::new(),
                 dropped_local_moves: 0,
-                dropped_index_versions: 0,
+                dropped_index_versions: Vec::new(),
                 profile: FolderProfile::Plain,
                 name_limit: NameLimit::WINDOWS,
             };

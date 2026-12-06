@@ -2027,6 +2027,15 @@ impl EngineCore {
                     everything: held.everything,
                 });
             }
+            let scopes = f.sync.locked_scopes(self.now());
+            if !scopes.is_empty() {
+                warnings.push(Warning::ScopeLocked {
+                    id: format!("scopeLocked-{id}"),
+                    folder_id: hex_id(id),
+                    folder_name: meta.name.clone(),
+                    scopes,
+                });
+            }
             if !meta.exclusions.open.is_empty() {
                 warnings.push(Warning::Generated {
                     id: format!("generated-{id}"),

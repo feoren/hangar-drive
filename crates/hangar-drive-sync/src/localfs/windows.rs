@@ -400,6 +400,41 @@ impl Spot {
         self.open_file(FILE_GENERIC_READ | FILE_GENERIC_WRITE)
     }
 
+    /// Opens the lock file at this place for reading and writing, creating it if missing
+    /// (ADR 0003, section 7, as Hangar Note opens it; Hangar Note's security review L1): shared
+    /// for reading and writing only, without `FILE_SHARE_DELETE`, so nobody can delete or rename
+    /// it while the handle is open; opened as itself (`FILE_OPEN_REPARSE_POINT` on every open of
+    /// this module), so a link, also a dangling one, is never followed or created through, and
+    /// a junction or directory fails as not a file. What it opened is checked by the caller
+    /// ([`lock_identity_of`]).
+    pub(super) fn open_lock_file(&self) -> io::Result<File> {
+        let open = nt::Open {
+            access: FILE_GENERIC_READ | FILE_GENERIC_WRITE,
+            share: FILE_SHARE_READ | FILE_SHARE_WRITE,
+            disposition: FILE_OPEN_IF,
+            options: FILE_NON_DIRECTORY_FILE,
+            attributes: FILE_ATTRIBUTE_NORMAL,
+        };
+        Ok(File::from(self.dir.open_entry(&self.name, open)?))
+    }
+
+    /// What the name shows now, opened as itself for its attributes only with every sharing
+    /// allowed, so a held lock file is not disturbed; `None` when it is gone.
+    pub(super) fn lock_identity(&self) -> io::Result<Option<super::LockIdentity>> {
+        let open = nt::Open {
+            access: FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+            share: SHARE_ALL,
+            disposition: FILE_OPEN,
+            options: 0,
+            attributes: 0,
+        };
+        match self.dir.open_entry(&self.name, open) {
+            Ok(h) => nt::info(h.as_handle()).map(|info| Some(lock_identity(&info))),
+            Err(e) if e.not_found() => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
     /// The entry's NTFS `ChangeTime`, which every write and metadata change moves, also one
     /// that sets the modification time back; `None` if the entry does not exist.
     pub(super) fn change_stamp(&self) -> Result<Option<u64>, FsError> {
@@ -773,6 +808,19 @@ pub(super) fn change_stamp_of_open(file: &File) -> Option<u64> {
 /// position, which nothing else of this handle relies on.
 pub(super) fn read_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<usize> {
     std::os::windows::fs::FileExt::seek_read(file, buf, offset)
+}
+
+/// What an open lock file is ([`Spot::open_lock_file`]).
+pub(super) fn lock_identity_of(file: &File) -> io::Result<super::LockIdentity> {
+    nt::info(file.as_handle()).map(|info| lock_identity(&info))
+}
+
+fn lock_identity(info: &Info) -> super::LockIdentity {
+    super::LockIdentity {
+        id: info.id,
+        regular: info.attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT) == 0,
+        links: u64::from(info.links),
+    }
 }
 
 /// Whether an open file has no other name: a hard link made to it from elsewhere could change

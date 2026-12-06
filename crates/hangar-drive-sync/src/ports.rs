@@ -346,6 +346,52 @@ pub trait FileSystem: Sync {
             path: path.to_vec(),
         }))
     }
+    /// Takes the scope lock of the directory `scope` of a notes folder, its file `.lock`
+    /// ([`crate::scope_lock`], ADR 0003, section 7): exclusively, waiting a bounded time for
+    /// another program that holds it. Dropping the returned hold releases it. The default takes
+    /// nothing and holds nothing: a root no other program writes.
+    fn lock_scope(&self, scope: &[String]) -> Result<ScopeHold, ScopeLockError> {
+        let _ = scope;
+        Ok(ScopeHold::none())
+    }
+}
+
+/// A scope lock taken by [`FileSystem::lock_scope`]. Dropping it releases the lock; the
+/// operating system releases it as well when the process ends, also by a crash.
+pub struct ScopeHold(Option<Box<dyn std::any::Any>>);
+
+impl ScopeHold {
+    /// A hold of `held`, whose drop releases the lock.
+    pub fn new(held: impl std::any::Any) -> Self {
+        Self(Some(Box::new(held)))
+    }
+
+    /// A hold of nothing (the default of [`FileSystem::lock_scope`]).
+    pub fn none() -> Self {
+        Self(None)
+    }
+}
+
+impl std::fmt::Debug for ScopeHold {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("ScopeHold").field(&self.0.is_some()).finish()
+    }
+}
+
+/// Why a scope lock was not taken ([`FileSystem::lock_scope`]).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ScopeLockError {
+    /// Another program held it for the whole wait.
+    #[error("another program holds the scope lock")]
+    Busy,
+    /// Something else than a plain file with one name is at the place of the lock file (a
+    /// directory, a link, a junction, a file with a second name), or it was not one any more
+    /// after the lock was taken. Never followed or written through.
+    #[error("the scope lock is not a plain file with one name: {0}")]
+    Refused(String),
+    /// The lock file could not be opened or locked.
+    #[error("the scope lock failed: {0}")]
+    Fs(FsError),
 }
 
 /// A file opened once for reading it whole ([`FileSystem::open_read`]). A write while it is
@@ -490,6 +536,9 @@ impl<T: FileSystem + Send + ?Sized + 'static> FileSystem for std::sync::Arc<T> {
     fn open_read(&self, path: &[String]) -> Result<Box<dyn OpenFile + '_>, FsError> {
         (**self).open_read(path)
     }
+    fn lock_scope(&self, scope: &[String]) -> Result<ScopeHold, ScopeLockError> {
+        (**self).lock_scope(scope)
+    }
 }
 
 /// The file system of a folder that has no sync root on this device. Jobs that only work on
@@ -548,6 +597,9 @@ impl FileSystem for NoLocalRoot {
     }
     fn set_meta(&self, _: &[String], _: i64, _: bool, _: Expect) -> Result<(), FsError> {
         Self::refuse()
+    }
+    fn lock_scope(&self, _: &[String]) -> Result<ScopeHold, ScopeLockError> {
+        Self::refuse().map_err(ScopeLockError::Fs)
     }
 }
 

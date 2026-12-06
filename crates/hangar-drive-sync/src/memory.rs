@@ -38,8 +38,8 @@ use zeroize::Zeroizing;
 
 use crate::ports::{
     ChunkList, Clock, EntryType, Expect, FileSystem, FsError, Keychain, KeychainError, ListEntry,
-    NetError, ObjectUploader, PartialCheck, PartialFile, SaveBatch, ServerApi, Stat, Store,
-    StoreError, StoredFolder,
+    NetError, ObjectUploader, PartialCheck, PartialFile, SaveBatch, ScopeHold, ScopeLockError,
+    ServerApi, Stat, Store, StoreError, StoredFolder,
 };
 use crate::tree::{ContentKey, Node, TreeDelta};
 
@@ -314,6 +314,63 @@ impl std::fmt::Debug for HookSlot {
     }
 }
 
+/// What the scope locks of a [`MemFs`] saw, in order ([`MemFs::record_scopes`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScopeEvent {
+    /// The lock of the scope was taken.
+    Taken(String),
+    /// The lock of the scope was released.
+    Released(String),
+    /// A call changed the disk at `path` (from `from`, for a rename) while `held` was the scope
+    /// whose lock was held.
+    Changed {
+        /// The call.
+        call: FsCall,
+        /// Where it changed the disk; the target of a rename.
+        path: Vec<String>,
+        /// The source of a rename.
+        from: Option<Vec<String>>,
+        /// The scope whose lock was held then.
+        held: Option<String>,
+    },
+}
+
+/// The scope locks of a [`MemFs`]: shared with the holds it hands out, which release on drop.
+#[derive(Debug, Default)]
+struct MemScopes {
+    /// Scopes another program holds the lock of ([`MemFs::set_scope_busy`]).
+    busy: BTreeSet<String>,
+    /// The scope whose lock this root handed out and that is not released yet.
+    held: Option<String>,
+    /// How often a lock was taken.
+    taken: u64,
+    /// The events, while recorded.
+    journal: Option<Vec<ScopeEvent>>,
+}
+
+impl MemScopes {
+    fn push(&mut self, event: ScopeEvent) {
+        if let Some(journal) = &mut self.journal {
+            journal.push(event);
+        }
+    }
+}
+
+/// A scope lock of a [`MemFs`]; dropping it releases the lock.
+struct MemScopeHold(Arc<Mutex<MemScopes>>);
+
+impl Drop for MemScopeHold {
+    fn drop(&mut self) {
+        let mut scopes = match self.0.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if let Some(scope) = scopes.held.take() {
+            scopes.push(ScopeEvent::Released(scope));
+        }
+    }
+}
+
 /// A sync root in memory (module docs).
 #[derive(Debug)]
 pub struct MemFs {
@@ -325,6 +382,8 @@ pub struct MemFs {
     waker: Mutex<Option<crate::watch::Waker>>,
     /// Run at the start of every engine call ([`Self::set_call_hook`]).
     hook: HookSlot,
+    /// The scope locks ([`FileSystem::lock_scope`]).
+    scopes: Arc<Mutex<MemScopes>>,
 }
 
 impl MemFs {
@@ -388,6 +447,64 @@ impl MemFs {
             read_cost: Mutex::new(None),
             waker: Mutex::new(None),
             hook: HookSlot::default(),
+            scopes: Arc::default(),
+        }
+    }
+
+    fn scopes(&self) -> std::sync::MutexGuard<'_, MemScopes> {
+        match self.scopes.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+
+    /// Lets another program hold the lock of `scope` (`busy`) or release it, for tests: taking
+    /// it fails as [`ScopeLockError::Busy`] meanwhile, at once, as after the whole wait.
+    pub fn set_scope_busy(&self, scope: &str, busy: bool) {
+        let mut scopes = self.scopes();
+        if busy {
+            scopes.busy.insert(scope.to_owned());
+        } else {
+            scopes.busy.remove(scope);
+        }
+    }
+
+    /// Starts recording what the scope locks see ([`ScopeEvent`]), for tests of the order of
+    /// the writes under them.
+    pub fn record_scopes(&self) {
+        self.scopes().journal = Some(Vec::new());
+    }
+
+    /// The events recorded since the last call; recording goes on.
+    pub fn take_scope_events(&self) -> Vec<ScopeEvent> {
+        self.scopes()
+            .journal
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+
+    /// How often a scope lock was taken so far.
+    pub fn scope_locks_taken(&self) -> u64 {
+        self.scopes().taken
+    }
+
+    /// The scope whose lock is held now, if any.
+    pub fn scope_held(&self) -> Option<String> {
+        self.scopes().held.clone()
+    }
+
+    /// Records a change of the disk for [`ScopeEvent::Changed`].
+    fn changed(&self, call: FsCall, path: &[String], from: Option<&[String]>) {
+        let mut scopes = self.scopes();
+        if scopes.journal.is_some() {
+            let held = scopes.held.clone();
+            scopes.push(ScopeEvent::Changed {
+                call,
+                path: path.to_vec(),
+                from: from.map(<[String]>::to_vec),
+                held,
+            });
         }
     }
 
@@ -880,7 +997,9 @@ impl FileSystem for MemFs {
 
     fn create_dir(&self, path: &[String]) -> Result<(), FsError> {
         self.call(FsCall::CreateDir);
-        self.create_dir_inner(path)
+        self.create_dir_inner(path)?;
+        self.changed(FsCall::CreateDir, path, None);
+        Ok(())
     }
 
     fn write_atomic(
@@ -894,12 +1013,16 @@ impl FileSystem for MemFs {
         let mut data = Vec::new();
         fill(&mut data)?;
         self.call(FsCall::Write);
-        self.land(path, data, mtime_ms, executable, replace)
+        let stat = self.land(path, data, mtime_ms, executable, replace)?;
+        self.changed(FsCall::Write, path, None);
+        Ok(stat)
     }
 
     fn rename(&self, from: &[String], to: &[String]) -> Result<(), FsError> {
         self.call(FsCall::Rename);
-        self.rename_inner(from, to)
+        self.rename_inner(from, to)?;
+        self.changed(FsCall::Rename, to, Some(from));
+        Ok(())
     }
 
     fn remove_file(&self, path: &[String], expect: Expect) -> Result<(), FsError> {
@@ -917,6 +1040,8 @@ impl FileSystem for MemFs {
                     s.free = s.free.map(|f| f.saturating_add(old.data.len() as u64));
                 }
                 s.events.push(path.to_vec());
+                drop(s);
+                self.changed(FsCall::RemoveFile, path, None);
                 Ok(())
             }
         }
@@ -937,7 +1062,28 @@ impl FileSystem for MemFs {
         }
         s.entries.remove(&key);
         s.events.push(path.to_vec());
+        drop(s);
+        self.changed(FsCall::RemoveDir, path, None);
         Ok(())
+    }
+
+    fn lock_scope(&self, scope: &[String]) -> Result<ScopeHold, ScopeLockError> {
+        let name = scope.join("/");
+        let mut scopes = self.scopes();
+        if scopes.busy.contains(&name) {
+            return Err(ScopeLockError::Busy);
+        }
+        if let Some(held) = &scopes.held {
+            // Drive holds one scope lock at a time; a second one is a bug the tests must see.
+            return Err(ScopeLockError::Refused(format!(
+                "the lock of {held} is still held"
+            )));
+        }
+        scopes.held = Some(name.clone());
+        scopes.taken += 1;
+        scopes.push(ScopeEvent::Taken(name));
+        drop(scopes);
+        Ok(ScopeHold::new(MemScopeHold(Arc::clone(&self.scopes))))
     }
 
     fn set_meta(
@@ -1024,6 +1170,7 @@ impl FileSystem for MemFs {
         let result = self.land(path, data, mtime_ms, executable, replace);
         if result.is_ok() {
             self.lock().partials.remove(&part.name);
+            self.changed(FsCall::PartialFinish, path, None);
         }
         result
     }
@@ -1447,6 +1594,9 @@ pub struct ServerState {
     pub usage_busy: bool,
     /// How often `get_object` served each object, for the tests.
     pub object_gets: BTreeMap<ObjectId, u64>,
+    /// Objects `get_object` answers as unavailable (a server error) while they are named here,
+    /// for the tests.
+    pub unavailable_objects: BTreeSet<ObjectId>,
     /// How often `put_object` was called for each object, for the tests.
     pub object_puts: BTreeMap<ObjectId, u64>,
     /// Every `put_object` in the order it came, for the tests.
@@ -1673,6 +1823,7 @@ impl ServerState {
             usage_calls: 0,
             usage_busy: false,
             object_gets: BTreeMap::new(),
+            unavailable_objects: BTreeSet::new(),
             object_puts: BTreeMap::new(),
             put_log: Vec::new(),
             missing_queries: 0,
@@ -2319,6 +2470,9 @@ impl ServerApi for MemServer {
         }
         let mut s = self.enter()?;
         *s.object_gets.entry(*id).or_default() += 1;
+        if s.unavailable_objects.contains(id) {
+            return Err(refuse(ErrorCode::Internal));
+        }
         s.folders
             .get(folder)
             .and_then(|f| f.objects.get(id))
