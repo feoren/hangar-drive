@@ -145,6 +145,12 @@ export async function launchBrowser(executable, profileDir) {
       "--no-default-browser-check",
       "--disable-extensions",
       "--disable-sync",
+      // No traffic of its own: the shots come from a local page, so the browser needs no update
+      // checks, pings or usage metrics.
+      "--disable-background-networking",
+      "--disable-component-update",
+      "--no-pings",
+      "--metrics-recording-only",
       "--disable-gpu",
       "--hide-scrollbars",
       "--mute-audio",
