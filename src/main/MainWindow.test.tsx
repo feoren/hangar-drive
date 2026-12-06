@@ -740,7 +740,7 @@ describe("banners", () => {
     expect(shown?.className).toContain("banner-attention");
     expect(shown?.textContent).toContain("Notizen in „Notizen“ warten");
     expect(shown?.textContent).toContain(
-      "Hangar oder Hangar Note sperrt die allgemeinen Notizen und die von 2 Projekten schon länger. Änderungen daran warten, bis die Sperre endet. Alles andere synchronisiert weiter.",
+      "Hangar oder Hangar Note sperrt die allgemeinen Notizen und die von 2 Projekten schon länger. Änderungen daran warten, bis die Sperre endet. Alles andere synchronisiert weiter. Wenn das so bleibt, beende Hangar oder Hangar Note und starte die App neu.",
     );
     expect(document.body.textContent).not.toMatch(/[0-9a-f]{32}/);
     expect(shown?.querySelectorAll(".banner-actions button")).toHaveLength(0);

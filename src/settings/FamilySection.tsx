@@ -4,6 +4,7 @@
 // knows the program and the page, so the window only ever names an app. Whether an app is
 // installed is asked anew when the settings open and whenever the window gets the focus back, so
 // an app installed meanwhile reads "Open" without a restart. A failure shows under its row.
+// Below them, once Hangar's notes folder exists, the switch that syncs it (notes/NotesSetting.tsx).
 
 import { useEffect, useId } from "react";
 
@@ -11,6 +12,7 @@ import hangarLogo from "../assets/family/hangar.svg";
 import hangarNoteLogo from "../assets/family/hangar-note.svg";
 import type { FamilyApp, FamilyMember } from "../backend/types";
 import { useT, type MessageKey } from "../i18n";
+import { NotesSetting } from "../notes/NotesSetting";
 import { useBackend } from "../ui/backendContext";
 import { Feedback } from "../ui/parts";
 import { errorText, useAction, useLoad } from "../ui/useAsync";
@@ -61,6 +63,7 @@ export function FamilySection() {
             onFailed={reload}
           />
         ))}
+        <NotesSetting />
       </div>
     </SettingsGroup>
   );

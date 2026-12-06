@@ -369,6 +369,15 @@ export function unopened(folder: Folder): boolean {
   return folder.status.kind === "stopped" && UNOPENED_REASONS.has(folder.status.reason);
 }
 
+/**
+ * Whether a held folder still offers "Auf diesem Gerät nicht mehr synchronisieren": a second notes
+ * folder of Hangar Note (ADR 0003, section 6) stays stopped for good, so this device may let go
+ * of it with the general stop. A single rule, so it can go again on its own.
+ */
+export function offersStopWhileHeld(folder: Folder): boolean {
+  return folder.status.kind === "stopped" && folder.status.reason === "secondNotesFolder";
+}
+
 /** Whether the row's status names the skipped entries, because files are held back. */
 export function heldInStatus(folder: Folder): boolean {
   return folder.status.kind === "upToDate" && folder.heldCount > 0;
@@ -717,12 +726,20 @@ function FolderRowView({
       : []),
   ];
 
+  const stop: MenuItem = {
+    id: "stop",
+    label: t("folder.menu.stop"),
+    onSelect: () => {
+      open({ kind: "stopFolder", folder });
+    },
+  };
+
   // A folder the engine could not open is not in the engine at all: every other command on it
   // ends in "unknown folder", and removing it would throw away the stored state a newer version
   // left (ADR 0001, amendment "suspicious local changes"). A folder held by its profile takes
-  // none either (`unopened`).
+  // none either (`unopened`), except a second notes folder, which this device may let go of.
   const items: MenuItem[] = unopened(folder)
-    ? always
+    ? [...always, ...(offersStopWhileHeld(folder) ? [stop] : [])]
     : [
         ...always,
         {
@@ -824,13 +841,7 @@ function FolderRowView({
             });
           },
         },
-        {
-          id: "stop",
-          label: t("folder.menu.stop"),
-          onSelect: () => {
-            open({ kind: "stopFolder", folder });
-          },
-        },
+        stop,
         {
           id: "delete",
           label: t("folder.menu.delete"),

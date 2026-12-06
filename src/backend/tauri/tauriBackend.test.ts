@@ -883,6 +883,81 @@ describe("tauri backend after the security review (L2, M2)", () => {
     await expect(broken.backend.getFamily()).rejects.toMatchObject({ code: "badResponse" });
   });
 
+  it("reads the notes folder's view from the five notes commands and sends no arguments", async () => {
+    const view = {
+      available: true,
+      consent: "requested",
+      folder: "ok",
+      card: { path: "/home/marker/.local/share/com.feoren.hangar/notes", joinsExisting: true },
+      refusal: null,
+      notesFolderId: null,
+      problem: null,
+    };
+    const { backend, calls } = backendWith({
+      get_notes: view,
+      notes_enable: view,
+      notes_grant: { ...view, consent: "granted", card: null, notesFolderId: "ab".repeat(16) },
+      notes_decline: { ...view, consent: "declined", card: null },
+      notes_end: { ...view, consent: "declined", card: null },
+    });
+    await expect(backend.getNotes()).resolves.toEqual(view);
+    await expect(backend.notesEnable()).resolves.toEqual(view);
+    await expect(backend.notesGrant()).resolves.toMatchObject({
+      consent: "granted",
+      notesFolderId: "ab".repeat(16),
+    });
+    await expect(backend.notesDecline()).resolves.toMatchObject({ consent: "declined" });
+    await expect(backend.notesEnd()).resolves.toMatchObject({ consent: "declined" });
+    expect(calls).toEqual(
+      ["get_notes", "notes_enable", "notes_grant", "notes_decline", "notes_end"].map((command) => ({
+        command,
+        args: {},
+      })),
+    );
+  });
+
+  it("reads a refusal with its level and takes an unknown reason or problem as the general one", async () => {
+    const refused = {
+      available: true,
+      consent: "requested",
+      folder: "refused",
+      card: null,
+      refusal: { kind: "openToOthers", level: "/home/marker/.local/share" },
+      notesFolderId: null,
+      problem: "serverAdmitsOldApps",
+    };
+    const later = {
+      ...refused,
+      refusal: { kind: "somethingNew", level: null },
+      problem: "somethingNew",
+    };
+    const { backend } = backendWith({ get_notes: refused, notes_grant: later });
+    await expect(backend.getNotes()).resolves.toEqual(refused);
+    await expect(backend.notesGrant()).resolves.toMatchObject({
+      refusal: { kind: "other", level: null },
+      problem: "failed",
+    });
+    const shapes: unknown[] = [
+      { ...refused, consent: "maybe" },
+      { ...refused, folder: "elsewhere" },
+      { ...refused, problem: 3 },
+      { ...refused, refusal: { kind: 1, level: null } },
+      { ...refused, card: { path: "x" } },
+      { ...refused, available: "yes" },
+    ];
+    for (const shape of shapes) {
+      const broken = backendWith({ get_notes: shape });
+      await expect(broken.backend.getNotes()).rejects.toMatchObject({ code: "badResponse" });
+    }
+  });
+
+  it("reads the notes view the mock answers unchanged", async () => {
+    const mock = new MockBackend({ scenario: "notesCard" });
+    const view = await mock.getNotes();
+    const { backend } = backendWith({ get_notes: view });
+    await expect(backend.getNotes()).resolves.toEqual(view);
+  });
+
   it("reads a refused place in a cloud folder", async () => {
     const { backend } = backendWith({ save_recovery_file: { kind: "inCloudFolder" } });
     await expect(backend.saveRecoveryFile(SHEET)).resolves.toEqual({ kind: "inCloudFolder" });

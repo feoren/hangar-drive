@@ -25,6 +25,7 @@ import { Feedback } from "../ui/parts";
 import { errorText, useLoad } from "../ui/useAsync";
 import { useUpdates } from "../update/UpdatesContext";
 import type { Open } from "./openDialog";
+import { useNotes } from "../notes/NotesContext";
 import { useRecoveryReminder } from "./recoveryReminder";
 
 interface BannerButton {
@@ -74,6 +75,8 @@ function content(
   intents: Intents,
   folderOf: (id: FolderId) => Folder | undefined,
   date: (ms: number) => string,
+  /** Hangar's notes folder: its place is computed, never chosen (ADR 0003, section 5). */
+  notesFolderId: FolderId | null,
 ): BannerContent {
   const app = t("app.name");
   /** Runs `call` with the banner hidden until it fails or `took` says it changed nothing. */
@@ -366,17 +369,22 @@ function content(
         title: t("missing.title", { folder: warning.folderName }),
         body: t("missing.body", { app }),
         buttons: [
-          {
-            label: t("missing.find"),
-            primary: true,
-            onClick: async () => {
-              const result = await backend.findMissingFolder(warning.folderId);
-              if (result.kind !== "refused") return null;
-              return result.reason === "wrongFolder"
-                ? t("missing.wrongFolder", { folder: warning.folderName })
-                : folderRefusalText(result.reason, result.folder, t);
-            },
-          },
+          // The notes folder cannot be moved to another place: it is only ever Hangar's own.
+          ...(warning.folderId === notesFolderId
+            ? []
+            : [
+                {
+                  label: t("missing.find"),
+                  primary: true,
+                  onClick: async () => {
+                    const result = await backend.findMissingFolder(warning.folderId);
+                    if (result.kind !== "refused") return null;
+                    return result.reason === "wrongFolder"
+                      ? t("missing.wrongFolder", { folder: warning.folderName })
+                      : folderRefusalText(result.reason, result.folder, t);
+                  },
+                },
+              ]),
           {
             label: t("missing.redownload"),
             onClick: async () => {
@@ -808,6 +816,7 @@ export function BannerArea({
   const backend = useBackend();
   const intents = useIntents();
   const snapshot = useSnapshot();
+  const notesFolderId = useNotes()?.view?.notesFolderId ?? null;
   const now = useNow();
   const recoveryReminder = useRecoveryReminder(dialogOpen);
   const warnings = withRecoveryReminder(shownWarnings(snapshot, now), recoveryReminder.reminder);
@@ -1023,6 +1032,7 @@ export function BannerArea({
     intents,
     (id) => snapshot.folders.find((folder) => folder.id === id),
     (ms) => formatDate(language, ms, now),
+    notesFolderId,
   );
   const others = warnings.length - 1;
   const kind = tone(warning);

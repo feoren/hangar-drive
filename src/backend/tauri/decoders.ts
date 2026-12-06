@@ -33,6 +33,9 @@ import type {
   LargeFile,
   MassDeleteOutcome,
   NameIssue,
+  NotesProblem,
+  NotesRefusalKind,
+  NotesView,
   NotSyncedEntry,
   NumberRows,
   PairAnswer,
@@ -616,6 +619,38 @@ export const family = knownArray(
   ["hangar", "hangar-note"],
   object({ app: literal("hangar", "hangar-note"), installed: bool }),
 ) satisfies Decoder<readonly FamilyMember[]>;
+
+/**
+ * One of `options`; any other string reads as `fallback`, so a reason a newer shell adds is shown
+ * as the general one instead of failing the whole view. A value that is no string still fails.
+ */
+function knownOr<const T extends string>(options: readonly T[], fallback: T): Decoder<T> {
+  return (value, path) => {
+    if (typeof value !== "string") throw new DecodeError(path, "string");
+    return options.find((option) => option === value) ?? fallback;
+  };
+}
+
+const notesProblem: Decoder<NotesProblem> = knownOr(
+  ["serverAdmitsOldApps", "folderNotUsable", "inProgress", "failed"],
+  "failed",
+);
+
+const notesRefusalKind: Decoder<NotesRefusalKind> = knownOr(
+  ["openToOthers", "foreignOwner", "link", "other"],
+  "other",
+);
+
+/** Hangar's notes folder (commands.rs `NotesViewOut`). */
+export const notesView = object({
+  available: bool,
+  consent: literal("none", "requested", "granted", "declined"),
+  folder: literal("ok", "missing", "refused", "hangarTooOld"),
+  card: nullable(object({ path: str, joinsExisting: bool })),
+  refusal: nullable(object({ kind: notesRefusalKind, level: nullable(str) })),
+  notesFolderId: nullable(str),
+  problem: nullable(notesProblem),
+}) satisfies Decoder<NotesView>;
 
 export const updateCheck = union("kind", {
   upToDate: {},

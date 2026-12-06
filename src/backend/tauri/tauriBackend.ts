@@ -583,6 +583,22 @@ export class TauriBackend implements Backend {
     await this.run("openSiblingPage", { app });
   }
 
+  getNotes() {
+    return this.call("getNotes", {}, d.notesView);
+  }
+  notesEnable() {
+    return this.call("notesEnable", {}, d.notesView);
+  }
+  notesGrant() {
+    return this.call("notesGrant", {}, d.notesView);
+  }
+  notesDecline() {
+    return this.call("notesDecline", {}, d.notesView);
+  }
+  notesEnd() {
+    return this.call("notesEnd", {}, d.notesView);
+  }
+
   async updateTray(model: TrayModel) {
     await this.run("updateTray", { model });
   }

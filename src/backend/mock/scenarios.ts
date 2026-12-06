@@ -10,6 +10,10 @@ import type {
   GeneratedEntry,
   Millis,
   NameIssue,
+  NotesConsent,
+  NotesFolderState,
+  NotesProblem,
+  NotesRefusal,
   RemoteFolder,
   RecoveryReminder,
   RemovedHead,
@@ -57,6 +61,42 @@ export interface MockState {
   storageReach: StorageOverview["reach"];
   /** Earlier versions and trash on the server, spread over the folders by their size. */
   olderBytes: number;
+  /** Hangar's notes folder (ADR 0003): consent, what the shell found, what the next grant does. */
+  notes: MockNotes;
+}
+
+/** The notes folder as the mock plays it; `getNotes` derives the card from it. */
+export interface MockNotes {
+  consent: NotesConsent;
+  folder: NotesFolderState;
+  /** The folder path the card shows. */
+  path: string;
+  joinsExisting: boolean;
+  refusal: NotesRefusal | null;
+  notesFolderId: string | null;
+  /** What the next "Synchronisieren" answers instead of attaching the folder. */
+  grantProblem: NotesProblem | null;
+}
+
+/** Hangar's notes folder on this (Windows) device, as the shell computes it. */
+export const NOTES_PATH = `${fx.HOME}\\AppData\\Local\\com.feoren.hangar\\notes`;
+
+/** No Hangar notes folder on this device: nothing is offered. */
+function noNotes(): MockNotes {
+  return {
+    consent: "none",
+    folder: "missing",
+    path: NOTES_PATH,
+    joinsExisting: false,
+    refusal: null,
+    notesFolderId: null,
+    grantProblem: null,
+  };
+}
+
+/** The notes folder syncs on this device. */
+function notesGranted(): MockNotes {
+  return { ...noNotes(), consent: "granted", folder: "ok", notesFolderId: fx.NOTES_FOLDER_ID };
 }
 
 /** Links the deep link scenarios start with. */
@@ -108,6 +148,13 @@ export const SCENARIOS = [
   { id: "foldersNeedUpdateMany", label: "Two folders need a newer app version, updates off" },
   { id: "profileMismatch", label: "Folder stopped, its keys contradict its profile" },
   { id: "notesFolder", label: "Hangar Note's notes folder, a second one stopped" },
+  { id: "notesCard", label: "Hangar Note asks to sync the notes (card)" },
+  { id: "notesCardJoin", label: "Notes card, the account has the notes folder already" },
+  { id: "notesServerOld", label: "Notes card, the server still admits old apps" },
+  { id: "notesOffered", label: "Hangar's notes folder found, nobody asked yet" },
+  { id: "notesHangarTooOld", label: "Hangar's notes folder found, Hangar too old" },
+  { id: "notesRefusedOpen", label: "Notes folder refused: others may write (Linux)" },
+  { id: "notesRefusedOwner", label: "Notes folder refused: another owner" },
   { id: "scopeLocked", label: "Notes scopes held by another app for 10 minutes" },
   { id: "scopeLockedProject", label: "One project's notes held by another app" },
   { id: "scopeLockedGeneral", label: "Only the general notes held by another app" },
@@ -258,6 +305,7 @@ export function baseState(now: Millis): MockState {
     exclusions: {},
     storageReach: "server",
     olderBytes: 6_800_000_000,
+    notes: noNotes(),
   };
 }
 
@@ -775,6 +823,46 @@ export function scenarioState(id: ScenarioId, now: Millis): MockState {
       // The account's notes folder syncs, two notes beyond its limits stay here; a second notes
       // folder from another device stays stopped.
       state.folders = [...state.folders, ...fx.notesFolders()];
+      state.notes = notesGranted();
+      break;
+    // Hangar's notes folder before consent (ADR 0003, section 4): the card, the switch in the
+    // settings and the refusals that name the folder on the way.
+    case "notesCard":
+      state.notes = { ...noNotes(), consent: "requested", folder: "ok" };
+      break;
+    case "notesCardJoin":
+      state.notes = { ...noNotes(), consent: "requested", folder: "ok", joinsExisting: true };
+      break;
+    case "notesServerOld":
+      state.notes = {
+        ...noNotes(),
+        consent: "requested",
+        folder: "ok",
+        grantProblem: "serverAdmitsOldApps",
+      };
+      break;
+    case "notesOffered":
+      state.notes = { ...noNotes(), folder: "ok" };
+      break;
+    case "notesHangarTooOld":
+      state.notes = { ...noNotes(), folder: "hangarTooOld" };
+      break;
+    case "notesRefusedOpen":
+      state.notes = {
+        ...noNotes(),
+        consent: "requested",
+        folder: "refused",
+        path: "/home/alex/.local/share/com.feoren.hangar/notes",
+        refusal: { kind: "openToOthers", level: "/home/alex/.local/share" },
+      };
+      break;
+    case "notesRefusedOwner":
+      state.notes = {
+        ...noNotes(),
+        consent: "requested",
+        folder: "refused",
+        refusal: { kind: "foreignOwner", level: `${fx.HOME}\\AppData\\Local\\com.feoren.hangar` },
+      };
       break;
     case "scopeLocked":
     case "scopeLockedProject":
@@ -784,6 +872,7 @@ export function scenarioState(id: ScenarioId, now: Millis): MockState {
       // alone. Their changes wait, the folder's other scopes and every other folder sync on.
       const [notes] = fx.notesFolders();
       if (notes) state.folders = [...state.folders, notes];
+      state.notes = notesGranted();
       const project = "3f2a9c41d07e4b6a8e15c2d9f0a7b364";
       const scopes = {
         scopeLocked: ["general", project, "a81c5e02f94d4c7b9b3e6d10c8f25a7e"],

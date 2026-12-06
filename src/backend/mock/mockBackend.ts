@@ -53,6 +53,8 @@ import type {
   DeviceNameError,
   NameError,
   NameIssue,
+  NotesProblem,
+  NotesView,
   GeneratedAnswer,
   GeneratedEntry,
   GeneratedFiles,
@@ -1282,6 +1284,8 @@ export class MockBackend implements Backend {
   async stopFolder(folderId: FolderId): Promise<void> {
     await this.call("stopFolder");
     const folder = this.state.folders.find((item) => item.id === folderId);
+    // As the shell: stopping the notes folder through the general command ends its consent.
+    if (folderId === this.state.notes.notesFolderId) this.endNotes();
     this.state.folders = this.state.folders.filter((item) => item.id !== folderId);
     if (folder) {
       this.state.remoteFolders = [
@@ -2360,6 +2364,95 @@ export class MockBackend implements Backend {
 
   async openSiblingPage(app: FamilyApp): Promise<void> {
     await this.call(`openSiblingPage:${app}`);
+  }
+
+  // Hangar's notes folder (ADR 0003, section 4), with the transitions of the shell's service.
+
+  /** Simulates Hangar Note asking for the folder, as its request route does. */
+  requestNotes(): void {
+    const notes = this.state.notes;
+    if (notes.consent === "none") {
+      this.state.notes = { ...notes, consent: "requested" };
+      this.emitSnapshot();
+    }
+  }
+
+  private notesView(problem: NotesProblem | null = null): NotesView {
+    const notes = this.state.notes;
+    const card =
+      notes.consent === "requested" && notes.folder === "ok" && this.state.setup === "done"
+        ? { path: notes.path, joinsExisting: notes.joinsExisting }
+        : null;
+    return {
+      available: true,
+      consent: notes.consent,
+      folder: notes.folder,
+      card,
+      refusal: notes.folder === "refused" ? notes.refusal : null,
+      notesFolderId: notes.notesFolderId,
+      problem,
+    };
+  }
+
+  async getNotes(): Promise<NotesView> {
+    await this.call("getNotes");
+    return this.notesView();
+  }
+
+  async notesEnable(): Promise<NotesView> {
+    await this.call("notesEnable");
+    const notes = this.state.notes;
+    if (notes.consent === "none" || notes.consent === "declined") {
+      this.state.notes = { ...notes, consent: "requested" };
+    }
+    return this.notesView();
+  }
+
+  async notesGrant(): Promise<NotesView> {
+    await this.call("notesGrant");
+    // As the shell: no card, no question and no grant; "no" in the native question changes
+    // nothing.
+    if (this.notesView().card === null || this.controls.nativeConfirm === "no") {
+      return this.notesView();
+    }
+    const problem = this.state.notes.grantProblem;
+    if (problem !== null) return this.notesView(problem);
+    const [notes] = fx.notesFolders();
+    if (notes && !this.state.folders.some((folder) => folder.id === notes.id)) {
+      this.state.folders = [...this.state.folders, notes];
+    }
+    this.state.notes = {
+      ...this.state.notes,
+      consent: "granted",
+      notesFolderId: fx.NOTES_FOLDER_ID,
+    };
+    this.emitSnapshot();
+    return this.notesView();
+  }
+
+  async notesDecline(): Promise<NotesView> {
+    await this.call("notesDecline");
+    if (this.state.notes.consent === "requested") {
+      this.state.notes = { ...this.state.notes, consent: "declined" };
+    }
+    return this.notesView();
+  }
+
+  async notesEnd(): Promise<NotesView> {
+    await this.call("notesEnd");
+    if (this.state.notes.consent !== "granted" || this.controls.nativeConfirm === "no") {
+      return this.notesView();
+    }
+    this.endNotes();
+    this.emitSnapshot();
+    return this.notesView();
+  }
+
+  /** The notes folder stops on this device: consent `declined`, its files stay. */
+  private endNotes(): void {
+    const id = this.state.notes.notesFolderId;
+    this.state.folders = this.state.folders.filter((folder) => folder.id !== id);
+    this.state.notes = { ...this.state.notes, consent: "declined", notesFolderId: null };
   }
 
   // Tray

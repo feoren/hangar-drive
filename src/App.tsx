@@ -8,6 +8,7 @@ import type { Backend, ExplorerRequest, HandoverNotice, Snapshot } from "./backe
 import { createI18n, detectLanguage, I18nContext, useT, type Language } from "./i18n";
 import { HandoverNoticeDialog } from "./main/HandoverNoticeDialog";
 import { MainWindow } from "./main/MainWindow";
+import { NotesProvider } from "./notes/NotesContext";
 import { SetupFlow } from "./setup/SetupFlow";
 import { parseActionId, pauseUntil, trayModel } from "./tray/trayModel";
 import {
@@ -290,12 +291,14 @@ function Shell({
         />
       ) : (
         <PreparationsContext.Provider value={preparations}>
-          <MainWindow
-            focus={focus}
-            link={route && !route.setup ? route.link : null}
-            heads={heads}
-            explorer={explorer}
-          />
+          <NotesProvider>
+            <MainWindow
+              focus={focus}
+              link={route && !route.setup ? route.link : null}
+              heads={heads}
+              explorer={explorer}
+            />
+          </NotesProvider>
         </PreparationsContext.Provider>
       )}
     </TrayStateContext.Provider>

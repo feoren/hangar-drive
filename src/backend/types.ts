@@ -1148,6 +1148,55 @@ export interface FamilyMember {
   readonly installed: boolean;
 }
 
+// ---------------------------------------------------------------------------------------------
+// Hangar's notes folder (ADR 0003, sections 4 and 5)
+
+/** This device's consent to sync Hangar's notes folder. */
+export type NotesConsent = "none" | "requested" | "granted" | "declined";
+
+/**
+ * The notes folder as the shell found it, consent taken into account: `hangarTooOld` is a folder
+ * that passed every check while Hangar on this device does not yet take the scope lock.
+ */
+export type NotesFolderState = "ok" | "missing" | "refused" | "hangarTooOld";
+
+/** Which part of a refused notes folder the person can fix; `other` names no folder. */
+export type NotesRefusalKind = "openToOthers" | "foreignOwner" | "link" | "other";
+
+/**
+ * Why the last notes action did not apply. `inProgress`: a second "Synchronisieren" while the
+ * first one still attaches the folder (a double click); the window passes over it.
+ */
+export type NotesProblem = "serverAdmitsOldApps" | "folderNotUsable" | "inProgress" | "failed";
+
+/** The card that asks for the person's consent (ADR 0003, section 4, "The card"). */
+export interface NotesCard {
+  /** The folder path as the shell computed it, shown in full. */
+  readonly path: string;
+  /** The account has the notes folder already, so the card says what joining it does. */
+  readonly joinsExisting: boolean;
+}
+
+/** Why the folder is refused, with the folder on the way that caused it (never opened). */
+export interface NotesRefusal {
+  readonly kind: NotesRefusalKind;
+  readonly level: string | null;
+}
+
+/** What the window renders for Hangar's notes folder (`get_notes` and the four actions). */
+export interface NotesView {
+  /** The shell's notes service is up (the engine has opened). */
+  readonly available: boolean;
+  readonly consent: NotesConsent;
+  readonly folder: NotesFolderState;
+  /** Only while a request waits for the person and the folder is `ok`. */
+  readonly card: NotesCard | null;
+  readonly refusal: NotesRefusal | null;
+  /** The notes folder this device syncs: no other place can be chosen for it. */
+  readonly notesFolderId: FolderId | null;
+  readonly problem: NotesProblem | null;
+}
+
 /** What `checkUpdate` found; nothing is downloaded yet. */
 export type UpdateCheck =
   | { readonly kind: "upToDate" }
@@ -1663,6 +1712,20 @@ export interface Backend {
   openSibling(app: FamilyApp): Promise<void>;
   /** Opens the sister's fixed product page in the browser. */
   openSiblingPage(app: FamilyApp): Promise<void>;
+
+  // Hangar's notes folder (ADR 0003, section 4). Every call answers the view after it.
+  getNotes(): Promise<NotesView>;
+  /** The switch in the settings was turned on: the card comes (or the reason it cannot). */
+  notesEnable(): Promise<NotesView>;
+  /**
+   * "Synchronisieren" on the card. The shell asks natively first and names the folder, "Hangar
+   * Note" and the server; "no" there leaves the view as it was.
+   */
+  notesGrant(): Promise<NotesView>;
+  /** "Nicht jetzt" on the card. */
+  notesDecline(): Promise<NotesView>;
+  /** Stops the notes folder on this device after a native question; the files stay. */
+  notesEnd(): Promise<NotesView>;
 
   // Tray (6.1, 6.2): the window computes icon, tooltip and menu, the backend draws them.
   updateTray(model: TrayModel): Promise<void>;

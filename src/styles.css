@@ -1016,6 +1016,34 @@ code.command {
   padding: 0 4px;
 }
 
+/* Hangar's notes folder (notes/NotesCard.tsx): the paths are shown in full, wrapped anywhere,
+   because the person decides by them what goes where. */
+.notes-card .banner-body + .banner-body {
+  margin-top: 6px;
+}
+
+.notes-label {
+  margin-top: 8px;
+  font-size: var(--text-s);
+  color: var(--muted);
+}
+
+.notes-path {
+  margin: 2px 0 8px;
+  font-family: var(--mono);
+  font-size: var(--text-s);
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+}
+
+.notes-card .feedback {
+  margin-top: 8px;
+}
+
+.notes-refusal {
+  margin-top: 4px;
+}
+
 .banner-after {
   margin: -8px 0 var(--space-2);
 }

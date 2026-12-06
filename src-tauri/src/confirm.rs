@@ -9,7 +9,8 @@
 //! folder of a new account holds already, syncing a folder another
 //! program proposed (ADR 0004), resetting a folder to an
 //! earlier state, removing old devices after a recovery and naming a device like another one
-//! of the account (follow-up check N-1, N-2, skeleton check). The backend asks in a
+//! of the account (follow-up check N-1, N-2, skeleton check), and starting or ending the sync of
+//! Hangar's notes folder (ADR 0003, security review M-A). The backend asks in a
 //! dialog of the operating system that names what the action changes, with what the backend
 //! itself knows (the device, the folder, the number of files, the place and the server), so a
 //! click the person never made changes nothing. Where the window's own step would only ask the
@@ -666,6 +667,43 @@ pub fn look_alike_name(language: &str, name: &str, other: &str) -> Confirm {
     )
 }
 
+/// "Sync the notes of Hangar and Hangar Note?" after "Synchronisieren" on the notes card (ADR
+/// 0003, section 4; security review M-A), with the notes folder as Drive computed it, the account
+/// folder "Hangar Note" its notes go to and the server. A page that was taken over could press
+/// the card's button; this question it cannot answer. Its "yes" is held back for a moment, as
+/// for a folder another program proposed: the card can appear without the person's doing.
+pub fn notes_grant(language: &str, path: &str, host: &str) -> Confirm {
+    let params = Params::from([("host", host.to_owned())]);
+    Confirm {
+        hold_yes: true,
+        ..question(
+            language,
+            &[
+                filled(language, "notes.ask.grantTitle", &params),
+                texts::isolate_name(path),
+                filled(language, "notes.ask.grantBody", &params),
+            ],
+            "notes.ask.grantYes",
+            "common.cancel",
+        )
+    }
+}
+
+/// "Stop syncing the notes?" before "Synchronisierung beenden" (security review M-A): the folder
+/// stops on this device, its files stay.
+pub fn notes_end(language: &str) -> Confirm {
+    let none = Params::new();
+    question(
+        language,
+        &[
+            filled(language, "notes.ask.endTitle", &none),
+            filled(language, "notes.ask.endBody", &none),
+        ],
+        "notes.ask.endYes",
+        "common.cancel",
+    )
+}
+
 /// The button a native question starts on, the one Enter and Space press.
 // Only the Windows dialog names both buttons; elsewhere the plugin's dialog decides.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -961,6 +999,37 @@ mod tests {
             "{}",
             c.message
         );
+    }
+
+    // Security review M-A: starting the notes sync names the folder path, the account folder
+    // "Hangar Note" and the server, with its "yes" held back; ending it asks plainly.
+    #[test]
+    fn the_notes_questions_name_the_folder_and_the_server() {
+        let path = "/home/marker/.local/share/com.feoren.hangar/notes";
+        let c = notes_grant("de", path, "drive.example");
+        let parts: Vec<&str> = c.message.split("\n\n").collect();
+        assert_eq!(
+            parts,
+            [
+                "Notizen von Hangar und Hangar Note synchronisieren?",
+                path,
+                "Alle Notizen, auch die deiner Projekte, kommen in den Ordner „Hangar Note“ auf drive.example.",
+            ]
+        );
+        assert_eq!(
+            (c.yes.as_str(), c.no.as_str()),
+            ("Synchronisieren", "Abbrechen")
+        );
+        assert!(c.hold_yes);
+        let c = notes_end("de");
+        assert!(
+            c.message
+                .starts_with("Notizen nicht mehr synchronisieren?\n\n"),
+            "{}",
+            c.message
+        );
+        assert_eq!(c.yes, "Nicht mehr synchronisieren");
+        assert!(!c.hold_yes);
     }
 
     // Follow-up check N-1, N-2 and the skeleton check: the questions name what they change.

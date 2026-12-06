@@ -312,7 +312,44 @@ const de = {
   "scopeLocked.generalAndProjects.other":
     "Hangar oder Hangar Note sperrt die allgemeinen Notizen und die von {count} Projekten schon länger.",
   "scopeLocked.body":
-    "Änderungen daran warten, bis die Sperre endet. Alles andere synchronisiert weiter.",
+    "Änderungen daran warten, bis die Sperre endet. Alles andere synchronisiert weiter. Wenn das so bleibt, beende Hangar oder Hangar Note und starte die App neu.",
+  "notes.card.title": "Notizen von Hangar und Hangar Note synchronisieren?",
+  "notes.card.folder": "Ordner auf diesem Gerät",
+  "notes.card.where":
+    "Alle Notizen, auch die deiner Projekte, kommen in den Ordner „Hangar Note“ auf deinem Server.",
+  "notes.card.paths":
+    "Die Notizen enthalten die Pfade deiner Projektordner, zum Beispiel mit deinem Benutzernamen.",
+  "notes.card.join":
+    "Deine Notizen kommen zu denen deiner anderen Geräte dazu. Ist eine Notiz anders, bleiben beide Fassungen erhalten.",
+  "notes.card.sync": "Synchronisieren",
+  "notes.card.notNow": "Nicht jetzt",
+  "notes.problem.title": "Notizen werden noch nicht synchronisiert",
+  "notes.problem.serverAdmitsOldApps":
+    "Dein Server lässt noch Versionen von {app} zu, die Notizordner nicht kennen. Wer den Server betreibt, muss zuerst die Mindestversion anheben.",
+  "notes.problem.folderNotUsable":
+    "Der Notizordner lässt sich gerade nicht verwenden. Versuch es später noch einmal.",
+  "notes.problem.failed": "Das hat nicht geklappt. Versuch es noch einmal.",
+  "notes.refusal.title": "Notizen können nicht synchronisiert werden",
+  "notes.refusal.openToOthers":
+    "Andere Benutzer dieses Computers dürfen in diesen Ordner schreiben:",
+  "notes.refusal.foreignOwner": "Dieser Ordner gehört einem anderen Benutzer:",
+  "notes.refusal.link": "Dieser Ordner ist eine Verknüpfung:",
+  "notes.refusal.unsafe": "Der Notizordner von Hangar lässt sich nicht sicher synchronisieren.",
+  "notes.refusal.command": "Im Terminal behebst du das so:",
+  "notes.refusal.fix":
+    "{app} ändert daran selbst nichts. Sobald es behoben ist, geht es hier weiter.",
+  "settings.notes": "Notizen von Hangar Note synchronisieren",
+  "settings.notesHelp":
+    "Die Notizen von Hangar und Hangar Note kommen in den Ordner „Hangar Note“ auf deinem Server.",
+  "settings.notesAnswerCard": "Schließ die Einstellungen und beantworte die Frage oben im Fenster.",
+  "notes.ask.grantTitle": "Notizen von Hangar und Hangar Note synchronisieren?",
+  "notes.ask.grantBody":
+    "Alle Notizen, auch die deiner Projekte, kommen in den Ordner „Hangar Note“ auf {host}.",
+  "notes.ask.grantYes": "Synchronisieren",
+  "notes.ask.endTitle": "Notizen nicht mehr synchronisieren?",
+  "notes.ask.endBody":
+    "Auf diesem Gerät werden die Notizen dann nicht mehr synchronisiert. Die Dateien bleiben hier und auf dem Server erhalten.",
+  "notes.ask.endYes": "Nicht mehr synchronisieren",
   "recover.restart": "Von vorn beginnen",
   "recover.cleanup.changed":
     "Die Geräte deines Kontos haben sich gerade geändert. Prüfe die Liste noch einmal.",
@@ -1595,7 +1632,43 @@ const en: Dictionary = {
     "Hangar or Hangar Note has kept the general notes and those of {count} project locked for a while.",
   "scopeLocked.generalAndProjects.other":
     "Hangar or Hangar Note has kept the general notes and those of {count} projects locked for a while.",
-  "scopeLocked.body": "Changes to them wait until the lock ends. Everything else keeps syncing.",
+  "scopeLocked.body":
+    "Changes to them wait until the lock ends. Everything else keeps syncing. If it stays that way, quit Hangar or Hangar Note and restart the app.",
+  "notes.card.title": "Sync the notes of Hangar and Hangar Note?",
+  "notes.card.folder": "Folder on this device",
+  "notes.card.where":
+    "All notes, including those of your projects, go to the folder “Hangar Note” on your server.",
+  "notes.card.paths":
+    "The notes contain the paths of your project folders, for example with your user name.",
+  "notes.card.join":
+    "Your notes join those of your other devices. Where a note differs, both versions are kept.",
+  "notes.card.sync": "Sync",
+  "notes.card.notNow": "Not now",
+  "notes.problem.title": "Notes are not syncing yet",
+  "notes.problem.serverAdmitsOldApps":
+    "Your server still admits versions of {app} that do not know notes folders. Whoever runs the server has to raise the minimum version first.",
+  "notes.problem.folderNotUsable": "The notes folder cannot be used right now. Try again later.",
+  "notes.problem.failed": "That did not work. Try again.",
+  "notes.refusal.title": "Notes cannot be synced",
+  "notes.refusal.openToOthers": "Other users of this computer may write to this folder:",
+  "notes.refusal.foreignOwner": "This folder belongs to another user:",
+  "notes.refusal.link": "This folder is a link:",
+  "notes.refusal.unsafe": "Hangar’s notes folder cannot be synced safely.",
+  "notes.refusal.command": "To fix this, run in a terminal:",
+  "notes.refusal.fix": "{app} changes nothing here itself. Once it is fixed, things continue here.",
+  "settings.notes": "Sync notes from Hangar Note",
+  "settings.notesHelp":
+    "The notes of Hangar and Hangar Note go to the folder “Hangar Note” on your server.",
+  "settings.notesAnswerCard":
+    "Close the settings and answer the question at the top of the window.",
+  "notes.ask.grantTitle": "Sync the notes of Hangar and Hangar Note?",
+  "notes.ask.grantBody":
+    "All notes, including those of your projects, go to the folder “Hangar Note” on {host}.",
+  "notes.ask.grantYes": "Sync",
+  "notes.ask.endTitle": "Stop syncing the notes?",
+  "notes.ask.endBody":
+    "The notes then no longer sync on this device. The files stay here and on the server.",
+  "notes.ask.endYes": "Stop syncing",
   "recover.restart": "Start again",
   "recover.cleanup.changed": "The devices of your account just changed. Check the list again.",
   "recover.newCode": "The old code is used up now. Here is your new one.",
@@ -2828,7 +2901,45 @@ const el: Dictionary = {
   "scopeLocked.generalAndProjects.other":
     "Το Hangar ή το Hangar Note κρατά εδώ και ώρα δεσμευμένες τις γενικές σημειώσεις και αυτές {count} έργων.",
   "scopeLocked.body":
-    "Οι αλλαγές σε αυτές περιμένουν μέχρι η εφαρμογή να τις αποδεσμεύσει. Όλα τα υπόλοιπα συνεχίζουν τον συγχρονισμό.",
+    "Οι αλλαγές σε αυτές περιμένουν μέχρι η εφαρμογή να τις αποδεσμεύσει. Όλα τα υπόλοιπα συνεχίζουν τον συγχρονισμό. Αν μείνει έτσι, κλείσε το Hangar ή το Hangar Note και ξεκίνα ξανά την εφαρμογή.",
+  "notes.card.title": "Συγχρονισμός των σημειώσεων του Hangar και του Hangar Note;",
+  "notes.card.folder": "Φάκελος σε αυτή τη συσκευή",
+  "notes.card.where":
+    "Όλες οι σημειώσεις, και αυτές των έργων σου, μπαίνουν στον φάκελο «Hangar Note» στον διακομιστή σου.",
+  "notes.card.paths":
+    "Οι σημειώσεις περιέχουν τις διαδρομές των φακέλων των έργων σου, για παράδειγμα με το όνομα χρήστη σου.",
+  "notes.card.join":
+    "Οι σημειώσεις σου προστίθενται σε αυτές των άλλων συσκευών σου. Αν μια σημείωση διαφέρει, κρατιούνται και οι δύο εκδοχές.",
+  "notes.card.sync": "Συγχρονισμός",
+  "notes.card.notNow": "Όχι τώρα",
+  "notes.problem.title": "Οι σημειώσεις δεν συγχρονίζονται ακόμη",
+  "notes.problem.serverAdmitsOldApps":
+    "Ο διακομιστής σου δέχεται ακόμη εκδόσεις του {app} που δεν γνωρίζουν φακέλους σημειώσεων. Όποιος διαχειρίζεται τον διακομιστή πρέπει πρώτα να αυξήσει την ελάχιστη έκδοση.",
+  "notes.problem.folderNotUsable":
+    "Ο φάκελος σημειώσεων δεν μπορεί να χρησιμοποιηθεί αυτή τη στιγμή. Δοκίμασε ξανά αργότερα.",
+  "notes.problem.failed": "Αυτό δεν πέτυχε. Δοκίμασε ξανά.",
+  "notes.refusal.title": "Οι σημειώσεις δεν μπορούν να συγχρονιστούν",
+  "notes.refusal.openToOthers":
+    "Άλλοι χρήστες αυτού του υπολογιστή μπορούν να γράφουν σε αυτόν τον φάκελο:",
+  "notes.refusal.foreignOwner": "Αυτός ο φάκελος ανήκει σε άλλον χρήστη:",
+  "notes.refusal.link": "Αυτός ο φάκελος είναι σύνδεσμος:",
+  "notes.refusal.unsafe": "Ο φάκελος σημειώσεων του Hangar δεν μπορεί να συγχρονιστεί με ασφάλεια.",
+  "notes.refusal.command": "Για να το διορθώσεις, εκτέλεσε σε ένα τερματικό:",
+  "notes.refusal.fix":
+    "Το {app} δεν αλλάζει τίποτα εδώ από μόνο του. Μόλις διορθωθεί, συνεχίζει εδώ.",
+  "settings.notes": "Συγχρονισμός σημειώσεων από το Hangar Note",
+  "settings.notesHelp":
+    "Οι σημειώσεις του Hangar και του Hangar Note μπαίνουν στον φάκελο «Hangar Note» στον διακομιστή σου.",
+  "settings.notesAnswerCard":
+    "Κλείσε τις ρυθμίσεις και απάντησε στην ερώτηση στο πάνω μέρος του παραθύρου.",
+  "notes.ask.grantTitle": "Συγχρονισμός των σημειώσεων του Hangar και του Hangar Note;",
+  "notes.ask.grantBody":
+    "Όλες οι σημειώσεις, και αυτές των έργων σου, μπαίνουν στον φάκελο «Hangar Note» στο {host}.",
+  "notes.ask.grantYes": "Συγχρονισμός",
+  "notes.ask.endTitle": "Διακοπή συγχρονισμού των σημειώσεων;",
+  "notes.ask.endBody":
+    "Οι σημειώσεις δεν θα συγχρονίζονται πια σε αυτή τη συσκευή. Τα αρχεία μένουν εδώ και στον διακομιστή.",
+  "notes.ask.endYes": "Διακοπή συγχρονισμού",
   "recover.restart": "Νέα έναρξη",
   "recover.cleanup.changed": "Οι συσκευές του λογαριασμού σου μόλις άλλαξαν. Έλεγξε ξανά τη λίστα.",
   "recover.newCode": "Ο παλιός κωδικός χρησιμοποιήθηκε. Ορίστε ο νέος σου κωδικός.",
@@ -4089,7 +4200,44 @@ const es: Dictionary = {
   "scopeLocked.generalAndProjects.other":
     "Hangar o Hangar Note lleva un rato reteniendo las notas generales y las de {count} proyectos.",
   "scopeLocked.body":
-    "Los cambios en ellas esperan hasta que la app las libere. Todo lo demás sigue sincronizando.",
+    "Los cambios en ellas esperan hasta que la app las libere. Todo lo demás sigue sincronizando. Si sigue así, cierra Hangar o Hangar Note y vuelve a iniciar la app.",
+  "notes.card.title": "¿Sincronizar las notas de Hangar y Hangar Note?",
+  "notes.card.folder": "Carpeta en este dispositivo",
+  "notes.card.where":
+    "Todas las notas, también las de tus proyectos, van a la carpeta «Hangar Note» de tu servidor.",
+  "notes.card.paths":
+    "Las notas contienen las rutas de las carpetas de tus proyectos, por ejemplo con tu nombre de usuario.",
+  "notes.card.join":
+    "Tus notas se suman a las de tus otros dispositivos. Si una nota es distinta, se conservan las dos versiones.",
+  "notes.card.sync": "Sincronizar",
+  "notes.card.notNow": "Ahora no",
+  "notes.problem.title": "Las notas aún no se sincronizan",
+  "notes.problem.serverAdmitsOldApps":
+    "Tu servidor todavía admite versiones de {app} que no conocen las carpetas de notas. Quien gestiona el servidor tiene que subir antes la versión mínima.",
+  "notes.problem.folderNotUsable":
+    "Ahora no se puede usar la carpeta de notas. Inténtalo de nuevo más tarde.",
+  "notes.problem.failed": "No ha funcionado. Inténtalo de nuevo.",
+  "notes.refusal.title": "Las notas no se pueden sincronizar",
+  "notes.refusal.openToOthers": "Otros usuarios de este equipo pueden escribir en esta carpeta:",
+  "notes.refusal.foreignOwner": "Esta carpeta pertenece a otro usuario:",
+  "notes.refusal.link": "Esta carpeta es un enlace:",
+  "notes.refusal.unsafe": "La carpeta de notas de Hangar no se puede sincronizar de forma segura.",
+  "notes.refusal.command": "Para arreglarlo, ejecuta en una terminal:",
+  "notes.refusal.fix":
+    "{app} no cambia nada aquí por su cuenta. En cuanto esté arreglado, continúa aquí.",
+  "settings.notes": "Sincronizar las notas de Hangar Note",
+  "settings.notesHelp":
+    "Las notas de Hangar y Hangar Note van a la carpeta «Hangar Note» de tu servidor.",
+  "settings.notesAnswerCard":
+    "Cierra los ajustes y responde la pregunta de la parte superior de la ventana.",
+  "notes.ask.grantTitle": "¿Sincronizar las notas de Hangar y Hangar Note?",
+  "notes.ask.grantBody":
+    "Todas las notas, también las de tus proyectos, van a la carpeta «Hangar Note» en {host}.",
+  "notes.ask.grantYes": "Sincronizar",
+  "notes.ask.endTitle": "¿Dejar de sincronizar las notas?",
+  "notes.ask.endBody":
+    "Las notas dejarán de sincronizarse en este dispositivo. Los archivos se quedan aquí y en el servidor.",
+  "notes.ask.endYes": "Dejar de sincronizar",
   "recover.restart": "Empezar de nuevo",
   "recover.cleanup.changed":
     "Los dispositivos de tu cuenta acaban de cambiar. Revisa la lista otra vez.",
@@ -5425,7 +5573,46 @@ const fr: Dictionary = {
   "scopeLocked.generalAndProjects.other":
     "Hangar ou Hangar Note bloque les notes générales et celles de {count} projets depuis un moment.",
   "scopeLocked.body":
-    "Les modifications attendent que l’app les libère. Tout le reste continue de se synchroniser.",
+    "Les modifications attendent que l’app les libère. Tout le reste continue de se synchroniser. Si cela dure, quitte Hangar ou Hangar Note et redémarre l’app.",
+  "notes.card.title": "Synchroniser les notes de Hangar et de Hangar Note ?",
+  "notes.card.folder": "Dossier sur cet appareil",
+  "notes.card.where":
+    "Toutes les notes, y compris celles de tes projets, vont dans le dossier « Hangar Note » de ton serveur.",
+  "notes.card.paths":
+    "Les notes contiennent les chemins de tes dossiers de projet, par exemple avec ton nom d’utilisateur.",
+  "notes.card.join":
+    "Tes notes rejoignent celles de tes autres appareils. Si une note diffère, les deux versions sont conservées.",
+  "notes.card.sync": "Synchroniser",
+  "notes.card.notNow": "Pas maintenant",
+  "notes.problem.title": "Les notes ne sont pas encore synchronisées",
+  "notes.problem.serverAdmitsOldApps":
+    "Ton serveur accepte encore des versions de {app} qui ne connaissent pas les dossiers de notes. La personne qui gère le serveur doit d’abord relever la version minimale.",
+  "notes.problem.folderNotUsable":
+    "Le dossier de notes est inutilisable pour le moment. Réessaie plus tard.",
+  "notes.problem.failed": "Cela n’a pas fonctionné. Réessaie.",
+  "notes.refusal.title": "Les notes ne peuvent pas être synchronisées",
+  "notes.refusal.openToOthers":
+    "D’autres utilisateurs de cet ordinateur peuvent écrire dans ce dossier :",
+  "notes.refusal.foreignOwner": "Ce dossier appartient à un autre utilisateur :",
+  "notes.refusal.link": "Ce dossier est un lien :",
+  "notes.refusal.unsafe":
+    "Le dossier de notes de Hangar ne peut pas être synchronisé en toute sécurité.",
+  "notes.refusal.command": "Pour corriger cela, exécute dans un terminal :",
+  "notes.refusal.fix":
+    "{app} ne modifie rien ici de lui-même. Une fois corrigé, la suite se passe ici.",
+  "settings.notes": "Synchroniser les notes de Hangar Note",
+  "settings.notesHelp":
+    "Les notes de Hangar et de Hangar Note vont dans le dossier « Hangar Note » de ton serveur.",
+  "settings.notesAnswerCard":
+    "Ferme les paramètres et réponds à la question en haut de la fenêtre.",
+  "notes.ask.grantTitle": "Synchroniser les notes de Hangar et de Hangar Note ?",
+  "notes.ask.grantBody":
+    "Toutes les notes, y compris celles de tes projets, vont dans le dossier « Hangar Note » sur {host}.",
+  "notes.ask.grantYes": "Synchroniser",
+  "notes.ask.endTitle": "Arrêter de synchroniser les notes ?",
+  "notes.ask.endBody":
+    "Les notes ne seront plus synchronisées sur cet appareil. Les fichiers restent ici et sur le serveur.",
+  "notes.ask.endYes": "Arrêter la synchronisation",
   "recover.restart": "Recommencer",
   "recover.cleanup.changed":
     "Les appareils de ton compte viennent de changer. Vérifie la liste à nouveau.",
@@ -6771,7 +6958,45 @@ const it: Dictionary = {
   "scopeLocked.generalAndProjects.other":
     "Hangar o Hangar Note tiene bloccate da un po’ le note generali e quelle di {count} progetti.",
   "scopeLocked.body":
-    "Le modifiche restano in attesa finché l’app non le libera. Tutto il resto continua a sincronizzarsi.",
+    "Le modifiche restano in attesa finché l’app non le libera. Tutto il resto continua a sincronizzarsi. Se resta così, chiudi Hangar o Hangar Note e riavvia l’app.",
+  "notes.card.title": "Sincronizzare le note di Hangar e Hangar Note?",
+  "notes.card.folder": "Cartella su questo dispositivo",
+  "notes.card.where":
+    "Tutte le note, anche quelle dei tuoi progetti, finiscono nella cartella «Hangar Note» sul tuo server.",
+  "notes.card.paths":
+    "Le note contengono i percorsi delle cartelle dei tuoi progetti, per esempio con il tuo nome utente.",
+  "notes.card.join":
+    "Le tue note si aggiungono a quelle degli altri dispositivi. Se una nota è diversa, restano entrambe le versioni.",
+  "notes.card.sync": "Sincronizza",
+  "notes.card.notNow": "Non ora",
+  "notes.problem.title": "Le note non si sincronizzano ancora",
+  "notes.problem.serverAdmitsOldApps":
+    "Il tuo server ammette ancora versioni di {app} che non conoscono le cartelle delle note. Chi gestisce il server deve prima alzare la versione minima.",
+  "notes.problem.folderNotUsable":
+    "Al momento la cartella delle note non si può usare. Riprova più tardi.",
+  "notes.problem.failed": "Non ha funzionato. Riprova.",
+  "notes.refusal.title": "Le note non si possono sincronizzare",
+  "notes.refusal.openToOthers":
+    "Altri utenti di questo computer possono scrivere in questa cartella:",
+  "notes.refusal.foreignOwner": "Questa cartella appartiene a un altro utente:",
+  "notes.refusal.link": "Questa cartella è un collegamento:",
+  "notes.refusal.unsafe":
+    "La cartella delle note di Hangar non si può sincronizzare in modo sicuro.",
+  "notes.refusal.command": "Per risolvere, esegui in un terminale:",
+  "notes.refusal.fix": "{app} non cambia nulla qui da solo. Quando è risolto, si prosegue qui.",
+  "settings.notes": "Sincronizza le note di Hangar Note",
+  "settings.notesHelp":
+    "Le note di Hangar e Hangar Note finiscono nella cartella «Hangar Note» sul tuo server.",
+  "settings.notesAnswerCard":
+    "Chiudi le impostazioni e rispondi alla domanda in alto nella finestra.",
+  "notes.ask.grantTitle": "Sincronizzare le note di Hangar e Hangar Note?",
+  "notes.ask.grantBody":
+    "Tutte le note, anche quelle dei tuoi progetti, finiscono nella cartella «Hangar Note» su {host}.",
+  "notes.ask.grantYes": "Sincronizza",
+  "notes.ask.endTitle": "Smettere di sincronizzare le note?",
+  "notes.ask.endBody":
+    "Le note non si sincronizzeranno più su questo dispositivo. I file restano qui e sul server.",
+  "notes.ask.endYes": "Smetti di sincronizzare",
   "recover.restart": "Ricomincia",
   "recover.cleanup.changed":
     "I dispositivi del tuo account sono appena cambiati. Controlla di nuovo l’elenco.",
@@ -8107,7 +8332,43 @@ const ja: Dictionary = {
   "scopeLocked.generalAndProjects.other":
     "Hangar または Hangar Note が、一般のノートと {count} 件のプロジェクトのノートをしばらくロックしています。",
   "scopeLocked.body":
-    "ロックが解除されるまで、これらの変更は待機します。ほかはすべて同期を続けています。",
+    "ロックが解除されるまで、これらの変更は待機します。ほかはすべて同期を続けています。このままの場合は、Hangar または Hangar Note を終了して、アプリを再起動してください。",
+  "notes.card.title": "Hangar と Hangar Note のメモを同期しますか？",
+  "notes.card.folder": "このデバイス上のフォルダー",
+  "notes.card.where":
+    "プロジェクトのメモも含め、すべてのメモがサーバー上のフォルダー「Hangar Note」に入ります。",
+  "notes.card.paths":
+    "メモにはプロジェクトフォルダーのパスが含まれ、ユーザー名が入っていることもあります。",
+  "notes.card.join":
+    "メモはほかのデバイスのメモに加わります。内容が異なるメモは、両方の版が残ります。",
+  "notes.card.sync": "同期",
+  "notes.card.notNow": "今はしない",
+  "notes.problem.title": "メモはまだ同期されていません",
+  "notes.problem.serverAdmitsOldApps":
+    "サーバーは、メモフォルダーに対応していない{app}のバージョンをまだ受け入れています。先にサーバーの管理者が最低バージョンを引き上げる必要があります。",
+  "notes.problem.folderNotUsable":
+    "メモフォルダーは現在使用できません。後でもう一度お試しください。",
+  "notes.problem.failed": "うまくいきませんでした。もう一度お試しください。",
+  "notes.refusal.title": "メモを同期できません",
+  "notes.refusal.openToOthers":
+    "このコンピューターのほかのユーザーがこのフォルダーに書き込めます：",
+  "notes.refusal.foreignOwner": "このフォルダーは別のユーザーが所有しています：",
+  "notes.refusal.link": "このフォルダーはリンクです：",
+  "notes.refusal.unsafe": "Hangar のメモフォルダーは安全に同期できません。",
+  "notes.refusal.command": "修正するには、ターミナルで次を実行します：",
+  "notes.refusal.fix": "{app}はこれを自動では変更しません。修正されると、ここで続行します。",
+  "settings.notes": "Hangar Note のメモを同期",
+  "settings.notesHelp":
+    "Hangar と Hangar Note のメモは、サーバー上のフォルダー「Hangar Note」に入ります。",
+  "settings.notesAnswerCard": "設定を閉じて、ウィンドウ上部の質問に答えてください。",
+  "notes.ask.grantTitle": "Hangar と Hangar Note のメモを同期しますか？",
+  "notes.ask.grantBody":
+    "プロジェクトのメモも含め、すべてのメモが{host}のフォルダー「Hangar Note」に入ります。",
+  "notes.ask.grantYes": "同期",
+  "notes.ask.endTitle": "メモの同期を停止しますか？",
+  "notes.ask.endBody":
+    "このデバイスではメモが同期されなくなります。ファイルはここにもサーバーにも残ります。",
+  "notes.ask.endYes": "同期を停止",
   "recover.restart": "やり直す",
   "recover.cleanup.changed":
     "アカウントのデバイスが変更されました。もう一度一覧を確認してください。",
@@ -9274,7 +9535,43 @@ const pl: Dictionary = {
   "scopeLocked.generalAndProjects.other":
     "Hangar lub Hangar Note od dłuższego czasu blokuje notatki ogólne i notatki {count} projektu.",
   "scopeLocked.body":
-    "Zmiany w nich czekają, aż aplikacja je zwolni. Wszystko inne synchronizuje się dalej.",
+    "Zmiany w nich czekają, aż aplikacja je zwolni. Wszystko inne synchronizuje się dalej. Jeśli tak zostanie, zamknij Hangar lub Hangar Note i uruchom aplikację ponownie.",
+  "notes.card.title": "Synchronizować notatki z Hangar i Hangar Note?",
+  "notes.card.folder": "Folder na tym urządzeniu",
+  "notes.card.where":
+    "Wszystkie notatki, także te z twoich projektów, trafiają do folderu „Hangar Note” na twoim serwerze.",
+  "notes.card.paths":
+    "Notatki zawierają ścieżki folderów twoich projektów, na przykład z twoją nazwą użytkownika.",
+  "notes.card.join":
+    "Twoje notatki dołączą do notatek z twoich innych urządzeń. Jeśli notatka się różni, zostają obie wersje.",
+  "notes.card.sync": "Synchronizuj",
+  "notes.card.notNow": "Nie teraz",
+  "notes.problem.title": "Notatki nie są jeszcze synchronizowane",
+  "notes.problem.serverAdmitsOldApps":
+    "Twój serwer wciąż dopuszcza wersje {app}, które nie znają folderów notatek. Osoba zarządzająca serwerem musi najpierw podnieść minimalną wersję.",
+  "notes.problem.folderNotUsable":
+    "Folderu notatek nie można teraz użyć. Spróbuj ponownie później.",
+  "notes.problem.failed": "Nie udało się. Spróbuj ponownie.",
+  "notes.refusal.title": "Nie można synchronizować notatek",
+  "notes.refusal.openToOthers": "Inni użytkownicy tego komputera mogą zapisywać w tym folderze:",
+  "notes.refusal.foreignOwner": "Ten folder należy do innego użytkownika:",
+  "notes.refusal.link": "Ten folder jest dowiązaniem:",
+  "notes.refusal.unsafe": "Folderu notatek Hangar nie można bezpiecznie synchronizować.",
+  "notes.refusal.command": "Aby to naprawić, uruchom w terminalu:",
+  "notes.refusal.fix":
+    "{app} sam niczego tu nie zmienia. Gdy to naprawisz, wszystko będzie kontynuowane tutaj.",
+  "settings.notes": "Synchronizuj notatki z Hangar Note",
+  "settings.notesHelp":
+    "Notatki z Hangar i Hangar Note trafiają do folderu „Hangar Note” na twoim serwerze.",
+  "settings.notesAnswerCard": "Zamknij ustawienia i odpowiedz na pytanie u góry okna.",
+  "notes.ask.grantTitle": "Synchronizować notatki z Hangar i Hangar Note?",
+  "notes.ask.grantBody":
+    "Wszystkie notatki, także te z twoich projektów, trafiają do folderu „Hangar Note” na {host}.",
+  "notes.ask.grantYes": "Synchronizuj",
+  "notes.ask.endTitle": "Przestać synchronizować notatki?",
+  "notes.ask.endBody":
+    "Notatki nie będą już synchronizowane na tym urządzeniu. Pliki zostają tutaj i na serwerze.",
+  "notes.ask.endYes": "Przestań synchronizować",
   "recover.restart": "Zacznij od nowa",
   "recover.cleanup.changed":
     "Urządzenia twojego konta właśnie się zmieniły. Sprawdź listę jeszcze raz.",
@@ -10712,7 +11009,43 @@ const pt: Dictionary = {
   "scopeLocked.generalAndProjects.other":
     "O Hangar ou o Hangar Note está segurando as notas gerais e as de {count} projetos há algum tempo.",
   "scopeLocked.body":
-    "As mudanças nelas esperam até o app liberá-las. Todo o resto continua sincronizando.",
+    "As mudanças nelas esperam até o app liberá-las. Todo o resto continua sincronizando. Se continuar assim, feche o Hangar ou o Hangar Note e reinicie o app.",
+  "notes.card.title": "Sincronizar as notas do Hangar e do Hangar Note?",
+  "notes.card.folder": "Pasta neste dispositivo",
+  "notes.card.where":
+    "Todas as notas, inclusive as dos seus projetos, vão para a pasta “Hangar Note” no seu servidor.",
+  "notes.card.paths":
+    "As notas contêm os caminhos das pastas dos seus projetos, por exemplo com o seu nome de usuário.",
+  "notes.card.join":
+    "Suas notas se juntam às dos seus outros dispositivos. Se uma nota for diferente, as duas versões são mantidas.",
+  "notes.card.sync": "Sincronizar",
+  "notes.card.notNow": "Agora não",
+  "notes.problem.title": "As notas ainda não estão sincronizando",
+  "notes.problem.serverAdmitsOldApps":
+    "Seu servidor ainda aceita versões do {app} que não conhecem pastas de notas. Quem administra o servidor precisa primeiro aumentar a versão mínima.",
+  "notes.problem.folderNotUsable":
+    "A pasta de notas não pode ser usada agora. Tente de novo mais tarde.",
+  "notes.problem.failed": "Não deu certo. Tente de novo.",
+  "notes.refusal.title": "As notas não podem ser sincronizadas",
+  "notes.refusal.openToOthers": "Outros usuários deste computador podem gravar nesta pasta:",
+  "notes.refusal.foreignOwner": "Esta pasta pertence a outro usuário:",
+  "notes.refusal.link": "Esta pasta é um link:",
+  "notes.refusal.unsafe": "A pasta de notas do Hangar não pode ser sincronizada com segurança.",
+  "notes.refusal.command": "Para corrigir, execute em um terminal:",
+  "notes.refusal.fix":
+    "O {app} não muda nada aqui por conta própria. Assim que for corrigido, tudo continua aqui.",
+  "settings.notes": "Sincronizar notas do Hangar Note",
+  "settings.notesHelp":
+    "As notas do Hangar e do Hangar Note vão para a pasta “Hangar Note” no seu servidor.",
+  "settings.notesAnswerCard": "Feche as configurações e responda à pergunta no topo da janela.",
+  "notes.ask.grantTitle": "Sincronizar as notas do Hangar e do Hangar Note?",
+  "notes.ask.grantBody":
+    "Todas as notas, inclusive as dos seus projetos, vão para a pasta “Hangar Note” em {host}.",
+  "notes.ask.grantYes": "Sincronizar",
+  "notes.ask.endTitle": "Parar de sincronizar as notas?",
+  "notes.ask.endBody":
+    "As notas deixam de sincronizar neste dispositivo. Os arquivos ficam aqui e no servidor.",
+  "notes.ask.endYes": "Parar de sincronizar",
   "recover.restart": "Começar de novo",
   "recover.cleanup.changed":
     "Os dispositivos da sua conta acabaram de mudar. Confira a lista de novo.",
@@ -12067,7 +12400,43 @@ const ru: Dictionary = {
   "scopeLocked.generalAndProjects.other":
     "Hangar или Hangar Note уже давно удерживает общие заметки и заметки {count} проекта.",
   "scopeLocked.body":
-    "Изменения в них ждут, пока приложение их не освободит. Всё остальное синхронизируется дальше.",
+    "Изменения в них ждут, пока приложение их не освободит. Всё остальное синхронизируется дальше. Если так и останется, закрой Hangar или Hangar Note и перезапусти приложение.",
+  "notes.card.title": "Синхронизировать заметки Hangar и Hangar Note?",
+  "notes.card.folder": "Папка на этом устройстве",
+  "notes.card.where":
+    "Все заметки, в том числе заметки твоих проектов, попадут в папку «Hangar Note» на твоём сервере.",
+  "notes.card.paths":
+    "Заметки содержат пути к папкам твоих проектов, например с твоим именем пользователя.",
+  "notes.card.join":
+    "Твои заметки добавятся к заметкам с других твоих устройств. Если заметка отличается, сохранятся обе версии.",
+  "notes.card.sync": "Синхронизировать",
+  "notes.card.notNow": "Не сейчас",
+  "notes.problem.title": "Заметки пока не синхронизируются",
+  "notes.problem.serverAdmitsOldApps":
+    "Твой сервер всё ещё допускает версии {app}, которые не знают папок заметок. Тот, кто управляет сервером, должен сначала поднять минимальную версию.",
+  "notes.problem.folderNotUsable": "Папку заметок сейчас нельзя использовать. Попробуй позже.",
+  "notes.problem.failed": "Не получилось. Попробуй ещё раз.",
+  "notes.refusal.title": "Заметки нельзя синхронизировать",
+  "notes.refusal.openToOthers":
+    "Другие пользователи этого компьютера могут записывать в эту папку:",
+  "notes.refusal.foreignOwner": "Эта папка принадлежит другому пользователю:",
+  "notes.refusal.link": "Эта папка является ссылкой:",
+  "notes.refusal.unsafe": "Папку заметок Hangar нельзя безопасно синхронизировать.",
+  "notes.refusal.command": "Чтобы это исправить, выполни в терминале:",
+  "notes.refusal.fix":
+    "{app} сам здесь ничего не меняет. Как только это будет исправлено, всё продолжится здесь.",
+  "settings.notes": "Синхронизировать заметки из Hangar Note",
+  "settings.notesHelp":
+    "Заметки Hangar и Hangar Note попадут в папку «Hangar Note» на твоём сервере.",
+  "settings.notesAnswerCard": "Закрой настройки и ответь на вопрос вверху окна.",
+  "notes.ask.grantTitle": "Синхронизировать заметки Hangar и Hangar Note?",
+  "notes.ask.grantBody":
+    "Все заметки, в том числе заметки твоих проектов, попадут в папку «Hangar Note» на {host}.",
+  "notes.ask.grantYes": "Синхронизировать",
+  "notes.ask.endTitle": "Прекратить синхронизацию заметок?",
+  "notes.ask.endBody":
+    "Заметки больше не будут синхронизироваться на этом устройстве. Файлы останутся здесь и на сервере.",
+  "notes.ask.endYes": "Прекратить синхронизацию",
   "recover.restart": "Начать заново",
   "recover.cleanup.changed":
     "Устройства твоей учётной записи только что изменились. Проверь список ещё раз.",
@@ -13488,7 +13857,40 @@ const tr: Dictionary = {
   "scopeLocked.generalAndProjects.other":
     "Hangar veya Hangar Note bir süredir genel notları ve {count} projenin notlarını kilitli tutuyor.",
   "scopeLocked.body":
-    "Bunlardaki değişiklikler, uygulama kilidi bırakana kadar bekliyor. Geri kalan her şey eşitlenmeye devam ediyor.",
+    "Bunlardaki değişiklikler, uygulama kilidi bırakana kadar bekliyor. Geri kalan her şey eşitlenmeye devam ediyor. Böyle kalırsa Hangar’ı veya Hangar Note’u kapatıp uygulamayı yeniden başlat.",
+  "notes.card.title": "Hangar ve Hangar Note notları eşitlensin mi?",
+  "notes.card.folder": "Bu cihazdaki klasör",
+  "notes.card.where":
+    "Projelerinin notları dahil tüm notlar, sunucundaki “Hangar Note” klasörüne gider.",
+  "notes.card.paths":
+    "Notlar, proje klasörlerinin yollarını içerir, örneğin kullanıcı adınla birlikte.",
+  "notes.card.join":
+    "Notların, diğer cihazlarındaki notlara eklenir. Bir not farklıysa iki sürüm de korunur.",
+  "notes.card.sync": "Eşitle",
+  "notes.card.notNow": "Şimdi değil",
+  "notes.problem.title": "Notlar henüz eşitlenmiyor",
+  "notes.problem.serverAdmitsOldApps":
+    "Sunucun hâlâ not klasörlerini tanımayan {app} sürümlerine izin veriyor. Sunucuyu yöneten kişinin önce en düşük sürümü yükseltmesi gerekiyor.",
+  "notes.problem.folderNotUsable": "Not klasörü şu anda kullanılamıyor. Daha sonra yeniden dene.",
+  "notes.problem.failed": "Bu olmadı. Yeniden dene.",
+  "notes.refusal.title": "Notlar eşitlenemiyor",
+  "notes.refusal.openToOthers": "Bu bilgisayarın diğer kullanıcıları bu klasöre yazabiliyor:",
+  "notes.refusal.foreignOwner": "Bu klasör başka bir kullanıcıya ait:",
+  "notes.refusal.link": "Bu klasör bir bağlantı:",
+  "notes.refusal.unsafe": "Hangar’ın not klasörü güvenle eşitlenemiyor.",
+  "notes.refusal.command": "Düzeltmek için bir terminalde şunu çalıştır:",
+  "notes.refusal.fix":
+    "{app} burada kendiliğinden hiçbir şeyi değiştirmez. Düzeltildiğinde burada devam eder.",
+  "settings.notes": "Hangar Note notlarını eşitle",
+  "settings.notesHelp": "Hangar ve Hangar Note notları, sunucundaki “Hangar Note” klasörüne gider.",
+  "settings.notesAnswerCard": "Ayarları kapat ve pencerenin üstündeki soruyu yanıtla.",
+  "notes.ask.grantTitle": "Hangar ve Hangar Note notları eşitlensin mi?",
+  "notes.ask.grantBody":
+    "Projelerinin notları dahil tüm notlar, {host} üzerindeki “Hangar Note” klasörüne gider.",
+  "notes.ask.grantYes": "Eşitle",
+  "notes.ask.endTitle": "Notların eşitlenmesi durdurulsun mu?",
+  "notes.ask.endBody": "Notlar artık bu cihazda eşitlenmez. Dosyalar burada ve sunucuda kalır.",
+  "notes.ask.endYes": "Eşitlemeyi durdur",
   "recover.restart": "Yeniden başlat",
   "recover.cleanup.changed": "Hesabındaki cihazlar az önce değişti. Listeyi yeniden kontrol et.",
   "recover.newCode": "Eski kod artık kullanıldı. İşte yeni kodun.",
@@ -14686,7 +15088,36 @@ const zh: Dictionary = {
   "scopeLocked.projects.other": "Hangar 或 Hangar Note 已占用 {count} 个项目的笔记一段时间。",
   "scopeLocked.generalAndProjects.other":
     "Hangar 或 Hangar Note 已占用通用笔记和 {count} 个项目的笔记一段时间。",
-  "scopeLocked.body": "对这些笔记的更改会等到应用释放它们。其他内容会继续同步。",
+  "scopeLocked.body":
+    "对这些笔记的更改会等到应用释放它们。其他内容会继续同步。如果一直这样，请退出 Hangar 或 Hangar Note，然后重新启动应用。",
+  "notes.card.title": "要同步 Hangar 和 Hangar Note 的笔记吗？",
+  "notes.card.folder": "此设备上的文件夹",
+  "notes.card.where": "所有笔记（包括你的项目笔记）都会进入你服务器上的“Hangar Note”文件夹。",
+  "notes.card.paths": "笔记包含你的项目文件夹路径，其中可能有你的用户名。",
+  "notes.card.join": "你的笔记会与其他设备上的笔记合并。如果某条笔记不同，两个版本都会保留。",
+  "notes.card.sync": "同步",
+  "notes.card.notNow": "暂不",
+  "notes.problem.title": "笔记尚未同步",
+  "notes.problem.serverAdmitsOldApps":
+    "你的服务器仍允许不支持笔记文件夹的 {app} 版本。服务器管理员需要先提高最低版本。",
+  "notes.problem.folderNotUsable": "笔记文件夹暂时无法使用。请稍后再试。",
+  "notes.problem.failed": "操作未成功。请再试一次。",
+  "notes.refusal.title": "无法同步笔记",
+  "notes.refusal.openToOthers": "这台电脑的其他用户可以写入此文件夹：",
+  "notes.refusal.foreignOwner": "此文件夹属于其他用户：",
+  "notes.refusal.link": "此文件夹是一个链接：",
+  "notes.refusal.unsafe": "无法安全地同步 Hangar 的笔记文件夹。",
+  "notes.refusal.command": "要修复，请在终端中运行：",
+  "notes.refusal.fix": "{app} 不会自行更改这里的任何内容。修复后，会在这里继续。",
+  "settings.notes": "同步 Hangar Note 的笔记",
+  "settings.notesHelp": "Hangar 和 Hangar Note 的笔记会进入你服务器上的“Hangar Note”文件夹。",
+  "settings.notesAnswerCard": "请关闭设置，并回答窗口顶部的问题。",
+  "notes.ask.grantTitle": "要同步 Hangar 和 Hangar Note 的笔记吗？",
+  "notes.ask.grantBody": "所有笔记（包括你的项目笔记）都会进入 {host} 上的“Hangar Note”文件夹。",
+  "notes.ask.grantYes": "同步",
+  "notes.ask.endTitle": "要停止同步笔记吗？",
+  "notes.ask.endBody": "此设备将不再同步笔记。文件会保留在这里和服务器上。",
+  "notes.ask.endYes": "停止同步",
   "recover.restart": "重新开始",
   "recover.cleanup.changed": "账户中的设备刚刚发生了变化。请再检查一遍列表。",
   "recover.newCode": "旧恢复码现已失效。这是新的恢复码。",

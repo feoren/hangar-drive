@@ -3317,7 +3317,9 @@ pub struct NotesViewOut {
     /// The folder ID of the notes folder this device syncs, whose "move folder" the window
     /// leaves out.
     notes_folder_id: Option<String>,
-    /// Why the last action did not apply: `serverAdmitsOldApps`, `folderNotUsable`, `failed`.
+    /// Why the last action did not apply: `serverAdmitsOldApps`, `folderNotUsable`, `inProgress`
+    /// (a second "Synchronisieren" while the first still attaches; the window passes over it)
+    /// or `failed`.
     problem: Option<&'static str>,
 }
 
@@ -3386,6 +3388,7 @@ fn notes_problem(error: &hangar_drive_local::notes::NotesError) -> &'static str 
         | NotesError::Refused(hangar_drive_local::consent::Refused::FolderNotOk) => {
             "folderNotUsable"
         }
+        NotesError::InProgress => "inProgress",
         _ => "failed",
     }
 }
@@ -3443,10 +3446,31 @@ pub async fn notes_enable(app: AppHandle) -> Answer<NotesViewOut> {
 /// folder only from `requested` with the folder `ok`.
 #[tauri::command]
 pub async fn notes_grant(app: AppHandle, shell: State<'_, Shell>) -> Answer<NotesViewOut> {
-    if !confirm_notes_step(&Native(&app), &shell, NotesStep::Grant).await? {
-        return notes_action(app, |service| Ok(service.view())).await;
-    }
-    notes_action(app, |service| service.grant()).await
+    let path = notes_card_path(&app).await?;
+    let step = NotesStep::Grant { path };
+    // The native question borrows its own handle; the step takes `app`.
+    let asker = app.clone();
+    notes_step(&Native(&asker), &shell, step, |yes| async move {
+        if yes {
+            notes_action(app, |service| service.grant()).await
+        } else {
+            notes_action(app, |service| Ok(service.view())).await
+        }
+    })
+    .await
+}
+
+/// The folder path the card shows now, `None` while no card is shown (no request, the folder not
+/// `ok`, the account not ready).
+async fn notes_card_path(app: &AppHandle) -> Answer<Option<String>> {
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<crate::notes::Runtime>()
+            .service()
+            .and_then(|service| service.view().card.map(|card| card.path))
+    })
+    .await
+    .map_err(|error| CommandError::unexpected(error.to_string()))
 }
 
 /// "Nicht jetzt" on the card.
@@ -3458,29 +3482,61 @@ pub async fn notes_decline(app: AppHandle) -> Answer<NotesViewOut> {
 /// "Synchronisierung beenden": the folder stops on this device, its files stay.
 #[tauri::command]
 pub async fn notes_end(app: AppHandle, shell: State<'_, Shell>) -> Answer<NotesViewOut> {
-    if !confirm_notes_step(&Native(&app), &shell, NotesStep::End).await? {
-        return notes_action(app, |service| Ok(service.view())).await;
-    }
-    notes_action(app, |service| service.end()).await
+    let asker = app.clone();
+    notes_step(&Native(&asker), &shell, NotesStep::End, |yes| async move {
+        if yes {
+            notes_action(app, |service| service.end()).await
+        } else {
+            notes_action(app, |service| Ok(service.view())).await
+        }
+    })
+    .await
 }
 
-/// The steps of the notes folder that a native question will guard, as the join of a folder with
-/// files is (security review M-A): a page that was taken over must not start or end the sync
+/// The steps of the notes folder a native question guards, as the join of a folder with files
+/// is (security review M-A): a page that was taken over must not start or end the sync
 /// unnoticed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum NotesStep {
-    /// "Synchronisieren" on the card.
-    Grant,
+    /// "Synchronisieren" on the card, with the folder path the card shows (`None`: no card).
+    Grant { path: Option<String> },
     /// "Synchronisierung beenden".
     End,
 }
 
-/// The place of the native question before a step of the notes folder, as in
-/// [`join_account_folder`]. The question and its texts come with the window of the notes card
-/// (step d); until then every step goes on, as it did before, and `false` will mean "the person
-/// said no", which changes nothing.
-async fn confirm_notes_step(_asker: &impl Ask, _shell: &Shell, _step: NotesStep) -> Answer<bool> {
-    Ok(true)
+/// Asks natively before `step` ([`confirm_notes_step`]) and hands the answer to `run`: `true`
+/// runs the step, `false` only reads the view again, so a "no" changes nothing.
+async fn notes_step<F>(
+    asker: &impl Ask,
+    shell: &Shell,
+    step: NotesStep,
+    run: impl FnOnce(bool) -> F,
+) -> Answer<NotesViewOut>
+where
+    F: std::future::Future<Output = Answer<NotesViewOut>>,
+{
+    let yes = confirm_notes_step(asker, shell, step).await?;
+    run(yes).await
+}
+
+/// The native question before a step of the notes folder, as in [`join_account_folder`]: for
+/// "Synchronisieren" it names the folder path, the account folder "Hangar Note" and the server;
+/// for the end it asks whether to stop. A grant without a card asks nothing and is not run:
+/// there is nothing the person could have agreed to.
+async fn confirm_notes_step(asker: &impl Ask, shell: &Shell, step: NotesStep) -> Answer<bool> {
+    let confirm = match step {
+        NotesStep::Grant { path: None } => return Ok(false),
+        NotesStep::Grant { path: Some(path) } => {
+            let host = fresh_snapshot(shell)
+                .await?
+                .account
+                .map(|account| account.host)
+                .unwrap_or_default();
+            crate::confirm::notes_grant(shell.language(), &path, &host)
+        }
+        NotesStep::End => crate::confirm::notes_end(shell.language()),
+    };
+    asker.ask(shell, confirm).await
 }
 
 /// Turning autostart off asks in a native dialog first (security review M4): a page that was
@@ -4818,6 +4874,77 @@ mod tests {
         ))
         .is_err());
         assert!(lock(&asked).is_empty());
+    }
+
+    // Security review M-A: "Synchronisieren" on the notes card and "Synchronisierung beenden" ask
+    // natively; after a "no" the step does not run, so nothing changes. The grant's question names
+    // the folder path, the account folder "Hangar Note" and the server; a grant without a card
+    // asks nothing and does not run either.
+    #[test]
+    fn the_notes_steps_run_only_after_a_native_yes() {
+        let (shell, _events) = set_up_shell();
+        let host = tauri::async_runtime::block_on(fresh_snapshot(&shell))
+            .unwrap()
+            .account
+            .map(|account| account.host)
+            .unwrap();
+        let path = r"C:\Users\marker\AppData\Local\com.feoren.hangar\notes";
+        let grant = || NotesStep::Grant {
+            path: Some(path.to_owned()),
+        };
+        let asked = std::sync::Mutex::new(Vec::new());
+        let ran = std::sync::Mutex::new(Vec::new());
+        let step = |asker: &Fixed<'_>, step: NotesStep| {
+            tauri::async_runtime::block_on(notes_step(asker, &shell, step, |yes| {
+                lock(&ran).push(yes);
+                async {
+                    Ok(NotesViewOut {
+                        available: true,
+                        consent: "requested",
+                        folder: "ok",
+                        card: None,
+                        refusal: None,
+                        notes_folder_id: None,
+                        problem: None,
+                    })
+                }
+            }))
+            .unwrap()
+        };
+
+        let no = Fixed(false, &asked);
+        step(&no, grant());
+        step(&no, NotesStep::End);
+        assert_eq!(*lock(&ran), [false, false], "a no runs no step");
+        {
+            let asked = lock(&asked);
+            assert_eq!(
+                *asked,
+                [
+                    crate::confirm::notes_grant(shell.language(), path, &host),
+                    crate::confirm::notes_end(shell.language()),
+                ]
+            );
+            assert!(asked[0].message.contains(path), "{}", asked[0].message);
+            assert!(
+                asked[0].message.contains("Hangar Note"),
+                "{}",
+                asked[0].message
+            );
+            assert!(asked[0].message.contains(&host), "{}", asked[0].message);
+            assert!(asked[0].hold_yes);
+        }
+
+        let yes = Fixed(true, &asked);
+        step(&yes, grant());
+        step(&yes, NotesStep::End);
+        assert_eq!(*lock(&ran), [false, false, true, true]);
+
+        // No card, nothing agreed to: no question and no grant, even with a "yes" at hand.
+        lock(&asked).clear();
+        step(&yes, NotesStep::Grant { path: None });
+        assert!(lock(&asked).is_empty());
+        assert_eq!(lock(&ran).last(), Some(&false));
     }
 
     // Security review M4: resetting and disconnecting ask natively; "no" changes nothing and is

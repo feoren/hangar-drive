@@ -34,6 +34,7 @@ import { useUpdates } from "../update/UpdatesContext";
 import { UpdateDialog, UpdateHint } from "../update/UpdateViews";
 import { GroupAddIcon, PlusIcon } from "../ui/icons";
 import { ActivityDialog } from "./ActivityList";
+import { NotesPanel } from "../notes/NotesCard";
 import { BannerArea, focusBannerArea } from "./BannerArea";
 import { Brand } from "./Brand";
 import { explorerStep, folderRowButton, type ShownItem } from "./explorerRequest";
@@ -428,6 +429,7 @@ export function MainWindow({
       <main className="main">
         <div className="column">
           <StatusHeading heading={heading} />
+          <NotesPanel />
           <BannerArea
             open={open}
             focus={focus}

@@ -284,6 +284,8 @@ const TEXT_KEYS: &[&str] = &[
     "ignoreHeld.confirm",
     "devices.lookAlike.question",
     "devices.lookAlike.yes",
+    // Starting and ending the sync of Hangar's notes folder (ADR 0003, security review M-A).
+    "notes.ask.",
     // The comments of the global ignore list the app writes (src-tauri/src/ignore_list.rs), with
     // the names of the menu entry and the settings it points at, from the window's own keys.
     "globalIgnore.file.",
