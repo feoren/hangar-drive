@@ -540,6 +540,60 @@ fn without_a_folder_list_the_larger_of_two_notes_folders_is_held() {
     );
 }
 
+/// Marks `d`'s stored account as one whose folder list the join after its recovery replaced by
+/// an empty one, and loads it again. The list it holds stays the one it read.
+fn mark_folder_list_replaced(d: &mut Dev) {
+    let stored = d.store.account_value("account").unwrap().unwrap();
+    let mut value: serde_json::Value = serde_json::from_slice(&stored).unwrap();
+    value
+        .as_object_mut()
+        .unwrap()
+        .insert("folder_list_replaced".into(), serde_json::Value::Bool(true));
+    d.store
+        .put_account_value("account", &serde_json::to_vec(&value).unwrap())
+        .unwrap();
+    d.account = Account::load(&d.store, &d.keys).unwrap().unwrap();
+    assert!(d.account.folder_list_unreadable());
+    assert!(d.account.folder_list().is_some());
+}
+
+// Rings are never removed, so a deleted notes folder keeps its ring on every device. Once the
+// folder list reads again, only the list names the candidates: the mark of a list replaced long
+// ago must not bring the deleted folder's ring back, where its smaller ID would hold the active
+// notes folder as a second one (acceptance review of step 3a).
+#[test]
+fn a_deleted_notes_folder_never_holds_the_active_one_after_the_list_was_replaced() {
+    let active = FolderId::from_bytes([0xf9; 16]);
+    let (_, mut b, _) = world(|a| {
+        a.account
+            .create_folder_with_profile(
+                &mut a.server,
+                &mut a.store,
+                active,
+                "N2",
+                PROFILE,
+                &mut a.rng,
+            )
+            .unwrap();
+        let mut list = a.account.folders();
+        list.retain(|f| f.folder != NOTES);
+        a.account
+            .put_folder_list(&mut a.server, FolderList::new(list).unwrap(), &mut a.rng)
+            .unwrap();
+    });
+    assert!(
+        b.account.ring(&NOTES).is_some(),
+        "the deleted folder's ring stays"
+    );
+    assert_eq!(b.account.notes_folder(), Some(active));
+    mark_folder_list_replaced(&mut b);
+    assert_eq!(b.account.notes_folder(), Some(active));
+    assert_eq!(b.account.profile_hold(&active), None);
+    // Without a list at all, the rings are all there is, deleted ones included.
+    without_folder_list(&mut b);
+    assert_eq!(b.account.notes_folder(), Some(NOTES));
+}
+
 #[test]
 fn a_new_device_holds_a_folder_whose_ring_contradicts_the_list() {
     // The plain ring is on the server before B first reads the folder: B sees profile 0 first,

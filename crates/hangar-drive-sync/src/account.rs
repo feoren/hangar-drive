@@ -880,9 +880,13 @@ impl Account {
     /// folder ID (ADR 0003, section 6). Every device picks the same one. It may itself be held
     /// ([`Self::profile_hold`]); every other folder of the profile is.
     ///
-    /// Without a folder list, or with one that did not read (replaced by an empty one), the
-    /// rings this device holds name the candidates as well: otherwise the only notes folder
-    /// would be held as a second one until the list reads again.
+    /// Without a folder list, or while the list record does not read, the rings this device
+    /// holds name the candidates as well: otherwise the only notes folder would be held as a
+    /// second one until the list reads again. Once a list reads, it alone names them, also after
+    /// the join of a recovery replaced it by an empty one ([`Self::folder_list_unreadable`]
+    /// stays true for good then): rings are never removed, so the ring of a deleted notes folder
+    /// with a smaller ID would otherwise hold the active one. A list that reads is the only
+    /// record of which folders were deleted, so with none the rings cannot be told apart.
     pub fn notes_folder(&self) -> Option<FolderId> {
         let notes = FolderProfile::HangarNote1.number();
         let listed = self
@@ -892,7 +896,7 @@ impl Account {
             .iter()
             .filter(|f| f.profile == notes || self.profile_number(&f.folder) == Some(notes))
             .map(|f| f.folder);
-        let list_missing = self.folder_list().is_none() || self.folder_list_unreadable();
+        let list_missing = self.folder_list().is_none() || self.unreadable.contains(&folders_key());
         let ringed = self
             .rings
             .iter()
