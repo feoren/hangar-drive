@@ -1164,10 +1164,13 @@ export type NotesFolderState = "ok" | "missing" | "refused" | "hangarTooOld";
 export type NotesRefusalKind = "openToOthers" | "foreignOwner" | "link" | "other";
 
 /**
- * Why the last notes action did not apply. `inProgress`: a second "Synchronisieren" while the
- * first one still attaches the folder (a double click); the window passes over it.
+ * Why the last notes action did not apply. `syncedElsewhere`: the account's notes folder already
+ * syncs at another place on this device, where the person stops it first. `inProgress`: a second
+ * "Synchronisieren" while the first one still attaches the folder (a double click); the window
+ * passes over it.
  */
-export type NotesProblem = "serverAdmitsOldApps" | "folderNotUsable" | "inProgress" | "failed";
+export type NotesProblem =
+  "serverAdmitsOldApps" | "folderNotUsable" | "syncedElsewhere" | "inProgress" | "failed";
 
 /** The card that asks for the person's consent (ADR 0003, section 4, "The card"). */
 export interface NotesCard {

@@ -328,6 +328,8 @@ const de = {
     "Dein Server lässt noch Versionen von {app} zu, die Notizordner nicht kennen. Wer den Server betreibt, muss zuerst die Mindestversion anheben.",
   "notes.problem.folderNotUsable":
     "Der Notizordner lässt sich gerade nicht verwenden. Versuch es später noch einmal.",
+  "notes.problem.syncedElsewhere":
+    "Dein Notizordner wird auf diesem Gerät schon an einem anderen Ort synchronisiert. Wähle dort zuerst „{action}“, dann kannst du ihn hier synchronisieren.",
   "notes.problem.failed": "Das hat nicht geklappt. Versuch es noch einmal.",
   "notes.refusal.title": "Notizen können nicht synchronisiert werden",
   "notes.refusal.openToOthers":
@@ -1650,6 +1652,8 @@ const en: Dictionary = {
   "notes.problem.serverAdmitsOldApps":
     "Your server still admits versions of {app} that do not know notes folders. Whoever runs the server has to raise the minimum version first.",
   "notes.problem.folderNotUsable": "The notes folder cannot be used right now. Try again later.",
+  "notes.problem.syncedElsewhere":
+    "Your notes folder already syncs at another place on this device. Choose “{action}” there first, then you can sync it here.",
   "notes.problem.failed": "That did not work. Try again.",
   "notes.refusal.title": "Notes cannot be synced",
   "notes.refusal.openToOthers": "Other users of this computer may write to this folder:",
@@ -2921,6 +2925,8 @@ const el: Dictionary = {
     "Ο διακομιστής σου δέχεται ακόμη εκδόσεις του {app} που δεν γνωρίζουν φακέλους σημειώσεων. Όποιος διαχειρίζεται τον διακομιστή πρέπει πρώτα να αυξήσει την ελάχιστη έκδοση.",
   "notes.problem.folderNotUsable":
     "Ο φάκελος σημειώσεων δεν μπορεί να χρησιμοποιηθεί αυτή τη στιγμή. Δοκίμασε ξανά αργότερα.",
+  "notes.problem.syncedElsewhere":
+    "Ο φάκελος σημειώσεών σου συγχρονίζεται ήδη σε άλλη θέση σε αυτή τη συσκευή. Επίλεξε πρώτα εκεί «{action}» και μετά μπορείς να τον συγχρονίσεις εδώ.",
   "notes.problem.failed": "Αυτό δεν πέτυχε. Δοκίμασε ξανά.",
   "notes.refusal.title": "Οι σημειώσεις δεν μπορούν να συγχρονιστούν",
   "notes.refusal.openToOthers":
@@ -4222,6 +4228,8 @@ const es: Dictionary = {
     "Tu servidor todavía admite versiones de {app} que no conocen las carpetas de notas. Quien gestiona el servidor tiene que subir antes la versión mínima.",
   "notes.problem.folderNotUsable":
     "Ahora no se puede usar la carpeta de notas. Inténtalo de nuevo más tarde.",
+  "notes.problem.syncedElsewhere":
+    "Tu carpeta de notas ya se sincroniza en otro lugar de este dispositivo. Elige primero «{action}» allí y después podrás sincronizarla aquí.",
   "notes.problem.failed": "No ha funcionado. Inténtalo de nuevo.",
   "notes.refusal.title": "Las notas no se pueden sincronizar",
   "notes.refusal.openToOthers": "Otros usuarios de este equipo pueden escribir en esta carpeta:",
@@ -5597,6 +5605,8 @@ const fr: Dictionary = {
     "Ton serveur accepte encore des versions de {app} qui ne connaissent pas les dossiers de notes. La personne qui gère le serveur doit d’abord relever la version minimale.",
   "notes.problem.folderNotUsable":
     "Le dossier de notes est inutilisable pour le moment. Réessaie plus tard.",
+  "notes.problem.syncedElsewhere":
+    "Ton dossier de notes est déjà synchronisé à un autre endroit sur cet appareil. Choisis d’abord « {action} » là-bas, puis tu pourras le synchroniser ici.",
   "notes.problem.failed": "Cela n’a pas fonctionné. Réessaie.",
   "notes.refusal.title": "Les notes ne peuvent pas être synchronisées",
   "notes.refusal.openToOthers":
@@ -6984,6 +6994,8 @@ const it: Dictionary = {
     "Il tuo server ammette ancora versioni di {app} che non conoscono le cartelle delle note. Chi gestisce il server deve prima alzare la versione minima.",
   "notes.problem.folderNotUsable":
     "Al momento la cartella delle note non si può usare. Riprova più tardi.",
+  "notes.problem.syncedElsewhere":
+    "La tua cartella delle note è già sincronizzata in un altro punto di questo dispositivo. Scegli prima «{action}» lì, poi potrai sincronizzarla qui.",
   "notes.problem.failed": "Non ha funzionato. Riprova.",
   "notes.refusal.title": "Le note non si possono sincronizzare",
   "notes.refusal.openToOthers":
@@ -8360,6 +8372,8 @@ const ja: Dictionary = {
     "サーバーは、メモフォルダーに対応していない{app}のバージョンをまだ受け入れています。先にサーバーの管理者が最低バージョンを引き上げる必要があります。",
   "notes.problem.folderNotUsable":
     "メモフォルダーは現在使用できません。後でもう一度お試しください。",
+  "notes.problem.syncedElsewhere":
+    "メモフォルダーはこのデバイスの別の場所ですでに同期されています。先にそちらで「{action}」を選ぶと、ここで同期できます。",
   "notes.problem.failed": "うまくいきませんでした。もう一度お試しください。",
   "notes.refusal.title": "メモを同期できません",
   "notes.refusal.openToOthers":
@@ -9565,6 +9579,8 @@ const pl: Dictionary = {
     "Twój serwer wciąż dopuszcza wersje {app}, które nie znają folderów notatek. Osoba zarządzająca serwerem musi najpierw podnieść minimalną wersję.",
   "notes.problem.folderNotUsable":
     "Folderu notatek nie można teraz użyć. Spróbuj ponownie później.",
+  "notes.problem.syncedElsewhere":
+    "Twój folder notatek jest już synchronizowany w innym miejscu na tym urządzeniu. Najpierw wybierz tam „{action}”, potem możesz zsynchronizować go tutaj.",
   "notes.problem.failed": "Nie udało się. Spróbuj ponownie.",
   "notes.refusal.title": "Nie można synchronizować notatek",
   "notes.refusal.openToOthers": "Inni użytkownicy tego komputera mogą zapisywać w tym folderze:",
@@ -11041,6 +11057,8 @@ const pt: Dictionary = {
     "Seu servidor ainda aceita versões do {app} que não conhecem pastas de notas. Quem administra o servidor precisa primeiro aumentar a versão mínima.",
   "notes.problem.folderNotUsable":
     "A pasta de notas não pode ser usada agora. Tente de novo mais tarde.",
+  "notes.problem.syncedElsewhere":
+    "Sua pasta de notas já é sincronizada em outro lugar neste dispositivo. Escolha primeiro “{action}” lá e depois você poderá sincronizá-la aqui.",
   "notes.problem.failed": "Não deu certo. Tente de novo.",
   "notes.refusal.title": "As notas não podem ser sincronizadas",
   "notes.refusal.openToOthers": "Outros usuários deste computador podem gravar nesta pasta:",
@@ -12433,6 +12451,8 @@ const ru: Dictionary = {
   "notes.problem.serverAdmitsOldApps":
     "Твой сервер всё ещё допускает версии {app}, которые не знают папок заметок. Тот, кто управляет сервером, должен сначала поднять минимальную версию.",
   "notes.problem.folderNotUsable": "Папку заметок сейчас нельзя использовать. Попробуй позже.",
+  "notes.problem.syncedElsewhere":
+    "Твоя папка заметок уже синхронизируется в другом месте на этом устройстве. Сначала выбери там «{action}», потом сможешь синхронизировать её здесь.",
   "notes.problem.failed": "Не получилось. Попробуй ещё раз.",
   "notes.refusal.title": "Заметки нельзя синхронизировать",
   "notes.refusal.openToOthers":
@@ -13892,6 +13912,8 @@ const tr: Dictionary = {
   "notes.problem.serverAdmitsOldApps":
     "Sunucun hâlâ not klasörlerini tanımayan {app} sürümlerine izin veriyor. Sunucuyu yöneten kişinin önce en düşük sürümü yükseltmesi gerekiyor.",
   "notes.problem.folderNotUsable": "Not klasörü şu anda kullanılamıyor. Daha sonra yeniden dene.",
+  "notes.problem.syncedElsewhere":
+    "Not klasörün bu cihazda zaten başka bir yerde eşitleniyor. Önce orada “{action}” seçeneğini seç, sonra burada eşitleyebilirsin.",
   "notes.problem.failed": "Bu olmadı. Yeniden dene.",
   "notes.refusal.title": "Notlar eşitlenemiyor",
   "notes.refusal.openToOthers": "Bu bilgisayarın diğer kullanıcıları bu klasöre yazabiliyor:",
@@ -15123,6 +15145,8 @@ const zh: Dictionary = {
   "notes.problem.serverAdmitsOldApps":
     "你的服务器仍允许不支持笔记文件夹的 {app} 版本。服务器管理员需要先提高最低版本。",
   "notes.problem.folderNotUsable": "笔记文件夹暂时无法使用。请稍后再试。",
+  "notes.problem.syncedElsewhere":
+    "你的笔记文件夹已在此设备的另一个位置同步。请先在那里选择“{action}”，然后即可在这里同步。",
   "notes.problem.failed": "操作未成功。请再试一次。",
   "notes.refusal.title": "无法同步笔记",
   "notes.refusal.openToOthers": "这台电脑的其他用户可以写入此文件夹：",

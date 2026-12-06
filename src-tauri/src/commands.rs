@@ -1565,12 +1565,14 @@ pub async fn open_folder(
 
 /// "Edit ignore list": opens the folder's ignore file in the person's text editor, made with
 /// the defaults when it is missing ([`crate::ignore_list`]). Only the folder is named; the path
-/// is always the one file at its root.
+/// is always the one file at its root. The engine names the place and refuses the notes root,
+/// so nothing is ever written into Hangar's folder; the window does not offer it there either.
 #[tauri::command]
 pub async fn edit_ignore_file(shell: State<'_, Shell>, folder_id: String) -> Answer<()> {
-    let snapshot = window_snapshot(&shell).await?;
-    let root = folder_path(&snapshot, Some(&folder_id))
-        .ok_or_else(|| CommandError::invalid("unknown folder"))?;
+    let root = shell
+        .engine(move |core| core.ignore_file_root(&folder_id))
+        .await
+        .map(std::path::PathBuf::from)?;
     blocking(move || {
         let file = crate::ignore_list::prepare(&root)?;
         crate::platform::open_text_file(&file, crate::ignore_list::recheck)?;
@@ -3323,9 +3325,10 @@ pub struct NotesViewOut {
     /// The folder ID of the notes folder this device syncs, whose "move folder" the window
     /// leaves out.
     notes_folder_id: Option<String>,
-    /// Why the last action did not apply: `serverAdmitsOldApps`, `folderNotUsable`, `inProgress`
-    /// (a second "Synchronisieren" while the first still attaches; the window passes over it)
-    /// or `failed`.
+    /// Why the last action did not apply: `serverAdmitsOldApps`, `folderNotUsable`,
+    /// `syncedElsewhere` (the account's notes folder syncs at another place on this device),
+    /// `inProgress` (a second "Synchronisieren" while the first still attaches; the window passes
+    /// over it) or `failed`.
     problem: Option<&'static str>,
 }
 
@@ -3394,6 +3397,7 @@ fn notes_problem(error: &hangar_drive_local::notes::NotesError) -> &'static str 
         | NotesError::Refused(hangar_drive_local::consent::Refused::FolderNotOk) => {
             "folderNotUsable"
         }
+        NotesError::Attach(AttachError::SyncedElsewhere) => "syncedElsewhere",
         NotesError::InProgress => "inProgress",
         _ => "failed",
     }
@@ -4115,6 +4119,23 @@ pub const COMMAND_NAMES: &[&str] = &[
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_notes_folder_synced_elsewhere_is_its_own_problem() {
+        use hangar_drive_local::notes::{AttachError, NotesError};
+        assert_eq!(
+            notes_problem(&NotesError::Attach(AttachError::SyncedElsewhere)),
+            "syncedElsewhere"
+        );
+        assert_eq!(
+            notes_problem(&NotesError::Attach(AttachError::FolderNotUsable)),
+            "folderNotUsable"
+        );
+        assert_eq!(
+            notes_problem(&NotesError::Attach(AttachError::Engine("x".into()))),
+            "failed"
+        );
+    }
 
     #[test]
     fn reading_the_settings_leaves_them_unlocked() {

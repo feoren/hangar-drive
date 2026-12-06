@@ -30,6 +30,7 @@ import {
   type MessageKey,
   type Translate,
 } from "../i18n";
+import { useNotes } from "../notes/NotesContext";
 import { usePreparations } from "../ui/appContext";
 import { useBackend, useIntents } from "../ui/backendContext";
 import {
@@ -378,6 +379,15 @@ export function offersStopWhileHeld(folder: Folder): boolean {
   return folder.status.kind === "stopped" && folder.status.reason === "secondNotesFolder";
 }
 
+/**
+ * Whether the row menu offers "Ignorier-Liste bearbeiten": not for the notes folder this device
+ * syncs at Hangar's notes path, where the file would land in Hangar's folder (the shell refuses
+ * it as well).
+ */
+export function offersIgnoreFile(folder: Folder, notesFolderId: FolderId | null): boolean {
+  return folder.id !== notesFolderId;
+}
+
 /** Whether the row's status names the skipped entries, because files are held back. */
 export function heldInStatus(folder: Folder): boolean {
   return folder.status.kind === "upToDate" && folder.heldCount > 0;
@@ -678,6 +688,7 @@ function FolderRowView({
     setMenuOpen(next);
   };
   const main = useRef<HTMLButtonElement>(null);
+  const notesFolderId = useNotes()?.view?.notesFolderId ?? null;
   const status = folderStatusText(folder, t, language, alert);
   const shortStatus = folderShortStatusText(folder, t, language, alert);
   const size = folderContentText(folder, language, t);
@@ -830,17 +841,21 @@ function FolderRowView({
               },
             ]
           : []),
-        {
-          id: "ignoreFile",
-          label: t("folder.menu.ignoreFile"),
-          onSelect: () => {
-            setIgnoreHint(false);
-            void action.run(async () => {
-              await backend.editIgnoreFile(folder.id);
-              setIgnoreHint(true);
-            });
-          },
-        },
+        ...(offersIgnoreFile(folder, notesFolderId)
+          ? [
+              {
+                id: "ignoreFile",
+                label: t("folder.menu.ignoreFile"),
+                onSelect: () => {
+                  setIgnoreHint(false);
+                  void action.run(async () => {
+                    await backend.editIgnoreFile(folder.id);
+                    setIgnoreHint(true);
+                  });
+                },
+              },
+            ]
+          : []),
         stop,
         {
           id: "delete",

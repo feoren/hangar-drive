@@ -181,6 +181,15 @@ describe("the notes card (ADR 0003, section 4)", () => {
     );
   });
 
+  it("says to stop the notes folder at its other place first", async () => {
+    await showCard("notesSyncedElsewhere");
+    await advance(CARD_ARM_MS);
+    await click(cardButton("Synchronisieren"));
+    expect(card()?.textContent).toContain(
+      "Dein Notizordner wird auf diesem Gerät schon an einem anderen Ort synchronisiert. Wähle dort zuerst „Auf diesem Gerät nicht mehr synchronisieren“",
+    );
+  });
+
   it("passes over the second 'Synchronisieren' of a double click without a word", async () => {
     class Busy extends MockBackend {
       override async notesGrant(): Promise<NotesView> {
@@ -296,6 +305,23 @@ describe("the notes folder gone from its place", () => {
 });
 
 describe("the notes folders in the folder list", () => {
+  it("offers no ignore list for the notes folder, but for any other folder", async () => {
+    await renderApp("notesFolder");
+    const rows = all('[aria-label="Aktionen für „Notizen“"]');
+    const first = rows[0];
+    if (!first) throw new Error("no notes folder");
+    await click(first);
+    const items = all('[role="menuitem"]').map((item) => item.textContent);
+    expect(items).toContain("Auf diesem Gerät nicht mehr synchronisieren");
+    expect(items).not.toContain("Ignorier-Liste bearbeiten");
+    cleanup();
+    await renderApp("notesFolder");
+    await click("Aktionen für „Hangar Drive“");
+    expect(all('[role="menuitem"]').map((item) => item.textContent)).toContain(
+      "Ignorier-Liste bearbeiten",
+    );
+  });
+
   it("offers to stop a second notes folder on this device", async () => {
     const { mock } = await renderApp("notesFolder");
     const rows = all('[aria-label="Aktionen für „Notizen“"]');

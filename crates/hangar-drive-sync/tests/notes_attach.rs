@@ -678,3 +678,93 @@ fn notes_swapped_for_another_folder_around_the_open_never_becomes_the_root() {
     assert_eq!(engine.notes_root_id(), None);
     assert!(engine.snapshot().folders.is_empty());
 }
+
+// ------------------------------------------------------------------------------------------
+// O1: the account's notes folder synced at a place of the person's choice before the consent
+// ------------------------------------------------------------------------------------------
+
+/// A scope of Hangar Note's layout.
+const SCOPE: &str = "3f2a9c0e5b7d41e8a6c4f0b2d9e1a7c3";
+
+/// Rounds past the settle time of new files and the delay of deletions, until nothing moves.
+fn settle(rig: &Rig, engine: &mut EngineCore) {
+    for _ in 0..6 {
+        rig.clock.advance(60_000);
+        engine.tick();
+    }
+}
+
+/// The account's notes folder may sync at a place the person picked (ADR 0003, section 6). A
+/// "Synchronisieren" on the card afterwards must never carry the stored state of that place over
+/// to Hangar's notes path: the files only there would look deleted at the new place and the
+/// deletions would go out to every device. The attach is refused while the folder syncs at the
+/// other place, and the file is still on the server afterwards: a fresh join at a third place
+/// downloads it.
+#[test]
+fn consent_after_a_free_place_never_deletes_what_is_only_there() {
+    let rig = Rig::new("attach-free-place");
+    rig.make_notes_folder();
+    let mut engine = rig.account();
+    rig.set_minimum(Some(GATE));
+    // The account gets its notes folder; this device lets go of it at Hangar's path again.
+    let id = engine.attach_notes_folder().expect("created");
+    engine.detach_notes_folder().expect("detached");
+
+    // A note of the profile's layout: `<scope>/<name>.md`.
+    let free = rig.dir.join("free-place");
+    std::fs::create_dir_all(free.join(SCOPE)).unwrap();
+    std::fs::write(free.join(SCOPE).join("note.md"), b"only at the free place").unwrap();
+    engine
+        .add_account_folder(&id, free.to_str().unwrap())
+        .expect("joined at a free place");
+    settle(&rig, &mut engine);
+    assert_eq!(engine.snapshot().folders[0].file_count, Some(1), "uploaded");
+
+    // Refused while the free place syncs it: the person stops it there first.
+    let error = engine.attach_notes_folder().unwrap_err();
+    assert!(
+        matches!(error, SyncError::NotesFolderSyncedElsewhere),
+        "{error:?}"
+    );
+    assert_eq!(engine.notes_root_id(), None, "no notes root");
+    assert_eq!(engine.snapshot().folders.len(), 1);
+    assert_eq!(engine.snapshot().folders[0].path, free.to_str().unwrap());
+    settle(&rig, &mut engine);
+    assert!(free.join(SCOPE).join("note.md").is_file());
+
+    // A fresh join elsewhere shows what the server holds.
+    engine.stop_folder(&id).expect("stopped at the free place");
+    let check = rig.dir.join("check-place");
+    std::fs::create_dir_all(&check).unwrap();
+    engine
+        .add_account_folder(&id, check.to_str().unwrap())
+        .expect("joined to look");
+    settle(&rig, &mut engine);
+    assert!(
+        check.join(SCOPE).join("note.md").is_file(),
+        "the file of the free place was deleted on the server"
+    );
+}
+
+/// O3 of the security review: "Edit ignore list" never names the notes root, or the app would
+/// write `.hangarignore` into Hangar's folder; any other folder still gets its place.
+#[test]
+fn the_ignore_list_is_never_edited_in_the_notes_root() {
+    let rig = Rig::new("attach-ignore-file");
+    rig.make_notes_folder();
+    let mut engine = rig.account();
+    rig.set_minimum(Some(GATE));
+    let id = engine.attach_notes_folder().expect("attached");
+    let error = engine.ignore_file_root(&id).unwrap_err();
+    assert!(matches!(error, SyncError::Invalid(_)), "{error:?}");
+
+    let docs = rig.dir.join("docs");
+    std::fs::create_dir_all(&docs).unwrap();
+    let other = engine
+        .add_folder(docs.to_str().unwrap(), "Docs")
+        .expect("added");
+    assert_eq!(
+        engine.ignore_file_root(&other).expect("a plain folder"),
+        docs.to_str().unwrap()
+    );
+}

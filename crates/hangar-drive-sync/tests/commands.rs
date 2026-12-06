@@ -164,6 +164,29 @@ fn two_devices(world: &World) -> (EngineCore, EngineCore, String) {
     (a, b, folder)
 }
 
+// A folder this device syncs already is never joined a second time at another place: the stored
+// state of its place would be taken over at the new one, where every file only at the old place
+// would look deleted and the deletions would reach every device. The window offers no such join,
+// but a list it shows may be older than the folder's join.
+#[test]
+fn a_folder_synced_here_is_never_joined_at_another_place() {
+    let world = World::new();
+    let (mut a, mut b, folder) = two_devices(&world);
+    assert!(b.check_join(&folder).is_err());
+    assert!(b.add_account_folder(&folder, "mem:/b/Other").is_err());
+    let snap = b.snapshot();
+    assert_eq!(snap.folders.len(), 1);
+    assert_eq!(snap.folders[0].path, "mem:/b/Docs");
+    world.settle(&mut [&mut a, &mut b]);
+    assert_eq!(
+        world
+            .disk("mem:/a/Docs")
+            .read_all(&p(&["plan.txt"]))
+            .unwrap(),
+        b"v1"
+    );
+}
+
 // N2: "No, these are not my devices" right after the join disconnects for real: no secret of
 // the stranger's account stays, nothing is synced, and the device no longer reaches the server.
 // It stays in that account's log until a device there removes it.

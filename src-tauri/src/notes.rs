@@ -323,6 +323,7 @@ impl NotesBackend for EngineBackend {
             Ok(Ok(id)) => Ok(id),
             Ok(Err(SyncError::ServerMinimumTooLow)) => Err(AttachError::ServerAdmitsOldApps),
             Ok(Err(SyncError::ServerMinimumUnknown)) => Err(AttachError::MinimumUnknown),
+            Ok(Err(SyncError::NotesFolderSyncedElsewhere)) => Err(AttachError::SyncedElsewhere),
             Ok(Err(SyncError::Invalid(_))) => Err(AttachError::FolderNotUsable),
             Ok(Err(error)) | Err(error) => Err(AttachError::Engine(error.to_string())),
         }

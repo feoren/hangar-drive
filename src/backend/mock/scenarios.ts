@@ -151,6 +151,10 @@ export const SCENARIOS = [
   { id: "notesCard", label: "Hangar Note asks to sync the notes (card)" },
   { id: "notesCardJoin", label: "Notes card, the account has the notes folder already" },
   { id: "notesServerOld", label: "Notes card, the server still admits old apps" },
+  {
+    id: "notesSyncedElsewhere",
+    label: "Notes card, the account's notes folder syncs at another place here",
+  },
   { id: "notesOffered", label: "Hangar's notes folder found, nobody asked yet" },
   { id: "notesHangarTooOld", label: "Hangar's notes folder found, Hangar too old" },
   { id: "notesRefusedOpen", label: "Notes folder refused: others may write (Linux)" },
@@ -839,6 +843,17 @@ export function scenarioState(id: ScenarioId, now: Millis): MockState {
         consent: "requested",
         folder: "ok",
         grantProblem: "serverAdmitsOldApps",
+      };
+      break;
+    case "notesSyncedElsewhere":
+      // The account's notes folder syncs at a place the person picked on this device: the
+      // card is refused until it is stopped there (ADR 0003, section 6).
+      state.notes = {
+        ...noNotes(),
+        consent: "requested",
+        folder: "ok",
+        joinsExisting: true,
+        grantProblem: "syncedElsewhere",
       };
       break;
     case "notesOffered":

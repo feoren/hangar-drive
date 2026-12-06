@@ -79,6 +79,7 @@ describe("the input rules of the notes card (ADR 0003, section 4)", () => {
     expect(shownProblem("failed")).toBe("failed");
     expect(shownProblem("serverAdmitsOldApps")).toBe("serverAdmitsOldApps");
     expect(shownProblem("folderNotUsable")).toBe("folderNotUsable");
+    expect(shownProblem("syncedElsewhere")).toBe("syncedElsewhere");
     expect(shownProblem(null)).toBeNull();
   });
 });

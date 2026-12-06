@@ -39,6 +39,8 @@ export function problemText(problem: NotesProblem, t: Translate): string {
       return t("notes.problem.serverAdmitsOldApps", { app: t("app.name") });
     case "folderNotUsable":
       return t("notes.problem.folderNotUsable");
+    case "syncedElsewhere":
+      return t("notes.problem.syncedElsewhere", { action: t("folder.menu.stop") });
     case "inProgress":
     case "failed":
       return t("notes.problem.failed");

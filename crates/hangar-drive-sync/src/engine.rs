@@ -2377,7 +2377,9 @@ impl EngineCore {
             .map(|a| {
                 a.folders()
                     .into_iter()
-                    .filter(|f| !self.folders.contains_key(&f.folder))
+                    // A folder of this device that did not open at start shows as its row, and
+                    // is not offered to join ([`Self::joinable_folder`] refuses it).
+                    .filter(|f| !self.listed_here(f.folder))
                     .map(|f| RemoteFolder {
                         id: hex_id(&f.folder),
                         name: f.name,
@@ -3970,6 +3972,10 @@ impl EngineCore {
         self.joinable_folder(folder).map(drop)
     }
 
+    /// Refused as well for a folder this device syncs already, also one that did not open at
+    /// start: its stored state belongs to its place, and taken over at another one every file
+    /// only at the old place would look deleted. The window offers no such join, but a list it
+    /// shows may be older than the folder's join.
     fn joinable_folder(&self, folder: &str) -> Result<FolderId, SyncError> {
         let id = parse_folder(folder)?;
         if self.persisted.notes_root == Some(id) {
@@ -3977,7 +3983,20 @@ impl EngineCore {
                 "the notes folder is joined only at the notes path",
             ));
         }
+        if self.listed_here(id) {
+            return Err(SyncError::Invalid(
+                "the folder already syncs on this device",
+            ));
+        }
         Ok(id)
+    }
+
+    /// Whether this device lists `id` as one of its folders: opened, not opened at start, or
+    /// in the stored list.
+    fn listed_here(&self, id: FolderId) -> bool {
+        self.persisted.folders.iter().any(|(f, _)| *f == id)
+            || self.folders.contains_key(&id)
+            || self.unopened.contains_key(&id)
     }
 
     fn attach(&mut self, id: FolderId, path: &str) -> Result<(), SyncError> {
@@ -4443,9 +4462,16 @@ impl EngineCore {
         f.sync.write_marker(&*f.fs)
     }
 
-    /// The path of a synced folder (`editIgnoreFile`). "Download again" takes
-    /// [`Self::redownload_path`] instead, which refuses first.
-    pub fn folder_path(&self, folder: &str) -> Result<String, SyncError> {
+    /// The place whose ignore file the app opens (`editIgnoreFile`): the path of a synced
+    /// folder. Refused for the notes root: the app would make `.hangarignore` there, a file in
+    /// Hangar's folder that Drive never writes (ADR 0003, section 5), and the profile's layout
+    /// leaves it out anyway.
+    pub fn ignore_file_root(&self, folder: &str) -> Result<String, SyncError> {
+        if self.persisted.notes_root == Some(parse_folder(folder)?) {
+            return Err(SyncError::Invalid(
+                "the notes folder has no ignore list of its own",
+            ));
+        }
         Ok(self.folder(folder)?.path.clone())
     }
 

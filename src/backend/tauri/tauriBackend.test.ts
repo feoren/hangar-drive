@@ -931,8 +931,14 @@ describe("tauri backend after the security review (L2, M2)", () => {
       refusal: { kind: "somethingNew", level: null },
       problem: "somethingNew",
     };
-    const { backend } = backendWith({ get_notes: refused, notes_grant: later });
+    const elsewhere = { ...refused, refusal: null, problem: "syncedElsewhere" };
+    const { backend } = backendWith({
+      get_notes: refused,
+      notes_grant: later,
+      notes_enable: elsewhere,
+    });
     await expect(backend.getNotes()).resolves.toEqual(refused);
+    await expect(backend.notesEnable()).resolves.toEqual(elsewhere);
     await expect(backend.notesGrant()).resolves.toMatchObject({
       refusal: { kind: "other", level: null },
       problem: "failed",

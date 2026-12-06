@@ -79,6 +79,10 @@ pub enum AttachError {
     /// The folder is not usable any more.
     #[error("the notes folder is not usable")]
     FolderNotUsable,
+    /// The account's notes folder already syncs on this device at a place the person picked;
+    /// it is stopped there first, or its files only there would look deleted at the notes path.
+    #[error("the notes folder already syncs at another place on this device")]
+    SyncedElsewhere,
     /// The engine refused or failed; text without a path.
     #[error("{0}")]
     Engine(String),

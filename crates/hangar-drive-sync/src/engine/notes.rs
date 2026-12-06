@@ -176,13 +176,18 @@ impl EngineCore {
     /// [`FIRST_FOLDER_PROFILE_VERSION`]: builds before it stop their whole sync on a folder list
     /// they do not know (owner's decision of 2026-12-06); [`SyncError::ServerMinimumTooLow`]
     /// otherwise, and when the server does not say. Joining an existing folder changes nothing
-    /// for old apps and needs no gate.
+    /// for old apps and needs no gate, but is refused with
+    /// [`SyncError::NotesFolderSyncedElsewhere`] while this device syncs the folder at a place
+    /// the person picked.
     pub fn attach_notes_folder(&mut self) -> Result<String, SyncError> {
         let first = match self.notes_check() {
             NotesRoot::Ok(folder) => folder,
             _ => return Err(SyncError::Invalid("the notes folder is not usable")),
         };
         let existing = self.notes_folder();
+        if let Some(id) = existing {
+            self.refuse_synced_elsewhere(id)?;
+        }
         let id = match existing {
             Some(id) => id,
             None => self.create_notes_folder()?,
@@ -222,6 +227,20 @@ impl EngineCore {
             return Err(error);
         }
         Ok(hex_id(&id))
+    }
+
+    /// Refuses the account's notes folder while this device syncs it at a place the person
+    /// picked (ADR 0003, section 6). Its stored state belongs to that place: taken over at the
+    /// notes path, every file only there would look deleted and the deletions would reach every
+    /// device. Neither is the state dropped here to join afresh, which would end the sync at the
+    /// other place without being asked; the person stops it there first (the folder menu's stop
+    /// on this device) and then agrees again. The notes root itself (the folder at the notes
+    /// path already) is not refused.
+    fn refuse_synced_elsewhere(&self, id: FolderId) -> Result<(), SyncError> {
+        if self.listed_here(id) && self.persisted.notes_root != Some(id) {
+            return Err(SyncError::NotesFolderSyncedElsewhere);
+        }
+        Ok(())
     }
 
     fn create_notes_folder(&mut self) -> Result<FolderId, SyncError> {

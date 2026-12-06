@@ -632,7 +632,7 @@ function knownOr<const T extends string>(options: readonly T[], fallback: T): De
 }
 
 const notesProblem: Decoder<NotesProblem> = knownOr(
-  ["serverAdmitsOldApps", "folderNotUsable", "inProgress", "failed"],
+  ["serverAdmitsOldApps", "folderNotUsable", "syncedElsewhere", "inProgress", "failed"],
   "failed",
 );
 

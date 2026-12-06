@@ -90,6 +90,12 @@ pub enum SyncError {
     /// not known whether the notes folder may be created.
     #[error("the server's minimum app version could not be read")]
     ServerMinimumUnknown,
+    /// The account's notes folder already syncs on this device at a place the person picked
+    /// (ADR 0003, section 6), so it is not attached at Hangar's notes path: the stored state of
+    /// that place would make every file only there look deleted at the new one. The person stops
+    /// it at the other place first.
+    #[error("the notes folder already syncs at another place on this device")]
+    NotesFolderSyncedElsewhere,
     /// The engine thread is gone.
     #[error("the sync engine stopped")]
     Stopped,
