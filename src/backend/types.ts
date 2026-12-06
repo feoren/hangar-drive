@@ -359,6 +359,20 @@ export type Warning =
       readonly id: string;
       readonly folders: readonly string[];
     }
+  /**
+   * Scopes of Hangar Note's notes folder whose lock another program (Hangar, Hangar Note) held
+   * for about 10 minutes without a break (ADR 0003, section 7): their changes wait, the folder's
+   * other scopes sync. `scopes` holds `general` or a project's 32 hex digits, a key with no
+   * readable name, so the window only counts project scopes and never shows the key. Cannot be
+   * dismissed; it goes by itself once the locks are free.
+   */
+  | {
+      readonly kind: "scopeLocked";
+      readonly id: string;
+      readonly folderId: FolderId;
+      readonly folderName: string;
+      readonly scopes: readonly string[];
+    }
   | {
       readonly kind: "suspect";
       readonly id: string;

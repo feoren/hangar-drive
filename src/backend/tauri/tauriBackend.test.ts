@@ -278,6 +278,36 @@ describe("tauri backend", () => {
     }
   });
 
+  // Locked notes scopes: the shape the engine writes (serde tag "kind", camelCase); a wrong shape
+  // is refused instead of showing a banner without its scopes.
+  it("decodes locked notes scopes", async () => {
+    const state = await new MockBackend({ scenario: "scopeLocked" }).getSnapshot();
+    const bridge = backendWith({ get_snapshot: JSON.parse(JSON.stringify(state)) });
+    await expect(bridge.backend.getSnapshot()).resolves.toEqual(state);
+    const snapshot = await new MockBackend({ scenario: "upToDate" }).getSnapshot();
+    const warning = {
+      kind: "scopeLocked",
+      id: "scopeLocked-00ff",
+      folderId: "00ff",
+      folderName: "Notes",
+      scopes: ["general", "3f2a9c41d07e4b6a8e15c2d9f0a7b364"],
+    };
+    const decoded = await backendWith({
+      get_snapshot: { ...snapshot, warnings: [warning] },
+    }).backend.getSnapshot();
+    expect(decoded.warnings).toEqual([warning]);
+    for (const wrong of [
+      { ...warning, scopes: "general" },
+      { ...warning, scopes: [1] },
+      { ...warning, folderId: 7 },
+      { kind: "scopeLocked", id: warning.id, folderId: warning.folderId, scopes: warning.scopes },
+    ]) {
+      await expect(
+        backendWith({ get_snapshot: { ...snapshot, warnings: [wrong] } }).backend.getSnapshot(),
+      ).rejects.toMatchObject({ code: "badResponse" });
+    }
+  });
+
   // A newer engine may add a banner this window does not know: the snapshot still arrives
   // (instead of an empty window), without that banner. A known kind of the wrong shape, an item
   // without a kind and a wrong list still fail.

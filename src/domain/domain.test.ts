@@ -5,6 +5,7 @@ import type { Snapshot, Warning } from "../backend/types";
 import { looksLikeRecoveryCode, normalizeCode, spellOut, splitGroups } from "./codes";
 import {
   anyAttention,
+  lockedScopes,
   needsAttention,
   SERVER_SILENT_PROBLEM_MS,
   shownWarnings,
@@ -186,6 +187,38 @@ describe("warnings", () => {
       "conflicts",
     ]);
     expect(shownWarnings(snapshot([{ ...update, folders: [] }]), NOW)).toEqual([]);
+  });
+
+  // A notes scope held by Hangar or Hangar Note for about 10 minutes is the problem state of
+  // ADR 0003, section 7: it needs the person's eye, behind the update banners and before storage.
+  it("ranks locked notes scopes as needing the person", () => {
+    const locked: Warning = {
+      kind: "scopeLocked",
+      id: "scopeLocked-f",
+      folderId: "f",
+      folderName: "Notizen",
+      scopes: ["general"],
+    };
+    const update: Warning = { kind: "foldersNeedUpdate", id: "u", folders: ["Fotos"] };
+    const quota: Warning = { kind: "quota", id: "q" };
+    expect(needsAttention(locked)).toBe(true);
+    expect(tone(locked)).toBe("attention");
+    expect(anyAttention(snapshot([locked]), NOW)).toBe(true);
+    expect(
+      shownWarnings(snapshot([conflicts, quota, locked, update]), NOW).map((w) => w.kind),
+    ).toEqual(["foldersNeedUpdate", "scopeLocked", "quota", "conflicts"]);
+    expect(shownWarnings(snapshot([{ ...locked, scopes: [] }]), NOW)).toEqual([]);
+  });
+
+  // A project scope is a hash with no readable name: the banner counts project scopes and never
+  // shows one.
+  it("splits locked scopes into the General area and a count of projects", () => {
+    const a = "3f2a9c41d07e4b6a8e15c2d9f0a7b364";
+    const b = "a81c5e02f94d4c7b9b3e6d10c8f25a7e";
+    expect(lockedScopes(["general"])).toEqual({ general: true, projects: 0 });
+    expect(lockedScopes([a])).toEqual({ general: false, projects: 1 });
+    expect(lockedScopes([b, "general", a, a])).toEqual({ general: true, projects: 2 });
+    expect(lockedScopes([])).toEqual({ general: false, projects: 0 });
   });
 
   it("drops banners whose count fell to zero", () => {

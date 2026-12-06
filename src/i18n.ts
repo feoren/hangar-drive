@@ -301,6 +301,18 @@ const de = {
     "Diesen Ordner kann erst eine neuere Version von {app} öffnen. Auf diesem Gerät ist er angehalten, bis du {app} aktualisierst. Alle anderen Ordner synchronisieren weiter.",
   "needUpdate.bodyMany":
     "Diese Ordner kann erst eine neuere Version von {app} öffnen. Auf diesem Gerät sind sie angehalten, bis du {app} aktualisierst. Alle anderen Ordner synchronisieren weiter.",
+  "scopeLocked.title": "Notizen in „{folder}“ warten",
+  "scopeLocked.general": "Hangar oder Hangar Note sperrt die allgemeinen Notizen schon länger.",
+  "scopeLocked.projects.one":
+    "Hangar oder Hangar Note sperrt die Notizen von {count} Projekt schon länger.",
+  "scopeLocked.projects.other":
+    "Hangar oder Hangar Note sperrt die Notizen von {count} Projekten schon länger.",
+  "scopeLocked.generalAndProjects.one":
+    "Hangar oder Hangar Note sperrt die allgemeinen Notizen und die von {count} Projekt schon länger.",
+  "scopeLocked.generalAndProjects.other":
+    "Hangar oder Hangar Note sperrt die allgemeinen Notizen und die von {count} Projekten schon länger.",
+  "scopeLocked.body":
+    "Änderungen daran warten, bis die Sperre endet. Alles andere synchronisiert weiter.",
   "recover.restart": "Von vorn beginnen",
   "recover.cleanup.changed":
     "Die Geräte deines Kontos haben sich gerade geändert. Prüfe die Liste noch einmal.",
@@ -1573,6 +1585,17 @@ const en: Dictionary = {
     "Only a newer version of {app} can open this folder. On this device it is on hold until you update {app}. All other folders keep syncing.",
   "needUpdate.bodyMany":
     "Only a newer version of {app} can open these folders. On this device they are on hold until you update {app}. All other folders keep syncing.",
+  "scopeLocked.title": "Notes in “{folder}” are waiting",
+  "scopeLocked.general": "Hangar or Hangar Note has kept the general notes locked for a while.",
+  "scopeLocked.projects.one":
+    "Hangar or Hangar Note has kept the notes of {count} project locked for a while.",
+  "scopeLocked.projects.other":
+    "Hangar or Hangar Note has kept the notes of {count} projects locked for a while.",
+  "scopeLocked.generalAndProjects.one":
+    "Hangar or Hangar Note has kept the general notes and those of {count} project locked for a while.",
+  "scopeLocked.generalAndProjects.other":
+    "Hangar or Hangar Note has kept the general notes and those of {count} projects locked for a while.",
+  "scopeLocked.body": "Changes to them wait until the lock ends. Everything else keeps syncing.",
   "recover.restart": "Start again",
   "recover.cleanup.changed": "The devices of your account just changed. Check the list again.",
   "recover.newCode": "The old code is used up now. Here is your new one.",
@@ -2793,6 +2816,19 @@ const el: Dictionary = {
     "Αυτόν τον φάκελο μπορεί να τον ανοίξει μόνο μια νεότερη έκδοση του {app}. Σε αυτή τη συσκευή έχει σταματήσει μέχρι να ενημερώσεις το {app}. Όλοι οι άλλοι φάκελοι συνεχίζουν τον συγχρονισμό.",
   "needUpdate.bodyMany":
     "Αυτούς τους φακέλους μπορεί να τους ανοίξει μόνο μια νεότερη έκδοση του {app}. Σε αυτή τη συσκευή έχουν σταματήσει μέχρι να ενημερώσεις το {app}. Όλοι οι άλλοι φάκελοι συνεχίζουν τον συγχρονισμό.",
+  "scopeLocked.title": "Σημειώσεις στο «{folder}» περιμένουν",
+  "scopeLocked.general":
+    "Το Hangar ή το Hangar Note κρατά εδώ και ώρα δεσμευμένες τις γενικές σημειώσεις.",
+  "scopeLocked.projects.one":
+    "Το Hangar ή το Hangar Note κρατά εδώ και ώρα δεσμευμένες τις σημειώσεις {count} έργου.",
+  "scopeLocked.projects.other":
+    "Το Hangar ή το Hangar Note κρατά εδώ και ώρα δεσμευμένες τις σημειώσεις {count} έργων.",
+  "scopeLocked.generalAndProjects.one":
+    "Το Hangar ή το Hangar Note κρατά εδώ και ώρα δεσμευμένες τις γενικές σημειώσεις και αυτές {count} έργου.",
+  "scopeLocked.generalAndProjects.other":
+    "Το Hangar ή το Hangar Note κρατά εδώ και ώρα δεσμευμένες τις γενικές σημειώσεις και αυτές {count} έργων.",
+  "scopeLocked.body":
+    "Οι αλλαγές σε αυτές περιμένουν μέχρι η εφαρμογή να τις αποδεσμεύσει. Όλα τα υπόλοιπα συνεχίζουν τον συγχρονισμό.",
   "recover.restart": "Νέα έναρξη",
   "recover.cleanup.changed": "Οι συσκευές του λογαριασμού σου μόλις άλλαξαν. Έλεγξε ξανά τη λίστα.",
   "recover.newCode": "Ο παλιός κωδικός χρησιμοποιήθηκε. Ορίστε ο νέος σου κωδικός.",
@@ -4038,6 +4074,22 @@ const es: Dictionary = {
     "Solo una versión más nueva de {app} puede abrir esta carpeta. En este dispositivo está detenida hasta que actualices {app}. Las demás carpetas siguen sincronizando.",
   "needUpdate.bodyMany":
     "Solo una versión más nueva de {app} puede abrir estas carpetas. En este dispositivo están detenidas hasta que actualices {app}. Las demás carpetas siguen sincronizando.",
+  "scopeLocked.title": "Las notas de «{folder}» esperan",
+  "scopeLocked.general": "Hangar o Hangar Note lleva un rato reteniendo las notas generales.",
+  "scopeLocked.projects.one":
+    "Hangar o Hangar Note lleva un rato reteniendo las notas de {count} proyecto.",
+  "scopeLocked.projects.many":
+    "Hangar o Hangar Note lleva un rato reteniendo las notas de {count} de proyectos.",
+  "scopeLocked.projects.other":
+    "Hangar o Hangar Note lleva un rato reteniendo las notas de {count} proyectos.",
+  "scopeLocked.generalAndProjects.one":
+    "Hangar o Hangar Note lleva un rato reteniendo las notas generales y las de {count} proyecto.",
+  "scopeLocked.generalAndProjects.many":
+    "Hangar o Hangar Note lleva un rato reteniendo las notas generales y las de {count} de proyectos.",
+  "scopeLocked.generalAndProjects.other":
+    "Hangar o Hangar Note lleva un rato reteniendo las notas generales y las de {count} proyectos.",
+  "scopeLocked.body":
+    "Los cambios en ellas esperan hasta que la app las libere. Todo lo demás sigue sincronizando.",
   "recover.restart": "Empezar de nuevo",
   "recover.cleanup.changed":
     "Los dispositivos de tu cuenta acaban de cambiar. Revisa la lista otra vez.",
@@ -5358,6 +5410,22 @@ const fr: Dictionary = {
     "Seule une version plus récente de {app} peut ouvrir ce dossier. Sur cet appareil, il est arrêté jusqu’à ce que tu mettes à jour {app}. Tous les autres dossiers continuent de se synchroniser.",
   "needUpdate.bodyMany":
     "Seule une version plus récente de {app} peut ouvrir ces dossiers. Sur cet appareil, ils sont arrêtés jusqu’à ce que tu mettes à jour {app}. Tous les autres dossiers continuent de se synchroniser.",
+  "scopeLocked.title": "Des notes de « {folder} » attendent",
+  "scopeLocked.general": "Hangar ou Hangar Note bloque les notes générales depuis un moment.",
+  "scopeLocked.projects.one":
+    "Hangar ou Hangar Note bloque les notes de {count} projet depuis un moment.",
+  "scopeLocked.projects.many":
+    "Hangar ou Hangar Note bloque les notes de {count} de projets depuis un moment.",
+  "scopeLocked.projects.other":
+    "Hangar ou Hangar Note bloque les notes de {count} projets depuis un moment.",
+  "scopeLocked.generalAndProjects.one":
+    "Hangar ou Hangar Note bloque les notes générales et celles de {count} projet depuis un moment.",
+  "scopeLocked.generalAndProjects.many":
+    "Hangar ou Hangar Note bloque les notes générales et celles de {count} de projets depuis un moment.",
+  "scopeLocked.generalAndProjects.other":
+    "Hangar ou Hangar Note bloque les notes générales et celles de {count} projets depuis un moment.",
+  "scopeLocked.body":
+    "Les modifications attendent que l’app les libère. Tout le reste continue de se synchroniser.",
   "recover.restart": "Recommencer",
   "recover.cleanup.changed":
     "Les appareils de ton compte viennent de changer. Vérifie la liste à nouveau.",
@@ -6688,6 +6756,22 @@ const it: Dictionary = {
     "Solo una versione più recente di {app} può aprire questa cartella. Su questo dispositivo è ferma finché non aggiorni {app}. Tutte le altre cartelle continuano a sincronizzarsi.",
   "needUpdate.bodyMany":
     "Solo una versione più recente di {app} può aprire queste cartelle. Su questo dispositivo sono ferme finché non aggiorni {app}. Tutte le altre cartelle continuano a sincronizzarsi.",
+  "scopeLocked.title": "Le note di «{folder}» sono in attesa",
+  "scopeLocked.general": "Hangar o Hangar Note tiene bloccate da un po’ le note generali.",
+  "scopeLocked.projects.one":
+    "Hangar o Hangar Note tiene bloccate da un po’ le note di {count} progetto.",
+  "scopeLocked.projects.many":
+    "Hangar o Hangar Note tiene bloccate da un po’ le note di {count} di progetti.",
+  "scopeLocked.projects.other":
+    "Hangar o Hangar Note tiene bloccate da un po’ le note di {count} progetti.",
+  "scopeLocked.generalAndProjects.one":
+    "Hangar o Hangar Note tiene bloccate da un po’ le note generali e quelle di {count} progetto.",
+  "scopeLocked.generalAndProjects.many":
+    "Hangar o Hangar Note tiene bloccate da un po’ le note generali e quelle di {count} di progetti.",
+  "scopeLocked.generalAndProjects.other":
+    "Hangar o Hangar Note tiene bloccate da un po’ le note generali e quelle di {count} progetti.",
+  "scopeLocked.body":
+    "Le modifiche restano in attesa finché l’app non le libera. Tutto il resto continua a sincronizzarsi.",
   "recover.restart": "Ricomincia",
   "recover.cleanup.changed":
     "I dispositivi del tuo account sono appena cambiati. Controlla di nuovo l’elenco.",
@@ -8016,6 +8100,14 @@ const ja: Dictionary = {
     "このフォルダーは、新しいバージョンの {app} でのみ開けます。このデバイスでは、{app} を更新するまで停止しています。ほかのフォルダーは同期を続けています。",
   "needUpdate.bodyMany":
     "これらのフォルダーは、新しいバージョンの {app} でのみ開けます。このデバイスでは、{app} を更新するまで停止しています。ほかのフォルダーは同期を続けています。",
+  "scopeLocked.title": "「{folder}」のノートが待機中です",
+  "scopeLocked.general": "Hangar または Hangar Note が、一般のノートをしばらくロックしています。",
+  "scopeLocked.projects.other":
+    "Hangar または Hangar Note が、{count} 件のプロジェクトのノートをしばらくロックしています。",
+  "scopeLocked.generalAndProjects.other":
+    "Hangar または Hangar Note が、一般のノートと {count} 件のプロジェクトのノートをしばらくロックしています。",
+  "scopeLocked.body":
+    "ロックが解除されるまで、これらの変更は待機します。ほかはすべて同期を続けています。",
   "recover.restart": "やり直す",
   "recover.cleanup.changed":
     "アカウントのデバイスが変更されました。もう一度一覧を確認してください。",
@@ -9163,6 +9255,26 @@ const pl: Dictionary = {
     "Ten folder może otworzyć dopiero nowsza wersja {app}. Na tym urządzeniu jest zatrzymany, dopóki nie zaktualizujesz {app}. Wszystkie inne foldery synchronizują się dalej.",
   "needUpdate.bodyMany":
     "Te foldery może otworzyć dopiero nowsza wersja {app}. Na tym urządzeniu są zatrzymane, dopóki nie zaktualizujesz {app}. Wszystkie inne foldery synchronizują się dalej.",
+  "scopeLocked.title": "Notatki w „{folder}” czekają",
+  "scopeLocked.general": "Hangar lub Hangar Note od dłuższego czasu blokuje notatki ogólne.",
+  "scopeLocked.projects.one":
+    "Hangar lub Hangar Note od dłuższego czasu blokuje notatki {count} projektu.",
+  "scopeLocked.projects.few":
+    "Hangar lub Hangar Note od dłuższego czasu blokuje notatki {count} projektów.",
+  "scopeLocked.projects.many":
+    "Hangar lub Hangar Note od dłuższego czasu blokuje notatki {count} projektów.",
+  "scopeLocked.projects.other":
+    "Hangar lub Hangar Note od dłuższego czasu blokuje notatki {count} projektu.",
+  "scopeLocked.generalAndProjects.one":
+    "Hangar lub Hangar Note od dłuższego czasu blokuje notatki ogólne i notatki {count} projektu.",
+  "scopeLocked.generalAndProjects.few":
+    "Hangar lub Hangar Note od dłuższego czasu blokuje notatki ogólne i notatki {count} projektów.",
+  "scopeLocked.generalAndProjects.many":
+    "Hangar lub Hangar Note od dłuższego czasu blokuje notatki ogólne i notatki {count} projektów.",
+  "scopeLocked.generalAndProjects.other":
+    "Hangar lub Hangar Note od dłuższego czasu blokuje notatki ogólne i notatki {count} projektu.",
+  "scopeLocked.body":
+    "Zmiany w nich czekają, aż aplikacja je zwolni. Wszystko inne synchronizuje się dalej.",
   "recover.restart": "Zacznij od nowa",
   "recover.cleanup.changed":
     "Urządzenia twojego konta właśnie się zmieniły. Sprawdź listę jeszcze raz.",
@@ -10585,6 +10697,22 @@ const pt: Dictionary = {
     "Só uma versão mais nova do {app} consegue abrir esta pasta. Neste dispositivo, ela fica parada até você atualizar o {app}. Todas as outras pastas continuam sincronizando.",
   "needUpdate.bodyMany":
     "Só uma versão mais nova do {app} consegue abrir estas pastas. Neste dispositivo, elas ficam paradas até você atualizar o {app}. Todas as outras pastas continuam sincronizando.",
+  "scopeLocked.title": "Notas em “{folder}” estão esperando",
+  "scopeLocked.general": "O Hangar ou o Hangar Note está segurando as notas gerais há algum tempo.",
+  "scopeLocked.projects.one":
+    "O Hangar ou o Hangar Note está segurando as notas de {count} projeto há algum tempo.",
+  "scopeLocked.projects.many":
+    "O Hangar ou o Hangar Note está segurando as notas de {count} de projetos há algum tempo.",
+  "scopeLocked.projects.other":
+    "O Hangar ou o Hangar Note está segurando as notas de {count} projetos há algum tempo.",
+  "scopeLocked.generalAndProjects.one":
+    "O Hangar ou o Hangar Note está segurando as notas gerais e as de {count} projeto há algum tempo.",
+  "scopeLocked.generalAndProjects.many":
+    "O Hangar ou o Hangar Note está segurando as notas gerais e as de {count} de projetos há algum tempo.",
+  "scopeLocked.generalAndProjects.other":
+    "O Hangar ou o Hangar Note está segurando as notas gerais e as de {count} projetos há algum tempo.",
+  "scopeLocked.body":
+    "As mudanças nelas esperam até o app liberá-las. Todo o resto continua sincronizando.",
   "recover.restart": "Começar de novo",
   "recover.cleanup.changed":
     "Os dispositivos da sua conta acabaram de mudar. Confira a lista de novo.",
@@ -11920,6 +12048,26 @@ const ru: Dictionary = {
     "Эту папку может открыть только более новая версия {app}. На этом устройстве она остановлена, пока ты не обновишь {app}. Все остальные папки синхронизируются дальше.",
   "needUpdate.bodyMany":
     "Эти папки может открыть только более новая версия {app}. На этом устройстве они остановлены, пока ты не обновишь {app}. Все остальные папки синхронизируются дальше.",
+  "scopeLocked.title": "Заметки в «{folder}» ждут",
+  "scopeLocked.general": "Hangar или Hangar Note уже давно удерживает общие заметки.",
+  "scopeLocked.projects.one":
+    "Hangar или Hangar Note уже давно удерживает заметки {count} проекта.",
+  "scopeLocked.projects.few":
+    "Hangar или Hangar Note уже давно удерживает заметки {count} проектов.",
+  "scopeLocked.projects.many":
+    "Hangar или Hangar Note уже давно удерживает заметки {count} проектов.",
+  "scopeLocked.projects.other":
+    "Hangar или Hangar Note уже давно удерживает заметки {count} проекта.",
+  "scopeLocked.generalAndProjects.one":
+    "Hangar или Hangar Note уже давно удерживает общие заметки и заметки {count} проекта.",
+  "scopeLocked.generalAndProjects.few":
+    "Hangar или Hangar Note уже давно удерживает общие заметки и заметки {count} проектов.",
+  "scopeLocked.generalAndProjects.many":
+    "Hangar или Hangar Note уже давно удерживает общие заметки и заметки {count} проектов.",
+  "scopeLocked.generalAndProjects.other":
+    "Hangar или Hangar Note уже давно удерживает общие заметки и заметки {count} проекта.",
+  "scopeLocked.body":
+    "Изменения в них ждут, пока приложение их не освободит. Всё остальное синхронизируется дальше.",
   "recover.restart": "Начать заново",
   "recover.cleanup.changed":
     "Устройства твоей учётной записи только что изменились. Проверь список ещё раз.",
@@ -13329,6 +13477,18 @@ const tr: Dictionary = {
     "Bu klasörü yalnızca {app} uygulamasının daha yeni bir sürümü açabilir. Bu cihazda, {app} uygulamasını güncelleyene kadar durdurulmuş durumda. Diğer tüm klasörler eşitlenmeye devam ediyor.",
   "needUpdate.bodyMany":
     "Bu klasörleri yalnızca {app} uygulamasının daha yeni bir sürümü açabilir. Bu cihazda, {app} uygulamasını güncelleyene kadar durdurulmuş durumdalar. Diğer tüm klasörler eşitlenmeye devam ediyor.",
+  "scopeLocked.title": "“{folder}” içindeki notlar bekliyor",
+  "scopeLocked.general": "Hangar veya Hangar Note bir süredir genel notları kilitli tutuyor.",
+  "scopeLocked.projects.one":
+    "Hangar veya Hangar Note bir süredir {count} projenin notlarını kilitli tutuyor.",
+  "scopeLocked.projects.other":
+    "Hangar veya Hangar Note bir süredir {count} projenin notlarını kilitli tutuyor.",
+  "scopeLocked.generalAndProjects.one":
+    "Hangar veya Hangar Note bir süredir genel notları ve {count} projenin notlarını kilitli tutuyor.",
+  "scopeLocked.generalAndProjects.other":
+    "Hangar veya Hangar Note bir süredir genel notları ve {count} projenin notlarını kilitli tutuyor.",
+  "scopeLocked.body":
+    "Bunlardaki değişiklikler, uygulama kilidi bırakana kadar bekliyor. Geri kalan her şey eşitlenmeye devam ediyor.",
   "recover.restart": "Yeniden başlat",
   "recover.cleanup.changed": "Hesabındaki cihazlar az önce değişti. Listeyi yeniden kontrol et.",
   "recover.newCode": "Eski kod artık kullanıldı. İşte yeni kodun.",
@@ -14521,6 +14681,12 @@ const zh: Dictionary = {
     "只有更新版本的 {app} 才能打开此文件夹。在此设备上，它会停止，直到你更新 {app}。其他文件夹会继续同步。",
   "needUpdate.bodyMany":
     "只有更新版本的 {app} 才能打开这些文件夹。在此设备上，它们会停止，直到你更新 {app}。其他文件夹会继续同步。",
+  "scopeLocked.title": "“{folder}”中的笔记正在等待",
+  "scopeLocked.general": "Hangar 或 Hangar Note 已占用通用笔记一段时间。",
+  "scopeLocked.projects.other": "Hangar 或 Hangar Note 已占用 {count} 个项目的笔记一段时间。",
+  "scopeLocked.generalAndProjects.other":
+    "Hangar 或 Hangar Note 已占用通用笔记和 {count} 个项目的笔记一段时间。",
+  "scopeLocked.body": "对这些笔记的更改会等到应用释放它们。其他内容会继续同步。",
   "recover.restart": "重新开始",
   "recover.cleanup.changed": "账户中的设备刚刚发生了变化。请再检查一遍列表。",
   "recover.newCode": "旧恢复码现已失效。这是新的恢复码。",

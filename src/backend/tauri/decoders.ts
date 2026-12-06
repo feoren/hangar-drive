@@ -179,6 +179,7 @@ const warningVariants = {
   recoveryPending: { id: str },
   foldersUnreadable: { id: str, folders: array(str), folderList: bool },
   foldersNeedUpdate: { id: str, folders: array(str) },
+  scopeLocked: { id: str, folderId: str, folderName: str, scopes: array(str) },
   suspect: {
     id: str,
     deviceId: str,

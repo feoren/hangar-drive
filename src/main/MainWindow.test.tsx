@@ -343,6 +343,17 @@ describe("banners", () => {
     ["foldersUnreadable", "Noch nicht erreichbar: Fotos und Musik", []],
     ["foldersNeedUpdate", "Neuere Version nötig: Fotos", ["Jetzt aktualisieren"]],
     ["foldersNeedUpdateMany", "Neuere Version nötig: Fotos und Musik", []],
+    ["scopeLocked", "Notizen in „Notizen“ warten", []],
+    [
+      "scopeLockedProject",
+      "Hangar oder Hangar Note sperrt die Notizen von 1 Projekt schon länger.",
+      [],
+    ],
+    [
+      "scopeLockedGeneral",
+      "Hangar oder Hangar Note sperrt die allgemeinen Notizen schon länger. Änderungen daran warten, bis die Sperre endet.",
+      [],
+    ],
     [
       "recoveryOldSheet",
       "Neues Wiederherstellungsblatt empfohlen",
@@ -718,6 +729,24 @@ describe("banners", () => {
       "Diese Ordner kann erst eine neuere Version von Hangar Drive öffnen. Auf diesem Gerät sind sie angehalten, bis du Hangar Drive aktualisierst.",
     );
     expect(maybeButton("Jetzt aktualisieren")).toBeUndefined();
+  });
+
+  // ADR 0003, section 7: a notes scope another app held for about 10 minutes. The banner names
+  // the folder and the area, counts project scopes without showing their hashed names, and has
+  // nothing to answer: it goes by itself.
+  it("says which notes wait for Hangar or Hangar Note, without a project's key", async () => {
+    const { mock } = await renderApp("scopeLocked");
+    const shown = banner();
+    expect(shown?.className).toContain("banner-attention");
+    expect(shown?.textContent).toContain("Notizen in „Notizen“ warten");
+    expect(shown?.textContent).toContain(
+      "Hangar oder Hangar Note sperrt die allgemeinen Notizen und die von 2 Projekten schon länger. Änderungen daran warten, bis die Sperre endet. Alles andere synchronisiert weiter.",
+    );
+    expect(document.body.textContent).not.toMatch(/[0-9a-f]{32}/);
+    expect(shown?.querySelectorAll(".banner-actions button")).toHaveLength(0);
+    await expect(mock.dismissSuspect("scopeLocked-f-notes")).rejects.toMatchObject({
+      code: "unexpected",
+    });
   });
 
   it("hides the started-over folder list on request", async () => {

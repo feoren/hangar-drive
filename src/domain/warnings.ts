@@ -36,6 +36,7 @@ const PRIORITY = [
   "treeLimit",
   "missingFolder",
   "foldersNeedUpdate",
+  "scopeLocked",
   "noRecoveryCode",
   "quotaFull",
   "quota",
@@ -103,7 +104,8 @@ export function shownWarnings(snapshot: Snapshot, now: Millis): ShownWarning[] {
     (warning) =>
       (!("count" in warning) || warning.count > 0) &&
       (warning.kind !== "foldersUnreadable" || warning.folders.length > 0 || warning.folderList) &&
-      (warning.kind !== "foldersNeedUpdate" || warning.folders.length > 0),
+      (warning.kind !== "foldersNeedUpdate" || warning.folders.length > 0) &&
+      (warning.kind !== "scopeLocked" || warning.scopes.length > 0),
   );
   const connection = snapshot.sync.connection;
   if (connection.kind === "serverSilent" && now - connection.since >= SERVER_SILENT_PROBLEM_MS) {
@@ -113,6 +115,22 @@ export function shownWarnings(snapshot: Snapshot, now: Millis): ShownWarning[] {
     .map((warning, index) => ({ warning, index }))
     .sort((a, b) => rank(a.warning.kind) - rank(b.warning.kind) || a.index - b.index)
     .map(({ warning }) => warning);
+}
+
+/** The scope directory of a notes folder's General area (ADR 0003); every other one is a project. */
+export const GENERAL_SCOPE = "general";
+
+/**
+ * What a `scopeLocked` banner names: whether the General area waits and how many project scopes
+ * do. A project scope's directory is a hash of its path with no readable name, so it is counted,
+ * never shown.
+ */
+export function lockedScopes(scopes: readonly string[]): {
+  readonly general: boolean;
+  readonly projects: number;
+} {
+  const projects = new Set(scopes.filter((scope) => scope !== GENERAL_SCOPE));
+  return { general: scopes.includes(GENERAL_SCOPE), projects: projects.size };
 }
 
 export function anyAttention(snapshot: Snapshot, now: Millis): boolean {

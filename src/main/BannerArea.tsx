@@ -5,7 +5,13 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "re
 
 import type { FocusRequest, HeadsRequest } from "../App";
 import { formatDate, formatList, formatSince, formatSize } from "../format";
-import { shownWarnings, tone, withRecoveryReminder, type ShownWarning } from "../domain/warnings";
+import {
+  lockedScopes,
+  shownWarnings,
+  tone,
+  withRecoveryReminder,
+  type ShownWarning,
+} from "../domain/warnings";
 import { useLanguage, useT, type Translate } from "../i18n";
 import { errorCode } from "../backend/errors";
 import type { Backend, Folder, FolderId, UpdateOutcome } from "../backend/types";
@@ -288,6 +294,23 @@ function content(
         }),
         buttons: updates.state === "on" ? [updateNow] : [],
       };
+    // Hangar or Hangar Note held a notes scope's lock for about 10 minutes (ADR 0003, section 7):
+    // its changes wait, the rest syncs, and it goes on by itself. Nothing to answer, so no button;
+    // project scopes are counted because Drive only knows their hashed directory names.
+    case "scopeLocked": {
+      const { general, projects } = lockedScopes(warning.scopes);
+      const which =
+        projects === 0
+          ? t("scopeLocked.general")
+          : general
+            ? t("scopeLocked.generalAndProjects", { count: projects })
+            : t("scopeLocked.projects", { count: projects });
+      return {
+        title: t("scopeLocked.title", { folder: warning.folderName }),
+        body: `${which} ${t("scopeLocked.body")}`,
+        buttons: [],
+      };
+    }
     case "serverIdentity": {
       const compare: BannerButton = {
         label: t("server.fix.compare"),

@@ -1610,6 +1610,7 @@ export class MockBackend implements Backend {
       warning?.kind === "noRecoveryCode" ||
       warning?.kind === "removalReported" ||
       warning?.kind === "foldersNeedUpdate" ||
+      warning?.kind === "scopeLocked" ||
       (warning?.kind === "foldersUnreadable" && warning.folders.length > 0)
     ) {
       throw new BackendError("unexpected", "dismissSuspect", "warning cannot be dismissed");

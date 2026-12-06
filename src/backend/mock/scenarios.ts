@@ -108,6 +108,9 @@ export const SCENARIOS = [
   { id: "foldersNeedUpdateMany", label: "Two folders need a newer app version, updates off" },
   { id: "profileMismatch", label: "Folder stopped, its keys contradict its profile" },
   { id: "notesFolder", label: "Hangar Note's notes folder, a second one stopped" },
+  { id: "scopeLocked", label: "Notes scopes held by another app for 10 minutes" },
+  { id: "scopeLockedProject", label: "One project's notes held by another app" },
+  { id: "scopeLockedGeneral", label: "Only the general notes held by another app" },
   { id: "serverIdentity", label: "Server identity changed" },
   { id: "serverIdentityAlone", label: "Server identity, no other device" },
   { id: "quota", label: "Server quota full" },
@@ -773,6 +776,31 @@ export function scenarioState(id: ScenarioId, now: Millis): MockState {
       // folder from another device stays stopped.
       state.folders = [...state.folders, ...fx.notesFolders()];
       break;
+    case "scopeLocked":
+    case "scopeLockedProject":
+    case "scopeLockedGeneral": {
+      // Hangar or Hangar Note held the lock of notes scopes for about 10 minutes (ADR 0003,
+      // section 7): the General area and two projects, one project alone or the General area
+      // alone. Their changes wait, the folder's other scopes and every other folder sync on.
+      const [notes] = fx.notesFolders();
+      if (notes) state.folders = [...state.folders, notes];
+      const project = "3f2a9c41d07e4b6a8e15c2d9f0a7b364";
+      const scopes = {
+        scopeLocked: ["general", project, "a81c5e02f94d4c7b9b3e6d10c8f25a7e"],
+        scopeLockedProject: [project],
+        scopeLockedGeneral: ["general"],
+      }[id];
+      state.warnings = [
+        {
+          kind: "scopeLocked",
+          id: `scopeLocked-${fx.NOTES_FOLDER_ID}`,
+          folderId: fx.NOTES_FOLDER_ID,
+          folderName: "Notizen",
+          scopes,
+        },
+      ];
+      break;
+    }
     case "serverIdentity":
       state.warnings = [{ kind: "serverIdentity", id: "w-identity", hasOtherDevice: true }];
       break;

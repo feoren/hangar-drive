@@ -41,6 +41,7 @@ describe("mock scenarios", () => {
         "removalReported",
         "removed",
         "removedHeads",
+        "scopeLocked",
         "serverDisk",
         "serverIdentity",
         "suspect",
