@@ -182,7 +182,7 @@ impl Rig {
     }
 }
 
-const GATE: AppVersion = AppVersion::new(0, 2, 3);
+const GATE: AppVersion = AppVersion::new(0, 3, 0);
 
 fn marker_on_disk(notes: &Path) -> Option<String> {
     let fs = LocalFs::new(notes).ok()?;

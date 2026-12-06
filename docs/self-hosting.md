@@ -467,7 +467,7 @@ Every setting is an environment variable. Sizes take bytes or a binary suffix (`
 | `HANGAR_DRIVE_UPLOADS_PER_MINUTE` | `1200` | Uploads one account may start per minute, over all its devices, from `60` to `12000`. Every file is at least two uploads, so the default allows about 10 small files a second; raise it if a first sync of many small files is too slow and the disk keeps up. A device's limit for all its calls grows with it. High values only make sense with few accounts you trust: every upload goes through the one database write path, so one account at a high rate can slow the uploads of all others |
 | `HANGAR_DRIVE_CONNECTIONS_PER_IP` | `64` | Open connections per client address; while the server's connection slots run short, a client network (IPv4 /24, IPv6 /48) gets four times as many, at most 1024; a trusted proxy may hold 2048 (half of the server's 4096 slots) and has no network cap |
 | `HANGAR_DRIVE_TLS_CERT`, `HANGAR_DRIVE_TLS_KEY` | empty | PEM files for TLS in the server |
-| `HANGAR_DRIVE_MIN_CLIENT_VERSION` | empty (off) | The oldest app version the server serves, as `X.Y.Z` (for example `0.2.0`). An older app gets the error `client_outdated` on every call but the health check and stops syncing; from 0.2.3 on it asks the person to update ([Minimum app version](#minimum-app-version)) |
+| `HANGAR_DRIVE_MIN_CLIENT_VERSION` | empty (off) | The oldest app version the server serves, as `X.Y.Z` (for example `0.2.0`). An older app gets the error `client_outdated` on every call but the health check and stops syncing; from 0.3.0 on it asks the person to update ([Minimum app version](#minimum-app-version)) |
 | `HANGAR_DRIVE_GC_INTERVAL_MINUTES` | `60` | Minutes between two garbage collection steps |
 | `HANGAR_DRIVE_SHUTDOWN_GRACE_SECS` | `10` | How long a shutdown waits for open requests |
 | `HANGAR_DRIVE_ANOMALY_MIN_OBJECTS` | `500` | Replaced or dropped file objects within an hour that always count as a burst; a smaller folder needs `HANGAR_DRIVE_ANOMALY_PERCENT` of its file objects, at least 20 |
@@ -687,9 +687,9 @@ not been updated yet.
 Set it to `0.2.0` once every device of every account runs 0.2.0 or newer. Apps of version 0.1.0
 still sync `.git` folders and apply the `.git` another device uploads, which lets a compromised
 device of the account run code on them through Git's configuration and hooks; newer apps never
-touch `.git`. Apps before 0.2.3 show no message about the refusal: they take it for a server
+touch `.git`. Apps before 0.3.0 show no message about the refusal: they take it for a server
 that does not answer, keep trying, show the server as not responding after two minutes and stop
-syncing. So update such a device by hand before you set the minimum. From 0.2.3 on, the app
+syncing. So update such a device by hand before you set the minimum. From 0.3.0 on, the app
 shows that it needs an update and asks the server again only once an hour, at once when it
 starts again (after its update, for example), and at once when the person chooses "Try now" on
 that message. If you lower the minimum again, such an app goes on syncing within the hour, at

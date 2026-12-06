@@ -1169,7 +1169,7 @@ and atime. Everything in this subsection is a conclusion of this ADR.
   `crates/hangar-drive-protocol/src/name.rs`): below the root it is the data of an earlier sync
   root (marker, quarantine) that became part of a folder, for example the account folders of a
   device that was reset and set up again below `~/Hangar Drive`. A pure name rule keeps the scan,
-  the trees of other devices and every view deciding the same. What devices before 0.2.3
+  the trees of other devices and every view deciding the same. What devices before 0.3.0
   uploaded of such a directory stays on the server, carried over like an old `.git`
   (`crates/hangar-drive-sync/src/ignored.rs`), so the rule never reads as a delete.
 - **Part of the protocol:** the ignore list and the exclusion rules live in
@@ -6222,7 +6222,7 @@ Chosen: the `User-Agent`.
   version offered only "Update now", which left the hourly probe and a restart as the only ways
   back (manager review 2026-12-03). The state is kept in memory only, so a restart asks once at
   once.
-- Apps before 0.2.3 know no `client_outdated` and show no message about it. Read in the code at
+- Apps before 0.3.0 know no `client_outdated` and show no message about it. Read in the code at
   tag `v0.2.2`: the unknown code deserializes to `ErrorCode::Unknown`, which
   `NetError::is_transient` counts as transient, so the engine treats the refusal like a server
   that does not answer, retries at every pass and shows the server as not responding after
@@ -6910,10 +6910,10 @@ For scale: the planner itself takes about 600 ms on 160,000 items
 
 ### Older versions
 
-A device on a version before 0.2.3 does not know the file. It syncs the file like any other and
+A device on a version before 0.3.0 does not know the file. It syncs the file like any other and
 everything the file names: it uploads its own `node_modules` and downloads what the server holds
 there. Newer devices are not harmed by that (they carry the entries over unchanged), but the
-security gain of the file holds only once every device of the account runs 0.2.3 or later.
+security gain of the file holds only once every device of the account runs 0.3.0 or later.
 
 ### Tests
 
@@ -7068,7 +7068,7 @@ list, which SQLite builds once (`LIST SUBQUERY`).
 
 ## Amendment 2026-12-05: global ignore file
 
-Builds on "ignore file per folder" (2026-12-04), which is not released yet (0.2.3), so nothing
+Builds on "ignore file per folder" (2026-12-04), which is not released yet (0.3.0), so nothing
 below has legacy to carry. The owner's wish: "the constant deleting, correcting and excluding is
 a nuisance; make it more user friendly and automatic: one global ignore file of the app's own,
 made automatically, like a `.gitignore`, with the most common entries, changeable in the
@@ -7189,7 +7189,7 @@ taking them back.
   (`folder_default_content`), since the common names are in the global list, and never replacing
   one that is there. Before, every folder of every device got a copy of the defaults, which two
   devices made at the same time and the merge had to take as one. There is no legacy: the seeding
-  was in 0.2.3, which is not released.
+  was in 0.3.0, which is not released.
 - **`next_text`** no longer answers "the defaults" while the folder's file is on its way down:
   the global list holds meanwhile, so no folder is unprotected, and the parameter `remote_holds`
   is gone.
@@ -7233,7 +7233,7 @@ one button ("Bearbeiten") that opens the list in the person's text editor throug
 `edit_global_ignore_file`, the way "Edit ignore list" does for a folder: no argument, the shell
 knows the one file, the same checks before the editor starts (a regular file right in its folder,
 no link, not executable on Unix, again right before the start). A line below says that saving
-applies it. Texts in all 12 languages (`settings.ignoreList*`), the changelog point of 0.2.3 is
+applies it. Texts in all 12 languages (`settings.ignoreList*`), the changelog point of 0.3.0 is
 rewritten.
 
 ### Not chosen

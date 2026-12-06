@@ -1091,7 +1091,7 @@ pub enum ErrorCode {
     /// (`HANGAR_DRIVE_MIN_CLIENT_VERSION`), as it names itself in its `User-Agent`
     /// ([`crate::version`]). Answered on every route but the health check, before anything
     /// else of the call; nothing of it took effect. The app asks the person to update and does
-    /// not keep trying. Apps before version 0.2.3 read it as [`ErrorCode::Unknown`] and stop
+    /// not keep trying. Apps before version 0.3.0 read it as [`ErrorCode::Unknown`] and stop
     /// syncing all the same.
     ClientOutdated,
     /// A server error; details only in the server's log.

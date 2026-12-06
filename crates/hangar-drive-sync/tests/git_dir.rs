@@ -6,7 +6,7 @@
 //! ports: device A publishes a tree with `.git` entries as version 0.1.0 did, and the index of
 //! every device that ran that version holds them in its synced and local tree.
 //!
-//! The reserved directory `.hangar-drive` below the root, which devices before version 0.2.3
+//! The reserved directory `.hangar-drive` below the root, which devices before version 0.3.0
 //! synced the same way, follows the same rules (the last test).
 
 use std::cell::RefCell;
@@ -1055,7 +1055,7 @@ fn a_changed_file_moved_into_an_existing_git_stays_at_its_place() {
 }
 
 /// The reserved directory of an earlier sync root below this one, `repo/.hangar-drive/` with its
-/// marker and a file in its quarantine, as devices before version 0.2.3 synced it: on the
+/// marker and a file in its quarantine, as devices before version 0.3.0 synced it: on the
 /// server, on both disks and in the index of both devices (security review 2026-12-03).
 fn with_old_reserved(w: &mut World) -> Vec<(ItemId, Node)> {
     let remote = w.remote(0).clone();

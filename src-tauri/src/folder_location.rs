@@ -432,7 +432,7 @@ mod tests {
         assert_eq!(location.first_folder(), Some(Proposal::Default(standard)));
     }
 
-    // Security review 0.2.3: a chosen place is a container. The first folder of a new account
+    // Security review 0.3.0: a chosen place is a container. The first folder of a new account
     // is a new folder in it, never the place with what it holds already.
     #[test]
     fn the_first_folder_is_a_new_folder_in_a_chosen_place() {
@@ -461,7 +461,7 @@ mod tests {
     }
 
     // The kept place passes the checks at every use: a whole drive, a folder's `.hangar-drive`
-    // or a place in a folder that syncs since is not used (security review 0.2.3).
+    // or a place in a folder that syncs since is not used (security review 0.3.0).
     #[test]
     fn a_kept_place_the_checks_refuse_is_not_used() {
         let base = dir("location-kept");

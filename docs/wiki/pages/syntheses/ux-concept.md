@@ -1960,7 +1960,7 @@ title, so a screen reader hears what they change.
   account. The place is a container: with a chosen place the first folder is a new folder
   `Hangar Drive` in it (numbered, `Hangar Drive (2)`, if the name is taken), never the place
   itself, so choosing a data folder such as `D:\Daten` never uploads what it holds already
-  (security review 0.2.3). Only the default stays the first folder itself, as
+  (security review 0.3.0). Only the default stays the first folder itself, as
   `%USERPROFILE%\Hangar Drive` always was. Folders that already sync never move; the help line
   says so.
 - **Proposed places are made new (security review 2026-12-03).** The shell creates a proposed

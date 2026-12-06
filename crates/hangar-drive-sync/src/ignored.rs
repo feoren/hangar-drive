@@ -7,7 +7,7 @@
 //!
 //! A tree from the server can still hold them: a device of version 0.1.0 synced `.git`, so its
 //! commits carry the repository, and the synced tree of a device that ran that version holds it
-//! as well. Devices before version 0.2.3 synced a `.hangar-drive` below the root (the data of an
+//! as well. Devices before version 0.3.0 synced a `.hangar-drive` below the root (the data of an
 //! earlier sync root inside the folder) in the same way. Their absence from the scan must never
 //! read as a local delete, because an older device would carry that delete out and remove its
 //! real `.git`, or the files of that folder on the server. So the planner takes
@@ -86,7 +86,7 @@ fn profile_tops(tree: &Tree, rule: &Excluded) -> BTreeSet<ItemId> {
 }
 
 /// Whether `node` has a name an older version synced and this one ignores: `.git` at every
-/// depth (version 0.1.0) and the reserved directory below the root (before 0.2.3). The trees of
+/// depth (version 0.1.0) and the reserved directory below the root (before 0.3.0). The trees of
 /// older devices hold them as a matter of course, so they are no "cannot sync" notice. The
 /// reserved directory at the root was never synced; one in a tree comes from a client that
 /// breaks the name rules.

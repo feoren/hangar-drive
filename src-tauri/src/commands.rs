@@ -6149,7 +6149,7 @@ mod tests {
             "kept across restarts"
         );
         // The chosen place holds folders: the first folder of a new account is a new folder in
-        // it, never the place itself with everything already there (security review 0.2.3).
+        // it, never the place itself with everything already there (security review 0.3.0).
         std::fs::write(chosen.join("notes.txt"), b"marker").unwrap();
         std::fs::create_dir_all(chosen.join("Hangar Drive")).unwrap();
         let first = run(first_folder_place(&shell)).unwrap();
@@ -6198,7 +6198,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    // The settings file is checked at every use, not only at the choice (security review 0.2.3):
+    // The settings file is checked at every use, not only at the choice (security review 0.3.0):
     // a place it names that the checks refuse now (a whole drive, a folder's `.hangar-drive`, a
     // place inside a folder that syncs since) is not used, and the row says so.
     #[test]
