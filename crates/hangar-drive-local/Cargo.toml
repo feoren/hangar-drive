@@ -1,0 +1,66 @@
+[package]
+name = "hangar-drive-local"
+version = "0.2.3"
+description = "The local app contract drive-local 1 (ADR 0003): loopback server with the hello proof, its routes, files and event buffer, without Tauri"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+# `FakeDrive` (a `DriveState` built from the contract's tables) and `ScratchDir` (test folders
+# below the repository's `tests/.tmp/`), for the integration tests of this crate and the tests of
+# crates that build on it. Off by default, so a release build never compiles them.
+test-support = []
+
+[dependencies]
+# Folder profiles (`FolderProfile::from_name`) of `folders/request`. This repository, MIT.
+hangar-drive-protocol.workspace = true
+# Request and answer bodies (JSON). MIT/Apache-2.0, see the workspace manifest.
+serde.workspace = true
+serde_json.workspace = true
+# Error types (project rule). MIT/Apache-2.0, see the workspace manifest.
+thiserror.workspace = true
+# The proof key `SHA-256(label || token)` and the answer proof `HMAC-SHA256` (ADR 0003, section
+# 2). MIT/Apache-2.0, RustCrypto; the versions and features the crypto crate and the server
+# already use, so the lock file gains no crate. The `zeroize` features wipe keyed state on drop.
+sha2 = { version = "0.11", features = ["zeroize"] }
+hmac = { version = "0.13", features = ["zeroize"] }
+# Constant-time comparison of the token and the proofs. BSD-3-Clause, dalek cryptography, no
+# dependencies; already in the tree through the crypto crate, the same version and features.
+subtle = { version = "2", default-features = false }
+# The 32 random bytes of the token and the cursor epoch, from the operating system. MIT/Apache-2.0,
+# rust-random; the version the crypto crate uses.
+getrandom = "0.4"
+# The token and the proof key are wiped when dropped. MIT/Apache-2.0, no dependencies; already in
+# the tree.
+zeroize = "1"
+# The local data folder (`dirs::data_local_dir()`, ADR 0003, section 1), the same call Tauri's
+# `app_local_data_dir` and Hangar Note make. MIT OR Apache-2.0; already in the tree at this version
+# through the sync crate and the app.
+dirs = "7"
+
+[target.'cfg(windows)'.dependencies]
+# `endpoint.json` with a protected DACL for SYSTEM and the user plus the mandatory label
+# `S:(ML;;NWNRNX;;;ME)` (`CreateFileW` with `SECURITY_ATTRIBUTES`, SDDL conversion), the elevation
+# check (`GetTokenInformation` with `TokenElevation`) and `SO_EXCLUSIVEADDRUSE` on the listening
+# socket (threat model of ADR 0003). Bindings only, MIT OR Apache-2.0, Microsoft; already in the
+# tree at this version through Tauri and the sync crate, so only features are added
+# (`Win32_Security_Authorization`, `Win32_Networking_WinSock`, `Win32_System_Threading`).
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Threading"] }
+# Creates the listening socket so `SO_EXCLUSIVEADDRUSE` can be set before `bind`, which std's
+# `TcpListener::bind` does in one step. MIT OR Apache-2.0, rust-lang; already in the lock file at
+# this version through tokio, so no crate is added. Unix needs neither: a port another user holds
+# cannot be bound twice there without `SO_REUSEPORT` on both sockets.
+socket2 = "0.6"
+
+[target.'cfg(unix)'.dependencies]
+# `geteuid` for the elevation check (effective UID 0, ADR 0003, section 1) and `O_NOFOLLOW` for
+# creating `endpoint.json`'s temporary file. MIT OR Apache-2.0, the Rust project; already in the
+# tree through the sync crate, the server and others.
+libc = "0.2"
+
+[dev-dependencies]
+# The crate itself with its test doubles, for the integration tests under `tests/`, which link the
+# library without `cfg(test)`.
+hangar-drive-local = { path = ".", features = ["test-support"] }

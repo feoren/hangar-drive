@@ -8,6 +8,7 @@ members = [
     "crates/hangar-drive-protocol",
     "crates/hangar-drive-crypto",
     "crates/hangar-drive-sync",
+    "crates/hangar-drive-local",
     "server",
 ]
 # The fuzz targets need nightly and cargo-fuzz; they are a package of their own.
