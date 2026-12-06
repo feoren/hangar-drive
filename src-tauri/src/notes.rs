@@ -73,6 +73,21 @@ pub const DEV_HANGAR_READY_VAR: &str = "HANGAR_DRIVE_DEV_NOTES_SHARED";
 /// the notes folder lies below (`com.feoren.hangar/notes` inside it).
 pub const DEV_NOTES_BASE: &str = "notes-base";
 
+/// Whether this build may honour the development switches ([`DEV_SERVE_VAR`],
+/// [`DEV_HANGAR_READY_VAR`]) and the development notes base ([`notes_base_here`]): only a build
+/// of `pnpm tauri dev`, never a release, also not one built with debug assertions
+/// (security review of step 4).
+///
+/// Debug assertions alone do not tell: a release profile can turn them on. Tauri's `dev` cfg does
+/// (`tauri_build` sets it while the `tauri` crate is built without its `custom-protocol` feature,
+/// [`tauri::is_dev`]): `tauri dev` builds without that feature, because the window loads the dev
+/// server's page, and `tauri build` always enables it, because the window loads the bundled
+/// pages. A build without it cannot show the app at all. A Cargo feature of our own cannot do the
+/// same: Cargo has no feature per profile, and one that the release tooling must leave off by hand
+/// fails open the day someone passes it. Both conditions are required, so neither a release with
+/// debug assertions nor a debug build of `tauri build --debug` takes a switch.
+pub const DEV_SWITCHES: bool = cfg!(all(dev, debug_assertions));
+
 /// Whether a switch is on: only in a development build, and only with the value `1`.
 fn dev_switch(development: bool, value: Option<&std::ffi::OsStr>) -> bool {
     development && value == Some(std::ffi::OsStr::new("1"))
@@ -92,7 +107,7 @@ pub fn hangar_ready(development: bool, switch: Option<&std::ffi::OsStr>) -> bool
 /// [`hangar_ready`] for this build and this environment.
 pub fn hangar_ready_here() -> bool {
     hangar_ready(
-        cfg!(debug_assertions),
+        DEV_SWITCHES,
         std::env::var_os(DEV_HANGAR_READY_VAR).as_deref(),
     )
 }
@@ -116,9 +131,9 @@ pub fn dev_notes_base(dev_data: Option<&Path>) -> NotesBase {
 }
 
 /// The base the engine takes for the notes folder: `None` in a release build (Hangar's own place),
-/// the development base in a build with debug assertions.
+/// the development base in a build of `pnpm tauri dev` ([`DEV_SWITCHES`]).
 pub fn notes_base_here() -> Option<NotesBase> {
-    cfg!(debug_assertions).then(|| dev_notes_base(crate::settings::config_dir().as_deref()))
+    DEV_SWITCHES.then(|| dev_notes_base(crate::settings::config_dir().as_deref()))
 }
 
 /// Retired elsewhere: whether the snapshot lists the notes folder `notes_folder` among the
@@ -510,10 +525,9 @@ impl Runtime {
             .is_none_or(|at| at.elapsed() >= CONDITIONS_EVERY);
         if due {
             inner.checked = Some(Instant::now());
-            let development = cfg!(debug_assertions);
             let wanted = server_wanted(
                 files::note_dir().is_some_and(|dir| files::note_installed(&dir))
-                    || dev_switch(development, std::env::var_os(DEV_SERVE_VAR).as_deref()),
+                    || dev_switch(DEV_SWITCHES, std::env::var_os(DEV_SERVE_VAR).as_deref()),
                 snapshot.account.is_some(),
             );
             match (wanted, inner.server.is_some()) {
@@ -672,7 +686,29 @@ mod tests {
             let fallback = dev_notes_base(None);
             assert_ne!(fallback.base, real);
         }
-        assert_eq!(notes_base_here().is_some(), cfg!(debug_assertions));
+        assert_eq!(notes_base_here().is_some(), DEV_SWITCHES);
+    }
+
+    /// Security review of step 4: the switches and the development notes base follow Tauri's
+    /// `dev` cfg together with debug assertions, never debug assertions alone. Run with
+    /// `--features tauri/custom-protocol` (what `tauri build` enables) this test proves that a
+    /// build with debug assertions but without `dev` takes none of them.
+    #[test]
+    fn only_a_tauri_dev_build_takes_the_development_switches() {
+        assert_eq!(DEV_SWITCHES, cfg!(dev) && cfg!(debug_assertions));
+        assert_eq!(DEV_SWITCHES, tauri::is_dev() && cfg!(debug_assertions));
+        let on = Some(std::ffi::OsStr::new("1"));
+        assert_eq!(dev_switch(DEV_SWITCHES, on), DEV_SWITCHES);
+        assert_eq!(hangar_ready(DEV_SWITCHES, on), DEV_SWITCHES);
+        assert_eq!(notes_base_here().is_some(), DEV_SWITCHES);
+        #[cfg(not(dev))]
+        {
+            assert!(!DEV_SWITCHES, "a build of tauri build never takes a switch");
+            assert!(notes_base_here().is_none(), "Hangar's own place");
+        }
+        // A release build ignores the switches whatever their value.
+        assert!(!dev_switch(false, on));
+        assert!(!hangar_ready(false, on));
     }
 
     #[test]
