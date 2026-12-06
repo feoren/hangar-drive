@@ -277,17 +277,23 @@ def refuse_sync_root(root: Path) -> None:
         )
 
 
-def ancestor_cargo_configs(root: Path, cargo_home: Path | None = None) -> list[Path]:
+def ancestor_cargo_configs(
+    root: Path, cargo_home: Path | None = None, stop_at: Path | None = None
+) -> list[Path]:
     """The `.cargo` folders above `root` that Cargo would read a configuration from.
 
     Cargo merges `.cargo/config.toml` of every parent folder up to the drive root, and on Windows
     anyone may create a `.cargo` folder in the root of C:. Such a file can name a build wrapper or a linker. Cargo's own
     home (CARGO_HOME, else ~/.cargo) is the owner's and does not count; `root`'s own `.cargo`
-    belongs to the clone that git verified.
+    belongs to the clone that git verified. `stop_at` limits the walk to that folder and the ones
+    below it (tests use it to ignore the machine's real folders; the signing run never sets it).
     """
     home = Path(cargo_home or os.environ.get("CARGO_HOME") or Path.home() / ".cargo").resolve()
+    limit = Path(stop_at).resolve() if stop_at is not None else None
     found = []
     for parent in Path(root).resolve().parents:
+        if limit is not None and parent != limit and limit not in parent.parents:
+            break
         candidate = parent / ".cargo"
         if candidate.exists() and candidate.resolve() != home:
             found.append(candidate)

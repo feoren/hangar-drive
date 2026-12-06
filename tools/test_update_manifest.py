@@ -468,7 +468,7 @@ class CargoConfigTest(Base):
         clone = TMP / "above" / "inner" / "clone"
         clone.mkdir(parents=True)
         (TMP / "above" / ".cargo").mkdir()
-        found = um.ancestor_cargo_configs(clone, cargo_home=TMP / "home" / ".cargo")
+        found = um.ancestor_cargo_configs(clone, cargo_home=TMP / "home" / ".cargo", stop_at=TMP)
         self.assertEqual(found, [(TMP / "above" / ".cargo").resolve()])
 
     def test_the_clones_own_cargo_folder_and_cargo_home_are_fine(self) -> None:
@@ -476,7 +476,7 @@ class CargoConfigTest(Base):
         (clone / ".cargo").mkdir(parents=True)
         home = TMP / "above" / ".cargo"
         home.mkdir()
-        self.assertEqual(um.ancestor_cargo_configs(clone, cargo_home=home), [])
+        self.assertEqual(um.ancestor_cargo_configs(clone, cargo_home=home, stop_at=TMP), [])
 
     def test_the_verifier_is_not_built_below_a_foreign_cargo_folder(self) -> None:
         clone = TMP / "above" / "clone"
