@@ -123,8 +123,8 @@ const SCENES = [
     name: "overview",
     file: "hangar-drive",
     maxBytes: 300 * KB,
-    // As tall as the four folders need, without an empty lower half.
-    height: 310,
+    // As tall as the filter row and the four folders need, without an empty lower half.
+    height: 365,
     steps: [
       { ready: `(${shows(".traffic")} && ${shows("body", "Syncing 120 files")})`, timeout: 10_000 },
     ],
