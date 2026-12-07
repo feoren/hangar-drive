@@ -1,6 +1,6 @@
 [package]
 name = "hangar-drive-dirsec"
-version = "0.3.0"
+version = "0.3.0+229"
 description = "Whether a folder opened as a handle is a plain folder of this user that nobody else may write to: owner and write allow list of a Windows DACL, owner and mode on Unix"
 edition.workspace = true
 rust-version.workspace = true

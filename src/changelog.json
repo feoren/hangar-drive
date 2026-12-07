@@ -1,7 +1,7 @@
 [
   {
     "version": "0.3.0",
-    "date": null,
+    "date": "2026-12-08",
     "items": [
       {
         "de": "Beim ersten Synchronisieren eines großen Ordners zeigt die Zeile „Wird vorbereitet“ mit Prozent und einem dünnen Fortschrittsbalken, statt scheinbar bei 0 Byte/s hochzuladen. Die Kopfzeile fasst zusammen und nennt eine ruhig gerundete Restzeit.",

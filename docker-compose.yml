@@ -14,7 +14,7 @@ services:
     # The release this file belongs to; a new release raises it. To build from this repository
     # instead, replace the image line with the three build lines below and run
     # `docker compose up -d --build`.
-    image: ghcr.io/feoren/hangar-drive-server:0.2.2
+    image: ghcr.io/feoren/hangar-drive-server:0.3.0
     # build:
     #   context: .
     #   dockerfile: server/Dockerfile

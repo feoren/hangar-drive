@@ -1,6 +1,6 @@
 [package]
 name = "hangar-drive-local"
-version = "0.3.0"
+version = "0.3.0+229"
 description = "The local app contract drive-local 1 (ADR 0003): loopback server with the hello proof, its routes, files and event buffer, without Tauri"
 edition.workspace = true
 rust-version.workspace = true
