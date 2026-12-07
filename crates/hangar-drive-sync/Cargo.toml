@@ -60,7 +60,7 @@ notify = "9"
 # of the server accepts as well (below 0.41): Cargo allows only one SQLite build per workspace
 # (`links = "sqlite3"`), and `libsqlite3-sys` below 0.39 carries a known advisory (server
 # security review M7).
-rusqlite = { version = "0.42", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
 # HTTP client of the server API. MIT OR Apache-2.0, seanmonstar, already in the app's tree
 # through Tauri. Blocking: the sync engine runs one control thread (ADR 0001, section 3) and the
 # client brings its own small runtime. `rustls-no-provider`: TLS through rustls with the `ring`
