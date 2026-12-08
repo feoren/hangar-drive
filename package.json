@@ -1,7 +1,7 @@
 {
   "name": "hangar-drive",
   "private": true,
-  "version": "0.3.0+229",
+  "version": "0.3.1",
   "license": "MIT",
   "buildNumberBase": 0,
   "type": "module",
