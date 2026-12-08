@@ -174,14 +174,26 @@ mod imp {
         if unsafe { ConvertSidToStringSidW(user.User.Sid, &mut text) } == 0 {
             return Err(io::Error::last_os_error());
         }
+        // SAFETY: the successful call above returned the string, read and freed only here.
+        Ok(unsafe { local_string(text) })
+    }
+
+    /// Reads and frees a NUL-terminated UTF-16 string the system allocated with `LocalAlloc`.
+    ///
+    /// # Safety
+    ///
+    /// `text` comes from a successful system call that returns such a string, and nothing else
+    /// reads or frees it afterwards.
+    unsafe fn local_string(text: *mut u16) -> String {
         let text = Local(text.cast());
-        // SAFETY: the system returned a NUL-terminated UTF-16 string, freed only by `text`.
+        // SAFETY: by the contract of this function, a NUL-terminated UTF-16 string freed only by
+        // `text`.
         let units = unsafe {
             let start = text.0.cast::<u16>();
             let len = (0..).take_while(|&i| *start.add(i) != 0).count();
             std::slice::from_raw_parts(start, len)
         };
-        Ok(String::from_utf16_lossy(units))
+        String::from_utf16_lossy(units)
     }
 
     /// The mandatory label of an owner-only file: medium integrity, no read, write or execute up.
@@ -430,14 +442,105 @@ mod imp {
         if ok == 0 {
             return Err(io::Error::last_os_error());
         }
-        let text = Local(text.cast());
-        // SAFETY: the system returned a NUL-terminated UTF-16 string, freed only by `text`.
-        let units = unsafe {
-            let start = text.0.cast::<u16>();
-            let len = (0..).take_while(|&i| *start.add(i) != 0).count();
-            std::slice::from_raw_parts(start, len)
+        // SAFETY: the successful call above returned the string, read and freed only here.
+        Ok(unsafe { local_string(text) })
+    }
+
+    /// `sid` (`S-1-...`) as the system spells it in an SDDL text, for the tests: a well-known SID
+    /// as its alias (`SY`, `BA`, and for the accounts of this machine `LA` for the Administrator,
+    /// RID 500, and `LG` for the Guest, RID 501), any other as given. The SID goes through the
+    /// same conversion as the descriptor the tests read back, so the expected text is spelled as
+    /// the read one.
+    #[cfg(test)]
+    pub(crate) fn sddl_trustee(sid: &str) -> io::Result<String> {
+        use windows_sys::Win32::Security::Authorization::ConvertSecurityDescriptorToStringSecurityDescriptorW;
+        use windows_sys::Win32::Security::DACL_SECURITY_INFORMATION;
+        const HEAD: &str = "D:(A;;FA;;;";
+        let sddl = wide(OsStr::new(&format!("{HEAD}{sid})")));
+        let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        // SAFETY: `sddl` is NUL-terminated and outlives the call; `descriptor` is a valid out
+        // pointer.
+        let ok = unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.as_ptr(),
+                SDDL_REVISION_1,
+                &mut descriptor,
+                std::ptr::null_mut(),
+            )
         };
-        Ok(String::from_utf16_lossy(units))
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let descriptor = Local(descriptor);
+        let mut text: *mut u16 = std::ptr::null_mut();
+        // SAFETY: the descriptor came from the conversion above and is still alive.
+        let ok = unsafe {
+            ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                descriptor.0,
+                SDDL_REVISION_1,
+                DACL_SECURITY_INFORMATION,
+                &mut text,
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: the successful call above returned the string, read and freed only here.
+        let spelled = unsafe { local_string(text) };
+        spelled
+            .strip_prefix(HEAD)
+            .and_then(|rest| rest.strip_suffix(')'))
+            .filter(|trustee| !trustee.is_empty() && !trustee.contains([';', '(', ')']))
+            .map(str::to_owned)
+            .ok_or_else(|| io::Error::other(format!("unexpected SDDL: {spelled}")))
+    }
+
+    /// The SID of this machine's account `rid` (500 the built-in Administrator, 501 the Guest)
+    /// in its string form, for the tests: the account domain SID the system names for the
+    /// computer's own name, plus the RID.
+    #[cfg(test)]
+    pub(crate) fn machine_account_sid(rid: u32) -> io::Result<String> {
+        use windows_sys::Win32::Security::{
+            LookupAccountNameW, SidTypeDomain, SECURITY_MAX_SID_SIZE, SID_NAME_USE,
+        };
+        let computer = std::env::var_os("COMPUTERNAME")
+            .ok_or_else(|| io::Error::other("COMPUTERNAME is not set"))?;
+        let name = wide(&computer);
+        // u64 elements keep the buffer aligned for a SID.
+        let mut sid = [0u64; (SECURITY_MAX_SID_SIZE as usize).div_ceil(8)];
+        let mut sid_size = SECURITY_MAX_SID_SIZE;
+        let mut domain = [0u16; 256];
+        let mut domain_len = domain.len() as u32;
+        let mut kind: SID_NAME_USE = 0;
+        // SAFETY: `name` is NUL-terminated; the SID and domain buffers hold the sizes passed,
+        // and every out pointer is valid for the call.
+        let ok = unsafe {
+            LookupAccountNameW(
+                std::ptr::null(),
+                name.as_ptr(),
+                sid.as_mut_ptr().cast(),
+                &mut sid_size,
+                domain.as_mut_ptr(),
+                &mut domain_len,
+                &mut kind,
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if kind != SidTypeDomain {
+            return Err(io::Error::other(
+                "the computer's name is not its account domain",
+            ));
+        }
+        let mut text: *mut u16 = std::ptr::null_mut();
+        // SAFETY: the buffer now holds a valid SID and is alive; `text` is a valid out pointer.
+        if unsafe { ConvertSidToStringSidW(sid.as_mut_ptr().cast(), &mut text) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: the successful call above returned the string, read and freed only here.
+        Ok(format!("{}-{rid}", unsafe { local_string(text) }))
     }
 }
 
@@ -519,4 +622,39 @@ mod imp {
 }
 
 #[cfg(all(test, windows))]
-pub(crate) use imp::{current_user_sid, dacl_sddl, label_sddl, owner_only_sddl};
+pub(crate) use imp::{
+    current_user_sid, dacl_sddl, label_sddl, machine_account_sid, owner_only_sddl, sddl_trustee,
+};
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    /// Windows spells well-known SIDs in SDDL as aliases. GitHub's Windows runners run the tests
+    /// as this machine's built-in Administrator (RID 500), whose SID reads back as `LA`; the
+    /// expected descriptors of the tests are spelled the same way.
+    #[test]
+    fn sids_are_spelled_as_the_system_spells_them_in_sddl() {
+        let administrator = machine_account_sid(500).unwrap();
+        assert!(administrator.starts_with("S-1-5-21-"), "{administrator}");
+        assert_eq!(sddl_trustee(&administrator).unwrap(), "LA");
+        let guest = machine_account_sid(501).unwrap();
+        assert_eq!(sddl_trustee(&guest).unwrap(), "LG");
+        for (sid, alias) in [
+            ("S-1-5-18", "SY"),
+            ("S-1-5-32-544", "BA"),
+            ("S-1-1-0", "WD"),
+            ("S-1-5-11", "AU"),
+        ] {
+            assert_eq!(sddl_trustee(sid).unwrap(), alias, "{sid}");
+        }
+        // Another account of this machine keeps its number.
+        let other = format!("{}1234", administrator.strip_suffix("500").unwrap());
+        assert_eq!(sddl_trustee(&other).unwrap(), other);
+        // The user of this process reads back the way the descriptors of the tests do.
+        let user = current_user_sid().unwrap();
+        let trustee = sddl_trustee(&user).unwrap();
+        assert!(trustee == user || trustee.len() == 2, "{trustee}");
+        assert!(sddl_trustee("not a SID").is_err());
+    }
+}

@@ -926,7 +926,7 @@ fn the_server_does_not_start_in_a_shared_folder_others_may_write_to() {
         dir_kind: hangar_drive_local::files::DirKind::Shared,
         app_version: common::APP_VERSION.to_owned(),
     };
-    let started = hangar_drive_local::LocalServer::start(
+    let started = hangar_drive_local::LocalServer::start_unelevated_for_tests(
         config,
         Arc::new(hangar_drive_local::fake::FakeDrive::new()),
     );

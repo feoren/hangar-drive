@@ -147,7 +147,29 @@ impl LocalServer {
     /// Binds 127.0.0.1, serves `state` on threads of its own and writes `endpoint.json` into
     /// `config.dir`. Refuses while the process runs elevated.
     pub fn start(config: ServerConfig, state: Arc<dyn DriveState>) -> Result<Self, StartError> {
-        refuse_elevated(platform::is_elevated())?;
+        Self::start_after(platform::is_elevated(), config, state)
+    }
+
+    /// [`LocalServer::start`] as if the process did not run elevated, for tests only (feature
+    /// `test-support`, which only this crate's own dev-dependency turns on, so the app never
+    /// compiles it). CI runs the suite as an elevated administrator (GitHub's Windows runners),
+    /// where [`LocalServer::start`] refuses, as it must; the refusal itself is tested on its own.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn start_unelevated_for_tests(
+        config: ServerConfig,
+        state: Arc<dyn DriveState>,
+    ) -> Result<Self, StartError> {
+        Self::start_after(Ok(false), config, state)
+    }
+
+    /// The start once the elevation check has answered `elevated`: nothing is bound, generated
+    /// or written before it passes.
+    fn start_after(
+        elevated: io::Result<bool>,
+        config: ServerConfig,
+        state: Arc<dyn DriveState>,
+    ) -> Result<Self, StartError> {
+        refuse_elevated(elevated)?;
         let token = Token::generate().map_err(StartError::Random)?;
         let events = Arc::new(EventLog::new().map_err(StartError::Random)?);
         let listener = platform::bind_loopback().map_err(StartError::Listen)?;
@@ -649,10 +671,60 @@ mod tests {
         ));
     }
 
-    /// The check of this process answers; the test suite never runs elevated on CI.
+    /// The check of this process answers, elevated or not (GitHub's Windows runners run the
+    /// suite as an elevated administrator, a developer's machine usually not).
     #[test]
     fn the_elevation_check_answers() {
         assert!(platform::is_elevated().is_ok());
+    }
+
+    /// The start itself refuses on the check's answer before it binds, generates or writes
+    /// anything: no folder, no `endpoint.json`.
+    #[test]
+    fn a_start_refused_for_elevation_leaves_nothing_behind() {
+        let dir = crate::scratch::ScratchDir::new("elevated-start");
+        let config = || ServerConfig {
+            dir: dir.join("drive"),
+            dir_kind: DirKind::Exclusive,
+            app_version: "0.0.0-0".to_owned(),
+        };
+        let state = || Arc::new(crate::fake::FakeDrive::new()) as Arc<dyn DriveState>;
+        assert!(matches!(
+            LocalServer::start_after(Ok(true), config(), state()),
+            Err(StartError::Elevated)
+        ));
+        assert!(matches!(
+            LocalServer::start_after(
+                Err(io::ErrorKind::PermissionDenied.into()),
+                config(),
+                state()
+            ),
+            Err(StartError::ElevationUnknown(_))
+        ));
+        assert!(!dir.join("drive").exists());
+        // The path the tests take differs from the real start in the check's answer only.
+        let server = LocalServer::start_unelevated_for_tests(config(), state()).unwrap();
+        assert!(dir.join("drive").join(files::ENDPOINT_FILE).exists());
+        server.stop();
+    }
+
+    /// [`LocalServer::start`] answers as the check of this process does: it refuses exactly when
+    /// the process runs elevated, and otherwise starts.
+    #[test]
+    fn the_real_start_follows_this_processs_elevation() {
+        let dir = crate::scratch::ScratchDir::new("real-start");
+        let config = ServerConfig {
+            dir: dir.join("drive"),
+            dir_kind: DirKind::Exclusive,
+            app_version: "0.0.0-0".to_owned(),
+        };
+        let started = LocalServer::start(config, Arc::new(crate::fake::FakeDrive::new()));
+        if platform::is_elevated().unwrap() {
+            assert!(matches!(started, Err(StartError::Elevated)), "{started:?}");
+            assert!(!dir.join("drive").exists());
+        } else {
+            started.unwrap().stop();
+        }
     }
 
     #[test]
@@ -676,7 +748,11 @@ mod tests {
             dir_kind: DirKind::Exclusive,
             app_version: "0.0.0-0".to_owned(),
         };
-        let server = LocalServer::start(config, Arc::new(crate::fake::FakeDrive::new())).unwrap();
+        let server = LocalServer::start_unelevated_for_tests(
+            config,
+            Arc::new(crate::fake::FakeDrive::new()),
+        )
+        .unwrap();
         let address = SocketAddr::from((Ipv4Addr::LOCALHOST, server.port()));
         // With `SO_REUSEADDR` against an `SO_EXCLUSIVEADDRUSE` socket, Winsock refuses with
         // WSAEACCES (10013, measured on Windows 11), not WSAEADDRINUSE; either way the bind fails.

@@ -428,8 +428,14 @@ mod tests {
         write_endpoint(&dir, DirKind::Exclusive, 3, 4, &token).unwrap();
         let path = dir.join(ENDPOINT_FILE);
         let sid = platform::current_user_sid().unwrap();
+        // The user as the system spells it in SDDL (`LA` for the built-in Administrator).
+        let trustee = platform::sddl_trustee(&sid).unwrap();
         let dacl = platform::dacl_sddl(&path).unwrap();
-        assert_eq!(dacl, format!("D:P(A;;FA;;;SY)(A;;FA;;;{sid})"), "{dacl}");
+        assert_eq!(
+            dacl,
+            format!("D:P(A;;FA;;;SY)(A;;FA;;;{trustee})"),
+            "{dacl}"
+        );
         // The system adds the `AI` flag (auto inherited) to the SACL; exactly one label remains.
         let label = platform::label_sddl(&path).unwrap();
         assert!(label.starts_with("S:"), "{label}");
@@ -465,14 +471,18 @@ mod tests {
         let exe = PathBuf::from(r"C:\Program Files\Hangar Drive\hangar-drive.exe");
         write_install(&folder, &exe, "0.1.0-1").unwrap();
         write_install(&folder, &exe, "0.1.0-2").unwrap();
-        let sid = platform::current_user_sid().unwrap();
+        let trustee = platform::sddl_trustee(&platform::current_user_sid().unwrap()).unwrap();
         let file = platform::dacl_sddl(&folder.join(INSTALL_FILE)).unwrap();
-        assert_eq!(file, format!("D:P(A;;FA;;;SY)(A;;FA;;;{sid})"), "{file}");
+        assert_eq!(
+            file,
+            format!("D:P(A;;FA;;;SY)(A;;FA;;;{trustee})"),
+            "{file}"
+        );
         let folder_dacl = platform::dacl_sddl(&folder).unwrap();
         assert_eq!(
             folder_dacl,
             // `AI`: the system marks the descriptor auto inherited; the protected flag stays.
-            format!("D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;{sid})"),
+            format!("D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;{trustee})"),
             "{folder_dacl}"
         );
     }
@@ -565,9 +575,13 @@ mod tests {
         );
         assert_eq!(before, after);
         // The file still protects itself.
-        let sid = platform::current_user_sid().unwrap();
+        let trustee = platform::sddl_trustee(&platform::current_user_sid().unwrap()).unwrap();
         let file = platform::dacl_sddl(&folder.join(ENDPOINT_FILE)).unwrap();
-        assert_eq!(file, format!("D:P(A;;FA;;;SY)(A;;FA;;;{sid})"), "{file}");
+        assert_eq!(
+            file,
+            format!("D:P(A;;FA;;;SY)(A;;FA;;;{trustee})"),
+            "{file}"
+        );
 
         // The exclusive kind protects the folder and what it holds.
         let own = dir.join("own");
@@ -576,14 +590,14 @@ mod tests {
         let own_dacl = platform::dacl_sddl(&own).unwrap();
         assert_eq!(
             own_dacl,
-            format!("D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;{sid})"),
+            format!("D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;{trustee})"),
             "{own_dacl}"
         );
         // The child inherits exactly that.
         let child = platform::dacl_sddl(&own.join("child")).unwrap();
         assert_eq!(
             child,
-            format!("D:AI(A;OICIID;FA;;;SY)(A;OICIID;FA;;;{sid})"),
+            format!("D:AI(A;OICIID;FA;;;SY)(A;OICIID;FA;;;{trustee})"),
             "{child}"
         );
     }

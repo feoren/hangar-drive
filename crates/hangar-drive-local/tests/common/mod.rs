@@ -57,14 +57,15 @@ impl Harness {
 }
 
 /// Starts a server for `state` with its files in `<dir>/drive`, and reads port and token back
-/// from `endpoint.json` the way Hangar Note does.
+/// from `endpoint.json` the way Hangar Note does. Takes the start of the tests, which skips only
+/// the elevation check: GitHub's Windows runners run the suite elevated.
 pub fn start_on(dir: &ScratchDir, state: Arc<dyn DriveState>) -> (LocalServer, u16, String) {
     let config = ServerConfig {
         dir: dir.join("drive"),
         dir_kind: hangar_drive_local::files::DirKind::Exclusive,
         app_version: APP_VERSION.to_owned(),
     };
-    let server = LocalServer::start(config, state).unwrap();
+    let server = LocalServer::start_unelevated_for_tests(config, state).unwrap();
     let endpoint: Value =
         serde_json::from_slice(&std::fs::read(dir.join("drive").join(ENDPOINT_FILE)).unwrap())
             .unwrap();
