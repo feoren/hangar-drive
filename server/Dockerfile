@@ -23,7 +23,7 @@
 # instead of the hour Rust needs under emulation.
 FROM --platform=$BUILDPLATFORM tonistiigi/xx:1.9.0@sha256:c64defb9ed5a91eacb37f96ccc3d4cd72521c4bd18d5442905b95e2226b0e707 AS xx
 
-FROM --platform=$BUILDPLATFORM rust:1.100.0-alpine@sha256:8d0e82abfdf9a38071e07cabc5afba4ddbe077631a80e4e742a760c38beadc33 AS build
+FROM --platform=$BUILDPLATFORM rust:1.100.1-alpine@sha256:18f976945a72e7862f00f6aa3b3c96e4abb0db4316dbb098498b0eb1b936c915 AS build
 COPY --from=xx / /
 # clang and lld cross-compile the C parts (SQLite, ring) and link for any target.
 RUN apk add --no-cache clang lld
