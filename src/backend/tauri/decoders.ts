@@ -15,6 +15,7 @@ import type {
   ResetOutcome,
   ConflictComparison,
   ConflictGroup,
+  ConflictsSettled,
   DeleteOutcome,
   Device,
   DeviceList,
@@ -430,6 +431,11 @@ export const folderNumber = union("kind", {
 });
 
 export const serverNumber = object({ number: numberRows, command: str });
+
+export const conflictsSettled = object({
+  settled: num,
+  left: num,
+}) satisfies Decoder<ConflictsSettled>;
 
 export const conflictGroups = array(
   object({

@@ -213,6 +213,37 @@ pub fn conflict_copy_name(
     first_free(name, &conflict_label(words, device, date), taken)
 }
 
+/// Whether `name` has the form [`conflict_copy_name`] gives a copy of `original`, whatever the
+/// word and the device: `<stem> (<word> <device> <YYYY-MM-DD>[ n])<ext>`. A conflict link can
+/// name any two files, so what deletes copies asks this first (security review of the one
+/// answer, H1). A name that was shortened to fit does not count.
+pub(crate) fn is_conflict_copy_name(name: &str, original: &str) -> bool {
+    let (stem, ext) = split_extension(original);
+    let Some(label) = name
+        .strip_prefix(stem)
+        .and_then(|n| n.strip_suffix(ext))
+        .and_then(|n| n.strip_prefix(" ("))
+        .and_then(|n| n.strip_suffix(')'))
+    else {
+        return false;
+    };
+    let is_date = |word: &str| {
+        word.len() == 10
+            && word.bytes().enumerate().all(|(i, b)| match i {
+                4 | 7 => b == b'-',
+                _ => b.is_ascii_digit(),
+            })
+    };
+    let mut words: Vec<&str> = label.split(' ').collect();
+    if words.last().is_some_and(|w| !is_date(w)) {
+        let number = words.pop().unwrap_or_default();
+        if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+            return false;
+        }
+    }
+    words.pop().is_some_and(is_date) && words.len() >= 2
+}
+
 /// The name of a restored item whose target name is taken by a different item.
 pub fn restored_name(
     name: &str,
@@ -715,6 +746,30 @@ pub(crate) mod tests {
             restored_name("a.txt", &german, "2026-01-02", &free),
             "a (wiederhergestellt 2026-01-02).txt"
         );
+    }
+
+    #[test]
+    fn a_conflict_copy_is_told_by_its_name() {
+        let words = LabelWords::default();
+        for original in ["Plan.docx", ".env", "Makefile", "a (b).tar.gz"] {
+            for taken in [false, true] {
+                let copy = conflict_copy_name(original, &words, "My PC", "2026-11-26", &|c| {
+                    taken && !c.contains(" 2)")
+                });
+                assert!(is_conflict_copy_name(&copy, original), "{copy}");
+                assert!(!is_conflict_copy_name(&copy, "Other.docx"), "{copy}");
+            }
+        }
+        for name in [
+            "Plan.docx",
+            "Plan (2).docx",
+            "Plan (2026-11-26).docx",
+            "Plan (restored 2026-11-26).docx",
+            "Plan (conflict PC 2026-11-26 x).docx",
+            "Plan (conflict PC 2026-11-26).txt",
+        ] {
+            assert!(!is_conflict_copy_name(name, "Plan.docx"), "{name}");
+        }
     }
 
     #[test]

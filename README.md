@@ -179,7 +179,8 @@ The [self-hosting guide](docs/self-hosting.md) covers everything else:
 
 - **Earlier versions and trash.** Every replaced or deleted file stays restorable for 30 days by
   default. Pick a point in time, see what differs and restore single files or a whole folder.
-- **Conflicts keep both versions.** _Compare_ shows texts and images side by side, so you decide
+- **Conflicts keep both versions.** One answer settles them all: _Keep the newest_ or
+  _Keep both_. _Compare_ shows texts and images side by side, so you decide
   which one stays.
 - **Mass deletions ask first.** When many files disappear at once, the deletions wait until you
   say yes.

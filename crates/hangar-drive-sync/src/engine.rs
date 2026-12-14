@@ -81,6 +81,12 @@ pub const POLL_INTERVAL_MS: i64 = 60 * 1000;
 const MAX_ACTIVITY: usize = 50;
 /// Undo tokens kept: the window offers "Undo" only right after an action.
 const MAX_UNDO: usize = 20;
+/// How long one call of [`EngineCore::settle_conflicts`] works before it answers with what is
+/// left; the window calls again, and other commands get their turn in between.
+const SETTLE_BUDGET_MS: i64 = 1_000;
+/// Copies with the same content a folder may have for them to go by themselves; more are asked
+/// about like every conflict, so this never reaches the mass delete guard on its own.
+const TIDY_COPIES: usize = 10;
 /// Hidden warnings kept (follow-up check N-3): warning IDs are per folder and kind, so a device
 /// collects only a few; the bound keeps a window that hides in a loop from growing the
 /// settings file, and the oldest ones fall out first.
@@ -407,6 +413,12 @@ struct LocalFolder {
     /// Files the last rounds could not write for lack of space, with their sizes: the window
     /// shows "disk full" with what they need until they are written or the folder is in sync.
     disk_full: BTreeMap<ItemId, u64>,
+    /// Conflict copies an answer or the tidying removed from the disk. They stay in the local
+    /// tree until the next scan ends, and are no question meanwhile; emptied by a round in sync.
+    settled: BTreeSet<ItemId>,
+    /// Copies the tidying removed since the start: one that comes back (the person refused the
+    /// delete, or restored it) is wanted and becomes a file of its own.
+    tidied: BTreeSet<ItemId>,
     /// The window's numbers of the folder with the key they were computed for
     /// ([`EngineCore::sums`]): a snapshot walks the trees only after they changed.
     sums: std::cell::RefCell<Option<(crate::folder::SummaryKey, FolderSums)>>,
@@ -982,6 +994,8 @@ impl EngineCore {
                 failed_rounds: 0,
                 last_error: None,
                 disk_full: BTreeMap::new(),
+                settled: BTreeSet::new(),
+                tidied: BTreeSet::new(),
                 sums: std::cell::RefCell::new(None),
                 counts: CountStop::default(),
             },
@@ -1468,6 +1482,7 @@ impl EngineCore {
         let mut all_in_sync = true;
         let mut hourly_folders: BTreeSet<FolderId> = BTreeSet::new();
         let mut running: Vec<FolderId> = Vec::new();
+        let mut agreed: Vec<FolderId> = Vec::new();
         for (id, folder) in self.folders.iter_mut() {
             if let Some(watcher) = &folder.watcher {
                 let changes = watcher.drain(Duration::ZERO);
@@ -1578,6 +1593,10 @@ impl EngineCore {
                 }
             };
             all_in_sync &= report.in_sync;
+            if report.in_sync {
+                folder.settled.clear();
+                agreed.push(id);
+            }
             self.more_work |= report.more;
             Self::note_disk_full(folder, &report);
             let name = folder.sync.meta().name.clone();
@@ -1706,6 +1725,7 @@ impl EngineCore {
         if all_in_sync && !self.more_work {
             self.last_sync = Some(now);
         }
+        self.tidy_equal_copies(&agreed)?;
         self.fill_content_macs();
         self.run_restore_jobs();
         Ok(())
@@ -2251,7 +2271,10 @@ impl EngineCore {
                     sample,
                 });
             }
-            conflicts += Self::conflict_groups(f).len() as u64;
+            if Self::refuse_stopped(f).is_ok() {
+                // Copies, not groups: the number says how many files the answer is about.
+                conflicts += copies_in(&Self::conflict_groups(f));
+            }
             names += self.name_issue_items(id, f).len() as u64;
         }
         for (id, u) in &self.unopened {
@@ -4908,8 +4931,23 @@ impl EngineCore {
 
     // -- Conflicts and names ----------------------------------------------------------------
 
+    /// The conflicts still open, without the copies an answer removed already.
     fn conflict_groups(f: &LocalFolder) -> Vec<(ItemId, Vec<ItemId>)> {
-        conflict_groups_in(f.sync.local(), &f.sync.excluded())
+        let mut groups = conflict_groups_in(f.sync.local(), &f.sync.excluded());
+        for (_, copies) in &mut groups {
+            copies.retain(|c| !f.settled.contains(c));
+        }
+        groups.retain(|(_, copies)| !copies.is_empty());
+        groups
+    }
+
+    /// Refuses an action that deletes on the word that the server holds the content: a stopped
+    /// folder knows only what the server once held (security review of the one answer, H2).
+    fn refuse_stopped(f: &LocalFolder) -> Result<(), SyncError> {
+        match f.sync.state() {
+            FolderState::Active | FolderState::Paused => Ok(()),
+            FolderState::Stopped(_) => Err(SyncError::NotSetUp("the folder is stopped")),
+        }
     }
 
     /// Every conflict group (`listConflicts`).
@@ -5093,6 +5131,194 @@ impl EngineCore {
         Ok(())
     }
 
+    /// One answer for every conflict of every folder (`settleConflicts`), so nobody has to go
+    /// through a list. Works for at most [`SETTLE_BUDGET_MS`] and says what is left. `shown` is
+    /// the number the window showed: "Newest" never removes more copies than that, so conflicts
+    /// added since are asked about first.
+    ///
+    /// "Newest" decides only between versions the server holds exactly as they are on this disk,
+    /// so whatever it removes stays restorable through the history; a group with a version that
+    /// is not synced yet, changed since the scan or cannot be deleted is left for the next call.
+    /// What is no copy by its place and name ([`Self::decidable`]) is never decided by its time:
+    /// those files stay, each on its own. Stopped folders are left alone.
+    pub fn settle_conflicts(
+        &mut self,
+        choice: ConflictChoice,
+        shown: u64,
+    ) -> Result<ConflictsSettled, SyncError> {
+        let until = self.ports.clock.now_ms().saturating_add(SETTLE_BUDGET_MS);
+        let mut total = ConflictsSettled::default();
+        let mut may_remove = shown;
+        let folders: Vec<FolderId> = self.folders.keys().copied().collect();
+        for fid in folders {
+            let held = self.refuse_held(&fid).is_err();
+            let Some(f) = self.folders.get_mut(&fid) else {
+                continue;
+            };
+            let groups = Self::conflict_groups(f);
+            if Self::refuse_stopped(f).is_err() {
+                continue;
+            }
+            if held {
+                total.left += copies_in(&groups);
+                continue;
+            }
+            let mut removed: Vec<ItemId> = Vec::new();
+            let mut unlinked = false;
+            let mut touched = false;
+            for (original, copies) in groups {
+                let count = copies.len() as u64;
+                if self.ports.clock.now_ms() > until {
+                    total.left += count;
+                    continue;
+                }
+                let decided = match choice {
+                    ConflictChoice::Both => None,
+                    ConflictChoice::Newest => Self::decidable(f, &original, &copies),
+                };
+                let Some(versions) = decided else {
+                    for copy in &copies {
+                        unlinked |= f.sync.unlink_conflict(copy);
+                    }
+                    total.settled += count;
+                    continue;
+                };
+                if count > may_remove {
+                    total.left += count;
+                    continue;
+                }
+                touched = true;
+                let gone = settle_versions(f, &versions, &*self.ports.clock);
+                let done = gone.len() as u64;
+                may_remove -= done;
+                total.settled += done;
+                total.left += count - done;
+                removed.extend(gone);
+            }
+            if touched {
+                // Also where only the original was written and no copy could go.
+                f.sync.request_full_scan();
+            }
+            if !removed.is_empty() {
+                f.settled.extend(removed.iter().copied());
+                f.sync.approve_settled(removed, &mut *self.ports.store)?;
+            } else if unlinked {
+                f.sync.save_state(&mut *self.ports.store)?;
+            }
+        }
+        Ok(total)
+    }
+
+    /// Ends the conflicts of `folders` whose versions all have the same content: there is
+    /// nothing to decide, so nobody is asked and only the original stays. Nobody approved these
+    /// deletes, so they go through the mass delete guard like any other; at most
+    /// [`TIDY_COPIES`] of a folder go this way, each once, and none in a folder with a profile,
+    /// whose files another app has its own rules for.
+    fn tidy_equal_copies(&mut self, folders: &[FolderId]) -> Result<(), SyncError> {
+        for fid in folders {
+            if self.refuse_held(fid).is_err() {
+                continue;
+            }
+            let Some(f) = self.folders.get_mut(fid) else {
+                continue;
+            };
+            if f.sync.excluded().profile() != hangar_drive_protocol::profile::FolderProfile::Plain {
+                continue;
+            }
+            let mut equal: Vec<Vec<DiskVersion>> = Self::conflict_groups(f)
+                .into_iter()
+                .filter_map(|(original, copies)| Self::decidable(f, &original, &copies))
+                .filter(|versions| {
+                    versions
+                        .windows(2)
+                        .all(|v| v[0].file.same_content(&v[1].file))
+                })
+                .collect();
+            let mut kept = false;
+            equal.retain(|versions| {
+                let back = versions.iter().any(|v| f.tidied.contains(&v.item));
+                if back {
+                    for v in versions {
+                        kept |= f.sync.unlink_conflict(&v.item);
+                    }
+                }
+                !back
+            });
+            if kept {
+                f.sync.save_state(&mut *self.ports.store)?;
+            }
+            if equal.iter().map(|v| v.len() - 1).sum::<usize>() > TIDY_COPIES {
+                continue;
+            }
+            for versions in equal {
+                let gone = settle_versions(f, &versions, &*self.ports.clock);
+                if !gone.is_empty() {
+                    f.settled.extend(gone.iter().copied());
+                    f.tidied.extend(gone);
+                    f.sync.request_full_scan();
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The versions of a group as this device last read them, the original first; `None` unless
+    /// every copy is a file next to the original with the name of a conflict copy of it. A link
+    /// alone proves nothing: another device can set it on any file (security review of the one
+    /// answer, H1 and M1).
+    fn decidable(
+        f: &LocalFolder,
+        original: &ItemId,
+        copies: &[ItemId],
+    ) -> Option<Vec<DiskVersion>> {
+        let tree = f.sync.local();
+        let first = tree.get(original)?;
+        let genuine = copies.iter().all(|c| {
+            tree.get(c).is_some_and(|n| {
+                n.parent == first.parent
+                    && crate::names::is_conflict_copy_name(&n.name, &first.name)
+            })
+        });
+        if !genuine {
+            return None;
+        }
+        std::iter::once(original)
+            .chain(copies)
+            .map(|id| {
+                Some(DiskVersion {
+                    item: *id,
+                    path: tree.path(id)?,
+                    file: *tree.get(id)?.kind.file()?,
+                    file_id: f.sync.file_id(id),
+                })
+            })
+            .collect()
+    }
+
+    /// Publishes conflict links from `copies` to `original`, whatever they are: a compromised
+    /// device that sets them on files of its choice.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn forge_conflicts(
+        &mut self,
+        folder: &str,
+        original: &[String],
+        copies: &[Vec<String>],
+    ) -> Result<(), SyncError> {
+        self.with_ctx(folder, |f, cx| {
+            let mut tree = f.remote().clone();
+            let first = tree
+                .lookup(original)
+                .ok_or(SyncError::Invalid("original"))?;
+            for copy in copies {
+                let id = tree.lookup(copy).ok_or(SyncError::Invalid("copy"))?;
+                let mut node = tree.get(&id).cloned().ok_or(SyncError::Invalid("copy"))?;
+                node.conflict_of = Some(first);
+                tree.insert(id, node);
+            }
+            f.publish_tree(cx, tree)
+        })
+    }
+
     /// "Keep this" (`keepConflictVersion`): the original's file takes the chosen content and
     /// the copies are deleted; the other contents stay restorable through the history. Returns
     /// an undo token ([`Self::undo`]), empty when the server holds nothing of the group yet.
@@ -5142,6 +5368,7 @@ impl EngineCore {
             .folders
             .get_mut(&fid)
             .ok_or(SyncError::Invalid("unknown folder"))?;
+        Self::refuse_stopped(f)?;
         let tree = f.sync.local().clone();
         // The group as the server holds it now, for the undo: the original and every copy.
         let before = UndoState::of(
@@ -6837,6 +7064,109 @@ fn old_git_preview_holds(now: &OldGitPreview, answered: &OldGitPreview) -> bool 
 
 fn parse_folder(folder: &str) -> Result<FolderId, SyncError> {
     FolderId::from_hex(folder).map_err(|_| SyncError::Invalid("folder id"))
+}
+
+/// The copies of `groups`, without their originals.
+fn copies_in(groups: &[(ItemId, Vec<ItemId>)]) -> u64 {
+    groups.iter().map(|(_, copies)| copies.len() as u64).sum()
+}
+
+/// A version of a conflict as the last scan read it.
+#[derive(Debug)]
+struct DiskVersion {
+    item: ItemId,
+    path: Vec<String>,
+    file: FileVersion,
+    file_id: Option<u128>,
+}
+
+/// Leaves the version changed last of a group (`versions`, the original first) at the original's
+/// place and takes the others from the disk as a delete of another device would: to the recycle
+/// bin or the quarantine. Returns the copies that went. Nothing is written or removed unless the
+/// server holds every version as the scan read it and the disk still has it, so the history
+/// keeps what goes.
+fn settle_versions(
+    f: &LocalFolder,
+    versions: &[DiskVersion],
+    clock: &dyn crate::ports::Clock,
+) -> Vec<ItemId> {
+    let fs = &*f.fs;
+    let mut present = Vec::with_capacity(versions.len());
+    for v in versions {
+        let Ok(Some(stat)) = fs.stat(&v.path) else {
+            return Vec::new();
+        };
+        // The same rule as the scan's: another file with the same size and time is a change.
+        let same_file = v.file_id.is_none() || stat.file_id.is_none() || v.file_id == stat.file_id;
+        let safe = stat.kind == crate::ports::EntryType::File
+            && stat.size == v.file.size
+            && (stat.mtime_ms - v.file.mtime_ms).abs() <= fs.mtime_tolerance_ms()
+            && same_file
+            && f.sync
+                .remote()
+                .get(&v.item)
+                .and_then(|n| n.kind.file())
+                .is_some_and(|there| there.same_content(&v.file));
+        if !safe {
+            return Vec::new();
+        }
+        present.push((v, stat));
+    }
+    let Some((&(original, original_stat), copies)) = present.split_first() else {
+        return Vec::new();
+    };
+    let expect = |stat: &crate::ports::Stat| crate::ports::Expect {
+        size: stat.size,
+        mtime_ms: stat.mtime_ms,
+        file_id: stat.file_id,
+    };
+    let mut locks = crate::scope_lock::ScopeLocks::new(fs, clock, f.sync.excluded().profile());
+    let mut newest = original;
+    for (v, _) in copies {
+        if v.file.mtime_ms > newest.file.mtime_ms {
+            newest = v;
+        }
+    }
+    if !newest.file.same_content(&original.file) {
+        if locks.enter(&original.path).is_err() {
+            return Vec::new();
+        }
+        let mut buf = vec![0u8; 1024 * 1024];
+        let mut offset = 0u64;
+        let mut fill = |w: &mut dyn std::io::Write| -> Result<(), FsError> {
+            loop {
+                let n = fs.read_at(&newest.path, offset, &mut buf)?;
+                if n == 0 {
+                    // A copy cut short meanwhile must not replace the original.
+                    return if offset == newest.file.size {
+                        Ok(())
+                    } else {
+                        Err(FsError::Changed)
+                    };
+                }
+                w.write_all(&buf[..n])
+                    .map_err(|e| FsError::Io(e.to_string()))?;
+                offset += n as u64;
+            }
+        };
+        let written = fs.write_atomic(
+            &original.path,
+            &mut fill,
+            original_stat.mtime_ms.max(clock.now_ms()),
+            original_stat.executable,
+            Some(expect(&original_stat)),
+        );
+        if written.is_err() {
+            return Vec::new();
+        }
+    }
+    copies
+        .iter()
+        .filter(|(v, stat)| {
+            locks.enter(&v.path).is_ok() && fs.trash_file(&v.item, &v.path, expect(stat)).is_ok()
+        })
+        .map(|(v, _)| v.item)
+        .collect()
 }
 
 /// The conflict groups of a local tree: each original with its copies. An original or a copy on

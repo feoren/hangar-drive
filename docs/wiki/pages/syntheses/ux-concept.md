@@ -4,7 +4,7 @@ type: synthesis
 tags: [ux, ui, onboarding, tray, conflicts, restore, devices, settings, accessibility, i18n, plurals, re-anchor, ignore-list]
 sources: ["[[threat-model-and-crypto-design]]", "[[sync-prior-art-research]]", "[[recycle-bin-measurement]]"]
 created: 2026-11-26
-updated: 2026-12-05
+updated: 2026-12-14
 ---
 
 # UX concept of the desktop app
@@ -1073,19 +1073,37 @@ with the matching banner focused.
 
 - **Rule.** [ADR 3] Both versions are kept. The version that reached the server first keeps the
   name; the local version of the merging device becomes `<name> (conflict <device> <date>).<ext>`.
-  A change beats a delete. The date is only a label, so the interface never calls one version
-  "newer" or "older"; it names device and time for both.
-- **No dialog, no decision required.** [Design] "Beide behalten" is not a button, it is what
-  already happened. The person gets one batched notification and an activity entry:
+  A change beats a delete. The date in the name is only a label; the list names device and
+  time for both versions, and only the one answer below goes by the time of the change.
+- **No dialog, no decision required.** [Design] Both versions are there already, so the question
+  below can wait. The person gets one batched notification and an activity entry:
   "Bericht.docx wurde auf zwei Geräten geändert. Beide Fassungen sind da."
-- **Tidying up is optional.** [Design] The main window shows a quiet banner "2 Dateien gibt es in
-  zwei Fassungen" with "Ansehen". The list shows per file both versions with device, time and
+- **One question for all of them.** [Owner, 2026-12-14] The quiet banner "2 Dateien gibt es in
+  zwei Fassungen" asks "Was soll bleiben?" and has two answers, "Neueste behalten" and "Beide
+  behalten", each for every conflict of every folder (`settleConflicts`, called again while some
+  are left and it got on). "Newest" goes by the modification time, the original wins a tie. It
+  decides only between versions the server holds exactly as they are on this disk, so what goes
+  stays under "Frühere Versionen", and takes them away to the recycle bin; others wait and the
+  banner stays with their number. A conflict link alone proves nothing, since any device can set
+  it on any file (security review, 2026-12-14): only a file next to the original with the name
+  of a conflict copy of it is decided by time, everything else (a forged link, an
+  original renamed since, a name shortened to fit) stays as a file of its own. The
+  banner counts copies, and the answer never removes more than it showed. The deletes count as
+  decided, so the mass delete guard of this device does not ask again; other devices keep their
+  guard. A stopped folder is neither counted nor touched: the server may no longer hold what
+  this device remembers. There is no undo in the banner.
+- **Equal copies are no question.** [Owner, 2026-12-14] When every version of a conflict has the same
+  content, the copies go by themselves after a round in sync, under the same conditions. Nobody
+  approved that, so the mass delete guard applies; more than 10 in a folder are asked about, a
+  copy that is restored meanwhile loses its link and stays, and folders with a profile are left alone.
+- **Looking at them one by one is optional.** [Design] Up to 10 conflicts (`CONFLICTS_TO_VIEW`) the
+  banner also has "Ansehen"; beyond that a list would only be scrolled. The list shows per file both versions with device, time and
   size, and three actions: "Beide öffnen", "Diese behalten" (per version) and "Beide behalten"
   (default, closes the entry). The banner is informational: it does not raise the tray to
   "Braucht dich".
 - **Grouping by the conflict link, never by the name.** [ADR 3 `conflict_of`] A list entry is one
-  original plus every copy whose `conflict_of` names it. The app never reads `(Konflikt ...)` out
-  of a name: a file the person happens to call that is a normal file, and a copy written by a
+  original plus every copy whose `conflict_of` names it. No `(Konflikt ...)` in a
+  name makes a conflict (the name is only a second condition before a copy is deleted): a file the person happens to call that is a normal file, and a copy written by a
   device in another language is grouped just the same. A copy whose original is no longer in the
   folder (dangling link) is not listed; it is an ordinary file.
 - **"Diese behalten"** [ADR 3] writes the chosen content into the original: it keeps the
@@ -2496,6 +2514,11 @@ is the kind of small mistake that makes an app feel careless. [Design]
 | `conflict.noticeMany.other` | {count} Dateien wurden auf zwei Geräten geändert. Beide Fassungen sind jeweils da. | {count} files were changed on two devices. Both versions of each are there. |
 | `conflict.banner.one` | {count} Datei gibt es in zwei Fassungen | {count} file exists in two versions |
 | `conflict.banner.other` | {count} Dateien gibt es in zwei Fassungen | {count} files exist in two versions |
+| `conflict.ask` | Was soll bleiben? Ältere Fassungen findest du unter „{versions}“. | What should stay? You can find older versions under “{versions}”. |
+| `conflict.keepNewest` | Neueste behalten | Keep the newest |
+| `conflict.keptNewest` | Erledigt. Die neueste Fassung ist geblieben. | Done. The newest version stayed. |
+| `conflict.keptAll` | Erledigt. Alle Fassungen bleiben als eigene Dateien. | Done. All versions stay as separate files. |
+| `conflict.someLeft` | Einige Dateien sind noch in Benutzung oder nicht fertig synchronisiert. Versuch es gleich noch mal. | Some files are still in use or not fully synced. Try again in a moment. |
 | `conflict.view` | Ansehen | View |
 | `conflict.version` | Fassung von {device}, {time} | Version from {device}, {time} |
 | `conflict.versionSize` | {version}, {size} | {version}, {size} |
@@ -3222,7 +3245,7 @@ did not match; on the new device the focus moves to each new stage.
 
 | | Before | After |
 | --- | --- | --- |
-| Steps | 2 (banner "Ansehen", dialog) | 2 |
+| Steps | 2 (banner "Ansehen", dialog) | 1 for all of them (banner), 2 to look at one |
 | Controls per file | 1 ("Beide behalten", focused) | 1 |
 | Focus after a file is done | on the page | on the next file |
 

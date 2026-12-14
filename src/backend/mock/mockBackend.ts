@@ -26,7 +26,9 @@ import type {
   BackendEvent,
   ChangePage,
   ConflictComparison,
+  ConflictChoice,
   ConflictGroup,
+  ConflictsSettled,
   DeleteOutcome,
   Device,
   DeviceId,
@@ -190,6 +192,8 @@ export interface MockControls {
   changesEmptyFirstPage: boolean;
   /** What "sync again" of an excluded directory answers: the entries both sides hold there. */
   includeCopies: number;
+  /** Conflicts `settleConflicts` cannot end (a file open in another program). */
+  conflictsInUse: number;
 }
 
 export interface MockOptions {
@@ -225,6 +229,7 @@ const DEFAULT_CONTROLS: MockControls = {
   failNext: null,
   changesEmptyFirstPage: false,
   includeCopies: 0,
+  conflictsInUse: 0,
 };
 
 export class MockBackend implements Backend {
@@ -1797,6 +1802,31 @@ export class MockBackend implements Backend {
     this.state.conflicts = this.state.conflicts.filter((group) => group.id !== groupId);
     this.syncConflictBanner();
     this.emitSnapshot();
+  }
+
+  /** The first conflict `count` times (tests). */
+  manyConflicts(count: number): void {
+    const [first] = this.state.conflicts;
+    if (!first) return;
+    this.state.conflicts = Array.from({ length: count }, (_, i) => ({
+      ...first,
+      id: `many-${String(i)}`,
+    }));
+    this.syncConflictBanner();
+    this.emitSnapshot();
+  }
+
+  async settleConflicts(choice: ConflictChoice, shown: number): Promise<ConflictsSettled> {
+    await this.call(`settleConflicts:${choice}`);
+    const settled = Math.min(
+      this.state.conflicts.length - this.controls.conflictsInUse,
+      shown,
+      500,
+    );
+    this.state.conflicts = this.state.conflicts.slice(settled);
+    this.syncConflictBanner();
+    this.emitSnapshot();
+    return { settled, left: this.state.conflicts.length };
   }
 
   async compareConflict(groupId: string, versionId: string): Promise<ConflictComparison> {

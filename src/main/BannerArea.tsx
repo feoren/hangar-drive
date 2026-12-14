@@ -14,7 +14,7 @@ import {
 } from "../domain/warnings";
 import { useLanguage, useT, type Translate } from "../i18n";
 import { errorCode } from "../backend/errors";
-import type { Backend, Folder, FolderId, UpdateOutcome } from "../backend/types";
+import type { Backend, ConflictChoice, Folder, FolderId, UpdateOutcome } from "../backend/types";
 import { deleteBody, deleteTitle } from "../problems/MassDeleteDialog";
 import { headsBody } from "../problems/RemovedHeadsDialog";
 import { suspectTitle } from "../problems/SuspectDialog";
@@ -43,8 +43,7 @@ interface BannerButton {
 
 interface BannerContent {
   readonly title: string | null;
-  /** Null where the title says it all (the quiet two-versions banner, UX 7.1). */
-  readonly body: string | null;
+  readonly body: string;
   readonly buttons: readonly BannerButton[];
 }
 
@@ -56,6 +55,25 @@ export type UpdatesState = "unknown" | "on" | "off";
 
 /** Generated directories the banner names in full and answers itself; more open the list. */
 export const GENERATED_IN_BANNER = 3;
+
+/** Files in two versions that can be looked at one by one; more are answered only together. */
+export const CONFLICTS_TO_VIEW = 10;
+
+/**
+ * Gives `choice` for the `shown` conflicts, in as many calls as it takes; returns how many of
+ * them are left. Conflicts added meanwhile are not part of the answer: the banner asks about them.
+ */
+async function settleConflicts(
+  backend: Backend,
+  choice: ConflictChoice,
+  shown: number,
+): Promise<number> {
+  for (let open = shown; ;) {
+    const { settled, left } = await backend.settleConflicts(choice, open);
+    open -= settled;
+    if (left === 0 || settled === 0 || open <= 0) return Math.min(left, Math.max(open, 0));
+  }
+}
 
 function content(
   warning: ShownWarning,
@@ -500,19 +518,40 @@ function content(
           },
         ],
       };
-    case "conflicts":
+    // One question for all of them, however many there are (UX 7.1).
+    case "conflicts": {
+      const answer = (choice: ConflictChoice, done: string) => async () => {
+        const left = await settle(
+          () => settleConflicts(backend, choice, warning.count),
+          (open) => open === 0,
+        );
+        return left === 0 ? done : t("conflict.someLeft");
+      };
+      const view: BannerButton = {
+        label: t("conflict.view"),
+        onClick: () => {
+          open({ kind: "conflicts" });
+        },
+      };
       return {
         title: t("conflict.banner", { count: warning.count }),
-        body: null,
+        body: t("conflict.ask", { versions: t("folder.menu.versions") }),
         buttons: [
           {
-            label: t("conflict.view"),
-            onClick: () => {
-              open({ kind: "conflicts" });
-            },
+            label: t("conflict.keepNewest"),
+            primary: true,
+            settles: true,
+            onClick: answer("newest", t("conflict.keptNewest")),
           },
+          {
+            label: t("conflict.keepBoth"),
+            settles: true,
+            onClick: answer("both", t("conflict.keptAll")),
+          },
+          ...(warning.count <= CONFLICTS_TO_VIEW ? [view] : []),
         ],
       };
+    }
     // The calm reminder of the recovery sheet (UX 10.3): the answer it expects comes first.
     case "recoveryReminder": {
       const keep: BannerButton = {
@@ -1058,7 +1097,7 @@ export function BannerArea({
             {view.title}
           </h2>
         )}
-        {view.body !== null && <p className="banner-body">{view.body}</p>}
+        <p className="banner-body">{view.body}</p>
         {lines}
       </div>
       {(view.buttons.length > 0 || others > 0) && (

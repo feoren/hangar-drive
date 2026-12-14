@@ -733,6 +733,16 @@ export type RecoveryEnded = "used" | "unknown" | "insecure";
 // ---------------------------------------------------------------------------------------------
 // Conflicts and names
 
+/** The one answer to every file in two versions: the version changed last, or all of them. */
+export type ConflictChoice = "newest" | "both";
+
+export interface ConflictsSettled {
+  /** Copies whose conflict this call ended. */
+  readonly settled: number;
+  /** Copies still open (not reached yet, not synced yet, or open in another program). */
+  readonly left: number;
+}
+
 export interface ConflictVersion {
   readonly id: string;
   readonly name: string;
@@ -1625,6 +1635,11 @@ export interface Backend {
     expected?: ShownVersions,
   ): Promise<Result<{ readonly undoToken: string }, "changed">>;
   keepBothConflict(groupId: string): Promise<void>;
+  /**
+   * One answer for every conflict; works for about a second and says what is left. `shown` is
+   * the number the person saw: "newest" never removes more copies than that.
+   */
+  settleConflicts(choice: ConflictChoice, shown: number): Promise<ConflictsSettled>;
   /** The original of `groupId` and its copy `versionId`, read by the backend (UX 7.1). */
   compareConflict(groupId: string, versionId: string): Promise<ConflictComparison>;
   undo(token: string): Promise<void>;

@@ -4,6 +4,20 @@
     "date": null,
     "items": [
       {
+        "de": "Gibt es Dateien in zwei Fassungen, stellt Hangar Drive nur noch eine Frage für alle: „Neueste behalten“ oder „Beide behalten“. Ältere Fassungen findest du unter „Frühere Versionen“. Kopien mit gleichem Inhalt verschwinden von selbst.",
+        "en": "When files exist in two versions, Hangar Drive now asks a single question for all of them: “Keep the newest” or “Keep both”. You can find older versions under “Earlier versions”. Copies with the same content go away by themselves.",
+        "el": "Όταν υπάρχουν αρχεία σε δύο εκδοχές, το Hangar Drive κάνει πλέον μία μόνο ερώτηση για όλα: «Κράτα τη νεότερη» ή «Κράτα και τις δύο». Θα βρεις τις παλιότερες εκδοχές στο «Προηγούμενες εκδόσεις». Τα αντίγραφα με ίδιο περιεχόμενο φεύγουν από μόνα τους.",
+        "es": "Cuando hay archivos en dos versiones, Hangar Drive hace ahora una sola pregunta para todos: «Conservar la más reciente» o «Conservar las dos». Encontrarás las versiones más antiguas en «Versiones anteriores». Las copias con el mismo contenido desaparecen solas.",
+        "fr": "Quand des fichiers existent en deux versions, Hangar Drive ne pose plus qu’une seule question pour tous : « Garder la plus récente » ou « Garder les deux ». Tu retrouves les anciennes versions sous « Versions précédentes ». Les copies au contenu identique disparaissent d’elles-mêmes.",
+        "it": "Quando ci sono file in due versioni, Hangar Drive ora fa una sola domanda per tutti: «Tieni la più recente» o «Tieni entrambe». Trovi le versioni meno recenti in «Versioni precedenti». Le copie con lo stesso contenuto spariscono da sole.",
+        "ja": "2 つの版があるファイルについて、Hangar Drive はまとめて 1 回だけ質問するようになりました。「最新の版を残す」か「両方を残す」を選べます。古い版は「以前の版」にあります。内容が同じコピーは自動的に消えます。",
+        "pl": "Gdy pliki istnieją w dwóch wersjach, Hangar Drive zadaje teraz jedno pytanie dla wszystkich: „Zachowaj najnowszą” albo „Zachowaj obie”. Starsze wersje znajdziesz w sekcji „Wcześniejsze wersje”. Kopie o tej samej treści znikają same.",
+        "pt": "Quando há arquivos em duas versões, o Hangar Drive agora faz uma única pergunta para todos: “Ficar com a mais recente” ou “Ficar com as duas”. Você encontra as versões mais antigas em “Versões anteriores”. Cópias com o mesmo conteúdo somem sozinhas.",
+        "ru": "Если файлы существуют в двух версиях, Hangar Drive теперь задаёт один вопрос сразу для всех: «Оставить самую новую» или «Оставить обе». Старые версии можно найти в разделе «Предыдущие версии». Копии с одинаковым содержимым исчезают сами.",
+        "tr": "Dosyaların iki sürümü olduğunda Hangar Drive artık hepsi için tek bir soru sorar: “En yenisini sakla” veya “İkisini de sakla”. Eski sürümleri “Önceki sürümler” altında bulursun. İçeriği aynı olan kopyalar kendiliğinden kaybolur.",
+        "zh": "当文件存在两个版本时，Hangar Drive 现在只为所有文件提一个问题：“保留最新的”或“两个都保留”。较早的版本可以在“早期版本”中找到。内容相同的副本会自动消失。"
+      },
+      {
         "de": "Löschst du einen Ordner, in dem auf einem anderen Gerät noch etwas geändert wurde, bleiben die geänderten Dateien an ihrem Platz. Bisher konnten sie verstreut im obersten Ordner landen.",
         "en": "When you delete a folder in which another device still changed something, the changed files stay in their place. Until now they could end up scattered in the top folder.",
         "el": "Όταν διαγράφεις έναν φάκελο στον οποίο μια άλλη συσκευή άλλαξε ακόμη κάτι, τα αλλαγμένα αρχεία μένουν στη θέση τους. Μέχρι τώρα μπορούσαν να καταλήξουν σκορπισμένα στον ανώτερο φάκελο.",

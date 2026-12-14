@@ -333,7 +333,11 @@ describe("banners", () => {
     ["serverDisk", "Dein Server hat keinen Platz mehr", ["Fehlerbericht kopieren"]],
     ["diskFull", "Auf diesem Computer ist der Speicher voll", ["Speicher anzeigen"]],
     ["serverLong", "Dein Server antwortet seit", ["Fehlerbericht kopieren", "Jetzt versuchen"]],
-    ["conflicts", "2 Dateien gibt es in zwei Fassungen", ["Ansehen"]],
+    [
+      "conflicts",
+      "2 Dateien gibt es in zwei Fassungen",
+      ["Neueste behalten", "Beide behalten", "Ansehen"],
+    ],
     ["names", "4 Dateien können auf diesem Gerät nicht gespeichert werden", ["Ansehen"]],
     [
       "noRecoveryCode",
@@ -377,10 +381,60 @@ describe("banners", () => {
     expect(names).toEqual(buttons);
   });
 
-  it("says the two-versions banner once, as its title only", async () => {
-    await renderApp("conflicts");
-    expect(banner()?.querySelector(".banner-body")).toBeNull();
-    expect(banner()?.textContent).not.toContain("geändert");
+  it("ends every conflict with one answer, however many calls it takes", async () => {
+    const { mock } = await renderApp("conflicts");
+    const real = mock.settleConflicts.bind(mock);
+    // The first call runs out of time after one conflict.
+    const settle = vi
+      .spyOn(mock, "settleConflicts")
+      .mockImplementationOnce((choice) => real(choice, 1));
+    expect(banner()?.querySelector(".banner-body")?.textContent).toBe(
+      "Was soll bleiben? Ältere Fassungen findest du unter „Frühere Versionen“.",
+    );
+    await click("Neueste behalten");
+    expect(settle.mock.calls).toEqual([
+      ["newest", 2],
+      ["newest", 1],
+    ]);
+    expect(dialog()).toBeNull();
+    expect(banner()).toBeNull();
+    expect(text()).toContain("Erledigt. Die neueste Fassung ist geblieben.");
+  });
+
+  it("says done although new conflicts came in meanwhile", async () => {
+    const { mock } = await renderApp("conflicts");
+    vi.spyOn(mock, "settleConflicts").mockResolvedValueOnce({ settled: 2, left: 2 });
+    await click("Neueste behalten");
+    expect(text()).toContain("Erledigt. Die neueste Fassung ist geblieben.");
+    expect(text()).not.toContain("Versuch es gleich noch mal.");
+  });
+
+  it("keeps every version with one answer", async () => {
+    const { mock } = await renderApp("conflicts");
+    await click("Beide behalten");
+    expect(mock.calls).toContain("settleConflicts:both");
+    expect(text()).toContain("Erledigt. Alle Fassungen bleiben als eigene Dateien.");
+  });
+
+  it("asks again about conflicts that could not be ended", async () => {
+    const { mock } = await renderApp("conflicts");
+    mock.controls.conflictsInUse = 1;
+    await click("Neueste behalten");
+    expect(banner()?.textContent).toContain("1 Datei gibt es in zwei Fassungen");
+    expect(banner()?.textContent).toContain("Versuch es gleich noch mal.");
+  });
+
+  it("offers no endless list when there are many conflicts", async () => {
+    const { mock } = await renderApp("conflicts");
+    await act(async () => {
+      mock.manyConflicts(1400);
+      await Promise.resolve();
+    });
+    expect(banner()?.textContent).toContain("1.400 Dateien gibt es in zwei Fassungen");
+    expect(all(".banner-actions button").map((b) => b.textContent)).toEqual([
+      "Neueste behalten",
+      "Beide behalten",
+    ]);
   });
 
   it("uses red only for a suspected attack and alerts only for decisions", async () => {

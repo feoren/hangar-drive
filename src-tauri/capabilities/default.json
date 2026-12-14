@@ -68,6 +68,7 @@
     "allow-open-conflict",
     "allow-keep-conflict-version",
     "allow-keep-both-conflict",
+    "allow-settle-conflicts",
     "allow-compare-conflict",
     "allow-list-name-issues",
     "allow-rename-name-issue",

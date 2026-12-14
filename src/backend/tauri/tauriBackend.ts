@@ -30,6 +30,7 @@ import type {
   PickPurpose,
   RecoverySheetDocument,
   ServerConfirm,
+  ConflictChoice,
   ShownVersions,
   TrafficSample,
   Unsubscribe,
@@ -440,6 +441,9 @@ export class TauriBackend implements Backend {
   }
   async keepBothConflict(groupId: string) {
     await this.run("keepBothConflict", { groupId });
+  }
+  settleConflicts(choice: ConflictChoice, shown: number) {
+    return this.call("settleConflicts", { choice, shown }, d.conflictsSettled);
   }
   compareConflict(groupId: string, versionId: string) {
     return this.call("compareConflict", { groupId, versionId }, d.conflictComparison);

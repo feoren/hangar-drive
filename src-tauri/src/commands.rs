@@ -2682,6 +2682,18 @@ pub async fn keep_both_conflict(shell: State<'_, Shell>, group_id: String) -> An
         .await
 }
 
+/// One answer for every conflict; the window calls again while some are left and it got on.
+#[tauri::command]
+pub async fn settle_conflicts(
+    shell: State<'_, Shell>,
+    choice: hangar_drive_sync::api::ConflictChoice,
+    shown: u64,
+) -> Answer<hangar_drive_sync::api::ConflictsSettled> {
+    shell
+        .engine(move |core| core.settle_conflicts(choice, shown))
+        .await
+}
+
 /// Both versions of a conflict side by side: the original of `group_id` and its copy
 /// `version_id`, read by the engine within its limits; never a path the window names.
 #[tauri::command]
@@ -3918,6 +3930,7 @@ macro_rules! command_handler {
             $crate::commands::open_conflict,
             $crate::commands::keep_conflict_version,
             $crate::commands::keep_both_conflict,
+            $crate::commands::settle_conflicts,
             $crate::commands::compare_conflict,
             $crate::commands::list_name_issues,
             $crate::commands::rename_name_issue,
@@ -4049,6 +4062,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "open_conflict",
     "keep_conflict_version",
     "keep_both_conflict",
+    "settle_conflicts",
     "compare_conflict",
     "list_name_issues",
     "rename_name_issue",

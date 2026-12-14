@@ -56,6 +56,7 @@
 //! | `checkOlderState`, `reanchor` | same names |
 //! | `dismissSuspect` | `dismiss_warning` |
 //! | `listConflicts`, `keepBothConflict` | same names |
+//! | `settleConflicts` | `settle_conflicts`: one answer for every conflict, called again while it says some are left |
 //! | `keepConflictVersion` | `keep_conflict_version`; `expected` ([`compare::ShownVersions`]) names the copies shown, which alone are deleted, and from the comparison the stamps, answering `changed` when a shown version differs on the disk |
 //! | `compareConflict` | `compare_conflict`: both versions' contents within the limits of [`compare`], with their stamps |
 //! | `openConflict` | `conflict_location`: the original's place only, no contents read |

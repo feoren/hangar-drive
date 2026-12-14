@@ -5,7 +5,7 @@
 //! sizes in bytes, IDs in their canonical hex. Expected outcomes the person has to see are part
 //! of the return types ([`ApiResult`]); only unexpected failures are errors.
 
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Serialize, Serializer};
 
 /// Milliseconds since the Unix epoch (UTC).
 pub type Millis = i64;
@@ -1086,6 +1086,27 @@ pub struct ConflictGroup {
     /// when one of them is neither text nor an image or over its limit
     /// ([`crate::compare::sniff`]).
     pub compare: Option<crate::compare::CompareKind>,
+}
+
+/// The one answer to every file in two versions (`settleConflicts`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ConflictChoice {
+    /// The version changed last takes the original's name and place; the others are deleted and
+    /// stay restorable through the history.
+    Newest,
+    /// Every version stays as a file of its own.
+    Both,
+}
+
+/// What an answer to every conflict did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct ConflictsSettled {
+    /// Copies whose conflict ended by this call.
+    pub settled: u64,
+    /// Copies still open: not reached in this call's time, more than the window showed, not
+    /// synced yet, or a file that is open in another program. Stopped folders do not count.
+    pub left: u64,
 }
 
 /// Why a name cannot be held here.

@@ -768,3 +768,37 @@ fn the_ignore_list_is_never_edited_in_the_notes_root() {
         docs.to_str().unwrap()
     );
 }
+
+// Notes are Hangar's files: equal versions of one are a question, never tidied by themselves.
+#[test]
+fn equal_copies_of_a_note_are_not_tidied() {
+    let rig = Rig::new("attach-equal-copies");
+    rig.make_notes_folder();
+    let mut engine = rig.account();
+    rig.set_minimum(Some(GATE));
+    engine.attach_notes_folder().unwrap();
+    let names = ["note.md", "note (conflict Laptop 2026-11-26).md"];
+    let general = rig.notes_dir().join("general");
+    std::fs::create_dir_all(&general).unwrap();
+    for name in names {
+        std::fs::write(general.join(name), b"same").unwrap();
+    }
+    let rounds = |engine: &mut EngineCore| {
+        for _ in 0..4 {
+            rig.clock
+                .advance(hangar_drive_sync::engine::FULL_SCAN_INTERVAL_MS);
+            engine.tick();
+        }
+    };
+    rounds(&mut engine);
+    let folder = engine.notes_folder().unwrap().to_string();
+    let path = |name: &str| vec!["general".to_owned(), name.to_owned()];
+    engine
+        .forge_conflicts(&folder, &path(names[0]), &[path(names[1])])
+        .unwrap();
+    rounds(&mut engine);
+    assert_eq!(engine.list_conflicts().len(), 1);
+    for name in names {
+        assert!(general.join(name).exists(), "{name}");
+    }
+}

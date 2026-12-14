@@ -76,6 +76,7 @@ const COMMANDS: &[&str] = &[
     "open_conflict",
     "keep_conflict_version",
     "keep_both_conflict",
+    "settle_conflicts",
     "compare_conflict",
     "list_name_issues",
     "rename_name_issue",

@@ -9542,16 +9542,42 @@ impl FolderSync {
         item: &ItemId,
         store: &mut dyn Store,
     ) -> Result<bool, SyncError> {
+        let dropped = self.unlink_conflict(item);
+        if dropped {
+            self.save(store)?;
+        }
+        Ok(dropped)
+    }
+
+    /// [`Self::drop_conflict_link`] without the save, for many copies at once.
+    pub(crate) fn unlink_conflict(&mut self, item: &ItemId) -> bool {
         let Some(mut node) = self.local.get(item).cloned() else {
-            return Ok(false);
+            return false;
         };
         if node.conflict_of.is_none() {
-            return Ok(false);
+            return false;
         }
         node.conflict_of = None;
         self.local.insert(*item, node);
-        self.save(store)?;
-        Ok(true)
+        true
+    }
+
+    /// The file ID the last scan knows for `item`.
+    pub(crate) fn file_id(&self, item: &ItemId) -> Option<u128> {
+        self.file_ids.get(item).copied()
+    }
+
+    /// Takes the deletes of conflict copies the person just decided as approved: they pass the
+    /// mass delete guard, which would otherwise ask a second time about the same files. Never
+    /// for copies nobody was asked about. Saves the folder.
+    pub(crate) fn approve_settled(
+        &mut self,
+        copies: impl IntoIterator<Item = ItemId>,
+        store: &mut dyn Store,
+    ) -> Result<(), SyncError> {
+        self.meta.approved.extend(copies);
+        self.request_full_scan();
+        self.save(store)
     }
 
     /// Items marked "cannot sync on this device".

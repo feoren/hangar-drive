@@ -13,8 +13,8 @@ use hangar_drive_crypto::identity::server_key_number;
 use hangar_drive_protocol::api::ErrorCode;
 use hangar_drive_protocol::ids::{base64url, DeviceId, ServerId};
 use hangar_drive_sync::api::{
-    ActivityEntry, ApiResult, BackendEvent, DeviceNameError, FixServerError, FolderStatus,
-    NumberRows, PairResult, RestoreOutcome, SetupState, StopReasonApi, Warning,
+    ActivityEntry, ApiResult, BackendEvent, ConflictChoice, DeviceNameError, FixServerError,
+    FolderStatus, NumberRows, PairResult, RestoreOutcome, SetupState, StopReasonApi, Warning,
 };
 use hangar_drive_sync::engine::{
     EngineCore, EnginePorts, EngineSettings, RESTORE_RETRY_MS, SERVER_NUMBER_COMMAND,
@@ -363,6 +363,341 @@ fn keep_this_can_be_undone() {
         copy_content
     );
     assert_eq!(a.list_conflicts().len(), 1);
+}
+
+/// `count` files in two versions on both devices; the copies hold what `b` wrote.
+fn many_conflicts(world: &World, a: &mut EngineCore, b: &mut EngineCore, count: usize) {
+    let names: Vec<String> = (0..count).map(|i| format!("file{i:03}.txt")).collect();
+    for (disk, text) in [("mem:/a/Docs", "from a"), ("mem:/b/Docs", "from b!")] {
+        for name in &names {
+            world
+                .disk(disk)
+                .user_write(&p(&[name.as_str()]), format!("{text} {name}").as_bytes());
+        }
+    }
+    a.tick();
+    b.tick();
+    world.settle(&mut [a, b]);
+    assert_eq!(a.list_conflicts().len(), count);
+    assert_eq!(b.list_conflicts().len(), count);
+}
+
+fn names_on(world: &World, disk: &str) -> Vec<String> {
+    let mut names: Vec<String> = world
+        .disk(disk)
+        .list(&[])
+        .unwrap()
+        .into_iter()
+        .filter_map(|e| e.name)
+        .filter(|n| n.starts_with("file"))
+        .collect();
+    names.sort();
+    names
+}
+
+/// The number in the banner.
+fn conflicts_shown(b: &EngineCore) -> u64 {
+    b.snapshot()
+        .warnings
+        .iter()
+        .find_map(|w| match w {
+            Warning::Conflicts { count, .. } => Some(*count),
+            _ => None,
+        })
+        .unwrap_or(0)
+}
+
+/// Answers until nothing more is settled, as the window does.
+fn settle_all(b: &mut EngineCore, choice: ConflictChoice) -> (u64, u64) {
+    let shown = conflicts_shown(b);
+    let mut settled = 0;
+    loop {
+        let done = b.settle_conflicts(choice, shown - settled).unwrap();
+        settled += done.settled;
+        if done.settled == 0 || done.left == 0 || settled >= shown {
+            return (settled, done.left);
+        }
+    }
+}
+
+// UX 7.1: one answer ends every conflict. 150 copies are more than the mass delete guard lets
+// pass, and still nobody is asked a second time on this device.
+#[test]
+fn one_answer_keeps_the_newest_version_of_every_file() {
+    let world = World::new();
+    let (mut a, mut b, _folder) = two_devices(&world);
+    many_conflicts(&world, &mut a, &mut b, 150);
+    let newest: BTreeMap<String, Vec<u8>> =
+        b.list_conflicts()
+            .iter()
+            .map(|g| {
+                let original = g.versions.iter().find(|v| v.original).unwrap();
+                let newest = g.versions.iter().fold(original, |best, v| {
+                    if v.modified > best.modified {
+                        v
+                    } else {
+                        best
+                    }
+                });
+                let disk = world.disk("mem:/b/Docs");
+                (
+                    original.name.clone(),
+                    disk.read_all(&p(&[newest.name.as_str()])).unwrap(),
+                )
+            })
+            .collect();
+
+    assert_eq!(settle_all(&mut b, ConflictChoice::Newest), (150, 0));
+    for _ in 0..4 {
+        world.clock.advance(20_000);
+        b.tick();
+        assert!(
+            !b.snapshot()
+                .warnings
+                .iter()
+                .any(|w| matches!(w, Warning::MassDelete { .. } | Warning::Conflicts { .. })),
+            "{:?}",
+            b.snapshot().warnings
+        );
+    }
+    assert!(b.list_conflicts().is_empty());
+    assert_eq!(names_on(&world, "mem:/b/Docs").len(), 150);
+    for (name, content) in &newest {
+        let disk = world.disk("mem:/b/Docs");
+        assert_eq!(&disk.read_all(&p(&[name.as_str()])).unwrap(), content);
+    }
+}
+
+#[test]
+fn one_answer_keeps_every_version_as_a_file_of_its_own() {
+    let world = World::new();
+    let (mut a, mut b, _folder) = two_devices(&world);
+    many_conflicts(&world, &mut a, &mut b, 5);
+    let before = names_on(&world, "mem:/b/Docs");
+    assert_eq!(before.len(), 10);
+    assert_eq!(settle_all(&mut b, ConflictChoice::Both), (5, 0));
+    world.settle(&mut [&mut a, &mut b]);
+    assert!(a.list_conflicts().is_empty() && b.list_conflicts().is_empty());
+    assert_eq!(names_on(&world, "mem:/a/Docs"), before);
+    assert_eq!(names_on(&world, "mem:/b/Docs"), before);
+}
+
+// What the server does not hold yet could not be brought back: the conflict waits, whether the
+// change is new on the disk (also one of the same length) or was read and not uploaded yet.
+#[test]
+fn the_newest_version_is_never_kept_over_a_change_that_is_not_synced() {
+    for (same_length, read) in [(false, false), (true, false), (true, true)] {
+        let world = World::new();
+        let (mut a, mut b, _folder) = two_devices(&world);
+        many_conflicts(&world, &mut a, &mut b, 2);
+        let disk = world.disk("mem:/b/Docs");
+        let group = b.list_conflicts().remove(0);
+        let original = group.versions.iter().find(|v| v.original).unwrap();
+        let path = p(&[original.name.as_str()]);
+        let typed = if same_length {
+            vec![b'x'; disk.read_all(&path).unwrap().len()]
+        } else {
+            b"typed just now".to_vec()
+        };
+        world.clock.advance(60_000);
+        disk.user_write(&path, &typed);
+        if read {
+            world.shared.borrow_mut().refuse_commits = Some(ErrorCode::BudgetExceeded);
+            b.tick();
+        }
+        assert_eq!(settle_all(&mut b, ConflictChoice::Newest), (1, 1));
+        assert_eq!(disk.read_all(&path).unwrap(), typed);
+        for version in &group.versions {
+            assert!(disk.stat(&p(&[version.name.as_str()])).unwrap().is_some());
+        }
+    }
+}
+
+/// `count` files on both devices, each in a directory of its own, and links another device forged
+/// from all of them to the first one.
+fn forged_links(
+    world: &World,
+    a: &mut EngineCore,
+    b: &mut EngineCore,
+    folder: &str,
+    count: usize,
+    content: impl Fn(usize) -> String,
+) -> Vec<Vec<String>> {
+    let paths: Vec<Vec<String>> = (0..count)
+        .map(|i| p(&[format!("d{i:03}").as_str(), "__init__.py"]))
+        .collect();
+    let disk = world.disk("mem:/a/Docs");
+    for (i, path) in paths.iter().enumerate() {
+        disk.user_mkdir(&path[..1]);
+        disk.user_write(path, content(i).as_bytes());
+    }
+    world.settle(&mut [&mut *a, &mut *b]);
+    a.forge_conflicts(folder, &paths[0], &paths[1..]).unwrap();
+    world.settle(&mut [a, b]);
+    paths
+}
+
+fn all_there(world: &World, paths: &[Vec<String>]) -> bool {
+    ["mem:/a/Docs", "mem:/b/Docs"].iter().all(|root| {
+        let disk = world.disk(root);
+        paths.iter().all(|path| disk.read_all(path).is_some())
+    })
+}
+
+// Security review, H1: a link is no proof of a copy. Equal files all over the folder, such as
+// empty `__init__.py`, stay although a compromised device links them to one another.
+#[test]
+fn forged_links_between_equal_files_delete_nothing() {
+    // A few, which the tidying would take, and many.
+    for count in [5, 150] {
+        let world = World::new();
+        let (mut a, mut b, folder) = two_devices(&world);
+        let paths = forged_links(&world, &mut a, &mut b, &folder, count, |_| "same".into());
+        assert_eq!(conflicts_shown(&b), count as u64 - 1, "the links arrived");
+        world.settle(&mut [&mut a, &mut b]);
+        assert!(all_there(&world, &paths));
+    }
+}
+
+// Security review, M1: nor does "Newest" choose between files that are no copies; the banner
+// says how many files it is about, and the links are gone after the answer.
+#[test]
+fn the_newest_version_is_never_chosen_between_files_that_are_no_copies() {
+    let world = World::new();
+    let (mut a, mut b, folder) = two_devices(&world);
+    let paths = forged_links(&world, &mut a, &mut b, &folder, 150, |i| {
+        format!("file {i}")
+    });
+    assert_eq!(conflicts_shown(&b), 149);
+    assert_eq!(settle_all(&mut b, ConflictChoice::Newest), (149, 0));
+    world.settle(&mut [&mut a, &mut b]);
+    assert!(all_there(&world, &paths));
+    assert_eq!((conflicts_shown(&a), conflicts_shown(&b)), (0, 0));
+}
+
+// Conflicts that came in after the window showed its number are not part of the answer.
+#[test]
+fn the_newest_answer_removes_no_more_than_was_shown() {
+    let world = World::new();
+    let (mut a, mut b, _folder) = two_devices(&world);
+    many_conflicts(&world, &mut a, &mut b, 5);
+    let done = b.settle_conflicts(ConflictChoice::Newest, 2).unwrap();
+    assert_eq!((done.settled, done.left), (2, 3));
+    assert_eq!(conflicts_shown(&b), 3);
+    assert_eq!(names_on(&world, "mem:/b/Docs").len(), 8);
+}
+
+// Security review, H2: after the server went back to an older state it may not hold the copies
+// any more, so no answer removes one while the folder is stopped.
+#[test]
+fn a_stopped_folder_removes_no_version() {
+    let world = World::new();
+    let (mut a, mut b, folder) = two_devices(&world);
+    many_conflicts(&world, &mut a, &mut b, 2);
+    let before = names_on(&world, "mem:/b/Docs");
+    let group = b.list_conflicts().remove(0);
+    let id = hangar_drive_protocol::ids::FolderId::from_hex(&folder).unwrap();
+    world.shared.borrow_mut().rewind_folder(&id, 1);
+    world.clock.advance(20_000);
+    b.tick();
+    assert_eq!(
+        b.snapshot().folders[0].status,
+        FolderStatus::Stopped {
+            reason: StopReasonApi::OlderState
+        }
+    );
+    assert_eq!(conflicts_shown(&b), 0, "no question it could not answer");
+    let done = b.settle_conflicts(ConflictChoice::Newest, 2).unwrap();
+    assert_eq!((done.settled, done.left), (0, 0));
+    let original = group.versions.iter().find(|v| v.original).unwrap();
+    assert!(b
+        .keep_conflict_version(&group.id, &original.id, None)
+        .is_err());
+    assert_eq!(names_on(&world, "mem:/b/Docs"), before);
+}
+
+// Nobody approved the tidying, so many equal copies are a question and not a mass delete.
+#[test]
+fn many_equal_copies_are_asked_about() {
+    let world = World::new();
+    let (mut a, mut b, _folder) = two_devices(&world);
+    many_conflicts(&world, &mut a, &mut b, 20);
+    let disk = world.disk("mem:/b/Docs");
+    for group in b.list_conflicts() {
+        let original = group.versions.iter().find(|v| v.original).unwrap();
+        let content = disk.read_all(&p(&[original.name.as_str()])).unwrap();
+        for copy in group.versions.iter().filter(|v| !v.original) {
+            disk.user_write(&p(&[copy.name.as_str()]), &content);
+        }
+    }
+    world.settle(&mut [&mut a, &mut b]);
+    assert_eq!(names_on(&world, "mem:/b/Docs").len(), 40);
+    assert_eq!(conflicts_shown(&b), 20);
+    assert_eq!(settle_all(&mut b, ConflictChoice::Newest), (20, 0));
+    assert_eq!(names_on(&world, "mem:/b/Docs").len(), 20);
+}
+
+// A copy the tidying removed and the person brings back is wanted: it stays, as its own file.
+#[test]
+fn an_equal_copy_that_is_restored_stays() {
+    let world = World::new();
+    let (mut a, mut b, folder) = two_devices(&world);
+    many_conflicts(&world, &mut a, &mut b, 1);
+    let group = b.list_conflicts().remove(0);
+    let disk = world.disk("mem:/b/Docs");
+    let original = group.versions.iter().find(|v| v.original).unwrap();
+    let copy = group.versions.iter().find(|v| !v.original).unwrap();
+    let content = disk.read_all(&p(&[original.name.as_str()])).unwrap();
+    disk.user_write(&p(&[copy.name.as_str()]), &content);
+    for _ in 0..4 {
+        world.clock.advance(20_000);
+        b.tick();
+    }
+    assert_eq!(names_on(&world, "mem:/b/Docs").len(), 1, "tidied");
+    let before = b
+        .get_timeline(&folder, 20)
+        .unwrap()
+        .entries
+        .get(1)
+        .unwrap()
+        .id
+        .clone();
+    b.reset_folder(&folder, &before).unwrap();
+    for _ in 0..6 {
+        world.clock.advance(20_000);
+        b.tick();
+    }
+    assert!(names_on(&world, "mem:/b/Docs").contains(&copy.name));
+    assert_eq!(conflicts_shown(&b), 0);
+}
+
+// Two versions with the same content are no question: the copy goes by itself, everywhere.
+#[test]
+fn copies_with_the_same_content_are_tidied_without_a_question() {
+    let world = World::new();
+    let (mut a, mut b, _folder) = two_devices(&world);
+    many_conflicts(&world, &mut a, &mut b, 2);
+    let groups = b.list_conflicts();
+    let disk = world.disk("mem:/b/Docs");
+    let original = groups[0].versions.iter().find(|v| v.original).unwrap();
+    let copy = groups[0].versions.iter().find(|v| !v.original).unwrap();
+    let content = disk.read_all(&p(&[original.name.as_str()])).unwrap();
+    disk.user_write(&p(&[copy.name.as_str()]), &content);
+    world.settle(&mut [&mut a, &mut b]);
+    world.settle(&mut [&mut a, &mut b]);
+    for (device, root) in [(&a, "mem:/a/Docs"), (&b, "mem:/b/Docs")] {
+        let left = device.list_conflicts();
+        assert_eq!(left.len(), 1, "only the other file is still a question");
+        assert_eq!(left[0].id, groups[1].id);
+        assert!(!names_on(&world, root).contains(&copy.name));
+        assert_eq!(
+            world
+                .disk(root)
+                .read_all(&p(&[original.name.as_str()]))
+                .unwrap(),
+            content
+        );
+    }
 }
 
 // UX 6 and ADR 0001, section 3: a folder deleted everywhere is listed under "Gelöschte Ordner"
