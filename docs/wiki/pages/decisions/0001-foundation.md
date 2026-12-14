@@ -4058,6 +4058,13 @@ rounds cost a pull, a scan and several saves per folder every 5 s. Changes (`fol
   `rounds::a_large_upload_commits_as_it_goes_and_the_other_device_sees_a_part` (40 files, six
   commits, the other device saw 8, 16, 24 and 32 files) and
   `rounds::a_restart_after_an_intermediate_commit_goes_on` (no conflict copy, every object once).
+  *Amended 2026-12-13:* what a stage brought to the server now enters the synced tree with it
+  (`staged_items`, `take_staged`). Before, it waited for the final commit, so a file deleted or
+  changed in between met the device's own upload as another device's change: it came back, or
+  became a conflict copy of itself. The stage's items are stored in `InFlightRec::staged` before
+  the commit goes out, and the pull takes them over when the reply was lost, also when the
+  connection's own retry was answered with `head_moved`. Known limit: files below a directory
+  that joins one of the same name on the server still wait for the final commit.
 - **F: idle folders are skipped.** With `FolderSettings::pull_on_demand` (set by the engine) a
   round pulls only when the change feed reported a head other than this device's frontier
   (`FolderSync::note_remote_head`, also a lower one, so an older state is noticed), at start,

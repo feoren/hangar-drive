@@ -502,10 +502,13 @@ pub struct RekeyRec {
 /// history; without them, the next merge takes the local version as a change once more and
 /// makes a second conflict copy of the same content (fault simulation, seed 4).
 ///
+/// An intermediate commit is recorded the same way, with the items it brings in sync: without
+/// them, the next merge takes the device's own upload for another device's change.
+///
 /// The record is stored before the first commit call goes out. A pull settles it: one of
 /// `commits` among the pulled commits takes the rekeys over; any other commit at the sequence
-/// after `base_sequence` means none of them can land any more (compare-and-swap), and the record
-/// goes.
+/// after `base_sequence`, pulled or sent by this device, means none of them can land any more
+/// (compare-and-swap), and the record goes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InFlightRec {
     /// The folder sequence of the head the commits were built on, 0 for the first commit.
@@ -515,6 +518,19 @@ pub struct InFlightRec {
     pub commits: Vec<CommitId>,
     /// The plan's rekeys.
     pub rekeys: Vec<RekeyRec>,
+    /// What an intermediate commit brings in sync ([`FolderSync::staged_items`]). An index of
+    /// an older version loads it empty.
+    #[serde(default)]
+    pub staged: Vec<StagedRec>,
+}
+
+/// An item of [`InFlightRec::staged`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StagedRec {
+    /// The item ID.
+    pub item: ItemId,
+    /// The item as the intermediate commit holds it.
+    pub node: NodeRec,
 }
 
 /// The folder's stored metadata.
@@ -632,7 +648,8 @@ pub struct FolderMeta {
     /// behind a barrier (ADR 0001, amendment "reference deltas bound to the tree").
     #[serde(default)]
     pub full_next: bool,
-    /// Publishes with rekeys whose answer this device has not seen ([`InFlightRec`]).
+    /// Publishes with rekeys and intermediate commits whose answer this device has not seen
+    /// ([`InFlightRec`]).
     #[serde(default)]
     pub in_flight: Vec<InFlightRec>,
     /// Generated directories this device leaves out, the open findings and the answers
@@ -991,8 +1008,9 @@ pub struct FolderSync {
     /// A round runs: its own saves are no change by the person. Not stored.
     in_round: bool,
     /// The commit calls of the publish now under way belong to the last [`InFlightRec`]: each
-    /// one is noted there and stored before it goes out. Not stored.
-    sending_in_flight: bool,
+    /// one is noted there and stored before it goes out. Holds how many commits of earlier tries
+    /// the record had. Not stored.
+    sending_in_flight: Option<usize>,
     /// The metadata as last written, so a save without a change writes nothing. Not stored.
     saved_meta: Option<Vec<u8>>,
     /// The last scan hashed at least one file: a round that leaves remote items alone for files
@@ -3014,7 +3032,7 @@ impl FolderSync {
             pull_due: true,
             quiet: false,
             in_round: false,
-            sending_in_flight: false,
+            sending_in_flight: None,
             saved_meta: None,
             hashed_in_scan: false,
             preparation: None,
@@ -3126,7 +3144,7 @@ impl FolderSync {
             pull_due: true,
             quiet: false,
             in_round: false,
-            sending_in_flight: false,
+            sending_in_flight: None,
             saved_meta,
             hashed_in_scan: false,
             preparation: None,
@@ -6528,7 +6546,7 @@ impl FolderSync {
         self.set_remote(tree);
         self.meta.remote_root = Some(head.commit.root);
         self.meta.frontier_wire = Some(Blob(head.wire.clone()));
-        self.settle_in_flight(&pulled.timeline);
+        self.settle_in_flight(cx.clock.now_ms(), &pulled.timeline);
         self.meta.timeline.extend(pulled.timeline);
         Ok(n)
     }
@@ -7812,12 +7830,106 @@ impl FolderSync {
         let encoded = codec::encode(tree, crypto, cx.store, cx.entropy)?;
         let parent = self.reachable_of(self.meta.remote_root, crypto, cx)?;
         let frontier = self.view.frontier().copied();
-        let root =
-            self.commit_encoded(cx, crypto, tree, &encoded, &parent, frontier, None, disk)?;
+        let staged = self.staged_items(tree);
+        if !staged.is_empty() {
+            self.begin_in_flight(InFlightRec {
+                base_sequence: frontier.map_or(0, |f| f.sequence),
+                commits: Vec::new(),
+                rekeys: Vec::new(),
+                staged: staged.clone(),
+            });
+        }
+        let sent = self.commit_encoded(cx, crypto, tree, &encoded, &parent, frontier, None, disk);
+        let root = self.end_in_flight(sent)?;
+        self.take_staged(cx.clock.now_ms(), &staged);
         self.set_remote(tree.clone());
         self.meta.remote_root = Some(root);
         self.save(cx.store)?;
         Ok(())
+    }
+
+    /// What the intermediate commit of `stage` brings in sync: the files this disk holds in the
+    /// same version at the same place and the synced tree does not, each after the directories
+    /// above it that the synced tree lacks.
+    ///
+    /// Anything else stays out until the final commit: an item the disk knows under another ID
+    /// (a join, a conflict copy), name or directory is not in sync yet.
+    fn staged_items(&self, stage: &Tree) -> Vec<StagedRec> {
+        let mut items = Vec::new();
+        let mut taken = BTreeSet::new();
+        for (id, node) in stage.iter() {
+            let Some(version) = node.kind.file() else {
+                continue;
+            };
+            let synced = self.synced.get(id);
+            if synced.and_then(|n| n.kind.file()) == Some(version)
+                || self.local.get(id).and_then(|n| n.kind.file()) != Some(version)
+            {
+                continue;
+            }
+            let mut chain = Vec::new();
+            if synced.is_some() {
+                // A move on either side is still open: only the content is in sync.
+                chain.push((*id, node));
+            } else {
+                let mut at = *id;
+                let held = loop {
+                    if at == ROOT
+                        || taken.contains(&at)
+                        || self.synced.get(&at).is_some_and(Node::is_dir)
+                    {
+                        break true;
+                    }
+                    match (stage.get(&at), self.local.get(&at)) {
+                        (Some(node), Some(here)) if node.location() == here.location() => {
+                            chain.push((at, node));
+                            at = node.parent;
+                        }
+                        _ => break false,
+                    }
+                };
+                if !held {
+                    continue;
+                }
+            }
+            for (item, node) in chain.into_iter().rev() {
+                taken.insert(item);
+                items.push(StagedRec {
+                    item,
+                    node: NodeRec::from(node),
+                });
+            }
+        }
+        items
+    }
+
+    /// Takes what an intermediate commit brought in sync ([`Self::staged_items`]) into the
+    /// synced tree, once the commit landed. The final commit can be hours away or never come,
+    /// when the person changes the folder first. Without this the next merge took the device's
+    /// own upload for news from another device: a file deleted meanwhile came back, and one
+    /// changed meanwhile became a conflict copy of itself.
+    fn take_staged(&mut self, now: i64, staged: &[StagedRec]) {
+        let baseline = self.meta.sync_base.is_some();
+        let mut arriving = Vec::new();
+        for rec in staged {
+            let mut node = Node::from(&rec.node);
+            if let Some(synced) = self.synced.get(&rec.item) {
+                if synced.is_dir() || node.is_dir() {
+                    continue;
+                }
+                let kind = node.kind;
+                node = synced.clone();
+                node.kind = kind;
+            } else if node.parent != ROOT
+                && !self.synced.get(&node.parent).is_some_and(Node::is_dir)
+            {
+                continue;
+            } else if !node.is_dir() {
+                arriving.push(rec.item);
+            }
+            self.synced.insert(rec.item, node);
+        }
+        self.note_fresh(now, &arriving, baseline);
     }
 
     /// Publishes the plan's tree. `slot` holds its encoding: one a cut round kept, or `None` to
@@ -7922,12 +8034,12 @@ impl FolderSync {
         }
         let rekeys = rekey_recs(p);
         if !rekeys.is_empty() {
-            self.meta.in_flight.push(InFlightRec {
+            self.begin_in_flight(InFlightRec {
                 base_sequence: frontier.map_or(0, |f| f.sequence),
                 commits: Vec::new(),
                 rekeys: rekeys.clone(),
+                staged: Vec::new(),
             });
-            self.sending_in_flight = true;
         }
         let sent = self.commit_encoded(
             cx,
@@ -7939,32 +8051,57 @@ impl FolderSync {
             side.as_ref(),
             &p.disk,
         );
-        let in_flight = std::mem::take(&mut self.sending_in_flight);
-        let root = match sent {
-            Ok(root) => root,
-            Err(e) => {
-                // A refused swap is final, and a failure before the first commit call sent
-                // nothing: none of the commits landed. Any other failure may have come after
-                // the server took one, so the record stays for the pull.
-                let sent = self
-                    .meta
-                    .in_flight
-                    .last()
-                    .is_some_and(|r| !r.commits.is_empty());
-                if in_flight && (matches!(e, PublishFailure::HeadMoved) || !sent) {
-                    self.meta.in_flight.pop();
-                }
-                return Err(e);
-            }
-        };
-        if in_flight {
-            self.meta.in_flight.pop();
-        }
+        let root = self.end_in_flight(sent)?;
         self.set_remote(p.merged.clone());
         self.meta.remote_root = Some(root);
         self.take_rekeys(&rekeys);
         self.save(cx.store)?;
         Ok(())
+    }
+
+    /// Begins the sending of `rec`, whose commits are still to come. An earlier try of the same
+    /// publish that may have landed goes on in its own record, so a server that keeps failing
+    /// does not pile up copies.
+    fn begin_in_flight(&mut self, rec: InFlightRec) {
+        let same = self.meta.in_flight.iter().position(|r| {
+            r.base_sequence == rec.base_sequence && r.rekeys == rec.rekeys && r.staged == rec.staged
+        });
+        let rec = match same {
+            Some(at) => self.meta.in_flight.remove(at),
+            None => rec,
+        };
+        self.sending_in_flight = Some(rec.commits.len());
+        self.meta.in_flight.push(rec);
+    }
+
+    /// Ends the sending of the last [`InFlightRec`], if this publish has one. A commit that
+    /// landed took the record along ([`Self::send`]). A clear refusal, or a failure before the
+    /// first call, takes this try's commits out of it. Anything else may have come after the
+    /// server took one, also a moved head: the connection repeats a call whose reply was lost,
+    /// and the head that moved is then this very commit. Such a record stays for the pull.
+    fn end_in_flight(
+        &mut self,
+        sent: Result<ObjectId, PublishFailure>,
+    ) -> Result<ObjectId, PublishFailure> {
+        let Some(earlier) = self.sending_in_flight.take() else {
+            return sent;
+        };
+        let Err(failure) = &sent else {
+            return sent;
+        };
+        let refused = match failure {
+            PublishFailure::Error(SyncError::Net(e)) => e.code().is_some() && !e.is_transient(),
+            _ => false,
+        };
+        if let Some(rec) = self.meta.in_flight.last_mut() {
+            if refused {
+                rec.commits.truncate(earlier);
+            }
+            if rec.commits.is_empty() {
+                self.meta.in_flight.pop();
+            }
+        }
+        sent
     }
 
     /// Takes over the rekeys of a publish that landed, or of a plan that publishes nothing (a
@@ -7994,7 +8131,7 @@ impl FolderSync {
     }
 
     /// Settles the publishes in flight against the commits a pull took in ([`InFlightRec`]).
-    fn settle_in_flight(&mut self, pulled: &[TimelineRec]) {
+    fn settle_in_flight(&mut self, now: i64, pulled: &[TimelineRec]) {
         let Some(frontier) = self.view.frontier().map(|f| f.sequence) else {
             return;
         };
@@ -8005,6 +8142,12 @@ impl FolderSync {
                 .any(|t| !t.side && rec.commits.contains(&t.commit));
             if landed {
                 self.take_rekeys(&rec.rekeys);
+                if !rec.staged.is_empty() {
+                    self.take_staged(now, &rec.staged);
+                    // The round's scan came before: a delete of these files starts its delay
+                    // only now that the synced tree knows them.
+                    self.note_local_deletes(now);
+                }
             } else if frontier <= rec.base_sequence {
                 // The server is still at the base: a commit may land yet.
                 self.meta.in_flight.push(rec);
@@ -8046,7 +8189,7 @@ impl FolderSync {
         };
         // The publish's record learns this commit before it goes out, so a reply lost after the
         // server took it, or a crash right after, still finds its rekeys ([`InFlightRec`]).
-        if self.sending_in_flight {
+        if self.sending_in_flight.is_some() {
             if let Some(rec) = self.meta.in_flight.last_mut() {
                 rec.commits.push(signed.id);
             }
@@ -8104,6 +8247,10 @@ impl FolderSync {
             files_before: None,
         });
         self.meta.frontier_wire = Some(Blob(signed.wire.clone()));
+        // The swap went through, so no other commit on an older head can land any more.
+        self.meta
+            .in_flight
+            .retain(|rec| rec.base_sequence >= response.sequence);
         Ok(())
     }
 

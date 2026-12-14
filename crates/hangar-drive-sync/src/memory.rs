@@ -1573,6 +1573,9 @@ pub struct ServerState {
     pub online: bool,
     /// The next commit call is applied but its reply is lost.
     pub lose_next_commit_reply: bool,
+    /// The next commit call is applied, its reply is lost, and the connection's own retry of
+    /// the call finds the head moved, by that very commit.
+    pub repeat_next_commit: bool,
     /// The next log append is applied but its reply is lost.
     pub lose_next_append_reply: bool,
     /// The next log append is lost on its way: not applied, and the call fails as offline.
@@ -1837,6 +1840,7 @@ impl ServerState {
         Self {
             online: true,
             lose_next_commit_reply: false,
+            repeat_next_commit: false,
             lose_next_append_reply: false,
             drop_next_append: false,
             offline_after_next_append: false,
@@ -2710,6 +2714,14 @@ impl ServerApi for MemServer {
         if s.lose_next_commit_reply {
             s.lose_next_commit_reply = false;
             return Err(NetError::Unreachable);
+        }
+        if s.repeat_next_commit {
+            s.repeat_next_commit = false;
+            return Err(NetError::Server(ErrorBody {
+                code: ErrorCode::HeadMoved,
+                current_head: Some(head.id),
+                ..ErrorBody::new(ErrorCode::HeadMoved)
+            }));
         }
         Ok(CommitResponse {
             head: head.id,

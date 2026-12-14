@@ -422,9 +422,11 @@ mod rounds {
 
     use hangar_drive_crypto::devicelog::LogDevice;
     use hangar_drive_crypto::identity::DeviceIdentity;
+    use hangar_drive_protocol::api::ErrorCode;
     use hangar_drive_protocol::ids::{AccountId, DeviceId, FolderId, InviteToken, ObjectId};
     use hangar_drive_sync::account::Account;
     use hangar_drive_sync::chunker::DynEntropy;
+    use hangar_drive_sync::error::SyncError;
     use hangar_drive_sync::folder::{Ctx, FolderSettings, FolderSync, RoundReport};
     use hangar_drive_sync::memory::{
         MemFs, MemKeychain, MemServer, MemStore, SeededRandom, ServerState, SharedClock,
@@ -521,6 +523,14 @@ mod rounds {
     }
 
     fn round(d: &mut Dev, clock: &SharedClock, settings: &FolderSettings) -> RoundReport {
+        try_round(d, clock, settings).unwrap()
+    }
+
+    fn try_round(
+        d: &mut Dev,
+        clock: &SharedClock,
+        settings: &FolderSettings,
+    ) -> Result<RoundReport, SyncError> {
         let events = d.fs.take_events();
         d.folder.note_changes(events);
         d.account
@@ -536,7 +546,7 @@ mod rounds {
             entropy: &mut d.rng,
             settings,
         };
-        d.folder.round(&mut cx).unwrap()
+        d.folder.round(&mut cx)
     }
 
     fn files(fs: &MemFs) -> Vec<(String, Vec<u8>)> {
@@ -647,6 +657,295 @@ mod rounds {
         assert_eq!(files(&d0.fs).len(), FILES, "no conflict copies");
         assert_eq!(files(&d0.fs), files(&d1.fs));
         assert_eq!(server.borrow().object_puts.values().max(), Some(&1));
+    }
+
+    /// Rounds of `d0` until the server holds `want` commits.
+    fn rounds_until_stage(
+        d0: &mut Dev,
+        clock: &SharedClock,
+        server: &Rc<RefCell<ServerState>>,
+        want: u64,
+    ) {
+        let mut rounds = 0;
+        while server.borrow().folder_sequence(&FOLDER) < want {
+            round(d0, clock, &staged());
+            clock.advance(1_000);
+            rounds += 1;
+            assert!(rounds < 100, "no intermediate commit");
+        }
+        assert!(!d0.folder.in_sync(), "the upload finished too early");
+    }
+
+    /// Rounds of `d0` until it is in sync, then one of `d1`.
+    fn finish(d0: &mut Dev, d1: &mut Dev, clock: &SharedClock) {
+        let mut rounds = 0;
+        loop {
+            let report = round(d0, clock, &staged());
+            clock.advance(60_000);
+            rounds += 1;
+            if !report.more && d0.folder.in_sync() {
+                break;
+            }
+            assert!(rounds < 300, "the upload did not finish");
+        }
+        round(d1, clock, &whole());
+    }
+
+    fn names(fs: &MemFs) -> Vec<String> {
+        files(fs).into_iter().map(|(n, _)| n).collect()
+    }
+
+    fn path(name: &str) -> Vec<String> {
+        name.split('/').map(str::to_owned).collect()
+    }
+
+    /// Uploads until the first intermediate commit, lets `edit` change the disk, then goes on
+    /// until the folder is in sync and brings the second device up to date.
+    fn edit_after_a_stage(edit: impl Fn(&MemFs)) -> (Dev, Dev) {
+        let clock = SharedClock::at(1_795_651_200_000);
+        let (server, mut d0, mut d1) = setup(&clock);
+        write_files(&d0.fs);
+        server.borrow_mut().put_cost = Some(clock.cost(100, Duration::ZERO));
+        rounds_until_stage(&mut d0, &clock, &server, 1);
+        edit(&d0.fs);
+        finish(&mut d0, &mut d1, &clock);
+        (d0, d1)
+    }
+
+    // A file an intermediate commit took up and the person then deletes stays deleted: the
+    // server's version is this device's own, not news from another one.
+    #[test]
+    fn a_file_deleted_after_its_intermediate_commit_stays_deleted() {
+        let (d0, d1) = edit_after_a_stage(|fs| {
+            assert!(fs.user_delete(&["f00.txt".to_owned()]));
+        });
+        let names: Vec<String> = files(&d0.fs).into_iter().map(|(n, _)| n).collect();
+        assert!(!names.contains(&"f00.txt".to_owned()), "{names:?}");
+        assert_eq!(names.len(), FILES - 1);
+        assert_eq!(files(&d0.fs), files(&d1.fs));
+    }
+
+    // A file changed again after its intermediate commit meets only its own older version: one
+    // device alone never makes a conflict copy.
+    #[test]
+    fn a_file_changed_after_its_intermediate_commit_makes_no_conflict_copy() {
+        let (d0, d1) = edit_after_a_stage(|fs| {
+            assert!(fs.user_write(&["f00.txt".to_owned()], b"changed again"));
+        });
+        let held = files(&d0.fs);
+        assert_eq!(held.len(), FILES, "{:?}", held.iter().map(|(n, _)| n));
+        assert!(held.contains(&("f00.txt".to_owned(), b"changed again".to_vec())));
+        assert_eq!(held, files(&d1.fs));
+    }
+
+    /// Deletes `f00.txt` and changes `f01.txt`, both of the first intermediate commit.
+    fn delete_and_change(fs: &MemFs) {
+        assert!(fs.user_delete(&path("f00.txt")));
+        assert!(fs.user_write(&path("f01.txt"), b"changed again"));
+    }
+
+    fn assert_deleted_and_changed(d0: &Dev, d1: &Dev) {
+        let held = files(&d0.fs);
+        assert_eq!(held.len(), FILES - 1, "{:?}", names(&d0.fs));
+        assert!(!names(&d0.fs).contains(&"f00.txt".to_owned()));
+        assert!(held.contains(&("f01.txt".to_owned(), b"changed again".to_vec())));
+        assert_eq!(held, files(&d1.fs));
+    }
+
+    // The server took the first intermediate commit, but its reply was lost: the pull finds the
+    // device's own commit and takes its files as synced, also when the person changed them
+    // before that pull, after a restart, or only after the next intermediate commit.
+    #[test]
+    fn an_intermediate_commit_with_a_lost_reply_is_still_this_devices_own() {
+        for (repeated, restart, stages) in [
+            (false, false, 1),
+            (false, true, 1),
+            (false, false, 2),
+            (true, false, 1),
+        ] {
+            let clock = SharedClock::at(1_795_651_200_000);
+            let (server, mut d0, mut d1) = setup(&clock);
+            write_files(&d0.fs);
+            server.borrow_mut().put_cost = Some(clock.cost(100, Duration::ZERO));
+            server.borrow_mut().lose_next_commit_reply = !repeated;
+            server.borrow_mut().repeat_next_commit = repeated;
+            rounds_until_stage(&mut d0, &clock, &server, stages);
+            assert!(!server.borrow().lose_next_commit_reply);
+            assert!(!server.borrow().repeat_next_commit);
+            if restart {
+                d0.folder = FolderSync::load(&d0.account, FOLDER, &d0.store)
+                    .unwrap()
+                    .unwrap();
+            }
+            delete_and_change(&d0.fs);
+            finish(&mut d0, &mut d1, &clock);
+            assert_deleted_and_changed(&d0, &d1);
+        }
+    }
+
+    /// Rounds of `d0` while the server refuses every commit with `code`; a round may fail.
+    fn refused_rounds(
+        d0: &mut Dev,
+        clock: &SharedClock,
+        server: &Rc<RefCell<ServerState>>,
+        code: ErrorCode,
+    ) {
+        server.borrow_mut().refuse_commits = Some(code);
+        for _ in 0..30 {
+            let _ = try_round(d0, clock, &staged());
+            clock.advance(1_000);
+        }
+        server.borrow_mut().refuse_commits = None;
+    }
+
+    // A server that refuses every intermediate commit does not grow the stored state: a clear
+    // refusal leaves no record, an unclear failure one for all its tries, and the first commit
+    // that lands takes it along.
+    #[test]
+    fn refused_intermediate_commits_do_not_pile_up() {
+        for (code, left) in [
+            (ErrorCode::QuotaExceeded, 0),
+            (ErrorCode::DiskReserve, 0),
+            (ErrorCode::RateLimited, 1),
+            (ErrorCode::Internal, 1),
+        ] {
+            let clock = SharedClock::at(1_795_651_200_000);
+            let (server, mut d0, mut d1) = setup(&clock);
+            write_files(&d0.fs);
+            server.borrow_mut().put_cost = Some(clock.cost(100, Duration::ZERO));
+            refused_rounds(&mut d0, &clock, &server, code);
+            assert_eq!(server.borrow().folder_sequence(&FOLDER), 0);
+            assert_eq!(d0.folder.meta().in_flight.len(), left, "{code:?}");
+            finish(&mut d0, &mut d1, &clock);
+            assert!(d0.folder.meta().in_flight.is_empty(), "{code:?}");
+            assert_eq!(files(&d0.fs).len(), FILES);
+            assert_eq!(files(&d0.fs), files(&d1.fs));
+        }
+    }
+
+    // Tries that failed unclearly, then one that landed with its reply lost: the pull still
+    // finds the commit in the record the tries share.
+    #[test]
+    fn a_lost_reply_after_failed_tries_is_still_settled() {
+        let clock = SharedClock::at(1_795_651_200_000);
+        let (server, mut d0, mut d1) = setup(&clock);
+        write_files(&d0.fs);
+        server.borrow_mut().put_cost = Some(clock.cost(100, Duration::ZERO));
+        refused_rounds(&mut d0, &clock, &server, ErrorCode::Internal);
+        server.borrow_mut().lose_next_commit_reply = true;
+        rounds_until_stage(&mut d0, &clock, &server, 1);
+        delete_and_change(&d0.fs);
+        finish(&mut d0, &mut d1, &clock);
+        assert_deleted_and_changed(&d0, &d1);
+        assert!(d0.folder.meta().in_flight.is_empty());
+    }
+
+    // A merge that makes a conflict copy lands, its reply is lost and the connection's retry
+    // finds the head moved, by that very commit: the pull takes the copy's new ID over, so the
+    // next merge does not copy the same version a second time.
+    #[test]
+    fn a_repeated_commit_makes_no_second_conflict_copy() {
+        let clock = SharedClock::at(1_795_651_200_000);
+        let (server, mut d0, mut d1) = setup(&clock);
+        d0.fs.user_write(&path("x.txt"), b"base");
+        finish(&mut d0, &mut d1, &clock);
+        d1.fs.user_write(&path("x.txt"), b"from the other device");
+        round(&mut d1, &clock, &whole());
+        d0.fs.user_write(&path("x.txt"), b"from this device");
+        server.borrow_mut().repeat_next_commit = true;
+        finish(&mut d0, &mut d1, &clock);
+        assert!(!server.borrow().repeat_next_commit);
+        let held = files(&d0.fs);
+        assert_eq!(held.len(), 2, "{:?}", names(&d0.fs));
+        assert_eq!(held, files(&d1.fs));
+        assert!(d0.folder.meta().in_flight.is_empty());
+    }
+
+    // Build output deleted after an intermediate commit took up a part of it stays deleted, with
+    // all its directories, in a first upload and in a folder that was in sync before.
+    #[test]
+    fn nested_directories_deleted_after_an_intermediate_commit_stay_deleted() {
+        for synced_before in [false, true] {
+            let clock = SharedClock::at(1_795_651_200_000);
+            let (server, mut d0, mut d1) = setup(&clock);
+            d0.fs.user_write(&path("keep.txt"), b"keep");
+            if synced_before {
+                finish(&mut d0, &mut d1, &clock);
+            }
+            for dir in ["target", "target/debug", "target/debug/build"] {
+                d0.fs.user_mkdir(&path(dir));
+            }
+            for i in 0..FILES {
+                let dir = format!("target/debug/build/p{i:02}");
+                d0.fs.user_mkdir(&path(&dir));
+                d0.fs.user_mkdir(&path(&format!("{dir}/out")));
+                let body = format!("{i:04}").repeat(250);
+                d0.fs
+                    .user_write(&path(&format!("{dir}/out/lib.rs")), body.as_bytes());
+            }
+            server.borrow_mut().put_cost = Some(clock.cost(100, Duration::ZERO));
+            let before = server.borrow().folder_sequence(&FOLDER);
+            rounds_until_stage(&mut d0, &clock, &server, before + 1);
+            assert!(d0.fs.user_delete(&path("target")));
+            finish(&mut d0, &mut d1, &clock);
+            for d in [&d0, &d1] {
+                let left: Vec<String> =
+                    d.fs.snapshot()
+                        .into_keys()
+                        .filter(|k| !k[0].starts_with('.'))
+                        .map(|k| k.join("/"))
+                        .collect();
+                assert_eq!(left, ["keep.txt"], "synced before: {synced_before}");
+            }
+        }
+    }
+
+    // Files that were in sync, changed, went out in an intermediate commit and then change again
+    // or go: the synced tree holds the version of that commit, not the one before it.
+    #[test]
+    fn a_synced_file_changed_around_an_intermediate_commit_makes_no_conflict_copy() {
+        let clock = SharedClock::at(1_795_651_200_000);
+        let (server, mut d0, mut d1) = setup(&clock);
+        write_files(&d0.fs);
+        finish(&mut d0, &mut d1, &clock);
+        for i in 0..FILES {
+            let body = format!("{:04}", i + 5_000).repeat(250);
+            d0.fs
+                .user_write(&path(&format!("f{i:02}.txt")), body.as_bytes());
+        }
+        server.borrow_mut().put_cost = Some(clock.cost(100, Duration::ZERO));
+        let before = server.borrow().folder_sequence(&FOLDER);
+        rounds_until_stage(&mut d0, &clock, &server, before + 1);
+        delete_and_change(&d0.fs);
+        finish(&mut d0, &mut d1, &clock);
+        assert_deleted_and_changed(&d0, &d1);
+    }
+
+    // Files only an intermediate commit brought to the server count for the mass delete guard:
+    // deleting a hundred of them asks first, and the server keeps them until the answer.
+    #[test]
+    fn a_mass_delete_after_intermediate_commits_is_still_asked_about() {
+        const MANY: usize = 240;
+        let clock = SharedClock::at(1_795_651_200_000);
+        let (server, mut d0, _d1) = setup(&clock);
+        for i in 0..MANY {
+            let body = format!("{i:04}").repeat(250);
+            d0.fs
+                .user_write(&path(&format!("f{i:03}.txt")), body.as_bytes());
+        }
+        server.borrow_mut().put_cost = Some(clock.cost(100, Duration::ZERO));
+        rounds_until_stage(&mut d0, &clock, &server, 16);
+        for i in 0..110 {
+            assert!(d0.fs.user_delete(&path(&format!("f{i:03}.txt"))));
+        }
+        let mut held = 0;
+        for _ in 0..60 {
+            held = held.max(round(&mut d0, &clock, &staged()).held.len());
+            clock.advance(60_000);
+        }
+        assert!(held >= 100, "held: {held}");
+        let kept = d0.folder.remote().iter().filter(|(_, n)| !n.is_dir());
+        assert_eq!(kept.count(), MANY, "the server keeps them until the answer");
     }
 
     // H: chunks go up in the order of their files' paths and, within a file, of their index,
