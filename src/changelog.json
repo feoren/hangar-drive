@@ -2,7 +2,22 @@
   {
     "version": "0.3.1",
     "date": null,
-    "items": []
+    "items": [
+      {
+        "de": "Löschst du einen Ordner, in dem auf einem anderen Gerät noch etwas geändert wurde, bleiben die geänderten Dateien an ihrem Platz. Bisher konnten sie verstreut im obersten Ordner landen.",
+        "en": "When you delete a folder in which another device still changed something, the changed files stay in their place. Until now they could end up scattered in the top folder.",
+        "el": "Όταν διαγράφεις έναν φάκελο στον οποίο μια άλλη συσκευή άλλαξε ακόμη κάτι, τα αλλαγμένα αρχεία μένουν στη θέση τους. Μέχρι τώρα μπορούσαν να καταλήξουν σκορπισμένα στον ανώτερο φάκελο.",
+        "es": "Si eliminas una carpeta en la que otro dispositivo todavía cambió algo, los archivos modificados se quedan en su sitio. Hasta ahora podían acabar dispersos en la carpeta superior.",
+        "fr": "Quand tu supprimes un dossier dans lequel un autre appareil a encore modifié quelque chose, les fichiers modifiés restent à leur place. Jusqu’ici, ils pouvaient se retrouver éparpillés dans le dossier principal.",
+        "it": "Se elimini una cartella in cui un altro dispositivo ha ancora modificato qualcosa, i file modificati restano al loro posto. Finora potevano finire sparsi nella cartella principale.",
+        "ja": "別のデバイスで変更があったフォルダーを削除しても、変更されたファイルは元の場所に残ります。これまでは最上位のフォルダーに散らばることがありました。",
+        "pl": "Gdy usuwasz folder, w którym inne urządzenie jeszcze coś zmieniło, zmienione pliki zostają na swoim miejscu. Do tej pory mogły trafić w rozsypce do folderu najwyższego poziomu.",
+        "pt": "Quando você exclui uma pasta em que outro dispositivo ainda mudou algo, os arquivos alterados ficam no lugar deles. Até agora, eles podiam acabar espalhados na pasta principal.",
+        "ru": "Если удалить папку, в которой другое устройство ещё что-то изменило, изменённые файлы остаются на своём месте. Раньше они могли оказаться разбросанными в верхней папке.",
+        "tr": "Başka bir cihazın hâlâ bir şey değiştirdiği bir klasörü sildiğinde, değişen dosyalar yerinde kalır. Şimdiye kadar en üst klasöre dağılmış olabiliyorlardı.",
+        "zh": "删除一个其他设备仍有更改的文件夹时，更改过的文件会留在原来的位置。以前它们可能会散落在最上层文件夹中。"
+      }
+    ]
   },
   {
     "version": "0.3.0",

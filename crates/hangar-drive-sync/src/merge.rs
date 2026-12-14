@@ -461,36 +461,43 @@ impl Merger<'_> {
         }
     }
 
-    /// A node whose parent is gone: the parent stays (a change beats a delete).
+    /// A node whose parent is gone: the parent stays (a change beats a delete), and so does
+    /// every directory above it that is gone as well. The whole chain comes back at once:
+    /// [`Merger::fix_cycles`] runs next and takes what does not reach the root for a cycle.
     fn fix_orphans(&mut self) -> bool {
-        let mut changed = false;
-        let orphans: Vec<(ItemId, ItemId)> = self
+        let orphans: Vec<ItemId> = self
             .m
             .iter()
             .filter(|(_, n)| n.parent != ROOT && !self.m.get(&n.parent).is_some_and(Node::is_dir))
-            .map(|(id, n)| (*id, n.parent))
+            .map(|(id, _)| *id)
             .collect();
-        for (child, parent) in orphans {
-            if self.m.contains(&parent) {
-                // The parent is a file: the child moves to the root.
-                self.move_to_root(child);
-                changed = true;
-                continue;
+        for orphan in &orphans {
+            let mut child = *orphan;
+            // Every step adds a directory the tree lacked, so the walk up ends.
+            while let Some(parent) = self.m.get(&child).map(|n| n.parent) {
+                if parent == ROOT || self.m.get(&parent).is_some_and(Node::is_dir) {
+                    break;
+                }
+                let restored = if self.m.contains(&parent) {
+                    // The parent is a file: the child moves to the root.
+                    None
+                } else {
+                    self.remote
+                        .get(&parent)
+                        .or_else(|| self.local.get(&parent))
+                        .or_else(|| self.base.get(&parent))
+                        .filter(|n| n.is_dir())
+                        .cloned()
+                };
+                let Some(node) = restored else {
+                    self.move_to_root(child);
+                    break;
+                };
+                self.m.insert(parent, node);
+                child = parent;
             }
-            let restored = self
-                .remote
-                .get(&parent)
-                .or_else(|| self.local.get(&parent))
-                .or_else(|| self.base.get(&parent))
-                .filter(|n| n.is_dir())
-                .cloned();
-            match restored {
-                Some(node) => self.m.insert(parent, node),
-                None => self.move_to_root(child),
-            }
-            changed = true;
         }
-        changed
+        !orphans.is_empty()
     }
 
     fn move_to_root(&mut self, id: ItemId) {
@@ -974,6 +981,30 @@ mod tests {
         let mut local = b.clone();
         local.remove(&id(3));
         assert!(!run(&b, &b, &local).tree.contains(&id(3)));
+    }
+
+    /// A change below several deleted directories brings back all of them, each at its place.
+    /// With only the lowest one back, the open chain above it was taken for a cycle and its
+    /// entries moved to the root: a build directory deleted here while the server held newer
+    /// files in it ended up spread over the top of the folder.
+    #[test]
+    fn change_beats_delete_below_several_deleted_directories() {
+        let mut b = Tree::new();
+        b.insert(id(1), Node::dir(ROOT, "target"));
+        b.insert(id(2), Node::dir(id(1), "debug"));
+        b.insert(id(3), Node::dir(id(2), "build"));
+        b.insert(id(4), Node::dir(id(3), "pkg"));
+        let mut added = b.clone();
+        added.insert(id(5), Node::dir(id(4), "out"));
+        added.insert(id(6), Node::file(id(5), "new.txt", file(6)));
+        let deleted = Tree::new();
+        // Deleted here, added to on the server, and the other way round.
+        assert_eq!(run(&b, &added, &deleted).tree, added);
+        assert_eq!(run(&b, &deleted, &added).tree, added);
+        // The top directory stays and only the ones between are gone.
+        let mut deleted = Tree::new();
+        deleted.insert(id(1), Node::dir(ROOT, "target"));
+        assert_eq!(run(&b, &added, &deleted).tree, added);
     }
 
     #[test]
