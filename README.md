@@ -34,7 +34,7 @@ server and the protocol are open source under the MIT license.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-drive-light.png">
-  <img alt="The Hangar Drive window with four synced folders: Documents with 1,234 files and 2.4 GB, up to date; Photos with 18,406 files, uploading 117; Projects with 5,912 files, downloading 3; and Music with 4,870 files, up to date. Each folder is one line with its path, its files and size and its status. Above the list sit the total of 4 folders and 128 GB, the search, Add folder and filters by state with their counts. The header shows the version 0.3.0 with a beta badge, the upload at 4.1 MB/s and the download at 1.5 MB/s as small graphs of the last minute, and the status Syncing 120 files" src="docs/images/hangar-drive-dark.png">
+  <img alt="The Hangar Drive window with four synced folders: Documents with 1,234 files and 2.4 GB, up to date; Photos with 18,406 files, uploading 117; Projects with 5,912 files, downloading 3; and Music with 4,870 files, up to date. Each folder is one line with its path, its files and size and its status. Above the list sit the total of 4 folders and 128 GB, the search, Add folder and filters by state with their counts. The header shows the version 0.3.1-237 with a beta badge, the upload at 4.1 MB/s and the download at 1.5 MB/s as small graphs of the last minute, and the status Syncing 120 files" src="docs/images/hangar-drive-dark.png">
 </picture>
 
 <p align="center"><a href="docs/media/hangar-drive-launch.mp4">Watch the 75-second tour</a></p>
@@ -239,7 +239,7 @@ updates with one click.
     <td width="50%" valign="top">
       <picture>
         <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-drive-conflicts-light.png">
-        <img alt="The dialog Files in two versions for Report.docx in the folder Projects: the version from Office PC, 40 min. ago, 48.2 kB, and the version named Report (conflict Work laptop 2026-11-27).docx from Work laptop, 35 min. ago, 51.9 kB, each with Keep this one, and the buttons Open both and Keep both" src="docs/images/hangar-drive-conflicts-dark.png">
+        <img alt="Above the folders, the banner 1 file exists in two versions asks what should stay, with Keep the newest, Keep both and View. In front of it, the dialog Files in two versions for Report.docx in the folder Projects: the version from Office PC, 40 min. ago, 48.2 kB, and the version named Report (conflict Work laptop 2026-11-27).docx from Work laptop, 35 min. ago, 51.9 kB, each with Keep this one, and the buttons Open both and Keep both" src="docs/images/hangar-drive-conflicts-dark.png">
       </picture>
       <br><sub>When two devices change the same file, both versions stay until you choose.</sub>
     </td>
