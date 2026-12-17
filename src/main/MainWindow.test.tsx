@@ -339,11 +339,9 @@ describe("banners", () => {
       ["Neueste behalten", "Beide behalten", "Ansehen"],
     ],
     ["names", "4 Dateien können auf diesem Gerät nicht gespeichert werden", ["Ansehen"]],
-    [
-      "noRecoveryCode",
-      "Kein gültiger Wiederherstellungscode",
-      ["Neuen Wiederherstellungscode erstellen"],
-    ],
+    ["noRecoveryCode", "Kein gültiger Schlüssel", ["Neuen Schlüssel erstellen"]],
+    ["renewKeyNotSaved", "Sichere deinen Schlüssel", ["Neuen Schlüssel erstellen"]],
+    ["renewKeyServerChanged", "Neuer Schlüssel nötig", ["Neuen Schlüssel erstellen"]],
     ["foldersUnreadable", "Noch nicht erreichbar: Fotos und Musik", []],
     ["foldersNeedUpdate", "Neuere Version nötig: Fotos", ["Jetzt aktualisieren"]],
     ["foldersNeedUpdateMany", "Neuere Version nötig: Fotos und Musik", []],
@@ -358,16 +356,8 @@ describe("banners", () => {
       "Hangar oder Hangar Note sperrt die allgemeinen Notizen schon länger. Änderungen daran warten, bis die Sperre endet.",
       [],
     ],
-    [
-      "recoveryOldSheet",
-      "Neues Wiederherstellungsblatt empfohlen",
-      ["Neu drucken", "Ich habe es noch"],
-    ],
-    [
-      "recoveryPeriodic",
-      "Liegt dein Wiederherstellungsblatt noch sicher?",
-      ["Ich habe es noch", "Neu drucken"],
-    ],
+    ["recoveryOldSheet", "Neuer Schlüssel empfohlen", ["Neu erstellen", "Ich habe ihn noch"]],
+    ["recoveryPeriodic", "Hast du deinen Schlüssel noch?", ["Ich habe ihn noch", "Neu erstellen"]],
     ["folderListUnreadable", "Ordnerliste neu begonnen", ["Ausblenden"]],
   ])("%s shows its banner", async (scenario, title, buttons) => {
     await renderApp(scenario);
@@ -734,16 +724,43 @@ describe("banners", () => {
     expect(shown?.textContent).toContain(
       "Erstelle einen neuen. Ohne ihn kommst du nicht mehr an deine Dateien, wenn du alle Geräte verlierst.",
     );
-    await click("Neuen Wiederherstellungscode erstellen");
+    await click("Neuen Schlüssel erstellen");
     expect(mock.calls).toContain("renewRecoveryCode");
     expect(dialog()?.textContent).toContain(
-      "Dein Konto hatte keinen gültigen Code. Dieser hier gilt, sobald du ihn bestätigt hast.",
+      "Dein Konto hatte keinen gültigen Schlüssel. Dieser hier gilt, sobald du ihn bestätigt hast.",
     );
     const groups = all(".code-group").map((group) => group.textContent);
-    await click("Ich habe ihn gesichert");
+    await click("Drucken");
+    await click("Ich habe ihn gedruckt");
     const index = Number(/Tippe die (\d)\./.exec(text())?.[1]);
     await type(field(`Gruppe ${String(index)}`), groups[index - 1] ?? "");
     expect(mock.calls).toContain("confirmRecoveryGroup");
+    expect(dialog()).toBeNull();
+    expect(banner()).toBeNull();
+  });
+
+  it.each([
+    [
+      "renewKeyNotSaved",
+      "Dein neuer Schlüssel wurde noch nicht gesichert. Erstelle einen neuen und speichere ihn.",
+    ],
+    [
+      "renewKeyServerChanged",
+      "Dein Server hat sich geändert. Dein bisheriger Schlüssel passt nicht mehr dazu. Erstelle einen neuen.",
+    ],
+  ] as const)("leads from %s to a new key, and the banner goes", async (scenario, body) => {
+    const { mock } = await renderApp(scenario);
+    expect(banner()?.className).toContain("banner-attention");
+    expect(banner()?.getAttribute("role")).toBe("alert");
+    expect(banner()?.textContent).toContain(body);
+    await click("Neuen Schlüssel erstellen");
+    expect(mock.calls).toContain("renewRecoveryCode");
+    // The account has a key, so the intro is the one of Devices.
+    expect(dialog()?.textContent).toContain("Der neue Schlüssel ersetzt den alten.");
+    await click("Abbrechen");
+    expect(banner()?.textContent).toContain(body);
+    await click("Neuen Schlüssel erstellen");
+    await click("Schlüssel speichern");
     expect(dialog()).toBeNull();
     expect(banner()).toBeNull();
   });
@@ -814,34 +831,35 @@ describe("banners", () => {
   });
 
   // UX 10.3: the reminder of the recovery sheet is calm, says why per reason and goes on either
-  // answer: "Ich habe es noch" confirms, "Neu drucken" leads through a new code.
+  // answer: "Ich habe ihn noch" confirms, "Neu erstellen" leads through a new code.
   it("reminds of the recovery sheet calmly and ends on 'I still have it'", async () => {
     const { mock } = await renderApp("recoveryPeriodic");
     const shown = banner();
     expect(shown?.className).toContain("banner-info");
     expect(shown?.getAttribute("role")).toBe("status");
     expect(shown?.textContent).toContain(
-      "Ohne Gerät holt nur dieses Blatt deine Dateien zurück. Ist es weg oder hat es jemand gesehen, druck ein neues.",
+      "Ohne Gerät holt nur dein Schlüssel deine Dateien zurück. Ist er weg oder hat ihn jemand gesehen, erstelle einen neuen.",
     );
     // A reminder never turns the status to "needs you".
     expect(document.querySelector("h1")?.textContent).toBe("Alles aktuell");
-    await click("Ich habe es noch");
+    await click("Ich habe ihn noch");
     expect(mock.calls).toContain("confirmRecoveryReminder");
     expect(banner()).toBeNull();
-    expect(text()).toContain("Danke. Bewahre es weiter sicher auf.");
+    expect(text()).toContain("Danke. Bewahre ihn weiter sicher auf.");
   });
 
   it("prints a new recovery sheet from the reminder of an old one, and the reminder goes", async () => {
     const { mock } = await renderApp("recoveryOldSheet");
     expect(banner()?.textContent).toContain(
-      "Dein Blatt ist von einer älteren Version von Hangar Drive. Ein neues schützt dich besser, weil es auch festhält, zu welchem Server es gehört.",
+      "Dein Schlüssel ist von einer älteren Version von Hangar Drive. Ein neuer schützt dich besser, weil er auch festhält, zu welchem Server er gehört.",
     );
-    await click("Neu drucken");
+    await click("Neu erstellen");
     expect(mock.calls).toContain("renewRecoveryCode");
     // The new code replaces a working one, so the intro is the one of Devices.
-    expect(dialog()?.textContent).toContain("Der neue Code ersetzt den alten.");
+    expect(dialog()?.textContent).toContain("Der neue Schlüssel ersetzt den alten.");
     const groups = all(".code-group").map((group) => group.textContent);
-    await click("Ich habe ihn gesichert");
+    await click("Drucken");
+    await click("Ich habe ihn gedruckt");
     const index = Number(/Tippe die (\d)\./.exec(text())?.[1]);
     await type(field(`Gruppe ${String(index)}`), groups[index - 1] ?? "");
     expect(dialog()).toBeNull();
@@ -852,19 +870,19 @@ describe("banners", () => {
 
   it("keeps the reminder when the new sheet is cancelled", async () => {
     await renderApp("recoveryOldSheet");
-    await click("Neu drucken");
+    await click("Neu erstellen");
     await click("Abbrechen");
     expect(dialog()).toBeNull();
     await flush();
-    expect(banner()?.textContent).toContain("Neues Wiederherstellungsblatt empfohlen");
+    expect(banner()?.textContent).toContain("Neuer Schlüssel empfohlen");
   });
 
   it("keeps 'no valid recovery code' when the new code is cancelled", async () => {
     await renderApp("noRecoveryCode");
-    await click("Neuen Wiederherstellungscode erstellen");
+    await click("Neuen Schlüssel erstellen");
     await click("Abbrechen");
     expect(dialog()).toBeNull();
-    expect(banner()?.textContent).toContain("Kein gültiger Wiederherstellungscode");
+    expect(banner()?.textContent).toContain("Kein gültiger Schlüssel");
   });
 
   it("names no device when the server only said this device was removed", async () => {
@@ -879,9 +897,7 @@ describe("banners", () => {
   it("explains 'that was not me' after a removal", async () => {
     await renderApp("removed");
     await click("Das war ich nicht");
-    expect(dialog()?.textContent).toContain(
-      "Richte Hangar Drive mit deinem Wiederherstellungsblatt neu ein",
-    );
+    expect(dialog()?.textContent).toContain("Richte Hangar Drive mit deinem Schlüssel neu ein");
   });
 });
 

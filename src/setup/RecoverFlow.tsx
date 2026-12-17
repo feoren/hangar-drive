@@ -1,17 +1,16 @@
-// Recovery with the sheet (UX 4.4): four screens, one decision each. The sheet (its link pasted
-// or scanned, the code typed, the name of this device), remove the old devices, keep the new
-// code, choose the folders. The link carries server, account and anchor, so nothing else is typed.
-// Nothing changes in the account before "Recover" on the second screen: that one step adds this
-// device and removes the chosen devices and the used code (ADR 0001, "the engine on the recovery
-// in one piece").
+// Getting the files back (UX 4.4): the server address and the key, then one native question, then
+// the new key and the folders. The saved file, or a text with the sheet's link in it, fills the
+// fields by itself; its link is preferred, because only the link carries the pin of a server with a
+// certificate of its own. All old devices are removed unless the person says no to the native
+// question; only then the list appears.
+// Nothing changes in the account before that last call: it adds this device and removes the chosen
+// devices and the used key in one step (ADR 0001, "the engine on the recovery in one piece").
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import type {
   Device,
   DeviceId,
-  InspectedLink,
-  LinkError,
   LinkKind,
   NameError,
   RecoverError,
@@ -20,21 +19,22 @@ import type {
 } from "../backend/types";
 import { cleanName, nameProblem } from "../domain/names";
 import { normalizeCode, splitGroups } from "../domain/codes";
-import { cleanLink, groupHex } from "../domain/links";
+import { KEY_FILE_LIMIT, readKeyText, shortAddress } from "../domain/keyFile";
+import { cleanLink, linkKind } from "../domain/links";
 import { formatLongDate, formatLongDateTime } from "../format";
 import { lastSeenText } from "../devices/lastSeen";
 import { useLanguage, useT, type Language, type Translate } from "../i18n";
-import { useBackend, useNow } from "../ui/backendContext";
-import { CheckIcon, DesktopIcon, LaptopIcon } from "../ui/icons";
+import { useBackend, useNow, useSnapshot } from "../ui/backendContext";
+import { DesktopIcon, LaptopIcon } from "../ui/icons";
 import { Feedback, Loading } from "../ui/parts";
-import { errorText, useAction, useLoad } from "../ui/useAsync";
+import { setupErrorText, useAction, useLoad } from "../ui/useAsync";
 import { DeviceNameField, FolderChoiceStep, StepIndicator } from "./common";
-import { LinkField, otherKind } from "./LinkField";
+import { OtherLinkHint, otherKind } from "./LinkField";
 import { linkErrorText } from "./PairFlow";
 import { RecoveryCodeStep } from "./RecoveryCodeStep";
 import { CHECK_DELAY_MS } from "./NewAccountFlow";
 
-const TOTAL = 4;
+const TOTAL = 3;
 
 export function recoverErrorText(error: RecoverError, t: Translate): string {
   const app = t("app.name");
@@ -53,6 +53,12 @@ export function recoverErrorText(error: RecoverError, t: Translate): string {
       return t("error.server.unreachable");
     case "insecure":
       return t("error.insecure", { app });
+    case "badAddress":
+      return t("error.recovery.badAddress");
+    case "serverTooOld":
+      return t("error.recovery.serverTooOld");
+    case "needsFile":
+      return t("error.recovery.needsFile");
   }
 }
 
@@ -100,38 +106,36 @@ export function RecoverFlow({
   readonly onDone: () => void;
 }) {
   const t = useT();
-  const [step, setStep] = useState(1);
+  const [step, setStep] = useState<"enter" | "finish" | "key" | "folders">("enter");
   const [code, setCode] = useState<RecoveryCode | null>(null);
   const [deviceName, setDeviceName] = useState("");
-  const [sheetLink, setSheetLink] = useState(initialLink);
-  // Counts the starts, so starting again shows a fresh first screen.
-  const [round, setRound] = useState(0);
+  // Starting again keeps the address and the link; the key is typed again.
+  const [entry, setEntry] = useState<Entry | null>(null);
   const titleId = useId();
-  const indicator = <StepIndicator step={step} total={TOTAL} />;
 
   switch (step) {
-    case 1:
+    case "enter":
       return (
-        <SheetStep
-          key={round}
+        <KeyStep
           titleId={titleId}
-          step={indicator}
-          initialLink={sheetLink}
+          step={<StepIndicator step={1} total={TOTAL} />}
+          initialLink={entry === null ? initialLink : ""}
+          initial={entry ?? { address: "", sheet: null }}
           onSwitch={onSwitch}
           onHold={onHold}
           onBack={onBack}
-          onNext={(name, link) => {
+          onNext={(name, next) => {
             setDeviceName(name);
-            setSheetLink(link);
-            setStep(2);
+            setEntry(next);
+            setStep("finish");
           }}
         />
       );
-    case 2:
+    case "finish":
       return (
         <CleanupStep
           titleId={titleId}
-          step={indicator}
+          step={<StepIndicator step={1} total={TOTAL} />}
           onHold={onHold}
           onBack={() => {
             onHold(false);
@@ -139,42 +143,73 @@ export function RecoverFlow({
           }}
           onRestart={() => {
             onHold(false);
-            setRound((last) => last + 1);
-            setStep(1);
+            setStep("enter");
           }}
           onNext={(next) => {
             setCode(next);
-            setStep(3);
+            setStep("key");
           }}
         />
       );
-    case 3:
+    case "key":
       return code ? (
         <RecoveryCodeStep
           code={code}
           titleId={titleId}
-          step={indicator}
+          step={<StepIndicator step={2} total={TOTAL} />}
           intro={t("recover.newCode")}
           deviceName={deviceName}
           onConfirmed={() => {
-            setStep(4);
+            setStep("folders");
           }}
         />
       ) : null;
-    default:
-      return <FolderChoiceStep titleId={titleId} step={indicator} onDone={onDone} />;
+    case "folders":
+      return (
+        <FolderChoiceStep
+          titleId={titleId}
+          step={<StepIndicator step={3} total={TOTAL} />}
+          onDone={onDone}
+        />
+      );
   }
 }
 
-type SheetCheck =
-  | { readonly kind: "idle" }
-  | { readonly kind: "ok"; readonly link: string; readonly info: InspectedLink }
-  | { readonly kind: "error"; readonly link: string; readonly error: LinkError };
+/** What the first screen holds; kept by the flow, so starting again does not ask twice. */
+interface Entry {
+  readonly address: string;
+  /**
+   * The sheet's link and the address it stands for. Only the link carries the pin of a server
+   * with a certificate of its own, so it is preferred while the address is still that one.
+   */
+  readonly sheet: { readonly link: string; readonly address: string } | null;
+}
 
-function SheetStep({
+/** Which field a refusal is about, to mark it. */
+function refusedField(error: RecoverError): "address" | "key" | "both" | null {
+  switch (error) {
+    case "badAddress":
+    case "unreachable":
+    case "insecure":
+    case "serverTooOld":
+      return "address";
+    case "typo":
+    case "used":
+    case "otherApp":
+      return "key";
+    case "unknown":
+      return "both";
+    case "wrongSheet":
+    case "needsFile":
+      return null;
+  }
+}
+
+function KeyStep({
   titleId,
   step,
   initialLink,
+  initial,
   onSwitch,
   onHold,
   onBack,
@@ -183,176 +218,412 @@ function SheetStep({
   readonly titleId: string;
   readonly step: React.ReactNode;
   readonly initialLink: string;
+  readonly initial: Entry;
   readonly onSwitch: ((kind: LinkKind, link: string) => void) | undefined;
   readonly onHold: (hold: boolean) => void;
   readonly onBack: () => void;
-  readonly onNext: (deviceName: string, link: string) => void;
+  readonly onNext: (deviceName: string, entry: Entry) => void;
 }) {
   const t = useT();
   const backend = useBackend();
-  const [link, setLink] = useState(initialLink);
-  const [check, setCheck] = useState<SheetCheck>({ kind: "idle" });
-  const [code, setCode] = useState("");
-  const [defaultName] = useLoad(() => backend.defaultDeviceName(), [backend]);
+  const [address, setAddress] = useState(initial.address);
+  const [sheet, setSheet] = useState(initial.sheet);
+  const [key, setKey] = useState("");
+  /** Set after a file or a paste filled the fields, until the person changes one. */
+  const [filled, setFilled] = useState(false);
+  const [error, setError] = useState<{
+    readonly text: string;
+    readonly field: "address" | "key" | "both" | null;
+  } | null>(null);
+  // The computer's name goes without a question; the field shows only when it is refused.
   const [name, setName] = useState<string | null>(null);
   const [refused, setRefused] = useState<NameError | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  /**
+   * What was sent, while the question about the address is open: the field can be edited while
+   * the answer is on its way, and the question must name the server that answered.
+   */
+  const [asking, setAsking] = useState<{
+    readonly name: string;
+    readonly address: string;
+  } | null>(null);
   const action = useAction();
-  const codeId = useId();
+  const camera = useSnapshot().env.camera;
+  const addressInput = useRef<HTMLInputElement>(null);
+  const keyInput = useRef<HTMLInputElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  /** Counts what was read, so a late answer for an earlier text changes nothing. */
+  const round = useRef(0);
+  const addressId = useId();
+  const addressMessageId = useId();
+  const keyId = useId();
   const helpId = useId();
-  const groups = splitGroups(code);
-  const clean = cleanLink(link);
-  const foreign = otherKind(clean, "recover") !== null;
-  const deviceName = name ?? (defaultName.status === "ready" ? defaultName.data : "");
 
-  // The link is read offline while typing pauses; it names server and account before the code.
+  /** Fills the fields from a file, a pasted text or a link; `file`: say when nothing is in it. */
+  const take = async (text: string, file = false) => {
+    round.current += 1;
+    const mine = round.current;
+    setError(null);
+    setFilled(false);
+    const found = readKeyText(text);
+    let link: Entry["sheet"] = null;
+    let problem: string | null = null;
+    if (found.link !== null) {
+      try {
+        const result = await backend.inspectLink(found.link);
+        if (mine !== round.current) return;
+        if (result.ok && result.value.kind === "recover") {
+          link = { link: found.link, address: result.value.host };
+        } else {
+          problem = result.ok
+            ? t("error.recover.notALink")
+            : linkErrorText(result.error, t("error.recover.notALink"), t);
+        }
+      } catch (failure) {
+        if (mine !== round.current) return;
+        problem = setupErrorText(failure, t);
+      }
+    }
+    // The address shown is the one of the link, not the one written next to it: the link is
+    // what would be used. A link that cannot be read still leaves the address and the key.
+    const server = link?.address ?? (found.address !== null ? shortAddress(found.address) : null);
+    if (server !== null) {
+      setAddress(server);
+      setSheet(link);
+    }
+    if (found.key !== null) setKey(found.key);
+    if (server === null && problem !== null) setError({ text: problem, field: "address" });
+    else if (server !== null || found.key !== null) {
+      setFilled(true);
+      if (server !== null && found.key === null && key.trim() === "") keyInput.current?.focus();
+      if (server === null && address.trim() === "") addressInput.current?.focus();
+    } else if (file) setError({ text: t("error.recover.noKey"), field: null });
+  };
+  const takeLatest = useRef(take);
+  useLayoutEffect(() => {
+    takeLatest.current = take;
+  });
+
+  const takeFile = async (file: File) => {
+    if (action.pending || asking !== null) return;
+    let text = "";
+    try {
+      if (file.size <= KEY_FILE_LIMIT) text = await file.text();
+    } catch (failure) {
+      setFilled(false);
+      setError({ text: setupErrorText(failure, t), field: null });
+      return;
+    }
+    await takeLatest.current(text, true);
+  };
+  const takeFileLatest = useRef(takeFile);
+  useLayoutEffect(() => {
+    takeFileLatest.current = takeFile;
+  });
+
+  // The link the OS handed over.
   useEffect(() => {
-    if (clean === "" || foreign) return;
-    let current = true;
+    if (initialLink !== "") void takeLatest.current(initialLink);
+  }, [initialLink]);
+
+  // A link typed or dropped into a field is read once typing pauses.
+  const typedLink = [address, key].find((text) => linkKind(text) === "recover") ?? null;
+  useEffect(() => {
+    if (typedLink === null) return;
     const timer = setTimeout(() => {
-      backend.inspectLink(clean).then(
-        (result) => {
-          if (!current) return;
-          setCheck(
-            result.ok
-              ? { kind: "ok", link: clean, info: result.value }
-              : { kind: "error", link: clean, error: result.error },
-          );
-        },
-        (failure: unknown) => {
-          if (current) {
-            setCheck({ kind: "idle" });
-            console.error("Hangar Drive: reading the sheet's link failed", failure);
-          }
-        },
-      );
+      void takeLatest.current(cleanLink(typedLink));
     }, CHECK_DELAY_MS);
     return () => {
-      current = false;
       clearTimeout(timer);
     };
-  }, [backend, clean, foreign]);
+  }, [typedLink]);
 
-  const state: SheetCheck =
-    clean === "" || foreign || ("link" in check && check.link !== clean) ? { kind: "idle" } : check;
-  const wrongKind = state.kind === "ok" && state.info.kind !== "recover";
-  const linkError =
-    state.kind === "error"
-      ? linkErrorText(state.error, t("error.recover.notALink"), t)
-      : wrongKind
-        ? t("error.recover.notALink")
-        : null;
-  const found = state.kind === "ok" && state.info.kind === "recover" ? state.info : null;
-  const ready = found !== null && code.trim() !== "" && nameProblem(deviceName) === null;
+  // A file may land anywhere in the window. Every file drag is answered here, so the window
+  // never opens the dropped file in place of the app.
+  useEffect(() => {
+    const over = (event: DragEvent) => {
+      if (!event.dataTransfer?.types.includes("Files")) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+    };
+    const drop = (event: DragEvent) => {
+      if (!event.dataTransfer?.types.includes("Files")) return;
+      event.preventDefault();
+      const file = event.dataTransfer.files[0];
+      if (file) void takeFileLatest.current(file);
+    };
+    window.addEventListener("dragover", over);
+    window.addEventListener("drop", drop);
+    return () => {
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("drop", drop);
+    };
+  }, []);
+
+  /** A paste that holds more than this one field fills both; the plain value stays a paste. */
+  const paste = (field: "address" | "key") => (event: React.ClipboardEvent) => {
+    const text = event.clipboardData.getData("text/plain");
+    const found = readKeyText(text);
+    if (found.link === null && found.key === null && found.address === null) return;
+    const plain =
+      found.link === null &&
+      !/[\r\n]/.test(text.trim()) &&
+      (field === "key" ? found.address === null : found.key === null);
+    if (plain) return;
+    event.preventDefault();
+    void take(text);
+  };
+
+  const groups = splitGroups(typedLink === null ? key : "");
+  const otherAddress = otherKind(address, "recover");
+  const otherKey = otherKind(key, "recover");
+  const ready =
+    address.trim() !== "" &&
+    key.trim() !== "" &&
+    typedLink === null &&
+    otherAddress === null &&
+    otherKey === null &&
+    (name === null || nameProblem(name) === null);
+  const marks = (field: "address" | "key") =>
+    error?.field === field || error?.field === "both" ? true : undefined;
+
+  const start = () => {
+    if (!ready || action.pending) return;
+    setError(null);
+    setFilled(false);
+    // A file still being read must not change the fields under a running recovery.
+    round.current += 1;
+    void action.run(async () => {
+      // Without a name from the system the backend refuses the blank one, and the field appears.
+      const sent = cleanName(name ?? (await backend.defaultDeviceName().catch(() => "")));
+      const link = sheet !== null && sheet.address === address.trim() ? sheet.link : null;
+      // With an earlier attempt pending (security review "recovery" H1), this call lets the
+      // new device join first, so the account can come into being right here: the setup
+      // stays on screen for the old devices, the new key and the folders.
+      onHold(true);
+      let failed: RecoverError | NameError | null;
+      let verified = true;
+      try {
+        if (link !== null) {
+          const result = await backend.recoverAccount(link, normalizeCode(key), sent);
+          failed = result.ok ? null : result.error;
+        } else {
+          const result = await backend.recoverWithKey(address.trim(), normalizeCode(key), sent);
+          failed = result.ok ? null : result.error;
+          if (result.ok) verified = result.value.verified;
+        }
+      } catch (failure) {
+        onHold(false);
+        throw failure;
+      }
+      if (failed === null) {
+        if (verified) onNext(sent, { address, sheet });
+        else setAsking({ name: sent, address });
+        return;
+      }
+      onHold(false);
+      if (failed === "blank" || failed === "edgeWhitespace") {
+        setName(sent);
+        setRefused(failed);
+      } else if (failed === "wrongSheet" && link === null) {
+        // Only an address and a key were typed, so there is no file or link to speak of.
+        setError({ text: t("error.recovery.wrongServer"), field: "address" });
+        addressInput.current?.focus();
+      } else setError({ text: recoverErrorText(failed, t), field: refusedField(failed) });
+    });
+  };
+
+  if (asking !== null) {
+    return (
+      <div className="step-form">
+        {step}
+        <h1 id={titleId} className="step-title" tabIndex={-1}>
+          {t("recover.trust.title")}
+        </h1>
+        <p className="step-body">
+          {t("recover.trust.body", { app: t("app.name"), host: shortAddress(asking.address) })}
+        </p>
+        <div className="step-actions">
+          <button
+            type="button"
+            className="button secondary"
+            onClick={() => {
+              onHold(false);
+              setAsking(null);
+            }}
+          >
+            {t("setup.back")}
+          </button>
+          <button
+            type="button"
+            className="button primary"
+            onClick={() => {
+              onNext(asking.name, { address: asking.address, sheet });
+            }}
+          >
+            {t("recover.trust.yes")}
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <form
       className="step-form"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!ready || action.pending) return;
-        setError(null);
-        const sentName = cleanName(deviceName);
-        void action.run(async () => {
-          // With an earlier attempt pending (security review "recovery" H1), this call lets the
-          // new device join first, so the account can come into being right here: the setup
-          // stays on screen for the old devices, the new code and the folders.
-          onHold(true);
-          let result: Awaited<ReturnType<typeof backend.recoverAccount>>;
-          try {
-            result = await backend.recoverAccount(clean, normalizeCode(code), sentName);
-          } catch (failure) {
-            onHold(false);
-            throw failure;
-          }
-          if (result.ok) {
-            onNext(sentName, clean);
-            return;
-          }
-          onHold(false);
-          if (result.error === "blank" || result.error === "edgeWhitespace") {
-            setRefused(result.error);
-          } else setError(recoverErrorText(result.error, t));
-        });
+        start();
       }}
     >
       {step}
       <h1 id={titleId} className="step-title" tabIndex={-1}>
         {t("recover.title")}
       </h1>
-      <p className="step-body">{t("recover.body")}</p>
-      <LinkField
-        label={t("recover.linkLabel")}
-        expect="recover"
-        value={link}
-        autoFocus
-        placeholder="hangar-drive://recover#…"
-        onChange={(value) => {
-          setLink(value);
-          setError(null);
-        }}
-        onSwitch={onSwitch}
-        error={linkError}
-        status={
-          found && (
-            <>
-              <p className="field-help ok-text">
-                <CheckIcon size={16} />
-                {t("recover.linkOk", { host: found.host })}
-              </p>
-              <p className="field-help">
-                {t("recover.linkAccount", { account: groupHex(found.account) })}
-              </p>
-            </>
-          )
-        }
-      />
+      <p className="step-body">{t("recover.note")}</p>
       <div className="field">
-        <label htmlFor={codeId} className="field-label">
-          {t("recover.codeLabel")}
+        <label htmlFor={addressId} className="field-label">
+          {t("recover.addressLabel")}
         </label>
         <input
-          id={codeId}
-          className="input code-input wide"
-          value={code}
+          id={addressId}
+          ref={addressInput}
+          className="input"
+          value={address}
+          placeholder="drive.example.com"
           autoComplete="off"
-          autoCapitalize="characters"
+          autoCapitalize="off"
           spellCheck={false}
-          aria-describedby={helpId}
-          aria-invalid={error ? true : undefined}
+          inputMode="url"
+          data-autofocus
+          autoFocus
+          aria-invalid={marks("address")}
+          aria-describedby={otherAddress !== null ? addressMessageId : undefined}
+          onPaste={paste("address")}
           onChange={(event) => {
-            setCode(event.target.value);
+            const value = event.target.value;
+            setAddress(value);
+            // An emptied field starts over without the link, also for the same address.
+            if (value.trim() === "") setSheet(null);
+            setFilled(false);
             setError(null);
           }}
         />
-        <p id={helpId} className="field-help code-preview" aria-hidden={groups.length === 0}>
-          {groups.join(" ")}
-        </p>
+        <div id={addressMessageId} aria-live="polite">
+          {otherAddress !== null && (
+            <OtherLinkHint kind={otherAddress} link={address} onSwitch={onSwitch} />
+          )}
+        </div>
       </div>
-      {found && (
+      <div className="field">
+        <label htmlFor={keyId} className="field-label">
+          {t("recover.codeLabel")}
+        </label>
+        <input
+          id={keyId}
+          ref={keyInput}
+          className="input code-input wide"
+          value={key}
+          autoComplete="off"
+          autoCapitalize="characters"
+          spellCheck={false}
+          aria-describedby={otherKey !== null || groups.length > 0 ? helpId : undefined}
+          aria-invalid={marks("key")}
+          onPaste={paste("key")}
+          onChange={(event) => {
+            setKey(event.target.value);
+            setFilled(false);
+            setError(null);
+          }}
+        />
+        {otherKey !== null ? (
+          <div id={helpId}>
+            <OtherLinkHint kind={otherKey} link={key} onSwitch={onSwitch} />
+          </div>
+        ) : (
+          <p id={helpId} className="field-help code-preview" aria-hidden={groups.length === 0}>
+            {groups.join(" ")}
+          </p>
+        )}
+      </div>
+      {/* Right below the fields: in a low window the action row covers what comes last. */}
+      {filled && (
+        <Feedback tone="ok">
+          {address.trim() === ""
+            ? t("recover.filledKey")
+            : key.trim() === ""
+              ? t("recover.filledAddress")
+              : t("recover.filled")}
+        </Feedback>
+      )}
+      {error && <Feedback tone="error">{error.text}</Feedback>}
+      {action.error !== null && <Feedback tone="error">{setupErrorText(action.error, t)}</Feedback>}
+      <div className="keep-actions key-file">
+        <button
+          type="button"
+          className="button secondary"
+          onClick={() => {
+            fileInput.current?.click();
+          }}
+        >
+          {t("recover.openFile")}
+        </button>
+        {camera && (
+          <button
+            type="button"
+            className="button secondary"
+            disabled={action.pending}
+            onClick={() => {
+              void action.run(async () => {
+                const scanned = await backend.scanWithCamera();
+                if (scanned) await takeLatest.current(scanned);
+              });
+            }}
+          >
+            {t("setup.connect.scan")}
+          </button>
+        )}
+        <span className="field-help">{t("recover.dropHint")}</span>
+        <input
+          ref={fileInput}
+          type="file"
+          accept=".txt,text/plain"
+          hidden
+          aria-label={t("recover.openFile")}
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (file) void takeFile(file);
+            // The same file can be chosen again.
+            event.target.value = "";
+          }}
+        />
+      </div>
+      {name !== null && (
         <DeviceNameField
-          value={deviceName}
+          value={name}
           refused={refused}
+          autoFocus
           onChange={(next) => {
             setRefused(null);
             setName(next);
           }}
         />
       )}
-      {error && <Feedback tone="error">{error}</Feedback>}
-      {action.error !== null && <Feedback tone="error">{errorText(action.error, t)}</Feedback>}
       <div className="step-actions">
         <button type="button" className="button secondary" onClick={onBack}>
           {t("setup.back")}
         </button>
         <button type="submit" className="button primary" aria-disabled={!ready || action.pending}>
-          {t("setup.next")}
+          {t("recover.cleanup.confirm")}
         </button>
       </div>
     </form>
   );
 }
 
+/**
+ * The last step of the recovery. It starts by itself with every old device; the shell's native
+ * question names them. The list to choose from appears only when that did not go through.
+ */
 function CleanupStep({
   titleId,
   step,
@@ -380,6 +651,8 @@ function CleanupStep({
   const [ended, setEnded] = useState<RecoveryEnded | null>(null);
   const [changed, setChanged] = useState(false);
   const [unreachable, setUnreachable] = useState(false);
+  /** The list is on screen: the first, automatic try ended without the new key. */
+  const [choosing, setChoosing] = useState(false);
   const action = useAction();
   const confirm = t("recover.cleanup.confirm");
   const finish = (remove: readonly DeviceId[]) => {
@@ -393,10 +666,20 @@ function CleanupStep({
       setUnreachable(false);
       // Removing devices asks natively and names them (follow-up check N-2); after a "no"
       // there the step stays as it is.
-      const result = await backend.finishRecoveryCleanup(remove);
+      let result: Awaited<ReturnType<typeof backend.finishRecoveryCleanup>>;
+      try {
+        result = await backend.finishRecoveryCleanup(remove);
+      } catch (failure) {
+        setChoosing(true);
+        throw failure;
+      }
+      if (result.ok && result.value !== null) {
+        onNext(result.value);
+        return;
+      }
+      setChoosing(true);
       if (result.ok) {
-        if (result.value === null) onHold(false);
-        else onNext(result.value);
+        onHold(false);
         return;
       }
       switch (result.error) {
@@ -416,13 +699,16 @@ function CleanupStep({
       }
     });
   };
-  // No old device left in the account: nothing to decide, the step passes by itself.
-  const nothingToRemove = devices.status === "ready" && devices.data.length === 0;
+  const loaded = devices.status === "ready";
+  const nothingToRemove = loaded && devices.data.length === 0;
+  const started = useRef(false);
   useEffect(() => {
-    if (nothingToRemove) finish([]);
-    // Runs once, when the empty list arrives.
+    if (!loaded || started.current) return;
+    started.current = true;
+    finish(devices.data.map((device) => device.id));
+    // Runs once, when the devices arrive; every later try is the person's.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nothingToRemove]);
+  }, [loaded]);
 
   if (ended !== null) {
     return (
@@ -444,6 +730,32 @@ function CleanupStep({
     );
   }
 
+  if (!choosing) {
+    return (
+      <div className="step-form">
+        {step}
+        <h1 id={titleId} className="step-title" tabIndex={-1}>
+          {t("recover.title")}
+        </h1>
+        {devices.status === "failed" ? (
+          <>
+            <Feedback tone="error">{setupErrorText(devices.error, t)}</Feedback>
+            <div className="step-actions">
+              <button type="button" className="button secondary" onClick={onBack}>
+                {t("common.cancel")}
+              </button>
+              <button type="button" className="button primary" onClick={reloadDevices}>
+                {t("recover.cleanup.retry")}
+              </button>
+            </div>
+          </>
+        ) : (
+          <Loading />
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="step-form">
       {step}
@@ -452,9 +764,9 @@ function CleanupStep({
       </h1>
       {!nothingToRemove && <p className="step-body">{t("recover.cleanup.body")}</p>}
       {changed && <Feedback tone="info">{t("recover.cleanup.changed")}</Feedback>}
-      {(devices.status === "loading" || (nothingToRemove && action.error === null)) && <Loading />}
+      {devices.status === "loading" && <Loading />}
       {devices.status === "failed" && (
-        <Feedback tone="error">{errorText(devices.error, t)}</Feedback>
+        <Feedback tone="error">{setupErrorText(devices.error, t)}</Feedback>
       )}
       {devices.status === "ready" && (
         <ul className="choice-list">
@@ -493,7 +805,7 @@ function CleanupStep({
         <p className="step-note">{t("recover.cleanup.note", { button: confirm })}</p>
       )}
       {unreachable && <Feedback tone="error">{t("error.server.unreachable")}</Feedback>}
-      {action.error !== null && <Feedback tone="error">{errorText(action.error, t)}</Feedback>}
+      {action.error !== null && <Feedback tone="error">{setupErrorText(action.error, t)}</Feedback>}
       <div className="step-actions">
         <button type="button" className="button secondary" onClick={onBack}>
           {t("common.cancel")}

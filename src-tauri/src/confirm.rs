@@ -1300,11 +1300,11 @@ mod tests {
         assert!(!c.message.contains("ersetzt den alten"), "{}", c.message);
         assert!(
             c.message
-                .contains("Für dein Konto gilt gerade kein Wiederherstellungscode."),
+                .contains("Für dein Konto gilt gerade kein Schlüssel."),
             "{}",
             c.message
         );
-        assert_eq!(c.yes, "Neuen Code übernehmen");
+        assert_eq!(c.yes, "Neuen Schlüssel übernehmen");
 
         let c = reset_discarding_recovery("de");
         assert!(

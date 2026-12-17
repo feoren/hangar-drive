@@ -38,6 +38,7 @@ const PRIORITY = [
   "foldersNeedUpdate",
   "scopeLocked",
   "noRecoveryCode",
+  "renewKey",
   "quotaFull",
   "quota",
   "serverDisk",

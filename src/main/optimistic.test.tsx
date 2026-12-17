@@ -130,19 +130,19 @@ describe("banners answer at once", () => {
   it("hides the recovery sheet reminder at once and brings it back if confirming fails", async () => {
     const { mock } = await renderApp("recoveryPeriodic");
     mock.holdCalls("confirmRecoveryReminder");
-    await click("Ich habe es noch");
+    await click("Ich habe ihn noch");
     expect(banner()).toBeNull();
     mock.releaseCalls("unexpected");
     await flush();
     expect(banner()?.textContent).toContain(FAILED);
     expect(document.activeElement).toBe(banner());
     mock.holdCalls("confirmRecoveryReminder");
-    await click("Ich habe es noch");
+    await click("Ich habe ihn noch");
     expect(banner()).toBeNull();
     mock.releaseCalls();
     await flush();
     expect(banner()).toBeNull();
-    expect(text()).toContain("Danke. Bewahre es weiter sicher auf.");
+    expect(text()).toContain("Danke. Bewahre ihn weiter sicher auf.");
   });
 
   it("answers generated directories in the banner at once", async () => {

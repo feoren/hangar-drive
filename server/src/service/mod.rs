@@ -14,6 +14,7 @@ pub mod notices;
 pub mod objects;
 pub mod pairing;
 pub mod records;
+pub mod recovery;
 pub mod retention;
 pub mod sessions;
 pub mod usage;

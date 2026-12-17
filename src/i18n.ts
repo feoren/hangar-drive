@@ -64,7 +64,7 @@ const de = {
     "Deine Dateien auf allen deinen Geräten, auf deinem eigenen Server. Nur deine Geräte können sie lesen.",
   "welcome.invite": "Mit Einladungslink starten",
   "welcome.pair": "Ich nutze {app} schon auf einem anderen Gerät",
-  "welcome.recover": "Kein Gerät mehr da? Wiederherstellungsblatt nutzen",
+  "welcome.recover": "Ich habe nur noch meinen Schlüssel",
   "setup.step": "Schritt {step} von {total}",
   "setup.back": "Zurück",
   "setup.next": "Weiter",
@@ -76,16 +76,17 @@ const de = {
   "setup.connect.paste": "Einfügen",
   "setup.connect.scan": "Mit Kamera scannen",
   "setup.connect.checking": "Einladung wird geprüft …",
+  "setup.working": "Einen Moment …",
   "setup.connect.ok": "Verbunden mit {host}",
   "setup.connect.pinnedTitle": "Privat eingerichteter Server",
   "setup.connect.pinned":
     "Dieser Server weist sich nicht über eine öffentliche Stelle aus. {app} vertraut ihm, weil der Link festlegt, woran es ihn erkennt. Nimm den Link nur an, wenn er direkt vom Betreiber deines Servers kommt.",
   "link.isInvite": "Das ist ein Einladungslink. Damit richtest du ein neues Konto ein.",
   "link.isPair": "Das ist ein Kopplungslink von einem deiner Geräte.",
-  "link.isRecover": "Das ist der Link von deinem Wiederherstellungsblatt.",
+  "link.isRecover": "Das ist der Link aus deiner Schlüsseldatei.",
   "link.toInvite": "Neues Konto einrichten",
   "link.toPair": "Stattdessen koppeln",
-  "link.toRecover": "Mit dem Blatt einrichten",
+  "link.toRecover": "Dateien zurückholen",
   "link.needPair": "Hier gehört ein Kopplungslink hin.",
   "link.notNeeded.title": "Dieses Gerät ist schon eingerichtet",
   "link.notNeeded.body":
@@ -118,28 +119,27 @@ const de = {
   "name.blank": "Der Name ist leer. Gib einen Namen mit sichtbaren Zeichen ein.",
   "name.edgeWhitespace": "Der Name darf nicht mit einem Leerzeichen beginnen oder enden.",
   "setup.pasteNoLink": "In der Zwischenablage ist kein Link von {app}.",
-  "recovery.title": "Dein Wiederherstellungscode",
-  "recovery.body":
-    "Wenn du alle Geräte verlierst, holt dieser Code deine Dateien zurück. Es gibt keinen anderen Weg, auch nicht über den Betreiber.",
+  "recovery.title": "Dein Schlüssel",
+  "recovery.body": "Wenn du alle Geräte verlierst, holt nur dieser Schlüssel deine Dateien zurück.",
   "recovery.print": "Drucken",
-  "recovery.save": "Als Datei speichern",
+  "recovery.save": "Schlüssel speichern",
   "recovery.saveElsewhere": "Anderen Ort wählen",
   "recovery.copy": "Kopieren",
   "recovery.copied": "Kopiert. Er wird nach 1 Minute aus der Zwischenablage entfernt.",
+  "recovery.otherWays": "Andere Wege",
+  "recovery.printed": "Ich habe ihn gedruckt",
   "recovery.saved": "Gespeichert: {path}",
   "recovery.keepSafe":
     "Bewahre ihn auf wie einen Haustürschlüssel: Wer ihn hat, kann deine Dateien lesen.",
-  "recovery.confirmSaved": "Ich habe ihn gesichert",
   "recovery.check.title": "Kurz prüfen",
-  "recovery.check.body": "Tippe die {group}. Gruppe deines Codes ab.",
+  "recovery.check.body": "Tippe die {group}. Gruppe deines Schlüssels ab.",
   "recovery.check.label": "Gruppe {group}",
   "recovery.check.confirm": "Bestätigen",
-  "recovery.check.wrong": "Das passt nicht. Schau noch mal auf dein Blatt oder in deine Datei.",
-  "recovery.check.showAgain": "Code noch mal ansehen",
+  "recovery.check.wrong": "Das passt nicht. Schau noch mal auf deinen Schlüssel.",
+  "recovery.check.showAgain": "Schlüssel noch mal ansehen",
   "recovery.groupLabel": "Gruppe {index}: {chars}",
-  "recovery.codeLabel": "Wiederherstellungscode, 8 Gruppen",
-  "sheet.more": "Was noch auf dem Blatt steht",
-  "sheet.title": "{app}: Wiederherstellungsblatt",
+  "recovery.codeLabel": "Schlüssel, 8 Gruppen",
+  "sheet.title": "{app}: dein Schlüssel",
   "sheet.serverId": "Server-Kennung",
   "sheet.accountId": "Konto-Kennung",
   "sheet.anchor": "Prüfwert des Kontos",
@@ -148,14 +148,14 @@ const de = {
   "sheet.date": "Erstellt am",
   "sheet.device": "Gerät",
   "sheet.note.what":
-    "Mit diesem Code holst du deine Dateien zurück, wenn du alle Geräte verloren hast.",
+    "Mit Adresse und Schlüssel holst du deine Dateien zurück, wenn du alle Geräte verloren hast.",
   "sheet.note.access":
-    "Wer den Code hat, kann zusammen mit deinem Server alle deine Dateien lesen. Bewahre das Blatt auf wie einen Haustürschlüssel.",
+    "Wer den Schlüssel hat, kann alle deine Dateien lesen. Bewahre ihn auf wie einen Haustürschlüssel.",
   "sheet.note.gone":
-    "Ohne diesen Code und ohne eines deiner Geräte lassen sich deine Dateien nicht mehr öffnen, auch nicht über den Betreiber.",
+    "Ohne diesen Schlüssel und ohne eines deiner Geräte lassen sich deine Dateien nicht mehr öffnen, auch nicht über den Betreiber.",
   "sheet.note.how":
-    "So geht es: Installiere {app}, wähle „{door}“, füge den Link ein oder scanne den QR-Code und tippe den Code ab.",
-  "sheet.fileName": "{app} Wiederherstellungsblatt.txt",
+    "So geht es: Installiere {app}, wähle „{door}“ und gib Adresse und Schlüssel ein. Hast du die Datei noch, öffne sie dort einfach.",
+  "sheet.fileName": "{app} Schlüssel.txt",
   "folder.setup.title": "Wo sollen deine Dateien liegen?",
   "folder.setup.body":
     "Alles, was du in diesen Ordner legst, ist auch auf deinen anderen Geräten. Weitere Ordner kannst du später hinzufügen.",
@@ -201,6 +201,8 @@ const de = {
   "pair.folders.tooBig":
     "Das sind {size} mehr, als frei ist. Die Downloads halten an, wenn der Speicher voll ist.",
   "pair.folders.none": "Wähle mindestens einen Ordner.",
+  "pair.folders.empty":
+    "In deinem Konto gibt es noch keine Ordner. Du kannst später welche hinzufügen.",
   "pair.add.title": "Neues Gerät hinzufügen",
   "pair.add.step1": "Installiere {app} auf dem neuen Gerät.",
   "pair.add.step2": "Wähle dort „Ich nutze {app} schon auf einem anderen Gerät“.",
@@ -246,44 +248,60 @@ const de = {
   "safety.group": "Gruppe {index}: {digits}",
 
   // Recovery with the sheet (UX 13.3)
-  "recover.title": "Mit dem Wiederherstellungsblatt einrichten",
-  "recover.body":
-    "Füge den Link von deinem Blatt ein oder scanne den QR-Code darauf. Den Code tippst du ab.",
-  "recover.codeLabel": "Wiederherstellungscode",
+  "recover.title": "Dateien zurückholen",
+  "recover.addressLabel": "Adresse deines Servers",
+  "recover.codeLabel": "Schlüssel",
+  "recover.openFile": "Gespeicherte Datei öffnen",
+  "recover.dropHint": "Oder zieh sie in dieses Fenster.",
+  "recover.filled": "Adresse und Schlüssel sind eingetragen.",
+  "recover.filledAddress": "Die Adresse ist eingetragen. Jetzt fehlt nur noch dein Schlüssel.",
+  "recover.filledKey": "Der Schlüssel ist eingetragen. Jetzt fehlt nur noch die Adresse.",
+  "recover.note":
+    "Deine alten Geräte werden dabei entfernt. Der alte Schlüssel gilt danach nicht mehr, du bekommst einen neuen.",
+  "recover.trust.title": "Stimmt die Adresse?",
+  "recover.trust.body":
+    "Dein Schlüssel ist älter. {app} kann damit nicht prüfen, ob der Server echt ist. Ist {host} die Adresse deines Servers?",
+  "recover.trust.yes": "Ja, weiter",
   "recover.cleanup.title": "Alte Geräte entfernen",
   "recover.cleanup.body":
     "Diese Geräte gehören noch zu deinem Konto. Entferne alle, die du nicht mehr hast oder nicht kennst.",
   "recover.cleanup.remove": "„{device}“ entfernen",
   "recover.cleanup.device": "Gerät, hinzugefügt am {date}",
   "recover.cleanup.note":
-    "Erst mit „{button}“ kommt dieses Gerät in dein Konto. Dein alter Code gilt danach nicht mehr. Brichst du vorher ab, bleibt alles, wie es war.",
-  "recover.cleanup.confirm": "Wiederherstellen",
+    "Erst mit „{button}“ kommt dieses Gerät in dein Konto. Dein alter Schlüssel gilt danach nicht mehr. Brichst du vorher ab, bleibt alles, wie es war.",
+  "recover.cleanup.confirm": "Dateien zurückholen",
   "recover.ended": "Die Wiederherstellung ist nicht abgeschlossen. Starte sie noch einmal.",
   "recover.cleanup.retry": "Erneut versuchen",
-  "recoveryReminder.oldSheet.title": "Neues Wiederherstellungsblatt empfohlen",
+  "recoveryReminder.oldSheet.title": "Neuer Schlüssel empfohlen",
   "recoveryReminder.oldSheet.body":
-    "Dein Blatt ist von einer älteren Version von {app}. Ein neues schützt dich besser, weil es auch festhält, zu welchem Server es gehört.",
-  "recoveryReminder.periodic.title": "Liegt dein Wiederherstellungsblatt noch sicher?",
+    "Dein Schlüssel ist von einer älteren Version von {app}. Ein neuer schützt dich besser, weil er auch festhält, zu welchem Server er gehört.",
+  "recoveryReminder.periodic.title": "Hast du deinen Schlüssel noch?",
   "recoveryReminder.periodic.body":
-    "Ohne Gerät holt nur dieses Blatt deine Dateien zurück. Ist es weg oder hat es jemand gesehen, druck ein neues.",
-  "recoveryReminder.keep": "Ich habe es noch",
-  "recoveryReminder.print": "Neu drucken",
-  "recoveryReminder.kept": "Danke. Bewahre es weiter sicher auf.",
-  "noRecoveryCode.title": "Kein gültiger Wiederherstellungscode",
+    "Ohne Gerät holt nur dein Schlüssel deine Dateien zurück. Ist er weg oder hat ihn jemand gesehen, erstelle einen neuen.",
+  "recoveryReminder.keep": "Ich habe ihn noch",
+  "recoveryReminder.print": "Neu erstellen",
+  "recoveryReminder.kept": "Danke. Bewahre ihn weiter sicher auf.",
+  "noRecoveryCode.title": "Kein gültiger Schlüssel",
   "noRecoveryCode.body":
     "Erstelle einen neuen. Ohne ihn kommst du nicht mehr an deine Dateien, wenn du alle Geräte verlierst.",
-  "noRecoveryCode.create": "Neuen Wiederherstellungscode erstellen",
+  "noRecoveryCode.create": "Neuen Schlüssel erstellen",
   "noRecoveryCode.intro":
-    "Dein Konto hatte keinen gültigen Code. Dieser hier gilt, sobald du ihn bestätigt hast.",
+    "Dein Konto hatte keinen gültigen Schlüssel. Dieser hier gilt, sobald du ihn bestätigt hast.",
+  "renewKey.notSaved.title": "Sichere deinen Schlüssel",
+  "renewKey.notSaved.body":
+    "Dein neuer Schlüssel wurde noch nicht gesichert. Erstelle einen neuen und speichere ihn.",
+  "renewKey.serverChanged.title": "Neuer Schlüssel nötig",
+  "renewKey.serverChanged.body":
+    "Dein Server hat sich geändert. Dein bisheriger Schlüssel passt nicht mehr dazu. Erstelle einen neuen.",
   "recoveryPending.title": "Wiederherstellung wird abgeschlossen …",
   "recoveryPending.body":
     "{app} fügt dieses Gerät deinem Konto hinzu, sobald dein Server erreichbar ist. Das geschieht von selbst, du musst nichts tun.",
-  "recoveryPending.again": "Code erneut eingeben",
+  "recoveryPending.again": "Schlüssel erneut eingeben",
   "noRecoveryCode.confirmBody":
-    "Für dein Konto gilt gerade kein Wiederherstellungscode. Mit diesem kommst du wieder an deine Dateien, wenn kein Gerät mehr da ist.",
+    "Für dein Konto gilt gerade kein Schlüssel. Mit diesem kommst du wieder an deine Dateien, wenn kein Gerät mehr da ist.",
   "reset.pending.title": "Die Wiederherstellung ist noch nicht abgeschlossen",
   "reset.pending.body":
-    "Setzt du dieses Gerät jetzt zurück, geht sein neuer Schlüssel verloren. Hast du kein anderes Gerät mehr, kommst du dann vielleicht nie mehr an dein Konto.",
+    "Setzt du dieses Gerät jetzt zurück, geht die begonnene Wiederherstellung verloren. Hast du kein anderes Gerät mehr, kommst du dann vielleicht nie mehr an dein Konto.",
   "reset.pending.question": "Wiederherstellung verwerfen und zurücksetzen?",
   "reset.pending.anyway": "Trotzdem zurücksetzen",
   "recoveryPending.discard": "Wiederherstellung verwerfen …",
@@ -355,10 +373,7 @@ const de = {
   "recover.restart": "Von vorn beginnen",
   "recover.cleanup.changed":
     "Die Geräte deines Kontos haben sich gerade geändert. Prüfe die Liste noch einmal.",
-  "recover.newCode": "Der alte Code ist jetzt verbraucht. Hier ist dein neuer.",
-  "recover.linkLabel": "Link vom Blatt",
-  "recover.linkOk": "Gefunden: {host}",
-  "recover.linkAccount": "Konto {account}",
+  "recover.newCode": "Der alte Schlüssel gilt nicht mehr. Hier ist dein neuer.",
 
   // Tray (UX 13.4)
   "tray.state.upToDate": "Alles aktuell",
@@ -612,6 +627,7 @@ const de = {
   "common.undo": "Rückgängig",
   "common.undone": "Rückgängig gemacht.",
   "common.retry": "Jetzt versuchen",
+  "common.tryAgain": "Erneut versuchen",
   "common.save": "Speichern",
   "common.saved": "Gespeichert: {path}",
   "common.copyReport": "Fehlerbericht kopieren",
@@ -955,7 +971,7 @@ const de = {
     "Dann vergisst {app} das Konto auf diesem Gerät. Deine Dateien bleiben hier.",
   "removalReported.yes": "Ja, Konto hier vergessen",
   "removed.notMeBody":
-    "Dann hat jemand Zugriff auf eines deiner Geräte. Richte {app} mit deinem Wiederherstellungsblatt neu ein und entferne dabei die Geräte, die du nicht kennst.",
+    "Dann hat jemand Zugriff auf eines deiner Geräte. Richte {app} mit deinem Schlüssel neu ein. Dabei werden alle anderen Geräte aus deinem Konto entfernt.",
   "update.body": "{app} braucht ein Update, um weiter zu synchronisieren.",
   "update.now": "Jetzt aktualisieren",
   "update.confirm.title": "Version {version} jetzt installieren?",
@@ -1200,16 +1216,16 @@ const de = {
   "devices.disconnect.body":
     "Deine Dateien bleiben in den Ordnern, werden aber nicht mehr synchronisiert. Du kannst das Gerät später wieder koppeln.",
   "devices.lastOne":
-    "Das ist dein einziges Gerät. Ohne Gerät kommst du nur noch mit dem Wiederherstellungscode an deine Dateien.",
+    "Das ist dein einziges Gerät. Ohne Gerät kommst du nur noch mit deinem Schlüssel an deine Dateien.",
   "devices.lastOne.confirm": "Trotzdem trennen",
-  "devices.recovery": "Wiederherstellungscode",
+  "devices.recovery": "Dein Schlüssel",
   "devices.recovery.created": "erstellt am {date}",
   "devices.recovery.renew": "Neu erzeugen",
   "devices.recovery.renewBody":
-    "Der neue Code ersetzt den alten. Der alte funktioniert danach nicht mehr. Wirf das alte Blatt weg.",
-  "devices.recovery.renewed": "Neuer Code gilt. Der alte funktioniert nicht mehr.",
-  "devices.recovery.renewConfirm": "Den neuen Wiederherstellungscode übernehmen?",
-  "devices.recovery.renewYes": "Neuen Code übernehmen",
+    "Der neue Schlüssel ersetzt den alten. Der alte funktioniert danach nicht mehr. Wirf ihn weg.",
+  "devices.recovery.renewed": "Der neue Schlüssel gilt. Der alte funktioniert nicht mehr.",
+  "devices.recovery.renewConfirm": "Den neuen Schlüssel übernehmen?",
+  "devices.recovery.renewYes": "Neuen Schlüssel übernehmen",
 
   // Settings (UX 13.10)
   "settings.title": "Einstellungen",
@@ -1319,8 +1335,10 @@ const de = {
   // Error texts (UX 13.11)
   "error.invite.notALink":
     "Das ist kein Einladungslink. Er beginnt mit https:// und enthält ein #.",
-  "error.invite.used": "Diese Einladung wurde schon benutzt. Bitte den Betreiber um eine neue.",
-  "error.invite.expired": "Diese Einladung ist abgelaufen. Bitte den Betreiber um eine neue.",
+  "error.invite.used":
+    "Diese Einladung wurde schon benutzt. Bitte den Betreiber um eine neue. Auf deinem eigenen Server steht sie in der Datei invite-link.txt.",
+  "error.invite.expired":
+    "Diese Einladung ist abgelaufen. Bitte den Betreiber um eine neue. Auf deinem eigenen Server steht sie in der Datei invite-link.txt.",
   "error.invite.unreachable":
     "Der Server aus dem Link antwortet nicht. Prüfe deine Internetverbindung oder frag den Betreiber.",
   "error.insecure":
@@ -1329,7 +1347,9 @@ const de = {
     "Das ist kein Kopplungslink. Kopiere ihn auf dem anderen Gerät unter Geräte und dann Gerät hinzufügen.",
   "error.link.damaged": "Der Link ist unvollständig. Kopiere ihn noch einmal ganz.",
   "error.recover.notALink":
-    "Das ist nicht der Link von deinem Blatt. Er beginnt mit hangar-drive://recover#.",
+    "Das ist nicht der Link aus deiner Schlüsseldatei. Er beginnt mit hangar-drive://recover#.",
+  "error.recover.noKey":
+    "In dieser Datei steht kein Schlüssel. Öffne die Datei, die du mit deinem Schlüssel gespeichert hast.",
   "error.pair.expired":
     "Dieser Code ist abgelaufen oder wurde schon benutzt. Erzeuge auf dem anderen Gerät einen neuen.",
   "error.pair.typo": "Im Code ist ein Tippfehler. Vergleiche ihn Zeichen für Zeichen.",
@@ -1340,18 +1360,26 @@ const de = {
     "Dieser Code gehört zu einem anderen Konto. Nimm einen Code von einem deiner eigenen Geräte.",
   "error.server.unreachable":
     "Der Server antwortet nicht. Prüfe deine Internetverbindung oder frag den Betreiber.",
-  "error.recovery.typo":
-    "Im Code ist ein Tippfehler. Vergleiche ihn Gruppe für Gruppe mit deinem Blatt.",
+  "error.recovery.typo": "Im Schlüssel ist ein Tippfehler. Vergleiche ihn Gruppe für Gruppe.",
   "error.recovery.unknown":
-    "Dieser Code gehört zu keinem Konto auf diesem Server. Prüfe die Serveradresse auf deinem Blatt.",
-  "error.recovery.used": "Dieser Code wurde ersetzt. Nimm das neuere Blatt.",
-  "error.recovery.otherApp": "Das ist ein Code für Hangar. Hier gehört der Code für {app} hin.",
+    "Zu diesem Schlüssel gibt es auf diesem Server kein Konto. Prüfe Adresse und Schlüssel.",
+  "error.recovery.used": "Dieser Schlüssel wurde durch einen neueren ersetzt. Nimm den neueren.",
+  "error.recovery.otherApp":
+    "Das ist ein Schlüssel für Hangar. Hier gehört der Schlüssel für {app} hin.",
   "error.recovery.wrongSheet":
-    "Dieser Link gehört nicht zu deinem Code. Nimm den Link oder QR-Code vom selben Blatt wie den Code. Hat dir jemand diesen Link geschickt, nutze ihn nicht.",
+    "Die Datei oder der Link passt nicht zu deinem Schlüssel. Nimm beides aus derselben Datei. Hat dir jemand die Datei oder den Link geschickt, nutze sie nicht.",
+  "error.recovery.wrongServer":
+    "Dieser Schlüssel passt nicht zu dieser Adresse. Prüfe die Adresse. Ist dein Server umgezogen, frag den Betreiber.",
+  "error.recovery.badAddress":
+    "Das ist keine Serveradresse. Richtig ist zum Beispiel: drive.example.com",
+  "error.recovery.serverTooOld":
+    "Dieser Server muss zuerst aktualisiert werden. Frag den Betreiber, oder öffne deine gespeicherte Datei.",
+  "error.recovery.needsFile":
+    "Bei diesem Server reicht der Schlüssel allein nicht. Öffne die Datei, die du mit deinem Schlüssel gespeichert hast.",
   "error.recovery.savedInSync":
-    "Speichere den Code nicht in einem synchronisierten Ordner, sonst liegt er neben den Dateien, die er öffnet. Wähle einen anderen Ort.",
+    "Speichere den Schlüssel nicht in einem synchronisierten Ordner, sonst liegt er neben den Dateien, die er öffnet. Wähle einen anderen Ort.",
   "error.recovery.savedInCloud":
-    "Dieser Ordner wird mit einer Cloud synchronisiert. Speichere das Blatt lieber an einem Ort, der nur auf diesem Gerät liegt, zum Beispiel in „Downloads“ oder auf einem USB-Stick.",
+    "Dieser Ordner wird mit einer Cloud synchronisiert. Speichere den Schlüssel lieber an einem Ort, der nur auf diesem Gerät liegt, zum Beispiel in „Downloads“ oder auf einem USB-Stick.",
   "error.folder.network": "Netzlaufwerke gehen nicht. Wähle einen Ordner auf diesem Computer.",
   "error.folder.root": "Ein ganzes Laufwerk geht nicht. Wähle einen Ordner darauf.",
   "error.folder.system": "Dieser Ordner gehört zum System. Wähle einen eigenen Ordner.",
@@ -1373,6 +1401,7 @@ const de = {
     "Das kann diese Version von {app} noch nicht. Installiere Updates, sobald sie angeboten werden.",
   "error.unexpected":
     "Etwas ist schiefgegangen. Deine Dateien sind nicht betroffen. Versuch es noch mal. Klappt es wieder nicht, speichere unter Einstellungen einen Fehlerbericht.",
+  "error.unexpectedSetup": "Etwas ist schiefgegangen. Versuch es noch mal.",
 } as const satisfies Record<string, string>;
 // @i18n-source-end
 
@@ -1405,7 +1434,7 @@ const en: Dictionary = {
     "Your files on all your devices, on your own server. Only your devices can read them.",
   "welcome.invite": "Start with an invite link",
   "welcome.pair": "I already use {app} on another device",
-  "welcome.recover": "No device left? Use your recovery sheet",
+  "welcome.recover": "I only have my key left",
   "setup.step": "Step {step} of {total}",
   "setup.back": "Back",
   "setup.next": "Continue",
@@ -1416,16 +1445,17 @@ const en: Dictionary = {
   "setup.connect.paste": "Paste",
   "setup.connect.scan": "Scan with camera",
   "setup.connect.checking": "Checking the invite …",
+  "setup.working": "One moment …",
   "setup.connect.ok": "Connected to {host}",
   "setup.connect.pinnedTitle": "A privately set up server",
   "setup.connect.pinned":
     "This server does not prove who it is through a public authority. {app} trusts it because the link states how to recognize it. Only accept the link if it comes straight from the person who runs your server.",
   "link.isInvite": "This is an invite link. It sets up a new account.",
   "link.isPair": "This is a pairing link from one of your devices.",
-  "link.isRecover": "This is the link from your recovery sheet.",
+  "link.isRecover": "This is the link from your key file.",
   "link.toInvite": "Set up a new account",
   "link.toPair": "Pair instead",
-  "link.toRecover": "Set up with the sheet",
+  "link.toRecover": "Get your files back",
   "link.needPair": "This needs a pairing link.",
   "link.notNeeded.title": "This device is already set up",
   "link.notNeeded.body":
@@ -1457,27 +1487,26 @@ const en: Dictionary = {
   "name.blank": "The name is empty. Enter a name with visible characters.",
   "name.edgeWhitespace": "The name cannot start or end with a space.",
   "setup.pasteNoLink": "There is no {app} link on the clipboard.",
-  "recovery.title": "Your recovery code",
-  "recovery.body":
-    "If you lose all your devices, this code gets your files back. There is no other way, not even through the operator.",
+  "recovery.title": "Your key",
+  "recovery.body": "If you lose all your devices, only this key gets your files back.",
   "recovery.print": "Print",
-  "recovery.save": "Save as file",
+  "recovery.save": "Save key",
   "recovery.saveElsewhere": "Choose another place",
   "recovery.copy": "Copy",
   "recovery.copied": "Copied. It will be removed from the clipboard after 1 minute.",
+  "recovery.otherWays": "Other ways",
+  "recovery.printed": "I have printed it",
   "recovery.saved": "Saved: {path}",
   "recovery.keepSafe": "Keep it like a house key: whoever has it can read your files.",
-  "recovery.confirmSaved": "I have saved it",
   "recovery.check.title": "Quick check",
-  "recovery.check.body": "Type group {group} of your code.",
+  "recovery.check.body": "Type group {group} of your key.",
   "recovery.check.label": "Group {group}",
   "recovery.check.confirm": "Confirm",
-  "recovery.check.wrong": "That does not match. Check your sheet or your file again.",
-  "recovery.check.showAgain": "Show the code again",
+  "recovery.check.wrong": "That does not match. Check your key again.",
+  "recovery.check.showAgain": "Show the key again",
   "recovery.groupLabel": "Group {index}: {chars}",
-  "recovery.codeLabel": "Recovery code, 8 groups",
-  "sheet.more": "What else is on the sheet",
-  "sheet.title": "{app}: recovery sheet",
+  "recovery.codeLabel": "Key, 8 groups",
+  "sheet.title": "{app}: your key",
   "sheet.serverId": "Server ID",
   "sheet.accountId": "Account ID",
   "sheet.anchor": "Account check value",
@@ -1485,14 +1514,14 @@ const en: Dictionary = {
   "sheet.link": "Link to paste",
   "sheet.date": "Created on",
   "sheet.device": "Device",
-  "sheet.note.what": "This code brings your files back if you lose all your devices.",
-  "sheet.note.access":
-    "Whoever has the code can read all your files together with your server. Keep this sheet like a house key.",
+  "sheet.note.what":
+    "With the address and the key you get your files back if you lose all your devices.",
+  "sheet.note.access": "Whoever has the key can read all your files. Keep it like a house key.",
   "sheet.note.gone":
-    "Without this code and without any of your devices, your files can no longer be opened, not even through the operator.",
+    "Without this key and without any of your devices, your files can no longer be opened, not even through the operator.",
   "sheet.note.how":
-    "How it works: install {app}, choose “{door}”, paste the link or scan the QR code, then type the code.",
-  "sheet.fileName": "{app} recovery sheet.txt",
+    "How it works: install {app}, choose “{door}” and enter the address and the key. If you still have the file, just open it there.",
+  "sheet.fileName": "{app} key.txt",
   "folder.setup.title": "Where should your files live?",
   "folder.setup.body":
     "Everything you put in this folder is on your other devices too. You can add more folders later.",
@@ -1536,6 +1565,7 @@ const en: Dictionary = {
   "pair.folders.free": "{size} free on this computer.",
   "pair.folders.tooBig": "That is {size} more than is free. Downloads stop when the disk is full.",
   "pair.folders.none": "Choose at least one folder.",
+  "pair.folders.empty": "Your account has no folders yet. You can add some later.",
   "pair.add.title": "Add a new device",
   "pair.add.step1": "Install {app} on the new device.",
   "pair.add.step2": "Choose “I already use {app} on another device” there.",
@@ -1578,43 +1608,59 @@ const en: Dictionary = {
   "safety.label": "Safety number",
   "safety.group": "Group {index}: {digits}",
 
-  "recover.title": "Set up with your recovery sheet",
-  "recover.body": "Paste the link from your sheet or scan the QR code on it. Then type the code.",
-  "recover.codeLabel": "Recovery code",
+  "recover.title": "Get your files back",
+  "recover.addressLabel": "Address of your server",
+  "recover.codeLabel": "Key",
+  "recover.openFile": "Open saved file",
+  "recover.dropHint": "Or drag it into this window.",
+  "recover.filled": "Address and key are filled in.",
+  "recover.filledAddress": "The address is filled in. Now only your key is missing.",
+  "recover.filledKey": "The key is filled in. Now only the address is missing.",
+  "recover.note":
+    "This removes your old devices. The old key stops working then, and you get a new one.",
+  "recover.trust.title": "Is the address right?",
+  "recover.trust.body":
+    "Your key is an older one. With it, {app} cannot check whether the server is the real one. Is {host} the address of your server?",
+  "recover.trust.yes": "Yes, continue",
   "recover.cleanup.title": "Remove old devices",
   "recover.cleanup.body":
     "These devices still belong to your account. Remove every one you no longer have or do not know.",
   "recover.cleanup.remove": "Remove “{device}”",
   "recover.cleanup.device": "Device, added on {date}",
   "recover.cleanup.note":
-    "This device joins your account only with “{button}”. Your old code stops working then. If you stop before, nothing changes.",
-  "recover.cleanup.confirm": "Recover",
+    "This device joins your account only with “{button}”. Your old key stops working then. If you stop before, nothing changes.",
+  "recover.cleanup.confirm": "Get files back",
   "recover.ended": "The recovery did not finish. Start it again.",
   "recover.cleanup.retry": "Try again",
-  "recoveryReminder.oldSheet.title": "A new recovery sheet is recommended",
+  "recoveryReminder.oldSheet.title": "A new key is recommended",
   "recoveryReminder.oldSheet.body":
-    "Your sheet is from an older version of {app}. A new one protects you better because it also records which server it belongs to.",
-  "recoveryReminder.periodic.title": "Is your recovery sheet still somewhere safe?",
+    "Your key is from an older version of {app}. A new one protects you better because it also records which server it belongs to.",
+  "recoveryReminder.periodic.title": "Do you still have your key?",
   "recoveryReminder.periodic.body":
-    "Without a device, only this sheet brings your files back. If it is lost or someone has seen it, print a new one.",
+    "Without a device, only this key brings your files back. If it is lost or someone has seen it, create a new one.",
   "recoveryReminder.keep": "I still have it",
-  "recoveryReminder.print": "Print again",
+  "recoveryReminder.print": "Create new one",
   "recoveryReminder.kept": "Thanks. Keep it somewhere safe.",
-  "noRecoveryCode.title": "No valid recovery code",
+  "noRecoveryCode.title": "No valid key",
   "noRecoveryCode.body":
     "Create a new one. Without it, you can no longer reach your files if you lose all your devices.",
-  "noRecoveryCode.create": "Create new recovery code",
+  "noRecoveryCode.create": "Create new key",
   "noRecoveryCode.intro":
-    "Your account had no valid code. This one counts as soon as you confirm it.",
+    "Your account had no valid key. This one counts as soon as you confirm it.",
+  "renewKey.notSaved.title": "Save your key",
+  "renewKey.notSaved.body": "Your new key has not been saved yet. Create a new one and save it.",
+  "renewKey.serverChanged.title": "New key needed",
+  "renewKey.serverChanged.body":
+    "Your server has changed. Your current key no longer matches it. Create a new one.",
   "recoveryPending.title": "Finishing the recovery …",
   "recoveryPending.body":
     "{app} adds this device to your account as soon as your server can be reached. This happens by itself, you don't need to do anything.",
-  "recoveryPending.again": "Enter the code again",
+  "recoveryPending.again": "Enter the key again",
   "noRecoveryCode.confirmBody":
-    "Your account has no valid recovery code right now. With this one you can reach your files again when no device is left.",
+    "Your account has no valid key right now. With this one you can reach your files again when no device is left.",
   "reset.pending.title": "The recovery is not finished yet",
   "reset.pending.body":
-    "If you reset this device now, its new key is lost. If you have no other device left, you may never get back into your account.",
+    "If you reset this device now, the recovery you started is lost. If you have no other device left, you may never get back into your account.",
   "reset.pending.question": "Discard the recovery and reset?",
   "reset.pending.anyway": "Reset anyway",
   "recoveryPending.discard": "Discard the recovery …",
@@ -1683,10 +1729,7 @@ const en: Dictionary = {
   "notes.ask.endYes": "Stop syncing",
   "recover.restart": "Start again",
   "recover.cleanup.changed": "The devices of your account just changed. Check the list again.",
-  "recover.newCode": "The old code is used up now. Here is your new one.",
-  "recover.linkLabel": "Link from the sheet",
-  "recover.linkOk": "Found: {host}",
-  "recover.linkAccount": "Account {account}",
+  "recover.newCode": "The old key no longer works. Here is your new one.",
 
   "tray.state.upToDate": "Up to date",
   "tray.state.restUpToDate": "Everything else is up to date",
@@ -1935,6 +1978,7 @@ const en: Dictionary = {
   "common.undo": "Undo",
   "common.undone": "Undone.",
   "common.retry": "Try now",
+  "common.tryAgain": "Try again",
   "common.save": "Save",
   "common.saved": "Saved: {path}",
   "common.copyReport": "Copy error report",
@@ -2269,7 +2313,7 @@ const en: Dictionary = {
     "Then {app} forgets the account on this device. Your files stay here.",
   "removalReported.yes": "Yes, forget the account here",
   "removed.notMeBody":
-    "Then someone has access to one of your devices. Set up {app} again with your recovery sheet and remove the devices you do not recognize.",
+    "Then someone has access to one of your devices. Set up {app} again with your key. This removes all other devices from your account.",
   "update.body": "{app} needs an update to keep syncing.",
   "update.now": "Update now",
   "update.confirm.title": "Install version {version} now?",
@@ -2506,16 +2550,16 @@ const en: Dictionary = {
   "devices.disconnect.body":
     "Your files stay in the folders but no longer sync. You can pair this device again later.",
   "devices.lastOne":
-    "This is your only device. Without a device, only your recovery code can get you to your files.",
+    "This is your only device. Without a device, only your key can get you to your files.",
   "devices.lastOne.confirm": "Disconnect anyway",
-  "devices.recovery": "Recovery code",
+  "devices.recovery": "Your key",
   "devices.recovery.created": "created on {date}",
   "devices.recovery.renew": "Create new",
   "devices.recovery.renewBody":
-    "The new code replaces the old one. The old one stops working. Throw the old sheet away.",
-  "devices.recovery.renewed": "The new code is active. The old one no longer works.",
-  "devices.recovery.renewConfirm": "Use the new recovery code?",
-  "devices.recovery.renewYes": "Use new code",
+    "The new key replaces the old one. The old one stops working. Throw it away.",
+  "devices.recovery.renewed": "The new key is active. The old one no longer works.",
+  "devices.recovery.renewConfirm": "Use the new key?",
+  "devices.recovery.renewYes": "Use new key",
 
   "settings.title": "Settings",
   "settings.autostart": "Start at sign-in",
@@ -2619,8 +2663,10 @@ const en: Dictionary = {
   "keys.space": "Space",
 
   "error.invite.notALink": "That is not an invite link. It starts with https:// and contains a #.",
-  "error.invite.used": "This invite has already been used. Ask the operator for a new one.",
-  "error.invite.expired": "This invite has expired. Ask the operator for a new one.",
+  "error.invite.used":
+    "This invite has already been used. Ask the operator for a new one. On your own server it is in the file invite-link.txt.",
+  "error.invite.expired":
+    "This invite has expired. Ask the operator for a new one. On your own server it is in the file invite-link.txt.",
   "error.invite.unreachable":
     "The server in the link does not answer. Check your internet connection or ask the operator.",
   "error.insecure":
@@ -2629,7 +2675,8 @@ const en: Dictionary = {
     "That is not a pairing link. Copy it on the other device under Devices, then Add device.",
   "error.link.damaged": "The link is incomplete. Copy all of it again.",
   "error.recover.notALink":
-    "That is not the link from your sheet. It starts with hangar-drive://recover#.",
+    "That is not the link from your key file. It starts with hangar-drive://recover#.",
+  "error.recover.noKey": "There is no key in this file. Open the file you saved with your key.",
   "error.pair.expired":
     "This code has expired or was already used. Create a new one on the other device.",
   "error.pair.typo": "There is a typo in the code. Compare it character by character.",
@@ -2639,17 +2686,25 @@ const en: Dictionary = {
     "This code belongs to a different account. Use a code from one of your own devices.",
   "error.server.unreachable":
     "The server does not answer. Check your internet connection or ask the operator.",
-  "error.recovery.typo": "There is a typo in the code. Compare it group by group with your sheet.",
+  "error.recovery.typo": "There is a typo in the key. Compare it group by group.",
   "error.recovery.unknown":
-    "This code does not belong to any account on this server. Check the server address on your sheet.",
-  "error.recovery.used": "This code was replaced. Use the newer sheet.",
-  "error.recovery.otherApp": "That is a code for Hangar. This needs the code for {app}.",
+    "There is no account for this key on this server. Check the address and the key.",
+  "error.recovery.used": "This key was replaced by a newer one. Use the newer one.",
+  "error.recovery.otherApp": "That is a key for Hangar. This needs the key for {app}.",
   "error.recovery.wrongSheet":
-    "This link does not belong to your code. Use the link or QR code from the same sheet as the code. If someone sent you this link, do not use it.",
+    "The file or the link does not match your key. Take both from the same file. If someone sent you the file or the link, do not use it.",
+  "error.recovery.wrongServer":
+    "This key does not match this address. Check the address. If your server has moved, ask the operator.",
+  "error.recovery.badAddress":
+    "That is not a server address. It looks like this, for example: drive.example.com",
+  "error.recovery.serverTooOld":
+    "This server has to be updated first. Ask the operator, or open your saved file.",
+  "error.recovery.needsFile":
+    "For this server the key alone is not enough. Open the file you saved with your key.",
   "error.recovery.savedInSync":
-    "Do not save the code in a synced folder, or it sits next to the files it opens. Choose another place.",
+    "Do not save the key in a synced folder, or it sits next to the files it opens. Choose another place.",
   "error.recovery.savedInCloud":
-    "This folder syncs with a cloud. Better save the sheet somewhere that stays on this device only, for example in “Downloads” or on a USB stick.",
+    "This folder syncs with a cloud. Better save the key somewhere that stays on this device only, for example in “Downloads” or on a USB stick.",
   "error.folder.network": "Network drives do not work. Choose a folder on this computer.",
   "error.folder.root": "A whole drive does not work. Choose a folder on it.",
   "error.folder.system": "This folder belongs to the system. Choose a folder of your own.",
@@ -2668,6 +2723,7 @@ const en: Dictionary = {
     "This version of {app} cannot do that yet. Install updates when they are offered.",
   "error.unexpected":
     "Something went wrong. Your files are not affected. Try again. If it keeps happening, save an error report under Settings.",
+  "error.unexpectedSetup": "Something went wrong. Try again.",
 };
 
 // @i18n-translations-begin
@@ -2678,7 +2734,7 @@ const el: Dictionary = {
     "Τα αρχεία σου σε όλες τις συσκευές σου, στον δικό σου διακομιστή. Μόνο οι συσκευές σου μπορούν να τα διαβάσουν.",
   "welcome.invite": "Ξεκίνα με έναν σύνδεσμο πρόσκλησης",
   "welcome.pair": "Χρησιμοποιώ ήδη το {app} σε άλλη συσκευή",
-  "welcome.recover": "Δεν έχεις πια καμία συσκευή; Χρησιμοποίησε το φύλλο ανάκτησης",
+  "welcome.recover": "Μου έμεινε μόνο το κλειδί μου",
   "setup.step": "Βήμα {step} από {total}",
   "setup.back": "Πίσω",
   "setup.next": "Συνέχεια",
@@ -2690,16 +2746,17 @@ const el: Dictionary = {
   "setup.connect.paste": "Επικόλληση",
   "setup.connect.scan": "Σάρωση με την κάμερα",
   "setup.connect.checking": "Έλεγχος της πρόσκλησης …",
+  "setup.working": "Μια στιγμή …",
   "setup.connect.ok": "Συνδέθηκε με {host}",
   "setup.connect.pinnedTitle": "Ιδιωτικά ρυθμισμένος διακομιστής",
   "setup.connect.pinned":
     "Αυτός ο διακομιστής δεν πιστοποιείται από δημόσια αρχή. Το {app} τον εμπιστεύεται επειδή ο σύνδεσμος ορίζει πώς να τον αναγνωρίζει. Δέξου τον σύνδεσμο μόνο αν έρχεται απευθείας από τον διαχειριστή του διακομιστή σου.",
   "link.isInvite": "Αυτός είναι σύνδεσμος πρόσκλησης. Με αυτόν δημιουργείς νέο λογαριασμό.",
   "link.isPair": "Αυτός είναι σύνδεσμος σύζευξης από μία από τις συσκευές σου.",
-  "link.isRecover": "Αυτός είναι ο σύνδεσμος από το φύλλο ανάκτησής σου.",
+  "link.isRecover": "Αυτός είναι ο σύνδεσμος από το αρχείο του κλειδιού σου.",
   "link.toInvite": "Δημιουργία νέου λογαριασμού",
   "link.toPair": "Σύζευξη αντί γι’ αυτό",
-  "link.toRecover": "Ρύθμιση με το φύλλο",
+  "link.toRecover": "Ανάκτηση αρχείων",
   "link.needPair": "Εδώ χρειάζεται σύνδεσμος σύζευξης.",
   "link.notNeeded.title": "Αυτή η συσκευή έχει ήδη ρυθμιστεί",
   "link.notNeeded.body":
@@ -2731,28 +2788,28 @@ const el: Dictionary = {
   "name.blank": "Το όνομα είναι κενό. Γράψε ένα όνομα με ορατούς χαρακτήρες.",
   "name.edgeWhitespace": "Το όνομα δεν μπορεί να αρχίζει ή να τελειώνει με κενό.",
   "setup.pasteNoLink": "Δεν υπάρχει σύνδεσμος του {app} στο πρόχειρο.",
-  "recovery.title": "Ο κωδικός ανάκτησής σου",
+  "recovery.title": "Το κλειδί σου",
   "recovery.body":
-    "Αν χάσεις όλες τις συσκευές σου, αυτός ο κωδικός σού επιστρέφει τα αρχεία σου. Δεν υπάρχει άλλος τρόπος, ούτε μέσω του διαχειριστή.",
+    "Αν χάσεις όλες τις συσκευές σου, μόνο αυτό το κλειδί σού επιστρέφει τα αρχεία σου.",
   "recovery.print": "Εκτύπωση",
-  "recovery.save": "Αποθήκευση ως αρχείο",
+  "recovery.save": "Αποθήκευση κλειδιού",
   "recovery.saveElsewhere": "Επιλογή άλλου σημείου",
   "recovery.copy": "Αντιγραφή",
   "recovery.copied": "Αντιγράφηκε. Θα αφαιρεθεί από το πρόχειρο σε 1 λεπτό.",
+  "recovery.otherWays": "Άλλοι τρόποι",
+  "recovery.printed": "Το εκτύπωσα",
   "recovery.saved": "Αποθηκεύτηκε: {path}",
   "recovery.keepSafe":
-    "Φύλαξέ τον σαν το κλειδί του σπιτιού σου: όποιος τον έχει μπορεί να διαβάσει τα αρχεία σου.",
-  "recovery.confirmSaved": "Τον αποθήκευσα",
+    "Φύλαξέ το σαν το κλειδί του σπιτιού σου: όποιος το έχει μπορεί να διαβάσει τα αρχεία σου.",
   "recovery.check.title": "Γρήγορος έλεγχος",
-  "recovery.check.body": "Πληκτρολόγησε την ομάδα {group} του κωδικού σου.",
+  "recovery.check.body": "Πληκτρολόγησε την ομάδα {group} του κλειδιού σου.",
   "recovery.check.label": "Ομάδα {group}",
   "recovery.check.confirm": "Επιβεβαίωση",
-  "recovery.check.wrong": "Δεν ταιριάζει. Έλεγξε ξανά το φύλλο ή το αρχείο σου.",
-  "recovery.check.showAgain": "Εμφάνιση του κωδικού ξανά",
+  "recovery.check.wrong": "Δεν ταιριάζει. Έλεγξε ξανά το κλειδί σου.",
+  "recovery.check.showAgain": "Εμφάνιση του κλειδιού ξανά",
   "recovery.groupLabel": "Ομάδα {index}: {chars}",
-  "recovery.codeLabel": "Κωδικός ανάκτησης, 8 ομάδες",
-  "sheet.more": "Τι άλλο υπάρχει στο φύλλο",
-  "sheet.title": "{app}: φύλλο ανάκτησης",
+  "recovery.codeLabel": "Κλειδί, 8 ομάδες",
+  "sheet.title": "{app}: το κλειδί σου",
   "sheet.serverId": "Αναγνωριστικό διακομιστή",
   "sheet.accountId": "Αναγνωριστικό λογαριασμού",
   "sheet.anchor": "Τιμή ελέγχου λογαριασμού",
@@ -2761,14 +2818,14 @@ const el: Dictionary = {
   "sheet.date": "Δημιουργήθηκε στις",
   "sheet.device": "Συσκευή",
   "sheet.note.what":
-    "Με αυτόν τον κωδικό παίρνεις πίσω τα αρχεία σου, αν χάσεις όλες τις συσκευές σου.",
+    "Με τη διεύθυνση και το κλειδί παίρνεις πίσω τα αρχεία σου, αν χάσεις όλες τις συσκευές σου.",
   "sheet.note.access":
-    "Όποιος έχει τον κωδικό μπορεί, μαζί με τον διακομιστή σου, να διαβάσει όλα τα αρχεία σου. Φύλαξε το φύλλο σαν το κλειδί του σπιτιού σου.",
+    "Όποιος έχει το κλειδί μπορεί να διαβάσει όλα τα αρχεία σου. Φύλαξέ το σαν το κλειδί του σπιτιού σου.",
   "sheet.note.gone":
-    "Χωρίς αυτόν τον κωδικό και χωρίς καμία από τις συσκευές σου, τα αρχεία σου δεν ανοίγουν πια, ούτε μέσω του διαχειριστή.",
+    "Χωρίς αυτό το κλειδί και χωρίς καμία από τις συσκευές σου, τα αρχεία σου δεν ανοίγουν πια, ούτε μέσω του διαχειριστή.",
   "sheet.note.how":
-    "Πώς γίνεται: εγκατάστησε το {app}, επίλεξε «{door}», επικόλλησε τον σύνδεσμο ή σάρωσε τον κωδικό QR και πληκτρολόγησε τον κωδικό.",
-  "sheet.fileName": "{app} φύλλο ανάκτησης.txt",
+    "Πώς γίνεται: εγκατάστησε το {app}, επίλεξε «{door}» και πληκτρολόγησε τη διεύθυνση και το κλειδί. Αν έχεις ακόμα το αρχείο, απλώς άνοιξέ το εκεί.",
+  "sheet.fileName": "{app} κλειδί.txt",
   "folder.setup.title": "Πού να βρίσκονται τα αρχεία σου;",
   "folder.setup.body":
     "Ό,τι βάζεις σε αυτόν τον φάκελο υπάρχει και στις άλλες συσκευές σου. Μπορείς να προσθέσεις κι άλλους φακέλους αργότερα.",
@@ -2811,6 +2868,8 @@ const el: Dictionary = {
   "pair.folders.tooBig":
     "Αυτό είναι {size} περισσότερα από όσα είναι ελεύθερα. Οι λήψεις σταματούν όταν γεμίσει ο δίσκος.",
   "pair.folders.none": "Επίλεξε τουλάχιστον έναν φάκελο.",
+  "pair.folders.empty":
+    "Ο λογαριασμός σου δεν έχει ακόμα φακέλους. Μπορείς να προσθέσεις φακέλους αργότερα.",
   "pair.add.title": "Προσθήκη νέας συσκευής",
   "pair.add.step1": "Εγκατάστησε το {app} στη νέα συσκευή.",
   "pair.add.step2": "Εκεί επίλεξε «Χρησιμοποιώ ήδη το {app} σε άλλη συσκευή».",
@@ -2853,44 +2912,60 @@ const el: Dictionary = {
     "Ακυρώθηκε. Αυτή η συσκευή αποσυνδέθηκε ξανά και δεν μεταφέρθηκαν αρχεία.",
   "safety.label": "Αριθμός ασφαλείας",
   "safety.group": "Ομάδα {index}: {digits}",
-  "recover.title": "Ρύθμιση με το φύλλο ανάκτησης",
-  "recover.body":
-    "Επικόλλησε τον σύνδεσμο από το φύλλο σου ή σάρωσε τον κωδικό QR του. Μετά πληκτρολόγησε τον κωδικό.",
-  "recover.codeLabel": "Κωδικός ανάκτησης",
+  "recover.title": "Ανάκτηση αρχείων",
+  "recover.addressLabel": "Διεύθυνση του διακομιστή σου",
+  "recover.codeLabel": "Κλειδί",
+  "recover.openFile": "Άνοιγμα αποθηκευμένου αρχείου",
+  "recover.dropHint": "Ή σύρε το σε αυτό το παράθυρο.",
+  "recover.filled": "Η διεύθυνση και το κλειδί συμπληρώθηκαν.",
+  "recover.filledAddress": "Η διεύθυνση συμπληρώθηκε. Τώρα λείπει μόνο το κλειδί σου.",
+  "recover.filledKey": "Το κλειδί συμπληρώθηκε. Τώρα λείπει μόνο η διεύθυνση.",
+  "recover.note":
+    "Έτσι αφαιρούνται οι παλιές σου συσκευές. Μετά το παλιό κλειδί δεν ισχύει πια και παίρνεις ένα νέο.",
+  "recover.trust.title": "Είναι σωστή η διεύθυνση;",
+  "recover.trust.body":
+    "Το κλειδί σου είναι παλαιότερο. Με αυτό το {app} δεν μπορεί να ελέγξει αν ο διακομιστής είναι ο πραγματικός. Είναι {host} η διεύθυνση του διακομιστή σου;",
+  "recover.trust.yes": "Ναι, συνέχεια",
   "recover.cleanup.title": "Αφαίρεση παλιών συσκευών",
   "recover.cleanup.body":
     "Αυτές οι συσκευές ανήκουν ακόμα στον λογαριασμό σου. Αφαίρεσε όσες δεν έχεις πια ή δεν αναγνωρίζεις.",
   "recover.cleanup.remove": "Αφαίρεση της «{device}»",
   "recover.cleanup.device": "Συσκευή, προστέθηκε στις {date}",
   "recover.cleanup.note":
-    "Η συσκευή μπαίνει στον λογαριασμό σου μόνο με το «{button}». Μετά ο παλιός σου κωδικός δεν ισχύει πια. Αν σταματήσεις πριν, δεν αλλάζει τίποτα.",
-  "recover.cleanup.confirm": "Ανάκτηση",
+    "Η συσκευή μπαίνει στον λογαριασμό σου μόνο με το «{button}». Μετά το παλιό σου κλειδί δεν ισχύει πια. Αν σταματήσεις πριν, δεν αλλάζει τίποτα.",
+  "recover.cleanup.confirm": "Ανάκτηση αρχείων",
   "recover.ended": "Η ανάκτηση δεν ολοκληρώθηκε. Ξεκίνησέ τη ξανά.",
   "recover.cleanup.retry": "Δοκίμασε ξανά",
-  "recoveryReminder.oldSheet.title": "Συνιστάται νέο φύλλο ανάκτησης",
+  "recoveryReminder.oldSheet.title": "Συνιστάται νέο κλειδί",
   "recoveryReminder.oldSheet.body":
-    "Το φύλλο σου είναι από παλαιότερη έκδοση του {app}. Ένα νέο σε προστατεύει καλύτερα, γιατί καταγράφει και σε ποιον διακομιστή ανήκει.",
-  "recoveryReminder.periodic.title": "Είναι ακόμα σε ασφαλές μέρος το φύλλο ανάκτησης;",
+    "Το κλειδί σου είναι από παλαιότερη έκδοση του {app}. Ένα νέο σε προστατεύει καλύτερα, γιατί καταγράφει και σε ποιον διακομιστή ανήκει.",
+  "recoveryReminder.periodic.title": "Έχεις ακόμα το κλειδί σου;",
   "recoveryReminder.periodic.body":
-    "Χωρίς συσκευή, μόνο αυτό το φύλλο φέρνει πίσω τα αρχεία σου. Αν χάθηκε ή το είδε κάποιος, εκτύπωσε νέο.",
+    "Χωρίς συσκευή, μόνο αυτό το κλειδί φέρνει πίσω τα αρχεία σου. Αν χάθηκε ή το είδε κάποιος, δημιούργησε νέο.",
   "recoveryReminder.keep": "Το έχω ακόμα",
-  "recoveryReminder.print": "Νέα εκτύπωση",
+  "recoveryReminder.print": "Δημιουργία νέου",
   "recoveryReminder.kept": "Ευχαριστώ. Φύλαξέ το σε ασφαλές μέρος.",
-  "noRecoveryCode.title": "Δεν υπάρχει έγκυρος κωδικός ανάκτησης",
+  "noRecoveryCode.title": "Δεν υπάρχει έγκυρο κλειδί",
   "noRecoveryCode.body":
-    "Δημιούργησε έναν νέο. Χωρίς αυτόν δεν θα έχεις πρόσβαση στα αρχεία σου αν χάσεις όλες τις συσκευές σου.",
-  "noRecoveryCode.create": "Δημιουργία νέου κωδικού ανάκτησης",
+    "Δημιούργησε ένα νέο. Χωρίς αυτό δεν θα έχεις πρόσβαση στα αρχεία σου αν χάσεις όλες τις συσκευές σου.",
+  "noRecoveryCode.create": "Δημιουργία νέου κλειδιού",
   "noRecoveryCode.intro":
-    "Ο λογαριασμός σου δεν είχε έγκυρο κωδικό. Αυτός ισχύει μόλις τον επιβεβαιώσεις.",
+    "Ο λογαριασμός σου δεν είχε έγκυρο κλειδί. Αυτό ισχύει μόλις το επιβεβαιώσεις.",
+  "renewKey.notSaved.title": "Αποθήκευσε το κλειδί σου",
+  "renewKey.notSaved.body":
+    "Το νέο σου κλειδί δεν έχει αποθηκευτεί ακόμα. Δημιούργησε ένα νέο και αποθήκευσέ το.",
+  "renewKey.serverChanged.title": "Χρειάζεται νέο κλειδί",
+  "renewKey.serverChanged.body":
+    "Ο διακομιστής σου άλλαξε. Το τωρινό σου κλειδί δεν ταιριάζει πια με αυτόν. Δημιούργησε ένα νέο.",
   "recoveryPending.title": "Η ανάκτηση ολοκληρώνεται …",
   "recoveryPending.body":
     "Το {app} προσθέτει αυτή τη συσκευή στον λογαριασμό σου μόλις ο διακομιστής σου είναι διαθέσιμος. Γίνεται αυτόματα, δεν χρειάζεται να κάνεις τίποτα.",
-  "recoveryPending.again": "Πληκτρολόγησε ξανά τον κωδικό",
+  "recoveryPending.again": "Πληκτρολόγησε ξανά το κλειδί",
   "noRecoveryCode.confirmBody":
-    "Ο λογαριασμός σου δεν έχει αυτή τη στιγμή έγκυρο κωδικό ανάκτησης. Με αυτόν θα έχεις ξανά πρόσβαση στα αρχεία σου όταν δεν θα υπάρχει καμία συσκευή.",
+    "Ο λογαριασμός σου δεν έχει αυτή τη στιγμή έγκυρο κλειδί. Με αυτό θα έχεις ξανά πρόσβαση στα αρχεία σου όταν δεν θα υπάρχει καμία συσκευή.",
   "reset.pending.title": "Η ανάκτηση δεν έχει ολοκληρωθεί ακόμα",
   "reset.pending.body":
-    "Αν επαναφέρεις τώρα αυτή τη συσκευή, το νέο της κλειδί χάνεται. Αν δεν έχεις άλλη συσκευή, ίσως να μην μπορέσεις ποτέ ξανά να μπεις στον λογαριασμό σου.",
+    "Αν επαναφέρεις τώρα αυτή τη συσκευή, η ανάκτηση που ξεκίνησες χάνεται. Αν δεν έχεις άλλη συσκευή, ίσως να μην μπορέσεις ποτέ ξανά να μπεις στον λογαριασμό σου.",
   "reset.pending.question": "Απόρριψη της ανάκτησης και επαναφορά;",
   "reset.pending.anyway": "Επαναφορά παρ’ όλα αυτά",
   "recoveryPending.discard": "Απόρριψη της ανάκτησης …",
@@ -2963,10 +3038,7 @@ const el: Dictionary = {
   "notes.ask.endYes": "Διακοπή συγχρονισμού",
   "recover.restart": "Νέα έναρξη",
   "recover.cleanup.changed": "Οι συσκευές του λογαριασμού σου μόλις άλλαξαν. Έλεγξε ξανά τη λίστα.",
-  "recover.newCode": "Ο παλιός κωδικός χρησιμοποιήθηκε. Ορίστε ο νέος σου κωδικός.",
-  "recover.linkLabel": "Σύνδεσμος από το φύλλο",
-  "recover.linkOk": "Βρέθηκε: {host}",
-  "recover.linkAccount": "Λογαριασμός {account}",
+  "recover.newCode": "Το παλιό κλειδί δεν ισχύει πια. Ορίστε το νέο σου.",
   "tray.state.upToDate": "Ενημερωμένο",
   "tray.state.restUpToDate": "Όλα τα υπόλοιπα είναι ενημερωμένα",
   "tray.state.syncing.one": "Συγχρονισμός {count} αρχείου",
@@ -3215,6 +3287,7 @@ const el: Dictionary = {
   "common.undo": "Αναίρεση",
   "common.undone": "Αναιρέθηκε.",
   "common.retry": "Δοκίμασε τώρα",
+  "common.tryAgain": "Δοκίμασε ξανά",
   "common.save": "Αποθήκευση",
   "common.saved": "Αποθηκεύτηκε: {path}",
   "common.copyReport": "Αντιγραφή αναφοράς σφάλματος",
@@ -3555,7 +3628,7 @@ const el: Dictionary = {
     "Τότε το {app} ξεχνά τον λογαριασμό σε αυτή τη συσκευή. Τα αρχεία σου μένουν εδώ.",
   "removalReported.yes": "Ναι, ξέχασε τον λογαριασμό εδώ",
   "removed.notMeBody":
-    "Τότε κάποιος έχει πρόσβαση σε μία από τις συσκευές σου. Ρύθμισε ξανά το {app} με το φύλλο ανάκτησης και αφαίρεσε τις συσκευές που δεν αναγνωρίζεις.",
+    "Τότε κάποιος έχει πρόσβαση σε μία από τις συσκευές σου. Ρύθμισε ξανά το {app} με το κλειδί σου. Έτσι αφαιρούνται όλες οι άλλες συσκευές από τον λογαριασμό σου.",
   "update.body": "Το {app} χρειάζεται ενημέρωση για να συνεχίσει τον συγχρονισμό.",
   "update.now": "Ενημέρωση τώρα",
   "update.confirm.title": "Να εγκατασταθεί τώρα η έκδοση {version};",
@@ -3803,16 +3876,16 @@ const el: Dictionary = {
   "devices.disconnect.body":
     "Τα αρχεία σου μένουν στους φακέλους, αλλά δεν συγχρονίζονται πια. Μπορείς να κάνεις ξανά σύζευξη αυτής της συσκευής αργότερα.",
   "devices.lastOne":
-    "Αυτή είναι η μοναδική σου συσκευή. Χωρίς συσκευή, μόνο ο κωδικός ανάκτησης μπορεί να σε φέρει στα αρχεία σου.",
+    "Αυτή είναι η μοναδική σου συσκευή. Χωρίς συσκευή, μόνο το κλειδί σου μπορεί να σε φέρει στα αρχεία σου.",
   "devices.lastOne.confirm": "Αποσύνδεση παρ’ όλα αυτά",
-  "devices.recovery": "Κωδικός ανάκτησης",
+  "devices.recovery": "Το κλειδί σου",
   "devices.recovery.created": "δημιουργήθηκε στις {date}",
   "devices.recovery.renew": "Δημιουργία νέου",
   "devices.recovery.renewBody":
-    "Ο νέος κωδικός αντικαθιστά τον παλιό. Ο παλιός σταματά να λειτουργεί. Πέτα το παλιό φύλλο.",
-  "devices.recovery.renewed": "Ο νέος κωδικός είναι ενεργός. Ο παλιός δεν λειτουργεί πια.",
-  "devices.recovery.renewConfirm": "Να χρησιμοποιηθεί ο νέος κωδικός ανάκτησης;",
-  "devices.recovery.renewYes": "Χρήση νέου κωδικού",
+    "Το νέο κλειδί αντικαθιστά το παλιό. Το παλιό σταματά να λειτουργεί. Πέτα το.",
+  "devices.recovery.renewed": "Το νέο κλειδί είναι ενεργό. Το παλιό δεν λειτουργεί πια.",
+  "devices.recovery.renewConfirm": "Να χρησιμοποιηθεί το νέο κλειδί;",
+  "devices.recovery.renewYes": "Χρήση νέου κλειδιού",
   "settings.title": "Ρυθμίσεις",
   "settings.autostart": "Εκκίνηση κατά τη σύνδεση",
   "settings.autostartHelp":
@@ -3918,8 +3991,9 @@ const el: Dictionary = {
   "error.invite.notALink":
     "Αυτό δεν είναι σύνδεσμος πρόσκλησης. Ξεκινά με https:// και περιέχει ένα #.",
   "error.invite.used":
-    "Αυτή η πρόσκληση έχει ήδη χρησιμοποιηθεί. Ζήτα μια νέα από τον διαχειριστή.",
-  "error.invite.expired": "Αυτή η πρόσκληση έχει λήξει. Ζήτα μια νέα από τον διαχειριστή.",
+    "Αυτή η πρόσκληση έχει ήδη χρησιμοποιηθεί. Ζήτα μια νέα από τον διαχειριστή. Στον δικό σου διακομιστή βρίσκεται στο αρχείο invite-link.txt.",
+  "error.invite.expired":
+    "Αυτή η πρόσκληση έχει λήξει. Ζήτα μια νέα από τον διαχειριστή. Στον δικό σου διακομιστή βρίσκεται στο αρχείο invite-link.txt.",
   "error.invite.unreachable":
     "Ο διακομιστής του συνδέσμου δεν απαντά. Έλεγξε τη σύνδεσή σου στο διαδίκτυο ή ρώτα τον διαχειριστή.",
   "error.insecure":
@@ -3928,7 +4002,9 @@ const el: Dictionary = {
     "Αυτό δεν είναι σύνδεσμος σύζευξης. Αντίγραψέ τον στην άλλη συσκευή από τις Συσκευές και μετά Προσθήκη συσκευής.",
   "error.link.damaged": "Ο σύνδεσμος είναι ελλιπής. Αντίγραψέ τον ξανά ολόκληρο.",
   "error.recover.notALink":
-    "Αυτός δεν είναι ο σύνδεσμος από το φύλλο σου. Ξεκινά με hangar-drive://recover#.",
+    "Αυτός δεν είναι ο σύνδεσμος από το αρχείο του κλειδιού σου. Ξεκινά με hangar-drive://recover#.",
+  "error.recover.noKey":
+    "Δεν υπάρχει κλειδί σε αυτό το αρχείο. Άνοιξε το αρχείο που αποθήκευσες με το κλειδί σου.",
   "error.pair.expired":
     "Αυτός ο κωδικός έχει λήξει ή έχει ήδη χρησιμοποιηθεί. Δημιούργησε έναν νέο στην άλλη συσκευή.",
   "error.pair.typo": "Ο κωδικός έχει ένα τυπογραφικό λάθος. Σύγκρινέ τον χαρακτήρα προς χαρακτήρα.",
@@ -3938,19 +4014,27 @@ const el: Dictionary = {
     "Αυτός ο κωδικός ανήκει σε άλλον λογαριασμό. Χρησιμοποίησε κωδικό από μία από τις δικές σου συσκευές.",
   "error.server.unreachable":
     "Ο διακομιστής δεν απαντά. Έλεγξε τη σύνδεσή σου στο διαδίκτυο ή ρώτα τον διαχειριστή.",
-  "error.recovery.typo":
-    "Ο κωδικός έχει ένα τυπογραφικό λάθος. Σύγκρινέ τον ομάδα προς ομάδα με το φύλλο σου.",
+  "error.recovery.typo": "Το κλειδί έχει ένα τυπογραφικό λάθος. Σύγκρινέ το ομάδα προς ομάδα.",
   "error.recovery.unknown":
-    "Αυτός ο κωδικός δεν ανήκει σε κανέναν λογαριασμό σε αυτόν τον διακομιστή. Έλεγξε τη διεύθυνση του διακομιστή στο φύλλο σου.",
-  "error.recovery.used": "Αυτός ο κωδικός αντικαταστάθηκε. Χρησιμοποίησε το νεότερο φύλλο.",
+    "Δεν υπάρχει λογαριασμός για αυτό το κλειδί σε αυτόν τον διακομιστή. Έλεγξε τη διεύθυνση και το κλειδί.",
+  "error.recovery.used":
+    "Αυτό το κλειδί αντικαταστάθηκε από ένα νεότερο. Χρησιμοποίησε το νεότερο.",
   "error.recovery.otherApp":
-    "Αυτός είναι κωδικός για το Hangar. Εδώ χρειάζεται ο κωδικός για το {app}.",
+    "Αυτό είναι κλειδί για το Hangar. Εδώ χρειάζεται το κλειδί για το {app}.",
   "error.recovery.wrongSheet":
-    "Αυτός ο σύνδεσμος δεν ανήκει στον κωδικό σου. Χρησιμοποίησε τον σύνδεσμο ή τον κωδικό QR από το ίδιο φύλλο με τον κωδικό. Αν σου έστειλε κάποιος αυτόν τον σύνδεσμο, μην τον χρησιμοποιήσεις.",
+    "Το αρχείο ή ο σύνδεσμος δεν ταιριάζει με το κλειδί σου. Πάρε και τα δύο από το ίδιο αρχείο. Αν σου έστειλε κάποιος το αρχείο ή τον σύνδεσμο, μην τα χρησιμοποιήσεις.",
+  "error.recovery.wrongServer":
+    "Αυτό το κλειδί δεν ταιριάζει με αυτή τη διεύθυνση. Έλεγξε τη διεύθυνση. Αν ο διακομιστής σου μεταφέρθηκε, ρώτα τον διαχειριστή.",
+  "error.recovery.badAddress":
+    "Αυτή δεν είναι διεύθυνση διακομιστή. Μοιάζει για παράδειγμα έτσι: drive.example.com",
+  "error.recovery.serverTooOld":
+    "Αυτός ο διακομιστής πρέπει πρώτα να ενημερωθεί. Ρώτα τον διαχειριστή ή άνοιξε το αποθηκευμένο αρχείο σου.",
+  "error.recovery.needsFile":
+    "Για αυτόν τον διακομιστή δεν αρκεί μόνο το κλειδί. Άνοιξε το αρχείο που αποθήκευσες με το κλειδί σου.",
   "error.recovery.savedInSync":
-    "Μην αποθηκεύεις τον κωδικό σε φάκελο που συγχρονίζεται, αλλιώς θα βρίσκεται δίπλα στα αρχεία που ξεκλειδώνει. Επίλεξε άλλο σημείο.",
+    "Μην αποθηκεύεις το κλειδί σε φάκελο που συγχρονίζεται, αλλιώς θα βρίσκεται δίπλα στα αρχεία που ανοίγει. Επίλεξε άλλο σημείο.",
   "error.recovery.savedInCloud":
-    "Αυτός ο φάκελος συγχρονίζεται με ένα cloud. Καλύτερα αποθήκευσε το φύλλο σε ένα σημείο που μένει μόνο σε αυτή τη συσκευή, για παράδειγμα στις «Λήψεις» ή σε ένα USB stick.",
+    "Αυτός ο φάκελος συγχρονίζεται με ένα cloud. Καλύτερα αποθήκευσε το κλειδί σε ένα σημείο που μένει μόνο σε αυτή τη συσκευή, για παράδειγμα στις «Λήψεις» ή σε ένα USB stick.",
   "error.folder.network":
     "Οι μονάδες δικτύου δεν λειτουργούν. Επίλεξε έναν φάκελο σε αυτόν τον υπολογιστή.",
   "error.folder.root":
@@ -3974,6 +4058,7 @@ const el: Dictionary = {
     "Αυτή η έκδοση του {app} δεν μπορεί να το κάνει ακόμα. Εγκατάστησε τις ενημερώσεις μόλις προσφερθούν.",
   "error.unexpected":
     "Κάτι πήγε στραβά. Τα αρχεία σου δεν επηρεάστηκαν. Δοκίμασε ξανά. Αν συμβεί πάλι, αποθήκευσε μια αναφορά σφάλματος στις Ρυθμίσεις.",
+  "error.unexpectedSetup": "Κάτι πήγε στραβά. Δοκίμασε ξανά.",
 };
 
 const es: Dictionary = {
@@ -3983,7 +4068,7 @@ const es: Dictionary = {
     "Tus archivos en todos tus dispositivos, en tu propio servidor. Solo tus dispositivos pueden leerlos.",
   "welcome.invite": "Empezar con un enlace de invitación",
   "welcome.pair": "Ya uso {app} en otro dispositivo",
-  "welcome.recover": "¿No te queda ningún dispositivo? Usa tu hoja de recuperación",
+  "welcome.recover": "Solo me queda mi clave",
   "setup.step": "Paso {step} de {total}",
   "setup.back": "Atrás",
   "setup.next": "Continuar",
@@ -3995,16 +4080,17 @@ const es: Dictionary = {
   "setup.connect.paste": "Pegar",
   "setup.connect.scan": "Escanear con la cámara",
   "setup.connect.checking": "Comprobando la invitación …",
+  "setup.working": "Un momento …",
   "setup.connect.ok": "Conectado a {host}",
   "setup.connect.pinnedTitle": "Un servidor configurado de forma privada",
   "setup.connect.pinned":
     "Este servidor no se identifica a través de una entidad pública. {app} confía en él porque el enlace indica cómo reconocerlo. Acepta el enlace solo si te llega directamente del administrador de tu servidor.",
   "link.isInvite": "Esto es un enlace de invitación. Con él creas una cuenta nueva.",
   "link.isPair": "Esto es un enlace de vinculación de uno de tus dispositivos.",
-  "link.isRecover": "Este es el enlace de tu hoja de recuperación.",
+  "link.isRecover": "Este es el enlace del archivo de tu clave.",
   "link.toInvite": "Crear una cuenta nueva",
   "link.toPair": "Vincular en su lugar",
-  "link.toRecover": "Configurar con la hoja",
+  "link.toRecover": "Recuperar tus archivos",
   "link.needPair": "Aquí va un enlace de vinculación.",
   "link.notNeeded.title": "Este dispositivo ya está configurado",
   "link.notNeeded.body":
@@ -4036,27 +4122,26 @@ const es: Dictionary = {
   "name.blank": "El nombre está vacío. Escribe un nombre con caracteres visibles.",
   "name.edgeWhitespace": "El nombre no puede empezar ni terminar con un espacio.",
   "setup.pasteNoLink": "En el portapapeles no hay ningún enlace de {app}.",
-  "recovery.title": "Tu código de recuperación",
-  "recovery.body":
-    "Si pierdes todos tus dispositivos, este código te devuelve tus archivos. No hay otra forma, ni siquiera a través del administrador.",
+  "recovery.title": "Tu clave",
+  "recovery.body": "Si pierdes todos tus dispositivos, solo esta clave te devuelve tus archivos.",
   "recovery.print": "Imprimir",
-  "recovery.save": "Guardar como archivo",
+  "recovery.save": "Guardar clave",
   "recovery.saveElsewhere": "Elegir otro lugar",
   "recovery.copy": "Copiar",
-  "recovery.copied": "Copiado. Se borrará del portapapeles en 1 minuto.",
+  "recovery.copied": "Copiada. Se borrará del portapapeles en 1 minuto.",
+  "recovery.otherWays": "Otras formas",
+  "recovery.printed": "Ya la he imprimido",
   "recovery.saved": "Guardado: {path}",
-  "recovery.keepSafe": "Guárdalo como la llave de tu casa: quien lo tenga puede leer tus archivos.",
-  "recovery.confirmSaved": "Ya lo he guardado",
+  "recovery.keepSafe": "Guárdala como la llave de tu casa: quien la tenga puede leer tus archivos.",
   "recovery.check.title": "Comprobación rápida",
-  "recovery.check.body": "Escribe el grupo {group} de tu código.",
+  "recovery.check.body": "Escribe el grupo {group} de tu clave.",
   "recovery.check.label": "Grupo {group}",
   "recovery.check.confirm": "Confirmar",
-  "recovery.check.wrong": "No coincide. Revisa de nuevo tu hoja o tu archivo.",
-  "recovery.check.showAgain": "Mostrar el código otra vez",
+  "recovery.check.wrong": "No coincide. Revisa de nuevo tu clave.",
+  "recovery.check.showAgain": "Mostrar la clave otra vez",
   "recovery.groupLabel": "Grupo {index}: {chars}",
-  "recovery.codeLabel": "Código de recuperación, 8 grupos",
-  "sheet.more": "Qué más hay en la hoja",
-  "sheet.title": "{app}: hoja de recuperación",
+  "recovery.codeLabel": "Clave, 8 grupos",
+  "sheet.title": "{app}: tu clave",
   "sheet.serverId": "ID del servidor",
   "sheet.accountId": "ID de la cuenta",
   "sheet.anchor": "Valor de control de la cuenta",
@@ -4064,14 +4149,15 @@ const es: Dictionary = {
   "sheet.link": "Enlace para pegar",
   "sheet.date": "Creada el",
   "sheet.device": "Dispositivo",
-  "sheet.note.what": "Con este código recuperas tus archivos si pierdes todos tus dispositivos.",
+  "sheet.note.what":
+    "Con la dirección y la clave recuperas tus archivos si pierdes todos tus dispositivos.",
   "sheet.note.access":
-    "Quien tenga el código puede leer todos tus archivos junto con tu servidor. Guarda esta hoja como la llave de tu casa.",
+    "Quien tenga la clave puede leer todos tus archivos. Guárdala como la llave de tu casa.",
   "sheet.note.gone":
-    "Sin este código y sin ninguno de tus dispositivos, tus archivos ya no se pueden abrir, ni siquiera a través del administrador.",
+    "Sin esta clave y sin ninguno de tus dispositivos, tus archivos ya no se pueden abrir, ni siquiera a través del administrador.",
   "sheet.note.how":
-    "Cómo se hace: instala {app}, elige «{door}», pega el enlace o escanea el código QR y escribe el código.",
-  "sheet.fileName": "{app} hoja de recuperación.txt",
+    "Cómo se hace: instala {app}, elige «{door}» y escribe la dirección y la clave. Si aún tienes el archivo, solo tienes que abrirlo ahí.",
+  "sheet.fileName": "{app} clave.txt",
   "folder.setup.title": "¿Dónde quieres guardar tus archivos?",
   "folder.setup.body":
     "Todo lo que pongas en esta carpeta estará también en tus otros dispositivos. Puedes añadir más carpetas después.",
@@ -4118,6 +4204,7 @@ const es: Dictionary = {
   "pair.folders.tooBig":
     "Son {size} más de lo que hay libre. Las descargas se detienen cuando el disco está lleno.",
   "pair.folders.none": "Elige al menos una carpeta.",
+  "pair.folders.empty": "Tu cuenta aún no tiene carpetas. Puedes añadirlas más tarde.",
   "pair.add.title": "Añadir un dispositivo nuevo",
   "pair.add.step1": "Instala {app} en el dispositivo nuevo.",
   "pair.add.step2": "Allí, elige «Ya uso {app} en otro dispositivo».",
@@ -4161,42 +4248,58 @@ const es: Dictionary = {
     "Cancelado. Este dispositivo se ha desconectado de nuevo y no se transfirió ningún archivo.",
   "safety.label": "Número de seguridad",
   "safety.group": "Grupo {index}: {digits}",
-  "recover.title": "Configurar con tu hoja de recuperación",
-  "recover.body": "Pega el enlace de tu hoja o escanea su código QR. Luego escribe el código.",
-  "recover.codeLabel": "Código de recuperación",
+  "recover.title": "Recuperar tus archivos",
+  "recover.addressLabel": "Dirección de tu servidor",
+  "recover.codeLabel": "Clave",
+  "recover.openFile": "Abrir archivo guardado",
+  "recover.dropHint": "O arrástralo a esta ventana.",
+  "recover.filled": "La dirección y la clave están rellenadas.",
+  "recover.filledAddress": "La dirección está rellenada. Ahora solo falta tu clave.",
+  "recover.filledKey": "La clave está rellenada. Ahora solo falta la dirección.",
+  "recover.note":
+    "Con esto se quitan tus dispositivos antiguos. Después la clave antigua deja de valer y recibes una nueva.",
+  "recover.trust.title": "¿Es correcta la dirección?",
+  "recover.trust.body":
+    "Tu clave es antigua. Con ella, {app} no puede comprobar si el servidor es el auténtico. ¿Es {host} la dirección de tu servidor?",
+  "recover.trust.yes": "Sí, continuar",
   "recover.cleanup.title": "Quitar dispositivos antiguos",
   "recover.cleanup.body":
     "Estos dispositivos siguen perteneciendo a tu cuenta. Quita todos los que ya no tengas o no reconozcas.",
   "recover.cleanup.remove": "Quitar «{device}»",
   "recover.cleanup.device": "Dispositivo, añadido el {date}",
   "recover.cleanup.note":
-    "Este dispositivo entra en tu cuenta solo al pulsar «{button}». Después tu código antiguo deja de valer. Si paras antes, no cambia nada.",
-  "recover.cleanup.confirm": "Recuperar",
+    "Este dispositivo entra en tu cuenta solo al pulsar «{button}». Después tu clave antigua deja de valer. Si paras antes, no cambia nada.",
+  "recover.cleanup.confirm": "Recuperar archivos",
   "recover.ended": "La recuperación no se completó. Empiézala de nuevo.",
   "recover.cleanup.retry": "Reintentar",
-  "recoveryReminder.oldSheet.title": "Te recomendamos una hoja de recuperación nueva",
+  "recoveryReminder.oldSheet.title": "Te recomendamos una clave nueva",
   "recoveryReminder.oldSheet.body":
-    "Tu hoja es de una versión anterior de {app}. Una nueva te protege mejor, porque también indica a qué servidor pertenece.",
-  "recoveryReminder.periodic.title": "¿Sigue a salvo tu hoja de recuperación?",
+    "Tu clave es de una versión anterior de {app}. Una nueva te protege mejor, porque también indica a qué servidor pertenece.",
+  "recoveryReminder.periodic.title": "¿Todavía tienes tu clave?",
   "recoveryReminder.periodic.body":
-    "Sin un dispositivo, solo esta hoja recupera tus archivos. Si la perdiste o alguien la vio, imprime una nueva.",
+    "Sin un dispositivo, solo esta clave recupera tus archivos. Si la perdiste o alguien la vio, crea una nueva.",
   "recoveryReminder.keep": "Todavía la tengo",
-  "recoveryReminder.print": "Imprimir de nuevo",
+  "recoveryReminder.print": "Crear una nueva",
   "recoveryReminder.kept": "Gracias. Guárdala en un lugar seguro.",
-  "noRecoveryCode.title": "No hay un código de recuperación válido",
+  "noRecoveryCode.title": "No hay una clave válida",
   "noRecoveryCode.body":
-    "Crea uno nuevo. Sin él no podrás acceder a tus archivos si pierdes todos tus dispositivos.",
-  "noRecoveryCode.create": "Crear un nuevo código de recuperación",
-  "noRecoveryCode.intro": "Tu cuenta no tenía un código válido. Este vale en cuanto lo confirmes.",
+    "Crea una nueva. Sin ella no podrás acceder a tus archivos si pierdes todos tus dispositivos.",
+  "noRecoveryCode.create": "Crear una nueva clave",
+  "noRecoveryCode.intro": "Tu cuenta no tenía una clave válida. Esta vale en cuanto la confirmes.",
+  "renewKey.notSaved.title": "Guarda tu clave",
+  "renewKey.notSaved.body": "Tu nueva clave aún no se ha guardado. Crea una nueva y guárdala.",
+  "renewKey.serverChanged.title": "Hace falta una clave nueva",
+  "renewKey.serverChanged.body":
+    "Tu servidor ha cambiado. Tu clave actual ya no corresponde a él. Crea una nueva.",
   "recoveryPending.title": "Finalizando la recuperación …",
   "recoveryPending.body":
     "{app} añade este dispositivo a tu cuenta en cuanto tu servidor esté disponible. Ocurre solo, no tienes que hacer nada.",
-  "recoveryPending.again": "Volver a introducir el código",
+  "recoveryPending.again": "Volver a introducir la clave",
   "noRecoveryCode.confirmBody":
-    "Tu cuenta no tiene ahora ningún código de recuperación válido. Con este podrás volver a acceder a tus archivos cuando no te quede ningún dispositivo.",
+    "Tu cuenta no tiene ahora ninguna clave válida. Con esta podrás volver a acceder a tus archivos cuando no te quede ningún dispositivo.",
   "reset.pending.title": "La recuperación aún no ha terminado",
   "reset.pending.body":
-    "Si restableces este dispositivo ahora, se pierde su nueva clave. Si no te queda otro dispositivo, puede que nunca vuelvas a entrar en tu cuenta.",
+    "Si restableces este dispositivo ahora, se pierde la recuperación que has empezado. Si no te queda otro dispositivo, puede que nunca vuelvas a entrar en tu cuenta.",
   "reset.pending.question": "¿Descartar la recuperación y restablecer?",
   "reset.pending.anyway": "Restablecer de todos modos",
   "recoveryPending.discard": "Descartar la recuperación …",
@@ -4272,10 +4375,7 @@ const es: Dictionary = {
   "recover.restart": "Empezar de nuevo",
   "recover.cleanup.changed":
     "Los dispositivos de tu cuenta acaban de cambiar. Revisa la lista otra vez.",
-  "recover.newCode": "El código antiguo ya está usado. Aquí tienes el nuevo.",
-  "recover.linkLabel": "Enlace de la hoja",
-  "recover.linkOk": "Encontrado: {host}",
-  "recover.linkAccount": "Cuenta {account}",
+  "recover.newCode": "La clave antigua ya no vale. Aquí tienes la nueva.",
   "tray.state.upToDate": "Al día",
   "tray.state.restUpToDate": "Todo lo demás está al día",
   "tray.state.syncing.one": "Sincronizando {count} archivo",
@@ -4550,6 +4650,7 @@ const es: Dictionary = {
   "common.undo": "Deshacer",
   "common.undone": "Deshecho.",
   "common.retry": "Reintentar ahora",
+  "common.tryAgain": "Reintentar",
   "common.save": "Guardar",
   "common.saved": "Guardado: {path}",
   "common.copyReport": "Copiar informe de errores",
@@ -4934,7 +5035,7 @@ const es: Dictionary = {
     "Entonces {app} olvida la cuenta en este dispositivo. Tus archivos se quedan aquí.",
   "removalReported.yes": "Sí, olvidar la cuenta aquí",
   "removed.notMeBody":
-    "Entonces alguien tiene acceso a uno de tus dispositivos. Vuelve a configurar {app} con tu hoja de recuperación y quita los dispositivos que no reconozcas.",
+    "Entonces alguien tiene acceso a uno de tus dispositivos. Vuelve a configurar {app} con tu clave. Así se quitan todos los demás dispositivos de tu cuenta.",
   "update.body": "{app} necesita una actualización para seguir sincronizando.",
   "update.now": "Actualizar ahora",
   "update.confirm.title": "¿Instalar ahora la versión {version}?",
@@ -5194,16 +5295,16 @@ const es: Dictionary = {
   "devices.disconnect.body":
     "Tus archivos se quedan en las carpetas, pero ya no se sincronizan. Puedes volver a vincular este dispositivo más adelante.",
   "devices.lastOne":
-    "Es tu único dispositivo. Sin ningún dispositivo, solo tu código de recuperación te da acceso a tus archivos.",
+    "Es tu único dispositivo. Sin ningún dispositivo, solo tu clave te da acceso a tus archivos.",
   "devices.lastOne.confirm": "Desconectar de todos modos",
-  "devices.recovery": "Código de recuperación",
-  "devices.recovery.created": "creado el {date}",
-  "devices.recovery.renew": "Crear uno nuevo",
+  "devices.recovery": "Tu clave",
+  "devices.recovery.created": "creada el {date}",
+  "devices.recovery.renew": "Crear una nueva",
   "devices.recovery.renewBody":
-    "El código nuevo sustituye al antiguo. El antiguo deja de funcionar. Tira la hoja antigua.",
-  "devices.recovery.renewed": "El código nuevo está activo. El antiguo ya no funciona.",
-  "devices.recovery.renewConfirm": "¿Usar el nuevo código de recuperación?",
-  "devices.recovery.renewYes": "Usar el nuevo código",
+    "La clave nueva sustituye a la antigua. La antigua deja de funcionar. Tírala.",
+  "devices.recovery.renewed": "La clave nueva está activa. La antigua ya no funciona.",
+  "devices.recovery.renewConfirm": "¿Usar la nueva clave?",
+  "devices.recovery.renewYes": "Usar la nueva clave",
   "settings.title": "Ajustes",
   "settings.autostart": "Iniciar al iniciar sesión",
   "settings.autostartHelp": "Mantiene tus carpetas al día sin que tengas que acordarte.",
@@ -5307,8 +5408,10 @@ const es: Dictionary = {
   "keys.space": "Espacio",
   "error.invite.notALink":
     "Eso no es un enlace de invitación. Empieza por https:// y contiene un #.",
-  "error.invite.used": "Esta invitación ya se ha usado. Pide una nueva al administrador.",
-  "error.invite.expired": "Esta invitación ha caducado. Pide una nueva al administrador.",
+  "error.invite.used":
+    "Esta invitación ya se ha usado. Pide una nueva al administrador. En tu propio servidor está en el archivo invite-link.txt.",
+  "error.invite.expired":
+    "Esta invitación ha caducado. Pide una nueva al administrador. En tu propio servidor está en el archivo invite-link.txt.",
   "error.invite.unreachable":
     "El servidor del enlace no responde. Comprueba tu conexión a internet o pregunta al administrador.",
   "error.insecure":
@@ -5316,7 +5419,10 @@ const es: Dictionary = {
   "error.pair.notALink":
     "Eso no es un enlace de vinculación. Cópialo en el otro dispositivo en Dispositivos y luego Añadir dispositivo.",
   "error.link.damaged": "El enlace está incompleto. Vuelve a copiarlo entero.",
-  "error.recover.notALink": "Ese no es el enlace de tu hoja. Empieza por hangar-drive://recover#.",
+  "error.recover.notALink":
+    "Ese no es el enlace del archivo de tu clave. Empieza por hangar-drive://recover#.",
+  "error.recover.noKey":
+    "En este archivo no hay ninguna clave. Abre el archivo que guardaste con tu clave.",
   "error.pair.expired":
     "Este código ha caducado o ya se ha usado. Crea uno nuevo en el otro dispositivo.",
   "error.pair.typo": "Hay una errata en el código. Compáralo carácter por carácter.",
@@ -5326,17 +5432,25 @@ const es: Dictionary = {
     "Este código pertenece a otra cuenta. Usa un código de uno de tus propios dispositivos.",
   "error.server.unreachable":
     "El servidor no responde. Comprueba tu conexión a internet o pregunta al administrador.",
-  "error.recovery.typo": "Hay una errata en el código. Compáralo grupo por grupo con tu hoja.",
+  "error.recovery.typo": "Hay una errata en la clave. Compárala grupo por grupo.",
   "error.recovery.unknown":
-    "Este código no pertenece a ninguna cuenta de este servidor. Comprueba la dirección del servidor en tu hoja.",
-  "error.recovery.used": "Este código se ha sustituido. Usa la hoja más reciente.",
-  "error.recovery.otherApp": "Ese es un código para Hangar. Aquí hace falta el código de {app}.",
+    "En este servidor no hay ninguna cuenta para esta clave. Comprueba la dirección y la clave.",
+  "error.recovery.used": "Esta clave se ha sustituido por una más reciente. Usa la más reciente.",
+  "error.recovery.otherApp": "Esa es una clave de Hangar. Aquí hace falta la clave de {app}.",
   "error.recovery.wrongSheet":
-    "Este enlace no corresponde a tu código. Usa el enlace o el código QR de la misma hoja que el código. Si alguien te ha enviado este enlace, no lo uses.",
+    "El archivo o el enlace no corresponde a tu clave. Toma ambos del mismo archivo. Si alguien te ha enviado el archivo o el enlace, no los uses.",
+  "error.recovery.wrongServer":
+    "Esta clave no corresponde a esta dirección. Comprueba la dirección. Si tu servidor se ha trasladado, pregunta al administrador.",
+  "error.recovery.badAddress":
+    "Eso no es una dirección de servidor. Tiene este aspecto, por ejemplo: drive.example.com",
+  "error.recovery.serverTooOld":
+    "Primero hay que actualizar este servidor. Pregunta al administrador o abre tu archivo guardado.",
+  "error.recovery.needsFile":
+    "Para este servidor no basta con la clave. Abre el archivo que guardaste con tu clave.",
   "error.recovery.savedInSync":
-    "No guardes el código en una carpeta sincronizada, o estará junto a los archivos que abre. Elige otro lugar.",
+    "No guardes la clave en una carpeta sincronizada, o estará junto a los archivos que abre. Elige otro lugar.",
   "error.recovery.savedInCloud":
-    "Esta carpeta se sincroniza con una nube. Mejor guarda la hoja en un lugar que solo esté en este dispositivo, por ejemplo en «Descargas» o en una memoria USB.",
+    "Esta carpeta se sincroniza con una nube. Mejor guarda la clave en un lugar que solo esté en este dispositivo, por ejemplo en «Descargas» o en una memoria USB.",
   "error.folder.network": "Las unidades de red no funcionan. Elige una carpeta de este ordenador.",
   "error.folder.root": "Una unidad entera no funciona. Elige una carpeta dentro de ella.",
   "error.folder.system": "Esta carpeta pertenece al sistema. Elige una carpeta tuya.",
@@ -5356,6 +5470,7 @@ const es: Dictionary = {
     "Esta versión de {app} todavía no puede hacerlo. Instala las actualizaciones cuando se ofrezcan.",
   "error.unexpected":
     "Algo ha salido mal. Tus archivos no se han visto afectados. Vuelve a intentarlo. Si sigue pasando, guarda un informe de errores en Ajustes.",
+  "error.unexpectedSetup": "Algo ha salido mal. Vuelve a intentarlo.",
 };
 
 const fr: Dictionary = {
@@ -5365,7 +5480,7 @@ const fr: Dictionary = {
     "Tes fichiers sur tous tes appareils, sur ton propre serveur. Seuls tes appareils peuvent les lire.",
   "welcome.invite": "Commencer avec un lien d’invitation",
   "welcome.pair": "J’utilise déjà {app} sur un autre appareil",
-  "welcome.recover": "Plus aucun appareil ? Utilise ta feuille de récupération",
+  "welcome.recover": "Il ne me reste que ma clé",
   "setup.step": "Étape {step} sur {total}",
   "setup.back": "Retour",
   "setup.next": "Continuer",
@@ -5377,16 +5492,17 @@ const fr: Dictionary = {
   "setup.connect.paste": "Coller",
   "setup.connect.scan": "Scanner avec la caméra",
   "setup.connect.checking": "Vérification de l’invitation …",
+  "setup.working": "Un instant …",
   "setup.connect.ok": "Connecté à {host}",
   "setup.connect.pinnedTitle": "Un serveur configuré en privé",
   "setup.connect.pinned":
     "Ce serveur ne s’identifie pas auprès d’une autorité publique. {app} lui fait confiance parce que le lien indique comment le reconnaître. N’accepte le lien que s’il vient directement de l’administrateur de ton serveur.",
   "link.isInvite": "C’est un lien d’invitation. Il sert à créer un nouveau compte.",
   "link.isPair": "C’est un lien d’association d’un de tes appareils.",
-  "link.isRecover": "C’est le lien de ta feuille de récupération.",
+  "link.isRecover": "C’est le lien du fichier de ta clé.",
   "link.toInvite": "Créer un nouveau compte",
   "link.toPair": "Associer plutôt",
-  "link.toRecover": "Configurer avec la feuille",
+  "link.toRecover": "Récupérer tes fichiers",
   "link.needPair": "Ici, il faut un lien d’association.",
   "link.notNeeded.title": "Cet appareil est déjà configuré",
   "link.notNeeded.body":
@@ -5418,27 +5534,26 @@ const fr: Dictionary = {
   "name.blank": "Le nom est vide. Saisis un nom avec des caractères visibles.",
   "name.edgeWhitespace": "Le nom ne peut pas commencer ni finir par une espace.",
   "setup.pasteNoLink": "Le presse-papiers ne contient aucun lien {app}.",
-  "recovery.title": "Ton code de récupération",
-  "recovery.body":
-    "Si tu perds tous tes appareils, ce code te rend tes fichiers. Il n’y a pas d’autre moyen, pas même en passant par l’administrateur.",
+  "recovery.title": "Ta clé",
+  "recovery.body": "Si tu perds tous tes appareils, seule cette clé te rend tes fichiers.",
   "recovery.print": "Imprimer",
-  "recovery.save": "Enregistrer comme fichier",
+  "recovery.save": "Enregistrer la clé",
   "recovery.saveElsewhere": "Choisir un autre endroit",
   "recovery.copy": "Copier",
-  "recovery.copied": "Copié. Il sera retiré du presse-papiers dans 1 minute.",
+  "recovery.copied": "Copiée. Elle sera retirée du presse-papiers dans 1 minute.",
+  "recovery.otherWays": "Autres moyens",
+  "recovery.printed": "Je l’ai imprimée",
   "recovery.saved": "Enregistré : {path}",
-  "recovery.keepSafe": "Garde-le comme une clé de maison : qui l’a peut lire tes fichiers.",
-  "recovery.confirmSaved": "Je l’ai mis en lieu sûr",
+  "recovery.keepSafe": "Garde-la comme une clé de maison : qui l’a peut lire tes fichiers.",
   "recovery.check.title": "Petite vérification",
-  "recovery.check.body": "Saisis le groupe {group} de ton code.",
+  "recovery.check.body": "Saisis le groupe {group} de ta clé.",
   "recovery.check.label": "Groupe {group}",
   "recovery.check.confirm": "Confirmer",
-  "recovery.check.wrong": "Ça ne correspond pas. Vérifie à nouveau ta feuille ou ton fichier.",
-  "recovery.check.showAgain": "Afficher à nouveau le code",
+  "recovery.check.wrong": "Ça ne correspond pas. Vérifie à nouveau ta clé.",
+  "recovery.check.showAgain": "Afficher à nouveau la clé",
   "recovery.groupLabel": "Groupe {index} : {chars}",
-  "recovery.codeLabel": "Code de récupération, 8 groupes",
-  "sheet.more": "Ce qui figure aussi sur la feuille",
-  "sheet.title": "{app} : feuille de récupération",
+  "recovery.codeLabel": "Clé, 8 groupes",
+  "sheet.title": "{app} : ta clé",
   "sheet.serverId": "Identifiant du serveur",
   "sheet.accountId": "Identifiant du compte",
   "sheet.anchor": "Valeur de contrôle du compte",
@@ -5446,14 +5561,15 @@ const fr: Dictionary = {
   "sheet.link": "Lien à coller",
   "sheet.date": "Créée le",
   "sheet.device": "Appareil",
-  "sheet.note.what": "Ce code te rend tes fichiers si tu perds tous tes appareils.",
+  "sheet.note.what":
+    "Avec l’adresse et la clé, tu récupères tes fichiers si tu perds tous tes appareils.",
   "sheet.note.access":
-    "Qui a le code peut lire tous tes fichiers avec ton serveur. Garde cette feuille comme une clé de maison.",
+    "Qui a la clé peut lire tous tes fichiers. Garde-la comme une clé de maison.",
   "sheet.note.gone":
-    "Sans ce code et sans aucun de tes appareils, tes fichiers ne peuvent plus être ouverts, pas même par l’administrateur.",
+    "Sans cette clé et sans aucun de tes appareils, tes fichiers ne peuvent plus être ouverts, pas même par l’administrateur.",
   "sheet.note.how":
-    "Comment faire : installe {app}, choisis « {door} », colle le lien ou scanne le code QR, puis saisis le code.",
-  "sheet.fileName": "{app} feuille de récupération.txt",
+    "Comment faire : installe {app}, choisis « {door} » et saisis l’adresse et la clé. Si tu as encore le fichier, il suffit de l’ouvrir à cet endroit.",
+  "sheet.fileName": "{app} clé.txt",
   "folder.setup.title": "Où ranger tes fichiers ?",
   "folder.setup.body":
     "Tout ce que tu mets dans ce dossier se retrouve aussi sur tes autres appareils. Tu pourras ajouter d’autres dossiers plus tard.",
@@ -5500,6 +5616,7 @@ const fr: Dictionary = {
   "pair.folders.tooBig":
     "C’est {size} de plus que l’espace libre. Les téléchargements s’arrêtent quand le disque est plein.",
   "pair.folders.none": "Choisis au moins un dossier.",
+  "pair.folders.empty": "Ton compte n’a pas encore de dossier. Tu pourras en ajouter plus tard.",
   "pair.add.title": "Ajouter un nouvel appareil",
   "pair.add.step1": "Installe {app} sur le nouvel appareil.",
   "pair.add.step2": "Là-bas, choisis « J’utilise déjà {app} sur un autre appareil ».",
@@ -5543,43 +5660,60 @@ const fr: Dictionary = {
     "Annulé. Cet appareil est de nouveau déconnecté, aucun fichier n’a été transféré.",
   "safety.label": "Numéro de sécurité",
   "safety.group": "Groupe {index} : {digits}",
-  "recover.title": "Configurer avec ta feuille de récupération",
-  "recover.body": "Colle le lien de ta feuille ou scanne son code QR. Saisis ensuite le code.",
-  "recover.codeLabel": "Code de récupération",
+  "recover.title": "Récupérer tes fichiers",
+  "recover.addressLabel": "Adresse de ton serveur",
+  "recover.codeLabel": "Clé",
+  "recover.openFile": "Ouvrir le fichier enregistré",
+  "recover.dropHint": "Ou fais-le glisser dans cette fenêtre.",
+  "recover.filled": "L’adresse et la clé sont remplies.",
+  "recover.filledAddress": "L’adresse est remplie. Il ne manque plus que ta clé.",
+  "recover.filledKey": "La clé est remplie. Il ne manque plus que l’adresse.",
+  "recover.note":
+    "Tes anciens appareils sont alors retirés. L’ancienne clé ne vaut plus ensuite et tu en reçois une nouvelle.",
+  "recover.trust.title": "L’adresse est-elle correcte ?",
+  "recover.trust.body":
+    "Ta clé est ancienne. Avec elle, {app} ne peut pas vérifier si le serveur est le vrai. L’adresse de ton serveur est-elle bien {host} ?",
+  "recover.trust.yes": "Oui, continuer",
   "recover.cleanup.title": "Retirer les anciens appareils",
   "recover.cleanup.body":
     "Ces appareils font encore partie de ton compte. Retire tous ceux que tu n’as plus ou que tu ne reconnais pas.",
   "recover.cleanup.remove": "Retirer « {device} »",
   "recover.cleanup.device": "Appareil, ajouté le {date}",
   "recover.cleanup.note":
-    "Cet appareil rejoint ton compte seulement avec « {button} ». Ton ancien code ne vaut plus ensuite. Si tu arrêtes avant, rien ne change.",
-  "recover.cleanup.confirm": "Récupérer",
+    "Cet appareil rejoint ton compte seulement avec « {button} ». Ton ancienne clé ne vaut plus ensuite. Si tu arrêtes avant, rien ne change.",
+  "recover.cleanup.confirm": "Récupérer les fichiers",
   "recover.ended": "La récupération n’a pas abouti. Recommence-la.",
   "recover.cleanup.retry": "Réessayer",
-  "recoveryReminder.oldSheet.title": "Une nouvelle feuille de récupération est conseillée",
+  "recoveryReminder.oldSheet.title": "Une nouvelle clé est conseillée",
   "recoveryReminder.oldSheet.body":
-    "Ta feuille vient d’une ancienne version de {app}. Une nouvelle te protège mieux, car elle indique aussi à quel serveur elle appartient.",
-  "recoveryReminder.periodic.title": "Ta feuille de récupération est-elle toujours en lieu sûr ?",
+    "Ta clé vient d’une ancienne version de {app}. Une nouvelle te protège mieux, car elle indique aussi à quel serveur elle appartient.",
+  "recoveryReminder.periodic.title": "As-tu toujours ta clé ?",
   "recoveryReminder.periodic.body":
-    "Sans appareil, seule cette feuille te rend tes fichiers. Si elle est perdue ou que quelqu’un l’a vue, imprimes-en une nouvelle.",
+    "Sans appareil, seule cette clé te rend tes fichiers. Si elle est perdue ou que quelqu’un l’a vue, crée-en une nouvelle.",
   "recoveryReminder.keep": "Je l’ai toujours",
-  "recoveryReminder.print": "Réimprimer",
+  "recoveryReminder.print": "Créer une nouvelle clé",
   "recoveryReminder.kept": "Merci. Garde-la en lieu sûr.",
-  "noRecoveryCode.title": "Aucun code de récupération valide",
+  "noRecoveryCode.title": "Aucune clé valide",
   "noRecoveryCode.body":
-    "Crée un nouveau code. Sans lui, tu ne pourras plus accéder à tes fichiers si tu perds tous tes appareils.",
-  "noRecoveryCode.create": "Créer un nouveau code de récupération",
+    "Crée une nouvelle clé. Sans elle, tu ne pourras plus accéder à tes fichiers si tu perds tous tes appareils.",
+  "noRecoveryCode.create": "Créer une nouvelle clé",
   "noRecoveryCode.intro":
-    "Ton compte n’avait pas de code valide. Celui-ci est valable dès que tu le confirmes.",
+    "Ton compte n’avait pas de clé valide. Celle-ci est valable dès que tu la confirmes.",
+  "renewKey.notSaved.title": "Mets ta clé en sécurité",
+  "renewKey.notSaved.body":
+    "Ta nouvelle clé n’a pas encore été enregistrée. Crée une nouvelle clé et enregistre-la.",
+  "renewKey.serverChanged.title": "Nouvelle clé nécessaire",
+  "renewKey.serverChanged.body":
+    "Ton serveur a changé. Ta clé actuelle ne lui correspond plus. Crée une nouvelle clé.",
   "recoveryPending.title": "Finalisation de la récupération …",
   "recoveryPending.body":
     "{app} ajoute cet appareil à ton compte dès que ton serveur est joignable. Cela se fait tout seul, tu n’as rien à faire.",
-  "recoveryPending.again": "Saisir à nouveau le code",
+  "recoveryPending.again": "Saisir à nouveau la clé",
   "noRecoveryCode.confirmBody":
-    "Ton compte n’a actuellement aucun code de récupération valide. Avec celui-ci, tu retrouves tes fichiers quand il ne te reste plus aucun appareil.",
+    "Ton compte n’a actuellement aucune clé valide. Avec celle-ci, tu retrouves tes fichiers quand il ne te reste plus aucun appareil.",
   "reset.pending.title": "La récupération n’est pas encore terminée",
   "reset.pending.body":
-    "Si tu réinitialises cet appareil maintenant, sa nouvelle clé est perdue. S’il ne te reste aucun autre appareil, tu risques de ne plus jamais accéder à ton compte.",
+    "Si tu réinitialises cet appareil maintenant, la récupération commencée est perdue. S’il ne te reste aucun autre appareil, tu risques de ne plus jamais accéder à ton compte.",
   "reset.pending.question": "Abandonner la récupération et réinitialiser ?",
   "reset.pending.anyway": "Réinitialiser quand même",
   "recoveryPending.discard": "Abandonner la récupération …",
@@ -5657,10 +5791,7 @@ const fr: Dictionary = {
   "recover.restart": "Recommencer",
   "recover.cleanup.changed":
     "Les appareils de ton compte viennent de changer. Vérifie la liste à nouveau.",
-  "recover.newCode": "L’ancien code est désormais utilisé. Voici ton nouveau code.",
-  "recover.linkLabel": "Lien de la feuille",
-  "recover.linkOk": "Trouvé : {host}",
-  "recover.linkAccount": "Compte {account}",
+  "recover.newCode": "L’ancienne clé ne vaut plus. Voici la nouvelle.",
   "tray.state.upToDate": "À jour",
   "tray.state.restUpToDate": "Tout le reste est à jour",
   "tray.state.syncing.one": "Synchronisation de {count} fichier",
@@ -5935,6 +6066,7 @@ const fr: Dictionary = {
   "common.undo": "Annuler",
   "common.undone": "Annulé.",
   "common.retry": "Réessayer",
+  "common.tryAgain": "Réessayer",
   "common.save": "Enregistrer",
   "common.saved": "Enregistré : {path}",
   "common.copyReport": "Copier le rapport d’erreur",
@@ -6322,7 +6454,7 @@ const fr: Dictionary = {
     "{app} oublie alors le compte sur cet appareil. Tes fichiers restent ici.",
   "removalReported.yes": "Oui, oublier le compte ici",
   "removed.notMeBody":
-    "Alors quelqu’un a accès à l’un de tes appareils. Configure à nouveau {app} avec ta feuille de récupération et retire les appareils que tu ne reconnais pas.",
+    "Alors quelqu’un a accès à l’un de tes appareils. Configure à nouveau {app} avec ta clé. Tous les autres appareils sont alors retirés de ton compte.",
   "update.body": "{app} a besoin d’une mise à jour pour continuer à synchroniser.",
   "update.now": "Mettre à jour",
   "update.confirm.title": "Installer la version {version} maintenant ?",
@@ -6583,16 +6715,16 @@ const fr: Dictionary = {
   "devices.disconnect.body":
     "Tes fichiers restent dans les dossiers, mais ne sont plus synchronisés. Tu pourras associer à nouveau cet appareil plus tard.",
   "devices.lastOne":
-    "C’est ton seul appareil. Sans appareil, seul ton code de récupération te permet d’accéder à tes fichiers.",
+    "C’est ton seul appareil. Sans appareil, seule ta clé te permet d’accéder à tes fichiers.",
   "devices.lastOne.confirm": "Déconnecter quand même",
-  "devices.recovery": "Code de récupération",
-  "devices.recovery.created": "créé le {date}",
-  "devices.recovery.renew": "Créer un nouveau code",
+  "devices.recovery": "Ta clé",
+  "devices.recovery.created": "créée le {date}",
+  "devices.recovery.renew": "Créer une nouvelle clé",
   "devices.recovery.renewBody":
-    "Le nouveau code remplace l’ancien. L’ancien ne fonctionne plus. Jette l’ancienne feuille.",
-  "devices.recovery.renewed": "Le nouveau code est actif. L’ancien ne fonctionne plus.",
-  "devices.recovery.renewConfirm": "Utiliser le nouveau code de récupération ?",
-  "devices.recovery.renewYes": "Utiliser le nouveau code",
+    "La nouvelle clé remplace l’ancienne. L’ancienne ne fonctionne plus. Jette-la.",
+  "devices.recovery.renewed": "La nouvelle clé est active. L’ancienne ne fonctionne plus.",
+  "devices.recovery.renewConfirm": "Utiliser la nouvelle clé ?",
+  "devices.recovery.renewYes": "Utiliser la nouvelle clé",
   "settings.title": "Paramètres",
   "settings.autostart": "Démarrer à l’ouverture de session",
   "settings.autostartHelp": "Garde tes dossiers à jour sans que tu aies à y penser.",
@@ -6698,8 +6830,9 @@ const fr: Dictionary = {
   "error.invite.notALink":
     "Ce n’est pas un lien d’invitation. Il commence par https:// et contient un #.",
   "error.invite.used":
-    "Cette invitation a déjà été utilisée. Demandes-en une nouvelle à l’administrateur.",
-  "error.invite.expired": "Cette invitation a expiré. Demandes-en une nouvelle à l’administrateur.",
+    "Cette invitation a déjà été utilisée. Demandes-en une nouvelle à l’administrateur. Sur ton propre serveur, elle se trouve dans le fichier invite-link.txt.",
+  "error.invite.expired":
+    "Cette invitation a expiré. Demandes-en une nouvelle à l’administrateur. Sur ton propre serveur, elle se trouve dans le fichier invite-link.txt.",
   "error.invite.unreachable":
     "Le serveur du lien ne répond pas. Vérifie ta connexion internet ou demande à l’administrateur.",
   "error.insecure":
@@ -6708,7 +6841,9 @@ const fr: Dictionary = {
     "Ce n’est pas un lien d’association. Copie-le sur l’autre appareil sous Appareils, puis Ajouter un appareil.",
   "error.link.damaged": "Le lien est incomplet. Copie-le de nouveau en entier.",
   "error.recover.notALink":
-    "Ce n’est pas le lien de ta feuille. Il commence par hangar-drive://recover#.",
+    "Ce n’est pas le lien du fichier de ta clé. Il commence par hangar-drive://recover#.",
+  "error.recover.noKey":
+    "Ce fichier ne contient pas de clé. Ouvre le fichier que tu as enregistré avec ta clé.",
   "error.pair.expired":
     "Ce code a expiré ou a déjà été utilisé. Crées-en un nouveau sur l’autre appareil.",
   "error.pair.typo": "Le code contient une faute de frappe. Compare-le caractère par caractère.",
@@ -6718,18 +6853,25 @@ const fr: Dictionary = {
     "Ce code appartient à un autre compte. Utilise un code de l’un de tes propres appareils.",
   "error.server.unreachable":
     "Le serveur ne répond pas. Vérifie ta connexion internet ou demande à l’administrateur.",
-  "error.recovery.typo":
-    "Le code contient une faute de frappe. Compare-le groupe par groupe avec ta feuille.",
+  "error.recovery.typo": "La clé contient une faute de frappe. Compare-la groupe par groupe.",
   "error.recovery.unknown":
-    "Ce code n’appartient à aucun compte sur ce serveur. Vérifie l’adresse du serveur sur ta feuille.",
-  "error.recovery.used": "Ce code a été remplacé. Utilise la feuille la plus récente.",
-  "error.recovery.otherApp": "C’est un code pour Hangar. Ici, il faut le code pour {app}.",
+    "Aucun compte ne correspond à cette clé sur ce serveur. Vérifie l’adresse et la clé.",
+  "error.recovery.used": "Cette clé a été remplacée par une plus récente. Utilise la plus récente.",
+  "error.recovery.otherApp": "C’est une clé pour Hangar. Ici, il faut la clé pour {app}.",
   "error.recovery.wrongSheet":
-    "Ce lien ne correspond pas à ton code. Utilise le lien ou le code QR de la même feuille que le code. Si quelqu’un t’a envoyé ce lien, ne l’utilise pas.",
+    "Le fichier ou le lien ne correspond pas à ta clé. Prends les deux dans le même fichier. Si quelqu’un t’a envoyé le fichier ou le lien, ne les utilise pas.",
+  "error.recovery.wrongServer":
+    "Cette clé ne correspond pas à cette adresse. Vérifie l’adresse. Si ton serveur a déménagé, demande à l’administrateur.",
+  "error.recovery.badAddress":
+    "Ce n’est pas une adresse de serveur. Elle ressemble par exemple à ceci : drive.example.com",
+  "error.recovery.serverTooOld":
+    "Ce serveur doit d’abord être mis à jour. Demande à l’administrateur ou ouvre ton fichier enregistré.",
+  "error.recovery.needsFile":
+    "Pour ce serveur, la clé seule ne suffit pas. Ouvre le fichier que tu as enregistré avec ta clé.",
   "error.recovery.savedInSync":
-    "N’enregistre pas le code dans un dossier synchronisé, sinon il se trouve à côté des fichiers qu’il ouvre. Choisis un autre endroit.",
+    "N’enregistre pas la clé dans un dossier synchronisé, sinon elle se trouve à côté des fichiers qu’elle ouvre. Choisis un autre endroit.",
   "error.recovery.savedInCloud":
-    "Ce dossier est synchronisé avec un cloud. Enregistre plutôt la feuille à un endroit qui reste sur cet appareil, par exemple dans « Téléchargements » ou sur une clé USB.",
+    "Ce dossier est synchronisé avec un cloud. Enregistre plutôt la clé à un endroit qui reste sur cet appareil, par exemple dans « Téléchargements » ou sur un support USB.",
   "error.folder.network":
     "Les lecteurs réseau ne fonctionnent pas. Choisis un dossier sur cet ordinateur.",
   "error.folder.root": "Un lecteur entier ne fonctionne pas. Choisis un dossier dessus.",
@@ -6750,6 +6892,7 @@ const fr: Dictionary = {
     "Cette version de {app} ne sait pas encore le faire. Installe les mises à jour dès qu’elles sont proposées.",
   "error.unexpected":
     "Une erreur s’est produite. Tes fichiers ne sont pas concernés. Réessaie. Si cela se reproduit, enregistre un rapport d’erreur sous Paramètres.",
+  "error.unexpectedSetup": "Une erreur s’est produite. Réessaie.",
 };
 
 const it: Dictionary = {
@@ -6760,7 +6903,7 @@ const it: Dictionary = {
     "I tuoi file su tutti i tuoi dispositivi, sul tuo server. Solo i tuoi dispositivi possono leggerli.",
   "welcome.invite": "Inizia con un link di invito",
   "welcome.pair": "Uso già {app} su un altro dispositivo",
-  "welcome.recover": "Non hai più nessun dispositivo? Usa il foglio di recupero",
+  "welcome.recover": "Mi resta solo la mia chiave",
   "setup.step": "Passo {step} di {total}",
   "setup.back": "Indietro",
   "setup.next": "Continua",
@@ -6771,16 +6914,17 @@ const it: Dictionary = {
   "setup.connect.paste": "Incolla",
   "setup.connect.scan": "Scansiona con la fotocamera",
   "setup.connect.checking": "Controllo l’invito …",
+  "setup.working": "Un momento …",
   "setup.connect.ok": "Collegato a {host}",
   "setup.connect.pinnedTitle": "Un server configurato privatamente",
   "setup.connect.pinned":
     "Questo server non si identifica tramite un ente pubblico. {app} si fida perché il link indica come riconoscerlo. Accetta il link solo se arriva direttamente dal gestore del tuo server.",
   "link.isInvite": "Questo è un link di invito. Serve a creare un nuovo account.",
   "link.isPair": "Questo è un link di abbinamento di uno dei tuoi dispositivi.",
-  "link.isRecover": "Questo è il link del tuo foglio di recupero.",
+  "link.isRecover": "Questo è il link del file della tua chiave.",
   "link.toInvite": "Crea un nuovo account",
   "link.toPair": "Abbina invece",
-  "link.toRecover": "Configura con il foglio",
+  "link.toRecover": "Recupera i tuoi file",
   "link.needPair": "Qui serve un link di abbinamento.",
   "link.notNeeded.title": "Questo dispositivo è già configurato",
   "link.notNeeded.body": "Qui il link non ti serve. Aprilo sul dispositivo che vuoi configurare.",
@@ -6811,27 +6955,27 @@ const it: Dictionary = {
   "name.blank": "Il nome è vuoto. Scrivi un nome con caratteri visibili.",
   "name.edgeWhitespace": "Il nome non può iniziare o finire con uno spazio.",
   "setup.pasteNoLink": "Negli appunti non c’è un link di {app}.",
-  "recovery.title": "Il tuo codice di recupero",
+  "recovery.title": "La tua chiave",
   "recovery.body":
-    "Se perdi tutti i tuoi dispositivi, questo codice ti restituisce i tuoi file. Non c’è altro modo, nemmeno tramite il gestore.",
+    "Se perdi tutti i tuoi dispositivi, solo questa chiave ti restituisce i tuoi file.",
   "recovery.print": "Stampa",
-  "recovery.save": "Salva come file",
+  "recovery.save": "Salva la chiave",
   "recovery.saveElsewhere": "Scegli un altro posto",
   "recovery.copy": "Copia",
-  "recovery.copied": "Copiato. Verrà rimosso dagli appunti dopo 1 minuto.",
+  "recovery.copied": "Copiata. Verrà rimossa dagli appunti dopo 1 minuto.",
+  "recovery.otherWays": "Altri modi",
+  "recovery.printed": "L’ho stampata",
   "recovery.saved": "Salvato: {path}",
-  "recovery.keepSafe": "Custodiscilo come una chiave di casa: chi lo ha può leggere i tuoi file.",
-  "recovery.confirmSaved": "L’ho salvato",
+  "recovery.keepSafe": "Custodiscila come la chiave di casa: chi ce l’ha può leggere i tuoi file.",
   "recovery.check.title": "Breve controllo",
-  "recovery.check.body": "Scrivi il gruppo {group} del tuo codice.",
+  "recovery.check.body": "Scrivi il gruppo {group} della tua chiave.",
   "recovery.check.label": "Gruppo {group}",
   "recovery.check.confirm": "Conferma",
-  "recovery.check.wrong": "Non corrisponde. Controlla di nuovo il foglio o il file.",
-  "recovery.check.showAgain": "Mostra di nuovo il codice",
+  "recovery.check.wrong": "Non corrisponde. Controlla di nuovo la tua chiave.",
+  "recovery.check.showAgain": "Mostra di nuovo la chiave",
   "recovery.groupLabel": "Gruppo {index}: {chars}",
-  "recovery.codeLabel": "Codice di recupero, 8 gruppi",
-  "sheet.more": "Cos’altro c’è sul foglio",
-  "sheet.title": "{app}: foglio di recupero",
+  "recovery.codeLabel": "Chiave, 8 gruppi",
+  "sheet.title": "{app}: la tua chiave",
   "sheet.serverId": "ID del server",
   "sheet.accountId": "ID dell’account",
   "sheet.anchor": "Valore di controllo dell’account",
@@ -6839,14 +6983,15 @@ const it: Dictionary = {
   "sheet.link": "Link da incollare",
   "sheet.date": "Creato il",
   "sheet.device": "Dispositivo",
-  "sheet.note.what": "Con questo codice recuperi i tuoi file se perdi tutti i tuoi dispositivi.",
+  "sheet.note.what":
+    "Con l’indirizzo e la chiave recuperi i tuoi file se perdi tutti i tuoi dispositivi.",
   "sheet.note.access":
-    "Chi ha il codice può leggere tutti i tuoi file insieme al tuo server. Custodisci questo foglio come una chiave di casa.",
+    "Chi ha la chiave può leggere tutti i tuoi file. Custodiscila come la chiave di casa.",
   "sheet.note.gone":
-    "Senza questo codice e senza nessuno dei tuoi dispositivi, i tuoi file non si possono più aprire, nemmeno tramite il gestore.",
+    "Senza questa chiave e senza nessuno dei tuoi dispositivi, i tuoi file non si possono più aprire, nemmeno tramite il gestore.",
   "sheet.note.how":
-    "Come fare: installa {app}, scegli «{door}», incolla il link o scansiona il codice QR, poi digita il codice.",
-  "sheet.fileName": "{app} foglio di recupero.txt",
+    "Come fare: installa {app}, scegli «{door}» e inserisci l’indirizzo e la chiave. Se hai ancora il file, ti basta aprirlo lì.",
+  "sheet.fileName": "{app} chiave.txt",
   "folder.setup.title": "Dove vuoi tenere i tuoi file?",
   "folder.setup.body":
     "Tutto ciò che metti in questa cartella si trova anche sugli altri tuoi dispositivi. Puoi aggiungere altre cartelle in seguito.",
@@ -6894,6 +7039,7 @@ const it: Dictionary = {
   "pair.folders.tooBig":
     "Sono {size} in più dello spazio libero. I download si fermano quando il disco è pieno.",
   "pair.folders.none": "Scegli almeno una cartella.",
+  "pair.folders.empty": "Il tuo account non ha ancora cartelle. Puoi aggiungerne più tardi.",
   "pair.add.title": "Aggiungi un nuovo dispositivo",
   "pair.add.step1": "Installa {app} sul nuovo dispositivo.",
   "pair.add.step2": "Lì scegli «Uso già {app} su un altro dispositivo».",
@@ -6937,44 +7083,60 @@ const it: Dictionary = {
   "safety.label": "Numero di sicurezza",
   "safety.group": "Gruppo {index}: {digits}",
 
-  "recover.title": "Configura con il foglio di recupero",
-  "recover.body":
-    "Incolla il link del tuo foglio o scansiona il suo codice QR. Poi digita il codice.",
-  "recover.codeLabel": "Codice di recupero",
+  "recover.title": "Recupera i tuoi file",
+  "recover.addressLabel": "Indirizzo del tuo server",
+  "recover.codeLabel": "Chiave",
+  "recover.openFile": "Apri il file salvato",
+  "recover.dropHint": "Oppure trascinalo in questa finestra.",
+  "recover.filled": "Indirizzo e chiave sono inseriti.",
+  "recover.filledAddress": "L’indirizzo è inserito. Ora manca solo la tua chiave.",
+  "recover.filledKey": "La chiave è inserita. Ora manca solo l’indirizzo.",
+  "recover.note":
+    "Così i tuoi vecchi dispositivi vengono rimossi. Dopo, la vecchia chiave non vale più e ne ricevi una nuova.",
+  "recover.trust.title": "L’indirizzo è giusto?",
+  "recover.trust.body":
+    "La tua chiave è di un tipo più vecchio. Con questa {app} non può verificare se il server è quello vero. È {host} l’indirizzo del tuo server?",
+  "recover.trust.yes": "Sì, continua",
   "recover.cleanup.title": "Rimuovi i vecchi dispositivi",
   "recover.cleanup.body":
     "Questi dispositivi appartengono ancora al tuo account. Rimuovi tutti quelli che non hai più o che non riconosci.",
   "recover.cleanup.remove": "Rimuovi «{device}»",
   "recover.cleanup.device": "Dispositivo, aggiunto il {date}",
   "recover.cleanup.note":
-    "Questo dispositivo entra nel tuo account solo con «{button}». Dopo, il vecchio codice non vale più. Se ti fermi prima, non cambia nulla.",
-  "recover.cleanup.confirm": "Ripristina",
+    "Questo dispositivo entra nel tuo account solo con «{button}». Dopo, la vecchia chiave non vale più. Se ti fermi prima, non cambia nulla.",
+  "recover.cleanup.confirm": "Recupera i file",
   "recover.ended": "Il ripristino non è stato completato. Ricomincialo.",
   "recover.cleanup.retry": "Riprova",
-  "recoveryReminder.oldSheet.title": "Ti consigliamo un nuovo foglio di recupero",
+  "recoveryReminder.oldSheet.title": "Ti consigliamo una nuova chiave",
   "recoveryReminder.oldSheet.body":
-    "Il tuo foglio è di una versione precedente di {app}. Uno nuovo ti protegge meglio, perché indica anche a quale server appartiene.",
-  "recoveryReminder.periodic.title": "Il tuo foglio di recupero è ancora al sicuro?",
+    "La tua chiave è di una versione precedente di {app}. Una nuova ti protegge meglio, perché indica anche a quale server appartiene.",
+  "recoveryReminder.periodic.title": "Hai ancora la tua chiave?",
   "recoveryReminder.periodic.body":
-    "Senza un dispositivo, solo questo foglio riporta indietro i tuoi file. Se l’hai perso o qualcuno l’ha visto, stampane uno nuovo.",
+    "Senza un dispositivo, solo questa chiave riporta indietro i tuoi file. Se l’hai persa o qualcuno l’ha vista, creane una nuova.",
   "recoveryReminder.keep": "Ce l’ho ancora",
-  "recoveryReminder.print": "Ristampa",
-  "recoveryReminder.kept": "Grazie. Continua a conservarlo al sicuro.",
-  "noRecoveryCode.title": "Nessun codice di recupero valido",
+  "recoveryReminder.print": "Creane una nuova",
+  "recoveryReminder.kept": "Grazie. Continua a conservarla al sicuro.",
+  "noRecoveryCode.title": "Nessuna chiave valida",
   "noRecoveryCode.body":
-    "Creane uno nuovo. Senza, non potrai più accedere ai tuoi file se perdi tutti i tuoi dispositivi.",
-  "noRecoveryCode.create": "Crea un nuovo codice di recupero",
+    "Creane una nuova. Senza, non potrai più accedere ai tuoi file se perdi tutti i tuoi dispositivi.",
+  "noRecoveryCode.create": "Crea una nuova chiave",
   "noRecoveryCode.intro":
-    "Il tuo account non aveva un codice valido. Questo vale non appena lo confermi.",
+    "Il tuo account non aveva una chiave valida. Questa vale non appena la confermi.",
+  "renewKey.notSaved.title": "Metti al sicuro la tua chiave",
+  "renewKey.notSaved.body":
+    "La tua nuova chiave non è ancora stata salvata. Creane una nuova e salvala.",
+  "renewKey.serverChanged.title": "Serve una nuova chiave",
+  "renewKey.serverChanged.body":
+    "Il tuo server è cambiato. La tua chiave attuale non gli corrisponde più. Creane una nuova.",
   "recoveryPending.title": "Completamento del recupero …",
   "recoveryPending.body":
     "{app} aggiunge questo dispositivo al tuo account non appena il tuo server è raggiungibile. Avviene da solo, non devi fare nulla.",
-  "recoveryPending.again": "Inserisci di nuovo il codice",
+  "recoveryPending.again": "Inserisci di nuovo la chiave",
   "noRecoveryCode.confirmBody":
-    "Il tuo account al momento non ha un codice di recupero valido. Con questo potrai di nuovo accedere ai tuoi file quando non ti resta nessun dispositivo.",
+    "Il tuo account al momento non ha una chiave valida. Con questa potrai di nuovo accedere ai tuoi file quando non ti resta nessun dispositivo.",
   "reset.pending.title": "Il recupero non è ancora completato",
   "reset.pending.body":
-    "Se reimposti ora questo dispositivo, la sua nuova chiave va persa. Se non hai altri dispositivi, potresti non riuscire mai più ad accedere al tuo account.",
+    "Se reimposti ora questo dispositivo, il recupero che hai iniziato va perso. Se non hai altri dispositivi, potresti non riuscire mai più ad accedere al tuo account.",
   "reset.pending.question": "Annullare il recupero e reimpostare?",
   "reset.pending.anyway": "Reimposta comunque",
   "recoveryPending.discard": "Annulla il recupero …",
@@ -7051,10 +7213,7 @@ const it: Dictionary = {
   "recover.restart": "Ricomincia",
   "recover.cleanup.changed":
     "I dispositivi del tuo account sono appena cambiati. Controlla di nuovo l’elenco.",
-  "recover.newCode": "Il vecchio codice ora non vale più. Ecco quello nuovo.",
-  "recover.linkLabel": "Link del foglio",
-  "recover.linkOk": "Trovato: {host}",
-  "recover.linkAccount": "Account {account}",
+  "recover.newCode": "La vecchia chiave non vale più. Ecco quella nuova.",
 
   "tray.state.upToDate": "Tutto aggiornato",
   "tray.state.restUpToDate": "Tutto il resto è aggiornato",
@@ -7330,6 +7489,7 @@ const it: Dictionary = {
   "common.undo": "Annulla",
   "common.undone": "Annullato.",
   "common.retry": "Riprova ora",
+  "common.tryAgain": "Riprova",
   "common.save": "Salva",
   "common.saved": "Salvato: {path}",
   "common.copyReport": "Copia il rapporto errori",
@@ -7716,7 +7876,7 @@ const it: Dictionary = {
     "Allora {app} dimentica l’account su questo dispositivo. I tuoi file restano qui.",
   "removalReported.yes": "Sì, dimentica l’account qui",
   "removed.notMeBody":
-    "Allora qualcuno ha accesso a uno dei tuoi dispositivi. Configura di nuovo {app} con il foglio di recupero e rimuovi i dispositivi che non riconosci.",
+    "Allora qualcuno ha accesso a uno dei tuoi dispositivi. Configura di nuovo {app} con la tua chiave. Così tutti gli altri dispositivi vengono rimossi dal tuo account.",
   "update.body": "{app} ha bisogno di un aggiornamento per continuare a sincronizzare.",
   "update.now": "Aggiorna ora",
   "update.confirm.title": "Installare ora la versione {version}?",
@@ -7981,16 +8141,16 @@ const it: Dictionary = {
   "devices.disconnect.body":
     "I tuoi file restano nelle cartelle ma non vengono più sincronizzati. Puoi abbinare di nuovo questo dispositivo in seguito.",
   "devices.lastOne":
-    "Questo è il tuo unico dispositivo. Senza un dispositivo, solo il codice di recupero ti porta ai tuoi file.",
+    "Questo è il tuo unico dispositivo. Senza un dispositivo, solo la tua chiave ti porta ai tuoi file.",
   "devices.lastOne.confirm": "Scollega comunque",
-  "devices.recovery": "Codice di recupero",
-  "devices.recovery.created": "creato il {date}",
-  "devices.recovery.renew": "Crea nuovo",
+  "devices.recovery": "La tua chiave",
+  "devices.recovery.created": "creata il {date}",
+  "devices.recovery.renew": "Crea nuova",
   "devices.recovery.renewBody":
-    "Il nuovo codice sostituisce quello vecchio. Quello vecchio smette di funzionare. Butta via il vecchio foglio.",
-  "devices.recovery.renewed": "Il nuovo codice è attivo. Quello vecchio non funziona più.",
-  "devices.recovery.renewConfirm": "Usare il nuovo codice di recupero?",
-  "devices.recovery.renewYes": "Usa il nuovo codice",
+    "La nuova chiave sostituisce quella vecchia. Quella vecchia smette di funzionare. Buttala via.",
+  "devices.recovery.renewed": "La nuova chiave è attiva. Quella vecchia non funziona più.",
+  "devices.recovery.renewConfirm": "Usare la nuova chiave?",
+  "devices.recovery.renewYes": "Usa la nuova chiave",
 
   "settings.title": "Impostazioni",
   "settings.autostart": "Avvia all’accesso",
@@ -8097,8 +8257,10 @@ const it: Dictionary = {
   "keys.space": "Spazio",
 
   "error.invite.notALink": "Questo non è un link di invito. Inizia con https:// e contiene un #.",
-  "error.invite.used": "Questo invito è già stato usato. Chiedine uno nuovo al gestore.",
-  "error.invite.expired": "Questo invito è scaduto. Chiedine uno nuovo al gestore.",
+  "error.invite.used":
+    "Questo invito è già stato usato. Chiedine uno nuovo al gestore. Sul tuo server si trova nel file invite-link.txt.",
+  "error.invite.expired":
+    "Questo invito è scaduto. Chiedine uno nuovo al gestore. Sul tuo server si trova nel file invite-link.txt.",
   "error.invite.unreachable":
     "Il server nel link non risponde. Controlla la connessione a internet o chiedi al gestore.",
   "error.insecure":
@@ -8107,7 +8269,9 @@ const it: Dictionary = {
     "Questo non è un link di abbinamento. Copialo sull’altro dispositivo in Dispositivi, poi Aggiungi dispositivo.",
   "error.link.damaged": "Il link è incompleto. Copialo di nuovo per intero.",
   "error.recover.notALink":
-    "Questo non è il link del tuo foglio. Inizia con hangar-drive://recover#.",
+    "Questo non è il link del file della tua chiave. Inizia con hangar-drive://recover#.",
+  "error.recover.noKey":
+    "In questo file non c’è nessuna chiave. Apri il file che hai salvato con la tua chiave.",
   "error.pair.expired":
     "Questo codice è scaduto o è già stato usato. Creane uno nuovo sull’altro dispositivo.",
   "error.pair.typo": "C’è un errore di battitura nel codice. Confrontalo carattere per carattere.",
@@ -8117,18 +8281,26 @@ const it: Dictionary = {
     "Questo codice appartiene a un altro account. Usa un codice da uno dei tuoi dispositivi.",
   "error.server.unreachable":
     "Il server non risponde. Controlla la connessione a internet o chiedi al gestore.",
-  "error.recovery.typo":
-    "C’è un errore di battitura nel codice. Confrontalo gruppo per gruppo con il tuo foglio.",
+  "error.recovery.typo": "C’è un errore di battitura nella chiave. Confrontala gruppo per gruppo.",
   "error.recovery.unknown":
-    "Questo codice non appartiene a nessun account su questo server. Controlla l’indirizzo del server sul tuo foglio.",
-  "error.recovery.used": "Questo codice è stato sostituito. Usa il foglio più recente.",
-  "error.recovery.otherApp": "Questo è un codice per Hangar. Qui serve il codice per {app}.",
+    "Su questo server non c’è nessun account per questa chiave. Controlla l’indirizzo e la chiave.",
+  "error.recovery.used":
+    "Questa chiave è stata sostituita da una più recente. Usa quella più recente.",
+  "error.recovery.otherApp": "Questa è una chiave per Hangar. Qui serve la chiave per {app}.",
   "error.recovery.wrongSheet":
-    "Questo link non corrisponde al tuo codice. Usa il link o il codice QR dello stesso foglio del codice. Se qualcuno ti ha inviato questo link, non usarlo.",
+    "Il file o il link non corrisponde alla tua chiave. Prendi entrambi dallo stesso file. Se qualcuno ti ha inviato il file o il link, non usarli.",
+  "error.recovery.wrongServer":
+    "Questa chiave non corrisponde a questo indirizzo. Controlla l’indirizzo. Se il tuo server è stato spostato, chiedi al gestore.",
+  "error.recovery.badAddress":
+    "Questo non è l’indirizzo di un server. È fatto per esempio così: drive.example.com",
+  "error.recovery.serverTooOld":
+    "Questo server deve prima essere aggiornato. Chiedi al gestore o apri il tuo file salvato.",
+  "error.recovery.needsFile":
+    "Per questo server la sola chiave non basta. Apri il file che hai salvato con la tua chiave.",
   "error.recovery.savedInSync":
-    "Non salvare il codice in una cartella sincronizzata, altrimenti sta accanto ai file che apre. Scegli un altro posto.",
+    "Non salvare la chiave in una cartella sincronizzata, altrimenti sta accanto ai file che apre. Scegli un altro posto.",
   "error.recovery.savedInCloud":
-    "Questa cartella è sincronizzata con un cloud. Meglio salvare il foglio in un posto che resta solo su questo dispositivo, per esempio in «Download» o su una chiavetta USB.",
+    "Questa cartella è sincronizzata con un cloud. Meglio salvare la chiave in un posto che resta solo su questo dispositivo, per esempio in «Download» o su una penna USB.",
   "error.folder.network":
     "Le unità di rete non funzionano. Scegli una cartella su questo computer.",
   "error.folder.root": "Un’unità intera non funziona. Scegli una cartella al suo interno.",
@@ -8148,6 +8320,7 @@ const it: Dictionary = {
     "Questa versione di {app} non può ancora farlo. Installa gli aggiornamenti quando vengono proposti.",
   "error.unexpected":
     "Qualcosa è andato storto. I tuoi file non sono coinvolti. Riprova. Se succede ancora, salva un rapporto errori in Impostazioni.",
+  "error.unexpectedSetup": "Qualcosa è andato storto. Riprova.",
 };
 
 const ja: Dictionary = {
@@ -8158,7 +8331,7 @@ const ja: Dictionary = {
     "ファイルをすべてのデバイスで、自分のサーバーに。読めるのは自分のデバイスだけです。",
   "welcome.invite": "招待リンクで始める",
   "welcome.pair": "別のデバイスで {app} をすでに使っている",
-  "welcome.recover": "デバイスが残っていない場合は復元シートを使う",
+  "welcome.recover": "手元にキーだけが残っている場合",
   "setup.step": "ステップ {step}/{total}",
   "setup.back": "戻る",
   "setup.next": "次へ",
@@ -8169,16 +8342,17 @@ const ja: Dictionary = {
   "setup.connect.paste": "貼り付け",
   "setup.connect.scan": "カメラで読み取る",
   "setup.connect.checking": "招待を確認しています…",
+  "setup.working": "少々お待ちください…",
   "setup.connect.ok": "{host} に接続しました",
   "setup.connect.pinnedTitle": "個人で設定されたサーバー",
   "setup.connect.pinned":
     "このサーバーは公的な機関による身元確認を受けていません。リンクに見分け方が指定されているため、{app} はこのサーバーを信頼します。サーバーの管理者から直接受け取ったリンクだけを使ってください。",
   "link.isInvite": "これは招待リンクです。新しいアカウントを作成するためのものです。",
   "link.isPair": "これは別のデバイスからのペアリングリンクです。",
-  "link.isRecover": "これは復元シートのリンクです。",
+  "link.isRecover": "これはキーファイルのリンクです。",
   "link.toInvite": "新しいアカウントを作成",
   "link.toPair": "ペアリングに切り替える",
-  "link.toRecover": "シートで設定",
+  "link.toRecover": "ファイルを取り戻す",
   "link.needPair": "ここにはペアリングリンクを入力してください。",
   "link.notNeeded.title": "このデバイスは設定済みです",
   "link.notNeeded.body":
@@ -8210,27 +8384,26 @@ const ja: Dictionary = {
   "name.blank": "名前が空です。表示される文字で名前を入力してください。",
   "name.edgeWhitespace": "名前の先頭と末尾にスペースは使えません。",
   "setup.pasteNoLink": "クリップボードに {app} のリンクがありません。",
-  "recovery.title": "復元コード",
-  "recovery.body":
-    "すべてのデバイスを失っても、このコードがあればファイルを取り戻せます。ほかに方法はなく、管理者にもできません。",
+  "recovery.title": "あなたのキー",
+  "recovery.body": "すべてのデバイスを失ったとき、ファイルを取り戻せるのはこのキーだけです。",
   "recovery.print": "印刷",
-  "recovery.save": "ファイルに保存",
+  "recovery.save": "キーを保存",
   "recovery.saveElsewhere": "別の場所を選ぶ",
   "recovery.copy": "コピー",
   "recovery.copied": "コピーしました。1分後にクリップボードから消去されます。",
+  "recovery.otherWays": "その他の方法",
+  "recovery.printed": "印刷しました",
   "recovery.saved": "保存しました：{path}",
   "recovery.keepSafe": "家の鍵と同じように保管してください。持っている人はファイルを読めます。",
-  "recovery.confirmSaved": "保存しました",
   "recovery.check.title": "確認",
-  "recovery.check.body": "コードのグループ {group} を入力してください。",
+  "recovery.check.body": "キーのグループ {group} を入力してください。",
   "recovery.check.label": "グループ {group}",
   "recovery.check.confirm": "確認",
-  "recovery.check.wrong": "一致しません。シートまたはファイルをもう一度確認してください。",
-  "recovery.check.showAgain": "コードをもう一度表示",
+  "recovery.check.wrong": "一致しません。キーをもう一度確認してください。",
+  "recovery.check.showAgain": "キーをもう一度表示",
   "recovery.groupLabel": "グループ {index}：{chars}",
-  "recovery.codeLabel": "復元コード（8グループ）",
-  "sheet.more": "シートに記載されるそのほかの内容",
-  "sheet.title": "{app}：復元シート",
+  "recovery.codeLabel": "キー（8グループ）",
+  "sheet.title": "{app}：あなたのキー",
   "sheet.serverId": "サーバー ID",
   "sheet.accountId": "アカウント ID",
   "sheet.anchor": "アカウントの確認値",
@@ -8238,14 +8411,14 @@ const ja: Dictionary = {
   "sheet.link": "貼り付け用のリンク",
   "sheet.date": "作成日",
   "sheet.device": "デバイス",
-  "sheet.note.what": "すべてのデバイスを失ったときは、このコードでファイルを取り戻せます。",
+  "sheet.note.what": "すべてのデバイスを失ったときは、アドレスとキーでファイルを取り戻せます。",
   "sheet.note.access":
-    "このコードとサーバーのデータがあれば、すべてのファイルを読むことができます。このシートは家の鍵と同じように保管してください。",
+    "このキーを持っている人は、すべてのファイルを読むことができます。家の鍵と同じように保管してください。",
   "sheet.note.gone":
-    "このコードもデバイスもない場合、ファイルは二度と開けません。管理者にも開けません。",
+    "このキーもデバイスもない場合、ファイルは二度と開けません。管理者にも開けません。",
   "sheet.note.how":
-    "手順：{app} をインストールし、「{door}」を選び、リンクを貼り付けるか QR コードを読み取って、コードを入力します。",
-  "sheet.fileName": "{app} 復元シート.txt",
+    "手順：{app} をインストールし、「{door}」を選び、アドレスとキーを入力します。ファイルが残っている場合は、そこでファイルを開くだけです。",
+  "sheet.fileName": "{app} キー.txt",
   "folder.setup.title": "ファイルをどこに置きますか？",
   "folder.setup.body":
     "このフォルダーに入れたものは、ほかのデバイスにも入ります。フォルダーはあとで追加できます。",
@@ -8286,6 +8459,7 @@ const ja: Dictionary = {
   "pair.folders.tooBig":
     "空き容量より {size} 多くなります。ディスクがいっぱいになるとダウンロードは止まります。",
   "pair.folders.none": "フォルダーを1つ以上選んでください。",
+  "pair.folders.empty": "アカウントにはまだフォルダーがありません。あとで追加できます。",
   "pair.add.title": "新しいデバイスを追加",
   "pair.add.step1": "新しいデバイスに {app} をインストールします。",
   "pair.add.step2": "そこで「別のデバイスで {app} をすでに使っている」を選びます。",
@@ -8329,44 +8503,60 @@ const ja: Dictionary = {
   "safety.label": "安全番号",
   "safety.group": "グループ {index}：{digits}",
 
-  "recover.title": "復元シートで設定",
-  "recover.body":
-    "シートのリンクを貼り付けるか、シートの QR コードを読み取ってください。そのあとコードを入力します。",
-  "recover.codeLabel": "復元コード",
+  "recover.title": "ファイルを取り戻す",
+  "recover.addressLabel": "サーバーのアドレス",
+  "recover.codeLabel": "キー",
+  "recover.openFile": "保存したファイルを開く",
+  "recover.dropHint": "このウィンドウにドラッグすることもできます。",
+  "recover.filled": "アドレスとキーを入力しました。",
+  "recover.filledAddress": "アドレスを入力しました。あとはキーだけです。",
+  "recover.filledKey": "キーを入力しました。あとはアドレスだけです。",
+  "recover.note":
+    "この操作で古いデバイスは削除されます。その後、古いキーは使えなくなり、新しいキーが発行されます。",
+  "recover.trust.title": "アドレスは正しいですか？",
+  "recover.trust.body":
+    "このキーは以前の形式のため、{app} はサーバーが本物かどうかを確認できません。{host} はお使いのサーバーのアドレスですか？",
+  "recover.trust.yes": "はい、続ける",
   "recover.cleanup.title": "古いデバイスを削除",
   "recover.cleanup.body":
     "これらのデバイスはまだアカウントに登録されています。手元にないもの、心当たりのないものはすべて削除してください。",
   "recover.cleanup.remove": "「{device}」を削除",
   "recover.cleanup.device": "{date}に追加されたデバイス",
   "recover.cleanup.note":
-    "「{button}」を押すまで、このデバイスはアカウントに追加されません。押すと古いコードは使えなくなります。その前にやめれば何も変わりません。",
-  "recover.cleanup.confirm": "復元する",
+    "「{button}」を押すまで、このデバイスはアカウントに追加されません。押すと古いキーは使えなくなります。その前にやめれば何も変わりません。",
+  "recover.cleanup.confirm": "ファイルを取り戻す",
   "recover.ended": "復元は完了しませんでした。もう一度始めてください。",
   "recover.cleanup.retry": "再試行",
-  "recoveryReminder.oldSheet.title": "新しい復元シートをおすすめします",
+  "recoveryReminder.oldSheet.title": "新しいキーをおすすめします",
   "recoveryReminder.oldSheet.body":
-    "このシートは以前のバージョンの {app} で作成されました。新しいシートには所属するサーバーも記録されるため、より安全です。",
-  "recoveryReminder.periodic.title": "復元シートは安全に保管されていますか？",
+    "このキーは以前のバージョンの {app} で作成されました。新しいキーには所属するサーバーも記録されるため、より安全です。",
+  "recoveryReminder.periodic.title": "キーはまだ手元にありますか？",
   "recoveryReminder.periodic.body":
-    "デバイスがない場合、ファイルを取り戻せるのはこのシートだけです。紛失したり他人に見られたりした場合は、新しく印刷してください。",
+    "デバイスがない場合、ファイルを取り戻せるのはこのキーだけです。紛失したり他人に見られたりした場合は、新しく作成してください。",
   "recoveryReminder.keep": "まだ持っています",
-  "recoveryReminder.print": "印刷し直す",
+  "recoveryReminder.print": "新しく作成",
   "recoveryReminder.kept": "ありがとうございます。引き続き安全に保管してください。",
-  "noRecoveryCode.title": "有効な復元コードがありません",
+  "noRecoveryCode.title": "有効なキーがありません",
   "noRecoveryCode.body":
-    "新しいコードを作成してください。コードがないと、すべてのデバイスを失ったときにファイルにアクセスできなくなります。",
-  "noRecoveryCode.create": "新しい復元コードを作成",
+    "新しいキーを作成してください。キーがないと、すべてのデバイスを失ったときにファイルにアクセスできなくなります。",
+  "noRecoveryCode.create": "新しいキーを作成",
   "noRecoveryCode.intro":
-    "アカウントに有効なコードがありませんでした。このコードは確認した時点で有効になります。",
+    "アカウントに有効なキーがありませんでした。このキーは確認した時点で有効になります。",
+  "renewKey.notSaved.title": "キーを保存してください",
+  "renewKey.notSaved.body":
+    "新しいキーはまだ保存されていません。もう一度新しいキーを作成して、保存してください。",
+  "renewKey.serverChanged.title": "新しいキーが必要です",
+  "renewKey.serverChanged.body":
+    "サーバーが変わりました。今のキーはもう一致しません。新しいキーを作成してください。",
   "recoveryPending.title": "復元を完了しています …",
   "recoveryPending.body":
     "サーバーに接続でき次第、{app} がこのデバイスをアカウントに追加します。自動で行われるため、操作は不要です。",
-  "recoveryPending.again": "コードをもう一度入力",
+  "recoveryPending.again": "キーをもう一度入力",
   "noRecoveryCode.confirmBody":
-    "このアカウントには現在、有効な復元コードがありません。このコードがあれば、デバイスが残っていなくてもファイルにアクセスできます。",
+    "このアカウントには現在、有効なキーがありません。このキーがあれば、デバイスが残っていなくてもファイルにアクセスできます。",
   "reset.pending.title": "復元はまだ完了していません",
   "reset.pending.body":
-    "今このデバイスをリセットすると、新しいキーが失われます。ほかにデバイスがない場合、アカウントに二度とアクセスできなくなる可能性があります。",
+    "今このデバイスをリセットすると、開始した復元が失われます。ほかにデバイスがない場合、アカウントに二度とアクセスできなくなる可能性があります。",
   "reset.pending.question": "復元を破棄してリセットしますか？",
   "reset.pending.anyway": "それでもリセット",
   "recoveryPending.discard": "復元を破棄 …",
@@ -8433,10 +8623,7 @@ const ja: Dictionary = {
   "recover.restart": "やり直す",
   "recover.cleanup.changed":
     "アカウントのデバイスが変更されました。もう一度一覧を確認してください。",
-  "recover.newCode": "古いコードは使用済みになりました。新しいコードはこちらです。",
-  "recover.linkLabel": "シートのリンク",
-  "recover.linkOk": "見つかりました：{host}",
-  "recover.linkAccount": "アカウント {account}",
+  "recover.newCode": "古いキーはもう使えません。新しいキーはこちらです。",
 
   "tray.state.upToDate": "最新の状態です",
   "tray.state.restUpToDate": "ほかはすべて最新の状態です",
@@ -8659,6 +8846,7 @@ const ja: Dictionary = {
   "common.undo": "元に戻す",
   "common.undone": "元に戻しました。",
   "common.retry": "今すぐ再試行",
+  "common.tryAgain": "再試行",
   "common.save": "保存",
   "common.saved": "保存しました：{path}",
   "common.copyReport": "エラーレポートをコピー",
@@ -8950,7 +9138,7 @@ const ja: Dictionary = {
     "その場合、{app} はこのデバイスでアカウントを忘れます。ファイルはここに残ります。",
   "removalReported.yes": "はい、ここでアカウントを忘れる",
   "removed.notMeBody":
-    "その場合、誰かがあなたのデバイスのどれかにアクセスしています。復元シートで {app} を設定し直し、見覚えのないデバイスを削除してください。",
+    "その場合、誰かがあなたのデバイスのどれかにアクセスしています。キーで {app} を設定し直してください。ほかのデバイスはすべてアカウントから削除されます。",
   "update.body": "同期を続けるには {app} の更新が必要です。",
   "update.now": "今すぐ更新",
   "update.confirm.title": "バージョン {version} を今すぐインストールしますか？",
@@ -9172,16 +9360,16 @@ const ja: Dictionary = {
   "devices.disconnect.body":
     "ファイルはフォルダーに残りますが、同期はされなくなります。このデバイスはあとで再びペアリングできます。",
   "devices.lastOne":
-    "これが唯一のデバイスです。デバイスがないと、ファイルにアクセスできるのは復元コードだけになります。",
+    "これが唯一のデバイスです。デバイスがないと、ファイルにアクセスできるのはキーだけになります。",
   "devices.lastOne.confirm": "それでも解除する",
-  "devices.recovery": "復元コード",
+  "devices.recovery": "あなたのキー",
   "devices.recovery.created": "{date} に作成",
   "devices.recovery.renew": "新しく作成",
   "devices.recovery.renewBody":
-    "新しいコードが古いコードに置き換わります。古いコードは使えなくなります。古いシートは処分してください。",
-  "devices.recovery.renewed": "新しいコードが有効になりました。古いコードはもう使えません。",
-  "devices.recovery.renewConfirm": "新しい復元コードを使いますか？",
-  "devices.recovery.renewYes": "新しいコードを使う",
+    "新しいキーが古いキーに置き換わります。古いキーは使えなくなるため、処分してください。",
+  "devices.recovery.renewed": "新しいキーが有効になりました。古いキーはもう使えません。",
+  "devices.recovery.renewConfirm": "新しいキーを使いますか？",
+  "devices.recovery.renewYes": "新しいキーを使う",
 
   "settings.title": "設定",
   "settings.autostart": "サインイン時に起動",
@@ -9286,8 +9474,10 @@ const ja: Dictionary = {
 
   "error.invite.notALink":
     "招待リンクではありません。招待リンクは https:// で始まり、# を含みます。",
-  "error.invite.used": "この招待はすでに使われています。新しい招待を管理者に依頼してください。",
-  "error.invite.expired": "この招待は期限切れです。新しい招待を管理者に依頼してください。",
+  "error.invite.used":
+    "この招待はすでに使われています。新しい招待を管理者に依頼してください。自分のサーバーの場合は、invite-link.txt ファイルにあります。",
+  "error.invite.expired":
+    "この招待は期限切れです。新しい招待を管理者に依頼してください。自分のサーバーの場合は、invite-link.txt ファイルにあります。",
   "error.invite.unreachable":
     "リンクのサーバーが応答しません。インターネット接続を確認するか、管理者に問い合わせてください。",
   "error.insecure":
@@ -9296,7 +9486,9 @@ const ja: Dictionary = {
     "ペアリングリンクではありません。ほかのデバイスの「デバイス」から「デバイスを追加」でコピーしてください。",
   "error.link.damaged": "リンクが不完全です。もう一度すべてコピーしてください。",
   "error.recover.notALink":
-    "シートのリンクではありません。シートのリンクは hangar-drive://recover# で始まります。",
+    "キーファイルのリンクではありません。キーファイルのリンクは hangar-drive://recover# で始まります。",
+  "error.recover.noKey":
+    "このファイルにはキーがありません。キーを保存したファイルを開いてください。",
   "error.pair.expired":
     "このコードは期限切れか、すでに使われています。ほかのデバイスで新しいコードを作成してください。",
   "error.pair.typo": "コードに入力ミスがあります。1文字ずつ照合してください。",
@@ -9307,17 +9499,25 @@ const ja: Dictionary = {
     "このコードは別のアカウントのものです。自分のデバイスのコードを使ってください。",
   "error.server.unreachable":
     "サーバーが応答しません。インターネット接続を確認するか、管理者に問い合わせてください。",
-  "error.recovery.typo": "コードに入力ミスがあります。シートとグループごとに照合してください。",
+  "error.recovery.typo": "キーに入力ミスがあります。グループごとに照合してください。",
   "error.recovery.unknown":
-    "このコードはこのサーバーのどのアカウントにも属していません。シートに書かれたサーバーのアドレスを確認してください。",
-  "error.recovery.used": "このコードは置き換えられています。新しいシートを使ってください。",
-  "error.recovery.otherApp": "これは Hangar のコードです。ここでは {app} のコードが必要です。",
+    "このサーバーには、このキーのアカウントがありません。アドレスとキーを確認してください。",
+  "error.recovery.used": "このキーは新しいキーに置き換えられています。新しいほうを使ってください。",
+  "error.recovery.otherApp": "これは Hangar のキーです。ここでは {app} のキーが必要です。",
   "error.recovery.wrongSheet":
-    "このリンクはこのコードのものではありません。コードと同じシートのリンクまたは QR コードを使ってください。誰かから送られてきたリンクの場合は、使わないでください。",
+    "ファイルまたはリンクがキーと一致しません。両方とも同じファイルのものを使ってください。誰かから送られてきたファイルやリンクの場合は、使わないでください。",
+  "error.recovery.wrongServer":
+    "このキーはこのアドレスと一致しません。アドレスを確認してください。サーバーが移転した場合は、管理者に問い合わせてください。",
+  "error.recovery.badAddress":
+    "サーバーのアドレスではありません。たとえば次のような形です：drive.example.com",
+  "error.recovery.serverTooOld":
+    "このサーバーは先に更新が必要です。管理者に問い合わせるか、保存したファイルを開いてください。",
+  "error.recovery.needsFile":
+    "このサーバーではキーだけでは足りません。キーを保存したファイルを開いてください。",
   "error.recovery.savedInSync":
-    "同期するフォルダーにコードを保存しないでください。開く対象のファイルのすぐ隣に置くことになります。別の場所を選んでください。",
+    "同期するフォルダーにキーを保存しないでください。開く対象のファイルのすぐ隣に置くことになります。別の場所を選んでください。",
   "error.recovery.savedInCloud":
-    "このフォルダーはクラウドと同期されています。シートは、このデバイスだけにある場所（「ダウンロード」や USB メモリなど）に保存してください。",
+    "このフォルダーはクラウドと同期されています。キーは、このデバイスだけにある場所（「ダウンロード」や USB メモリなど）に保存してください。",
   "error.folder.network":
     "ネットワークドライブは使えません。このコンピューター上のフォルダーを選んでください。",
   "error.folder.root": "ドライブ全体は使えません。その中のフォルダーを選んでください。",
@@ -9339,6 +9539,7 @@ const ja: Dictionary = {
     "この {app} のバージョンではまだできません。アップデートが提供されたらインストールしてください。",
   "error.unexpected":
     "問題が発生しました。ファイルには影響ありません。もう一度お試しください。繰り返し起きる場合は、「設定」でエラーレポートを保存してください。",
+  "error.unexpectedSetup": "問題が発生しました。もう一度お試しください。",
 };
 
 const pl: Dictionary = {
@@ -9349,7 +9550,7 @@ const pl: Dictionary = {
     "Twoje pliki na wszystkich twoich urządzeniach, na twoim własnym serwerze. Tylko twoje urządzenia mogą je odczytać.",
   "welcome.invite": "Zacznij od linku z zaproszeniem",
   "welcome.pair": "Używam już {app} na innym urządzeniu",
-  "welcome.recover": "Nie masz już żadnego urządzenia? Użyj karty odzyskiwania",
+  "welcome.recover": "Został mi tylko mój klucz",
   "setup.step": "Krok {step} z {total}",
   "setup.back": "Wstecz",
   "setup.next": "Dalej",
@@ -9360,16 +9561,17 @@ const pl: Dictionary = {
   "setup.connect.paste": "Wklej",
   "setup.connect.scan": "Zeskanuj aparatem",
   "setup.connect.checking": "Sprawdzam zaproszenie …",
+  "setup.working": "Chwileczkę …",
   "setup.connect.ok": "Połączono z {host}",
   "setup.connect.pinnedTitle": "Serwer skonfigurowany prywatnie",
   "setup.connect.pinned":
     "Ten serwer nie potwierdza swojej tożsamości przez publiczną instytucję. {app} ufa mu, bo link określa, jak go rozpoznać. Przyjmij link tylko wtedy, gdy pochodzi bezpośrednio od administratora twojego serwera.",
   "link.isInvite": "To jest link z zaproszeniem. Służy do założenia nowego konta.",
   "link.isPair": "To jest link parowania z jednego z twoich urządzeń.",
-  "link.isRecover": "To jest link z twojej karty odzyskiwania.",
+  "link.isRecover": "To jest link z pliku z twoim kluczem.",
   "link.toInvite": "Załóż nowe konto",
   "link.toPair": "Zamiast tego sparuj",
-  "link.toRecover": "Skonfiguruj z kartą",
+  "link.toRecover": "Odzyskaj pliki",
   "link.needPair": "Tutaj potrzebny jest link parowania.",
   "link.notNeeded.title": "To urządzenie jest już skonfigurowane",
   "link.notNeeded.body":
@@ -9401,27 +9603,26 @@ const pl: Dictionary = {
   "name.blank": "Nazwa jest pusta. Wpisz nazwę z widocznymi znakami.",
   "name.edgeWhitespace": "Nazwa nie może zaczynać się ani kończyć spacją.",
   "setup.pasteNoLink": "W schowku nie ma linku {app}.",
-  "recovery.title": "Twój kod odzyskiwania",
-  "recovery.body":
-    "Jeśli stracisz wszystkie urządzenia, ten kod przywróci ci twoje pliki. Nie ma innej drogi, nawet przez administratora.",
+  "recovery.title": "Twój klucz",
+  "recovery.body": "Jeśli stracisz wszystkie urządzenia, tylko ten klucz przywróci ci twoje pliki.",
   "recovery.print": "Drukuj",
-  "recovery.save": "Zapisz jako plik",
+  "recovery.save": "Zapisz klucz",
   "recovery.saveElsewhere": "Wybierz inne miejsce",
   "recovery.copy": "Kopiuj",
   "recovery.copied": "Skopiowano. Za 1 minutę zniknie ze schowka.",
+  "recovery.otherWays": "Inne sposoby",
+  "recovery.printed": "Klucz jest wydrukowany",
   "recovery.saved": "Zapisano: {path}",
   "recovery.keepSafe": "Przechowuj go jak klucz do domu: kto go ma, może czytać twoje pliki.",
-  "recovery.confirmSaved": "Mam zapisany kod",
   "recovery.check.title": "Szybkie sprawdzenie",
-  "recovery.check.body": "Wpisz grupę {group} swojego kodu.",
+  "recovery.check.body": "Wpisz grupę {group} swojego klucza.",
   "recovery.check.label": "Grupa {group}",
   "recovery.check.confirm": "Potwierdź",
-  "recovery.check.wrong": "To się nie zgadza. Sprawdź jeszcze raz kartę lub plik.",
-  "recovery.check.showAgain": "Pokaż kod jeszcze raz",
+  "recovery.check.wrong": "To się nie zgadza. Sprawdź jeszcze raz swój klucz.",
+  "recovery.check.showAgain": "Pokaż klucz jeszcze raz",
   "recovery.groupLabel": "Grupa {index}: {chars}",
-  "recovery.codeLabel": "Kod odzyskiwania, 8 grup",
-  "sheet.more": "Co jeszcze jest na karcie",
-  "sheet.title": "{app}: karta odzyskiwania",
+  "recovery.codeLabel": "Klucz, 8 grup",
+  "sheet.title": "{app}: twój klucz",
   "sheet.serverId": "Identyfikator serwera",
   "sheet.accountId": "Identyfikator konta",
   "sheet.anchor": "Wartość kontrolna konta",
@@ -9429,14 +9630,15 @@ const pl: Dictionary = {
   "sheet.link": "Link do wklejenia",
   "sheet.date": "Utworzono",
   "sheet.device": "Urządzenie",
-  "sheet.note.what": "Tym kodem odzyskasz swoje pliki, jeśli stracisz wszystkie urządzenia.",
+  "sheet.note.what":
+    "Adresem i kluczem odzyskasz swoje pliki, jeśli stracisz wszystkie urządzenia.",
   "sheet.note.access":
-    "Kto ma ten kod, może razem z twoim serwerem czytać wszystkie twoje pliki. Przechowuj tę kartę jak klucz do domu.",
+    "Kto ma ten klucz, może czytać wszystkie twoje pliki. Przechowuj go jak klucz do domu.",
   "sheet.note.gone":
-    "Bez tego kodu i bez żadnego z twoich urządzeń twoich plików nie da się już otworzyć, nawet przez administratora.",
+    "Bez tego klucza i bez żadnego z twoich urządzeń twoich plików nie da się już otworzyć, nawet przez administratora.",
   "sheet.note.how":
-    "Jak to zrobić: zainstaluj {app}, wybierz „{door}”, wklej link albo zeskanuj kod QR i wpisz kod.",
-  "sheet.fileName": "{app} karta odzyskiwania.txt",
+    "Jak to zrobić: zainstaluj {app}, wybierz „{door}” i wpisz adres oraz klucz. Jeśli masz jeszcze plik, po prostu go tam otwórz.",
+  "sheet.fileName": "{app} klucz.txt",
   "folder.setup.title": "Gdzie mają być twoje pliki?",
   "folder.setup.body":
     "Wszystko, co umieścisz w tym folderze, znajdzie się też na twoich innych urządzeniach. Później możesz dodać kolejne foldery.",
@@ -9488,6 +9690,7 @@ const pl: Dictionary = {
   "pair.folders.tooBig":
     "To o {size} więcej, niż jest wolnego miejsca. Pobieranie zatrzyma się, gdy dysk się zapełni.",
   "pair.folders.none": "Wybierz co najmniej jeden folder.",
+  "pair.folders.empty": "Twoje konto nie ma jeszcze folderów. Możesz je dodać później.",
   "pair.add.title": "Dodaj nowe urządzenie",
   "pair.add.step1": "Zainstaluj {app} na nowym urządzeniu.",
   "pair.add.step2": "Wybierz tam „Używam już {app} na innym urządzeniu”.",
@@ -9531,43 +9734,59 @@ const pl: Dictionary = {
   "safety.label": "Numer bezpieczeństwa",
   "safety.group": "Grupa {index}: {digits}",
 
-  "recover.title": "Konfiguracja z kartą odzyskiwania",
-  "recover.body": "Wklej link ze swojej karty albo zeskanuj z niej kod QR. Potem wpisz kod.",
-  "recover.codeLabel": "Kod odzyskiwania",
+  "recover.title": "Odzyskaj pliki",
+  "recover.addressLabel": "Adres twojego serwera",
+  "recover.codeLabel": "Klucz",
+  "recover.openFile": "Otwórz zapisany plik",
+  "recover.dropHint": "Możesz go też przeciągnąć do tego okna.",
+  "recover.filled": "Adres i klucz są wpisane.",
+  "recover.filledAddress": "Adres jest wpisany. Brakuje już tylko klucza.",
+  "recover.filledKey": "Klucz jest wpisany. Brakuje już tylko adresu.",
+  "recover.note":
+    "Twoje stare urządzenia zostaną przy tym usunięte. Stary klucz przestanie potem działać, a ty dostaniesz nowy.",
+  "recover.trust.title": "Czy adres się zgadza?",
+  "recover.trust.body":
+    "Twój klucz jest starszy. {app} nie może za jego pomocą sprawdzić, czy serwer jest prawdziwy. Czy {host} to adres twojego serwera?",
+  "recover.trust.yes": "Tak, dalej",
   "recover.cleanup.title": "Usuń stare urządzenia",
   "recover.cleanup.body":
     "Te urządzenia nadal należą do twojego konta. Usuń wszystkie, których już nie masz lub nie rozpoznajesz.",
   "recover.cleanup.remove": "Usuń „{device}”",
   "recover.cleanup.device": "Urządzenie dodane {date}",
   "recover.cleanup.note":
-    "To urządzenie dołącza do konta dopiero po „{button}”. Potem stary kod przestaje działać. Jeśli przerwiesz wcześniej, nic się nie zmieni.",
-  "recover.cleanup.confirm": "Przywróć",
+    "To urządzenie dołącza do konta dopiero po „{button}”. Potem stary klucz przestaje działać. Jeśli przerwiesz wcześniej, nic się nie zmieni.",
+  "recover.cleanup.confirm": "Odzyskaj pliki",
   "recover.ended": "Przywracanie nie zostało zakończone. Zacznij je od nowa.",
   "recover.cleanup.retry": "Spróbuj ponownie",
-  "recoveryReminder.oldSheet.title": "Zalecamy nową kartę odzyskiwania",
+  "recoveryReminder.oldSheet.title": "Zalecamy nowy klucz",
   "recoveryReminder.oldSheet.body":
-    "Twoja karta pochodzi ze starszej wersji {app}. Nowa lepiej cię chroni, bo zapisuje też, do którego serwera należy.",
-  "recoveryReminder.periodic.title": "Czy twoja karta odzyskiwania jest nadal bezpieczna?",
+    "Twój klucz pochodzi ze starszej wersji {app}. Nowy lepiej cię chroni, bo zapisuje też, do którego serwera należy.",
+  "recoveryReminder.periodic.title": "Czy masz jeszcze swój klucz?",
   "recoveryReminder.periodic.body":
-    "Bez urządzenia tylko ta karta przywróci twoje pliki. Jeśli zaginęła lub ktoś ją widział, wydrukuj nową.",
-  "recoveryReminder.keep": "Nadal ją mam",
-  "recoveryReminder.print": "Wydrukuj ponownie",
-  "recoveryReminder.kept": "Dzięki. Przechowuj ją dalej w bezpiecznym miejscu.",
-  "noRecoveryCode.title": "Brak ważnego kodu odzyskiwania",
+    "Bez urządzenia tylko ten klucz przywróci twoje pliki. Jeśli zaginął lub ktoś go widział, utwórz nowy.",
+  "recoveryReminder.keep": "Nadal go mam",
+  "recoveryReminder.print": "Utwórz nowy",
+  "recoveryReminder.kept": "Dzięki. Przechowuj go dalej w bezpiecznym miejscu.",
+  "noRecoveryCode.title": "Brak ważnego klucza",
   "noRecoveryCode.body":
     "Utwórz nowy. Bez niego nie dostaniesz się do swoich plików, jeśli stracisz wszystkie urządzenia.",
-  "noRecoveryCode.create": "Utwórz nowy kod odzyskiwania",
+  "noRecoveryCode.create": "Utwórz nowy klucz",
   "noRecoveryCode.intro":
-    "Twoje konto nie miało ważnego kodu. Ten zacznie obowiązywać, gdy go potwierdzisz.",
+    "Twoje konto nie miało ważnego klucza. Ten zacznie obowiązywać, gdy go potwierdzisz.",
+  "renewKey.notSaved.title": "Zabezpiecz swój klucz",
+  "renewKey.notSaved.body": "Twój nowy klucz nie został jeszcze zapisany. Utwórz nowy i zapisz go.",
+  "renewKey.serverChanged.title": "Potrzebny nowy klucz",
+  "renewKey.serverChanged.body":
+    "Twój serwer się zmienił. Twój dotychczasowy klucz już do niego nie pasuje. Utwórz nowy.",
   "recoveryPending.title": "Kończenie odzyskiwania …",
   "recoveryPending.body":
     "{app} doda to urządzenie do twojego konta, gdy tylko twój serwer będzie osiągalny. Dzieje się to samo, nie musisz nic robić.",
-  "recoveryPending.again": "Wpisz kod ponownie",
+  "recoveryPending.again": "Wpisz klucz ponownie",
   "noRecoveryCode.confirmBody":
-    "Twoje konto nie ma teraz ważnego kodu odzyskiwania. Dzięki temu kodowi znów dostaniesz się do plików, gdy nie zostanie ci żadne urządzenie.",
+    "Twoje konto nie ma teraz ważnego klucza. Dzięki temu kluczowi znów dostaniesz się do plików, gdy nie zostanie ci żadne urządzenie.",
   "reset.pending.title": "Odzyskiwanie nie jest jeszcze zakończone",
   "reset.pending.body":
-    "Jeśli teraz zresetujesz to urządzenie, jego nowy klucz przepadnie. Jeśli nie masz innego urządzenia, możesz już nigdy nie dostać się do konta.",
+    "Jeśli teraz zresetujesz to urządzenie, rozpoczęte odzyskiwanie przepadnie. Jeśli nie masz innego urządzenia, możesz już nigdy nie dostać się do konta.",
   "reset.pending.question": "Porzucić odzyskiwanie i zresetować?",
   "reset.pending.anyway": "Zresetuj mimo to",
   "recoveryPending.discard": "Porzuć odzyskiwanie …",
@@ -9646,10 +9865,7 @@ const pl: Dictionary = {
   "recover.restart": "Zacznij od nowa",
   "recover.cleanup.changed":
     "Urządzenia twojego konta właśnie się zmieniły. Sprawdź listę jeszcze raz.",
-  "recover.newCode": "Stary kod jest już zużyty. Oto twój nowy.",
-  "recover.linkLabel": "Link z karty",
-  "recover.linkOk": "Znaleziono: {host}",
-  "recover.linkAccount": "Konto {account}",
+  "recover.newCode": "Stary klucz już nie działa. Oto twój nowy.",
 
   "tray.state.upToDate": "Wszystko aktualne",
   "tray.state.restUpToDate": "Cała reszta jest aktualna",
@@ -9951,6 +10167,7 @@ const pl: Dictionary = {
   "common.undo": "Cofnij",
   "common.undone": "Cofnięto.",
   "common.retry": "Spróbuj teraz",
+  "common.tryAgain": "Spróbuj ponownie",
   "common.save": "Zapisz",
   "common.saved": "Zapisano: {path}",
   "common.copyReport": "Kopiuj raport o błędzie",
@@ -10382,7 +10599,7 @@ const pl: Dictionary = {
     "Wtedy {app} zapomni konto na tym urządzeniu. Twoje pliki zostaną tutaj.",
   "removalReported.yes": "Tak, zapomnij konto tutaj",
   "removed.notMeBody":
-    "W takim razie ktoś ma dostęp do jednego z twoich urządzeń. Skonfiguruj {app} od nowa z kartą odzyskiwania i usuń urządzenia, których nie rozpoznajesz.",
+    "W takim razie ktoś ma dostęp do jednego z twoich urządzeń. Skonfiguruj {app} od nowa swoim kluczem. Wszystkie inne urządzenia zostaną przy tym usunięte z twojego konta.",
   "update.body": "{app} potrzebuje aktualizacji, aby dalej synchronizować.",
   "update.now": "Aktualizuj teraz",
   "update.confirm.title": "Zainstalować teraz wersję {version}?",
@@ -10663,16 +10880,15 @@ const pl: Dictionary = {
   "devices.disconnect.body":
     "Twoje pliki zostają w folderach, ale nie są już synchronizowane. Później możesz znowu sparować to urządzenie.",
   "devices.lastOne":
-    "To twoje jedyne urządzenie. Bez urządzenia do twoich plików dostaniesz się tylko kodem odzyskiwania.",
+    "To twoje jedyne urządzenie. Bez urządzenia do twoich plików dostaniesz się tylko swoim kluczem.",
   "devices.lastOne.confirm": "Mimo to odłącz",
-  "devices.recovery": "Kod odzyskiwania",
+  "devices.recovery": "Twój klucz",
   "devices.recovery.created": "utworzony {date}",
   "devices.recovery.renew": "Utwórz nowy",
-  "devices.recovery.renewBody":
-    "Nowy kod zastępuje stary. Stary przestaje działać. Wyrzuć starą kartę.",
-  "devices.recovery.renewed": "Nowy kod jest aktywny. Stary już nie działa.",
-  "devices.recovery.renewConfirm": "Użyć nowego kodu odzyskiwania?",
-  "devices.recovery.renewYes": "Użyj nowego kodu",
+  "devices.recovery.renewBody": "Nowy klucz zastępuje stary. Stary przestaje działać. Wyrzuć go.",
+  "devices.recovery.renewed": "Nowy klucz jest aktywny. Stary już nie działa.",
+  "devices.recovery.renewConfirm": "Użyć nowego klucza?",
+  "devices.recovery.renewYes": "Użyj nowego klucza",
 
   "settings.title": "Ustawienia",
   "settings.autostart": "Uruchamiaj po zalogowaniu",
@@ -10780,8 +10996,10 @@ const pl: Dictionary = {
 
   "error.invite.notALink":
     "To nie jest link z zaproszeniem. Zaczyna się od https:// i zawiera znak #.",
-  "error.invite.used": "To zaproszenie zostało już użyte. Poproś administratora o nowe.",
-  "error.invite.expired": "To zaproszenie wygasło. Poproś administratora o nowe.",
+  "error.invite.used":
+    "To zaproszenie zostało już użyte. Poproś administratora o nowe. Na własnym serwerze znajdziesz je w pliku invite-link.txt.",
+  "error.invite.expired":
+    "To zaproszenie wygasło. Poproś administratora o nowe. Na własnym serwerze znajdziesz je w pliku invite-link.txt.",
   "error.invite.unreachable":
     "Serwer z linku nie odpowiada. Sprawdź połączenie z internetem albo zapytaj administratora.",
   "error.insecure":
@@ -10790,7 +11008,8 @@ const pl: Dictionary = {
     "To nie jest link parowania. Skopiuj go na drugim urządzeniu w sekcji Urządzenia, a potem Dodaj urządzenie.",
   "error.link.damaged": "Link jest niepełny. Skopiuj go jeszcze raz w całości.",
   "error.recover.notALink":
-    "To nie jest link z twojej karty. Zaczyna się od hangar-drive://recover#.",
+    "To nie jest link z pliku z twoim kluczem. Zaczyna się od hangar-drive://recover#.",
+  "error.recover.noKey": "W tym pliku nie ma klucza. Otwórz plik zapisany z twoim kluczem.",
   "error.pair.expired": "Ten kod wygasł albo został już użyty. Utwórz nowy na drugim urządzeniu.",
   "error.pair.typo": "W kodzie jest literówka. Porównaj go znak po znaku.",
   "error.pair.declined": "Drugie urządzenie odrzuciło prośbę. Jeśli to pomyłka, zacznij od nowa.",
@@ -10799,17 +11018,24 @@ const pl: Dictionary = {
     "Ten kod należy do innego konta. Użyj kodu z jednego ze swoich urządzeń.",
   "error.server.unreachable":
     "Serwer nie odpowiada. Sprawdź połączenie z internetem albo zapytaj administratora.",
-  "error.recovery.typo": "W kodzie jest literówka. Porównaj go grupa po grupie ze swoją kartą.",
-  "error.recovery.unknown":
-    "Ten kod nie należy do żadnego konta na tym serwerze. Sprawdź adres serwera na swojej karcie.",
-  "error.recovery.used": "Ten kod został zastąpiony. Użyj nowszej karty.",
-  "error.recovery.otherApp": "To kod dla aplikacji Hangar. Tutaj potrzebny jest kod dla {app}.",
+  "error.recovery.typo": "W kluczu jest literówka. Porównaj go grupa po grupie.",
+  "error.recovery.unknown": "Na tym serwerze nie ma konta dla tego klucza. Sprawdź adres i klucz.",
+  "error.recovery.used": "Ten klucz został zastąpiony nowszym. Użyj nowszego.",
+  "error.recovery.otherApp": "To klucz do aplikacji Hangar. Tutaj potrzebny jest klucz do {app}.",
   "error.recovery.wrongSheet":
-    "Ten link nie pasuje do twojego kodu. Użyj linku albo kodu QR z tej samej karty co kod. Jeśli ktoś przysłał ci ten link, nie używaj go.",
+    "Plik lub link nie pasuje do twojego klucza. Weź oba z tego samego pliku. Jeśli ktoś przysłał ci ten plik lub link, nie używaj ich.",
+  "error.recovery.wrongServer":
+    "Ten klucz nie pasuje do tego adresu. Sprawdź adres. Jeśli twój serwer został przeniesiony, zapytaj administratora.",
+  "error.recovery.badAddress":
+    "To nie jest adres serwera. Wygląda on na przykład tak: drive.example.com",
+  "error.recovery.serverTooOld":
+    "Ten serwer trzeba najpierw zaktualizować. Zapytaj administratora albo otwórz swój zapisany plik.",
+  "error.recovery.needsFile":
+    "W przypadku tego serwera sam klucz nie wystarczy. Otwórz plik zapisany z twoim kluczem.",
   "error.recovery.savedInSync":
-    "Nie zapisuj kodu w synchronizowanym folderze, bo leżałby obok plików, które otwiera. Wybierz inne miejsce.",
+    "Nie zapisuj klucza w synchronizowanym folderze, bo leżałby obok plików, które otwiera. Wybierz inne miejsce.",
   "error.recovery.savedInCloud":
-    "Ten folder jest synchronizowany z chmurą. Lepiej zapisz arkusz w miejscu, które jest tylko na tym urządzeniu, na przykład w „Pobranych” albo na pendrivie.",
+    "Ten folder jest synchronizowany z chmurą. Lepiej zapisz klucz w miejscu, które jest tylko na tym urządzeniu, na przykład w „Pobranych” albo na pendrivie.",
   "error.folder.network": "Dyski sieciowe nie działają. Wybierz folder na tym komputerze.",
   "error.folder.root": "Cały dysk nie zadziała. Wybierz folder na nim.",
   "error.folder.system": "Ten folder należy do systemu. Wybierz własny folder.",
@@ -10829,6 +11055,7 @@ const pl: Dictionary = {
     "Ta wersja {app} jeszcze tego nie potrafi. Instaluj aktualizacje, gdy tylko się pojawią.",
   "error.unexpected":
     "Coś poszło nie tak. Twoje pliki nie są zagrożone. Spróbuj ponownie. Jeśli to się powtarza, zapisz raport o błędzie w Ustawieniach.",
+  "error.unexpectedSetup": "Coś poszło nie tak. Spróbuj ponownie.",
 };
 
 const pt: Dictionary = {
@@ -10839,7 +11066,7 @@ const pt: Dictionary = {
     "Seus arquivos em todos os seus dispositivos, no seu próprio servidor. Só os seus dispositivos podem lê-los.",
   "welcome.invite": "Começar com um link de convite",
   "welcome.pair": "Já uso o {app} em outro dispositivo",
-  "welcome.recover": "Ficou sem dispositivo? Use sua folha de recuperação",
+  "welcome.recover": "Só me restou a minha chave",
   "setup.step": "Passo {step} de {total}",
   "setup.back": "Voltar",
   "setup.next": "Continuar",
@@ -10850,16 +11077,17 @@ const pt: Dictionary = {
   "setup.connect.paste": "Colar",
   "setup.connect.scan": "Escanear com a câmera",
   "setup.connect.checking": "Verificando o convite …",
+  "setup.working": "Um momento …",
   "setup.connect.ok": "Conectado a {host}",
   "setup.connect.pinnedTitle": "Um servidor configurado de forma privada",
   "setup.connect.pinned":
     "Este servidor não se identifica por meio de uma autoridade pública. O {app} confia nele porque o link diz como reconhecê-lo. Só aceite o link se ele vier diretamente do administrador do seu servidor.",
   "link.isInvite": "Este é um link de convite. Com ele você cria uma conta nova.",
   "link.isPair": "Este é um link de pareamento de um dos seus dispositivos.",
-  "link.isRecover": "Este é o link da sua folha de recuperação.",
+  "link.isRecover": "Este é o link do arquivo da sua chave.",
   "link.toInvite": "Criar uma conta nova",
   "link.toPair": "Parear em vez disso",
-  "link.toRecover": "Configurar com a folha",
+  "link.toRecover": "Recuperar seus arquivos",
   "link.needPair": "Aqui vai um link de pareamento.",
   "link.notNeeded.title": "Este dispositivo já está configurado",
   "link.notNeeded.body":
@@ -10891,27 +11119,27 @@ const pt: Dictionary = {
   "name.blank": "O nome está vazio. Digite um nome com caracteres visíveis.",
   "name.edgeWhitespace": "O nome não pode começar nem terminar com espaço.",
   "setup.pasteNoLink": "Não há nenhum link do {app} na área de transferência.",
-  "recovery.title": "Seu código de recuperação",
+  "recovery.title": "Sua chave",
   "recovery.body":
-    "Se você perder todos os seus dispositivos, este código traz seus arquivos de volta. Não existe outro jeito, nem mesmo pelo administrador.",
+    "Se você perder todos os seus dispositivos, só esta chave traz seus arquivos de volta.",
   "recovery.print": "Imprimir",
-  "recovery.save": "Salvar como arquivo",
+  "recovery.save": "Salvar chave",
   "recovery.saveElsewhere": "Escolher outro lugar",
   "recovery.copy": "Copiar",
-  "recovery.copied": "Copiado. Ele será apagado da área de transferência em 1 minuto.",
+  "recovery.copied": "Copiada. Ela será apagada da área de transferência em 1 minuto.",
+  "recovery.otherWays": "Outras formas",
+  "recovery.printed": "Já imprimi",
   "recovery.saved": "Salvo: {path}",
-  "recovery.keepSafe": "Guarde como a chave de casa: quem tiver o código pode ler seus arquivos.",
-  "recovery.confirmSaved": "Já guardei",
+  "recovery.keepSafe": "Guarde como a chave de casa: quem tiver esta chave pode ler seus arquivos.",
   "recovery.check.title": "Verificação rápida",
-  "recovery.check.body": "Digite o grupo {group} do seu código.",
+  "recovery.check.body": "Digite o grupo {group} da sua chave.",
   "recovery.check.label": "Grupo {group}",
   "recovery.check.confirm": "Confirmar",
-  "recovery.check.wrong": "Não confere. Olhe de novo a sua folha ou o seu arquivo.",
-  "recovery.check.showAgain": "Mostrar o código de novo",
+  "recovery.check.wrong": "Não confere. Olhe de novo a sua chave.",
+  "recovery.check.showAgain": "Mostrar a chave de novo",
   "recovery.groupLabel": "Grupo {index}: {chars}",
-  "recovery.codeLabel": "Código de recuperação, 8 grupos",
-  "sheet.more": "O que mais está na folha",
-  "sheet.title": "{app}: folha de recuperação",
+  "recovery.codeLabel": "Chave, 8 grupos",
+  "sheet.title": "{app}: sua chave",
   "sheet.serverId": "ID do servidor",
   "sheet.accountId": "ID da conta",
   "sheet.anchor": "Valor de verificação da conta",
@@ -10920,14 +11148,14 @@ const pt: Dictionary = {
   "sheet.date": "Criada em",
   "sheet.device": "Dispositivo",
   "sheet.note.what":
-    "Com este código você recupera seus arquivos se perder todos os seus dispositivos.",
+    "Com o endereço e a chave você recupera seus arquivos se perder todos os seus dispositivos.",
   "sheet.note.access":
-    "Quem tiver o código pode ler todos os seus arquivos junto com o seu servidor. Guarde esta folha como a chave de casa.",
+    "Quem tiver a chave pode ler todos os seus arquivos. Guarde como a chave de casa.",
   "sheet.note.gone":
-    "Sem este código e sem nenhum dos seus dispositivos, seus arquivos não podem mais ser abertos, nem mesmo pelo administrador.",
+    "Sem esta chave e sem nenhum dos seus dispositivos, seus arquivos não podem mais ser abertos, nem mesmo pelo administrador.",
   "sheet.note.how":
-    "Como fazer: instale o {app}, escolha “{door}”, cole o link ou escaneie o código QR e digite o código.",
-  "sheet.fileName": "{app} folha de recuperação.txt",
+    "Como fazer: instale o {app}, escolha “{door}” e digite o endereço e a chave. Se você ainda tiver o arquivo, basta abri-lo ali.",
+  "sheet.fileName": "{app} chave.txt",
   "folder.setup.title": "Onde seus arquivos devem ficar?",
   "folder.setup.body":
     "Tudo o que você colocar nesta pasta também vai estar nos seus outros dispositivos. Você pode adicionar mais pastas depois.",
@@ -10975,6 +11203,7 @@ const pt: Dictionary = {
   "pair.folders.tooBig":
     "São {size} a mais do que o espaço livre. Os downloads param quando o disco ficar cheio.",
   "pair.folders.none": "Escolha pelo menos uma pasta.",
+  "pair.folders.empty": "Sua conta ainda não tem pastas. Você pode adicionar algumas depois.",
   "pair.add.title": "Adicionar um novo dispositivo",
   "pair.add.step1": "Instale o {app} no novo dispositivo.",
   "pair.add.step2": "Lá, escolha “Já uso o {app} em outro dispositivo”.",
@@ -11019,43 +11248,59 @@ const pt: Dictionary = {
   "safety.label": "Número de segurança",
   "safety.group": "Grupo {index}: {digits}",
 
-  "recover.title": "Configurar com sua folha de recuperação",
-  "recover.body": "Cole o link da sua folha ou escaneie o código QR dela. Depois digite o código.",
-  "recover.codeLabel": "Código de recuperação",
+  "recover.title": "Recuperar seus arquivos",
+  "recover.addressLabel": "Endereço do seu servidor",
+  "recover.codeLabel": "Chave",
+  "recover.openFile": "Abrir arquivo salvo",
+  "recover.dropHint": "Ou arraste-o para esta janela.",
+  "recover.filled": "O endereço e a chave estão preenchidos.",
+  "recover.filledAddress": "O endereço está preenchido. Agora só falta a sua chave.",
+  "recover.filledKey": "A chave está preenchida. Agora só falta o endereço.",
+  "recover.note":
+    "Com isso, seus dispositivos antigos são removidos. Depois, a chave antiga deixa de valer e você recebe uma nova.",
+  "recover.trust.title": "O endereço está certo?",
+  "recover.trust.body":
+    "Sua chave é mais antiga. Com ela, o {app} não consegue verificar se o servidor é o verdadeiro. O endereço do seu servidor é {host}?",
+  "recover.trust.yes": "Sim, continuar",
   "recover.cleanup.title": "Remover dispositivos antigos",
   "recover.cleanup.body":
     "Estes dispositivos ainda fazem parte da sua conta. Remova todos os que você não tem mais ou não reconhece.",
   "recover.cleanup.remove": "Remover “{device}”",
   "recover.cleanup.device": "Dispositivo, adicionado em {date}",
   "recover.cleanup.note":
-    "Este dispositivo entra na sua conta só com “{button}”. Depois disso, o código antigo deixa de valer. Se parar antes, nada muda.",
-  "recover.cleanup.confirm": "Recuperar",
+    "Este dispositivo entra na sua conta só com “{button}”. Depois disso, a chave antiga deixa de valer. Se parar antes, nada muda.",
+  "recover.cleanup.confirm": "Recuperar arquivos",
   "recover.ended": "A recuperação não foi concluída. Comece de novo.",
   "recover.cleanup.retry": "Tentar de novo",
-  "recoveryReminder.oldSheet.title": "Recomendamos uma nova folha de recuperação",
+  "recoveryReminder.oldSheet.title": "Recomendamos uma nova chave",
   "recoveryReminder.oldSheet.body":
-    "Sua folha é de uma versão anterior do {app}. Uma nova protege você melhor, porque também registra a qual servidor ela pertence.",
-  "recoveryReminder.periodic.title": "Sua folha de recuperação ainda está em lugar seguro?",
+    "Sua chave é de uma versão anterior do {app}. Uma nova protege você melhor, porque também registra a qual servidor ela pertence.",
+  "recoveryReminder.periodic.title": "Você ainda tem a sua chave?",
   "recoveryReminder.periodic.body":
-    "Sem um dispositivo, só esta folha traz seus arquivos de volta. Se ela sumiu ou alguém a viu, imprima uma nova.",
+    "Sem um dispositivo, só esta chave traz seus arquivos de volta. Se ela sumiu ou alguém a viu, crie uma nova.",
   "recoveryReminder.keep": "Ainda tenho",
-  "recoveryReminder.print": "Imprimir de novo",
+  "recoveryReminder.print": "Criar uma nova",
   "recoveryReminder.kept": "Obrigado. Continue guardando em lugar seguro.",
-  "noRecoveryCode.title": "Nenhum código de recuperação válido",
+  "noRecoveryCode.title": "Nenhuma chave válida",
   "noRecoveryCode.body":
-    "Crie um novo. Sem ele, você não consegue mais acessar seus arquivos se perder todos os seus dispositivos.",
-  "noRecoveryCode.create": "Criar novo código de recuperação",
+    "Crie uma nova. Sem ela, você não consegue mais acessar seus arquivos se perder todos os seus dispositivos.",
+  "noRecoveryCode.create": "Criar nova chave",
   "noRecoveryCode.intro":
-    "Sua conta não tinha um código válido. Este vale assim que você o confirmar.",
+    "Sua conta não tinha uma chave válida. Esta vale assim que você a confirmar.",
+  "renewKey.notSaved.title": "Salve a sua chave",
+  "renewKey.notSaved.body": "A sua nova chave ainda não foi salva. Crie uma nova e salve-a.",
+  "renewKey.serverChanged.title": "É preciso uma nova chave",
+  "renewKey.serverChanged.body":
+    "O seu servidor mudou. A sua chave atual não corresponde mais a ele. Crie uma nova.",
   "recoveryPending.title": "Concluindo a recuperação …",
   "recoveryPending.body":
     "O {app} adiciona este dispositivo à sua conta assim que seu servidor estiver acessível. Isso acontece sozinho, você não precisa fazer nada.",
-  "recoveryPending.again": "Digitar o código de novo",
+  "recoveryPending.again": "Digitar a chave de novo",
   "noRecoveryCode.confirmBody":
-    "Sua conta não tem agora nenhum código de recuperação válido. Com este, você volta a acessar seus arquivos quando não restar nenhum dispositivo.",
+    "Sua conta não tem agora nenhuma chave válida. Com esta, você volta a acessar seus arquivos quando não restar nenhum dispositivo.",
   "reset.pending.title": "A recuperação ainda não foi concluída",
   "reset.pending.body":
-    "Se você redefinir este dispositivo agora, a nova chave dele será perdida. Se você não tiver outro dispositivo, talvez nunca mais consiga entrar na sua conta.",
+    "Se você redefinir este dispositivo agora, a recuperação iniciada será perdida. Se você não tiver outro dispositivo, talvez nunca mais consiga entrar na sua conta.",
   "reset.pending.question": "Descartar a recuperação e redefinir?",
   "reset.pending.anyway": "Redefinir mesmo assim",
   "recoveryPending.discard": "Descartar a recuperação …",
@@ -11130,10 +11375,7 @@ const pt: Dictionary = {
   "recover.restart": "Começar de novo",
   "recover.cleanup.changed":
     "Os dispositivos da sua conta acabaram de mudar. Confira a lista de novo.",
-  "recover.newCode": "O código antigo já foi usado. Aqui está o seu novo código.",
-  "recover.linkLabel": "Link da folha",
-  "recover.linkOk": "Encontrado: {host}",
-  "recover.linkAccount": "Conta {account}",
+  "recover.newCode": "A chave antiga não vale mais. Aqui está a nova.",
 
   "tray.state.upToDate": "Tudo em dia",
   "tray.state.restUpToDate": "O resto está em dia",
@@ -11409,6 +11651,7 @@ const pt: Dictionary = {
   "common.undo": "Desfazer",
   "common.undone": "Desfeito.",
   "common.retry": "Tentar agora",
+  "common.tryAgain": "Tentar de novo",
   "common.save": "Salvar",
   "common.saved": "Salvo: {path}",
   "common.copyReport": "Copiar relatório de erro",
@@ -11795,7 +12038,7 @@ const pt: Dictionary = {
     "Então o {app} esquece a conta neste dispositivo. Seus arquivos ficam aqui.",
   "removalReported.yes": "Sim, esquecer a conta aqui",
   "removed.notMeBody":
-    "Então alguém tem acesso a um dos seus dispositivos. Configure o {app} de novo com sua folha de recuperação e remova os dispositivos que você não reconhece.",
+    "Então alguém tem acesso a um dos seus dispositivos. Configure o {app} de novo com a sua chave. Com isso, todos os outros dispositivos são removidos da sua conta.",
   "update.body": "O {app} precisa de uma atualização para continuar sincronizando.",
   "update.now": "Atualizar agora",
   "update.confirm.title": "Instalar a versão {version} agora?",
@@ -12059,16 +12302,16 @@ const pt: Dictionary = {
   "devices.disconnect.body":
     "Seus arquivos continuam nas pastas, mas não são mais sincronizados. Você pode parear este dispositivo de novo depois.",
   "devices.lastOne":
-    "Este é o seu único dispositivo. Sem um dispositivo, só o seu código de recuperação dá acesso aos seus arquivos.",
+    "Este é o seu único dispositivo. Sem um dispositivo, só a sua chave dá acesso aos seus arquivos.",
   "devices.lastOne.confirm": "Desconectar mesmo assim",
-  "devices.recovery": "Código de recuperação",
-  "devices.recovery.created": "criado em {date}",
-  "devices.recovery.renew": "Criar novo",
+  "devices.recovery": "Sua chave",
+  "devices.recovery.created": "criada em {date}",
+  "devices.recovery.renew": "Criar nova",
   "devices.recovery.renewBody":
-    "O novo código substitui o antigo. O antigo para de funcionar. Jogue a folha antiga fora.",
-  "devices.recovery.renewed": "O novo código está ativo. O antigo não funciona mais.",
-  "devices.recovery.renewConfirm": "Usar o novo código de recuperação?",
-  "devices.recovery.renewYes": "Usar o novo código",
+    "A nova chave substitui a antiga. A antiga para de funcionar. Jogue-a fora.",
+  "devices.recovery.renewed": "A nova chave está ativa. A antiga não funciona mais.",
+  "devices.recovery.renewConfirm": "Usar a nova chave?",
+  "devices.recovery.renewYes": "Usar a nova chave",
 
   "settings.title": "Configurações",
   "settings.autostart": "Iniciar ao entrar no sistema",
@@ -12175,8 +12418,10 @@ const pt: Dictionary = {
   "keys.space": "Espaço",
 
   "error.invite.notALink": "Isso não é um link de convite. Ele começa com https:// e contém um #.",
-  "error.invite.used": "Este convite já foi usado. Peça um novo ao administrador.",
-  "error.invite.expired": "Este convite expirou. Peça um novo ao administrador.",
+  "error.invite.used":
+    "Este convite já foi usado. Peça um novo ao administrador. No seu próprio servidor, ele está no arquivo invite-link.txt.",
+  "error.invite.expired":
+    "Este convite expirou. Peça um novo ao administrador. No seu próprio servidor, ele está no arquivo invite-link.txt.",
   "error.invite.unreachable":
     "O servidor do link não responde. Confira sua conexão com a internet ou pergunte ao administrador.",
   "error.insecure":
@@ -12185,7 +12430,9 @@ const pt: Dictionary = {
     "Isso não é um link de pareamento. Copie-o no outro dispositivo em Dispositivos, depois Adicionar dispositivo.",
   "error.link.damaged": "O link está incompleto. Copie-o de novo por inteiro.",
   "error.recover.notALink":
-    "Esse não é o link da sua folha. Ele começa com hangar-drive://recover#.",
+    "Esse não é o link do arquivo da sua chave. Ele começa com hangar-drive://recover#.",
+  "error.recover.noKey":
+    "Não há nenhuma chave neste arquivo. Abra o arquivo que você salvou com a sua chave.",
   "error.pair.expired": "Este código expirou ou já foi usado. Crie um novo no outro dispositivo.",
   "error.pair.typo": "Há um erro de digitação no código. Compare caractere por caractere.",
   "error.pair.declined": "O outro dispositivo recusou. Comece de novo se foi um engano.",
@@ -12194,18 +12441,25 @@ const pt: Dictionary = {
     "Este código é de outra conta. Use um código de um dos seus próprios dispositivos.",
   "error.server.unreachable":
     "O servidor não responde. Confira sua conexão com a internet ou pergunte ao administrador.",
-  "error.recovery.typo":
-    "Há um erro de digitação no código. Compare grupo por grupo com a sua folha.",
+  "error.recovery.typo": "Há um erro de digitação na chave. Compare grupo por grupo.",
   "error.recovery.unknown":
-    "Este código não pertence a nenhuma conta neste servidor. Confira o endereço do servidor na sua folha.",
-  "error.recovery.used": "Este código foi substituído. Use a folha mais recente.",
-  "error.recovery.otherApp": "Esse é um código do Hangar. Aqui é preciso o código do {app}.",
+    "Não há conta para esta chave neste servidor. Confira o endereço e a chave.",
+  "error.recovery.used": "Esta chave foi substituída por uma mais recente. Use a mais recente.",
+  "error.recovery.otherApp": "Essa é uma chave do Hangar. Aqui é preciso a chave do {app}.",
   "error.recovery.wrongSheet":
-    "Este link não corresponde ao seu código. Use o link ou o código QR da mesma folha do código. Se alguém enviou este link para você, não o use.",
+    "O arquivo ou o link não corresponde à sua chave. Use os dois do mesmo arquivo. Se alguém enviou o arquivo ou o link para você, não os use.",
+  "error.recovery.wrongServer":
+    "Esta chave não corresponde a este endereço. Confira o endereço. Se o seu servidor mudou de lugar, pergunte ao administrador.",
+  "error.recovery.badAddress":
+    "Isso não é um endereço de servidor. Ele se parece, por exemplo, com isto: drive.example.com",
+  "error.recovery.serverTooOld":
+    "Este servidor precisa ser atualizado primeiro. Pergunte ao administrador ou abra o seu arquivo salvo.",
+  "error.recovery.needsFile":
+    "Para este servidor, só a chave não basta. Abra o arquivo que você salvou com a sua chave.",
   "error.recovery.savedInSync":
-    "Não salve o código em uma pasta sincronizada, senão ele fica junto dos arquivos que ele abre. Escolha outro lugar.",
+    "Não salve a chave em uma pasta sincronizada, senão ela fica junto dos arquivos que ela abre. Escolha outro lugar.",
   "error.recovery.savedInCloud":
-    "Esta pasta é sincronizada com uma nuvem. É melhor salvar a folha num lugar que fica só neste dispositivo, por exemplo em “Downloads” ou num pen drive.",
+    "Esta pasta é sincronizada com uma nuvem. É melhor salvar a chave num lugar que fica só neste dispositivo, por exemplo em “Downloads” ou num pen drive.",
   "error.folder.network": "Unidades de rede não funcionam. Escolha uma pasta neste computador.",
   "error.folder.root": "Uma unidade inteira não funciona. Escolha uma pasta dentro dela.",
   "error.folder.system": "Esta pasta é do sistema. Escolha uma pasta sua.",
@@ -12225,6 +12479,7 @@ const pt: Dictionary = {
     "Esta versão do {app} ainda não consegue fazer isso. Instale as atualizações quando forem oferecidas.",
   "error.unexpected":
     "Algo deu errado. Seus arquivos não foram afetados. Tente de novo. Se continuar acontecendo, salve um relatório de erro em Configurações.",
+  "error.unexpectedSetup": "Algo deu errado. Tente de novo.",
 };
 
 const ru: Dictionary = {
@@ -12235,7 +12490,7 @@ const ru: Dictionary = {
     "Твои файлы на всех твоих устройствах, на твоём собственном сервере. Прочитать их могут только твои устройства.",
   "welcome.invite": "Начать со ссылки-приглашения",
   "welcome.pair": "Я уже пользуюсь {app} на другом устройстве",
-  "welcome.recover": "Не осталось ни одного устройства? Используй лист восстановления",
+  "welcome.recover": "У меня остался только ключ",
   "setup.step": "Шаг {step} из {total}",
   "setup.back": "Назад",
   "setup.next": "Далее",
@@ -12247,16 +12502,17 @@ const ru: Dictionary = {
   "setup.connect.paste": "Вставить",
   "setup.connect.scan": "Сканировать камерой",
   "setup.connect.checking": "Проверяю приглашение …",
+  "setup.working": "Минутку …",
   "setup.connect.ok": "Подключено к {host}",
   "setup.connect.pinnedTitle": "Частный сервер",
   "setup.connect.pinned":
     "Этот сервер не подтверждает свою подлинность через публичную организацию. {app} доверяет ему, потому что в ссылке указано, как его узнать. Принимай ссылку, только если она пришла напрямую от администратора твоего сервера.",
   "link.isInvite": "Это ссылка-приглашение. С ней создаётся новая учётная запись.",
   "link.isPair": "Это ссылка для привязки с одного из твоих устройств.",
-  "link.isRecover": "Это ссылка с твоего листа восстановления.",
+  "link.isRecover": "Это ссылка из файла с твоим ключом.",
   "link.toInvite": "Создать новую учётную запись",
   "link.toPair": "Лучше привязать",
-  "link.toRecover": "Настроить по листу",
+  "link.toRecover": "Вернуть файлы",
   "link.needPair": "Здесь нужна ссылка для привязки.",
   "link.notNeeded.title": "Это устройство уже настроено",
   "link.notNeeded.body":
@@ -12287,27 +12543,26 @@ const ru: Dictionary = {
   "name.blank": "Имя пустое. Введи имя с видимыми символами.",
   "name.edgeWhitespace": "Имя не может начинаться или заканчиваться пробелом.",
   "setup.pasteNoLink": "В буфере обмена нет ссылки {app}.",
-  "recovery.title": "Твой код восстановления",
-  "recovery.body":
-    "Если ты потеряешь все свои устройства, этот код вернёт тебе файлы. Другого способа нет, даже через администратора.",
+  "recovery.title": "Твой ключ",
+  "recovery.body": "Если ты потеряешь все свои устройства, только этот ключ вернёт тебе файлы.",
   "recovery.print": "Распечатать",
-  "recovery.save": "Сохранить как файл",
+  "recovery.save": "Сохранить ключ",
   "recovery.saveElsewhere": "Выбрать другое место",
   "recovery.copy": "Копировать",
-  "recovery.copied": "Скопировано. Через 1 минуту код будет удалён из буфера обмена.",
+  "recovery.copied": "Скопировано. Через 1 минуту ключ будет удалён из буфера обмена.",
+  "recovery.otherWays": "Другие способы",
+  "recovery.printed": "Ключ распечатан",
   "recovery.saved": "Сохранено: {path}",
   "recovery.keepSafe": "Храни его как ключ от дома: у кого он есть, тот может читать твои файлы.",
-  "recovery.confirmSaved": "Код сохранён",
   "recovery.check.title": "Быстрая проверка",
-  "recovery.check.body": "Введи группу {group} своего кода.",
+  "recovery.check.body": "Введи группу {group} своего ключа.",
   "recovery.check.label": "Группа {group}",
   "recovery.check.confirm": "Подтвердить",
-  "recovery.check.wrong": "Не совпадает. Ещё раз проверь лист или файл.",
-  "recovery.check.showAgain": "Показать код ещё раз",
+  "recovery.check.wrong": "Не совпадает. Ещё раз проверь свой ключ.",
+  "recovery.check.showAgain": "Показать ключ ещё раз",
   "recovery.groupLabel": "Группа {index}: {chars}",
-  "recovery.codeLabel": "Код восстановления, 8 групп",
-  "sheet.more": "Что ещё есть на листе",
-  "sheet.title": "{app}: лист восстановления",
+  "recovery.codeLabel": "Ключ, 8 групп",
+  "sheet.title": "{app}: твой ключ",
   "sheet.serverId": "Идентификатор сервера",
   "sheet.accountId": "Идентификатор учётной записи",
   "sheet.anchor": "Контрольное значение учётной записи",
@@ -12315,14 +12570,14 @@ const ru: Dictionary = {
   "sheet.link": "Ссылка для вставки",
   "sheet.date": "Создан",
   "sheet.device": "Устройство",
-  "sheet.note.what": "С этим кодом ты вернёшь свои файлы, если потеряешь все устройства.",
+  "sheet.note.what": "С адресом и ключом ты вернёшь свои файлы, если потеряешь все устройства.",
   "sheet.note.access":
-    "У кого есть этот код, тот вместе с твоим сервером может читать все твои файлы. Храни этот лист как ключ от дома.",
+    "У кого есть этот ключ, тот может читать все твои файлы. Храни его как ключ от дома.",
   "sheet.note.gone":
-    "Без этого кода и без любого из твоих устройств файлы больше не открыть, даже через администратора.",
+    "Без этого ключа и без любого из твоих устройств файлы больше не открыть, даже через администратора.",
   "sheet.note.how":
-    "Как это сделать: установи {app}, выбери «{door}», вставь ссылку или отсканируй QR-код и введи код.",
-  "sheet.fileName": "{app} лист восстановления.txt",
+    "Как это сделать: установи {app}, выбери «{door}» и введи адрес и ключ. Если файл ещё есть, просто открой его там.",
+  "sheet.fileName": "{app} ключ.txt",
   "folder.setup.title": "Где будут храниться твои файлы?",
   "folder.setup.body":
     "Всё, что ты положишь в эту папку, появится и на других твоих устройствах. Позже можно добавить ещё папки.",
@@ -12374,6 +12629,7 @@ const ru: Dictionary = {
   "pair.folders.tooBig":
     "Это на {size} больше, чем свободно. Скачивание остановится, когда диск заполнится.",
   "pair.folders.none": "Выбери хотя бы одну папку.",
+  "pair.folders.empty": "В твоей учётной записи пока нет папок. Ты сможешь добавить их позже.",
   "pair.add.title": "Добавить новое устройство",
   "pair.add.step1": "Установи {app} на новое устройство.",
   "pair.add.step2": "Выбери там «Я уже пользуюсь {app} на другом устройстве».",
@@ -12416,43 +12672,59 @@ const ru: Dictionary = {
   "safety.label": "Номер безопасности",
   "safety.group": "Группа {index}: {digits}",
 
-  "recover.title": "Настройка с листом восстановления",
-  "recover.body": "Вставь ссылку со своего листа или отсканируй QR-код на нём. Потом введи код.",
-  "recover.codeLabel": "Код восстановления",
+  "recover.title": "Вернуть файлы",
+  "recover.addressLabel": "Адрес твоего сервера",
+  "recover.codeLabel": "Ключ",
+  "recover.openFile": "Открыть сохранённый файл",
+  "recover.dropHint": "Или перетащи его в это окно.",
+  "recover.filled": "Адрес и ключ заполнены.",
+  "recover.filledAddress": "Адрес заполнен. Осталось ввести только ключ.",
+  "recover.filledKey": "Ключ заполнен. Осталось ввести только адрес.",
+  "recover.note":
+    "При этом твои старые устройства будут удалены. Старый ключ после этого перестанет действовать, и ты получишь новый.",
+  "recover.trust.title": "Адрес верный?",
+  "recover.trust.body":
+    "Твой ключ старого образца. С ним {app} не может проверить, настоящий ли это сервер. {host} это адрес твоего сервера?",
+  "recover.trust.yes": "Да, продолжить",
   "recover.cleanup.title": "Удали старые устройства",
   "recover.cleanup.body":
     "Эти устройства всё ещё привязаны к твоей учётной записи. Удали все, которых у тебя больше нет или которые ты не узнаёшь.",
   "recover.cleanup.remove": "Удалить «{device}»",
   "recover.cleanup.device": "Устройство, добавлено {date}",
   "recover.cleanup.note":
-    "Устройство войдёт в учётную запись только после «{button}». Старый код после этого перестанет действовать. Если остановишься раньше, ничего не изменится.",
-  "recover.cleanup.confirm": "Восстановить",
+    "Устройство войдёт в учётную запись только после «{button}». Старый ключ после этого перестанет действовать. Если остановишься раньше, ничего не изменится.",
+  "recover.cleanup.confirm": "Вернуть файлы",
   "recover.ended": "Восстановление не завершено. Начни его заново.",
   "recover.cleanup.retry": "Попробовать снова",
-  "recoveryReminder.oldSheet.title": "Рекомендуем новый лист восстановления",
+  "recoveryReminder.oldSheet.title": "Рекомендуем новый ключ",
   "recoveryReminder.oldSheet.body":
-    "Твой лист создан в более старой версии {app}. Новый защищает лучше: в нём также записано, к какому серверу он относится.",
-  "recoveryReminder.periodic.title": "Твой лист восстановления по-прежнему в надёжном месте?",
+    "Твой ключ создан в более старой версии {app}. Новый защищает лучше: в нём также записано, к какому серверу он относится.",
+  "recoveryReminder.periodic.title": "Твой ключ ещё у тебя?",
   "recoveryReminder.periodic.body":
-    "Без устройства только этот лист вернёт твои файлы. Если он потерян или его кто-то видел, распечатай новый.",
+    "Без устройства только этот ключ вернёт твои файлы. Если он потерян или его кто-то видел, создай новый.",
   "recoveryReminder.keep": "Он у меня есть",
-  "recoveryReminder.print": "Распечатать заново",
+  "recoveryReminder.print": "Создать новый",
   "recoveryReminder.kept": "Спасибо. Храни его и дальше в надёжном месте.",
-  "noRecoveryCode.title": "Нет действующего кода восстановления",
+  "noRecoveryCode.title": "Нет действующего ключа",
   "noRecoveryCode.body":
     "Создай новый. Без него ты не сможешь получить доступ к своим файлам, если потеряешь все устройства.",
-  "noRecoveryCode.create": "Создать новый код восстановления",
+  "noRecoveryCode.create": "Создать новый ключ",
   "noRecoveryCode.intro":
-    "У твоего аккаунта не было действующего кода. Этот начнёт действовать, как только ты его подтвердишь.",
+    "У твоего аккаунта не было действующего ключа. Этот начнёт действовать, как только ты его подтвердишь.",
+  "renewKey.notSaved.title": "Сохрани свой ключ",
+  "renewKey.notSaved.body": "Твой новый ключ ещё не сохранён. Создай новый и сохрани его.",
+  "renewKey.serverChanged.title": "Нужен новый ключ",
+  "renewKey.serverChanged.body":
+    "Твой сервер изменился. Прежний ключ к нему больше не подходит. Создай новый.",
   "recoveryPending.title": "Восстановление завершается …",
   "recoveryPending.body":
     "{app} добавит это устройство в твой аккаунт, как только твой сервер станет доступен. Это происходит само, тебе ничего не нужно делать.",
-  "recoveryPending.again": "Ввести код ещё раз",
+  "recoveryPending.again": "Ввести ключ ещё раз",
   "noRecoveryCode.confirmBody":
-    "Сейчас у твоего аккаунта нет действующего кода восстановления. С этим кодом ты снова получишь доступ к файлам, если не останется ни одного устройства.",
+    "Сейчас у твоего аккаунта нет действующего ключа. С этим ключом ты снова получишь доступ к файлам, если не останется ни одного устройства.",
   "reset.pending.title": "Восстановление ещё не завершено",
   "reset.pending.body":
-    "Если сбросить это устройство сейчас, его новый ключ будет потерян. Если у тебя нет другого устройства, ты, возможно, больше никогда не попадёшь в свой аккаунт.",
+    "Если сбросить это устройство сейчас, начатое восстановление будет потеряно. Если у тебя нет другого устройства, ты, возможно, больше никогда не попадёшь в свой аккаунт.",
   "reset.pending.question": "Отменить восстановление и сбросить?",
   "reset.pending.anyway": "Всё равно сбросить",
   "recoveryPending.discard": "Отменить восстановление …",
@@ -12531,10 +12803,7 @@ const ru: Dictionary = {
   "recover.restart": "Начать заново",
   "recover.cleanup.changed":
     "Устройства твоей учётной записи только что изменились. Проверь список ещё раз.",
-  "recover.newCode": "Старый код теперь использован. Вот твой новый.",
-  "recover.linkLabel": "Ссылка с листа",
-  "recover.linkOk": "Найдено: {host}",
-  "recover.linkAccount": "Учётная запись {account}",
+  "recover.newCode": "Старый ключ больше не действует. Вот твой новый.",
 
   "tray.state.upToDate": "Всё актуально",
   "tray.state.restUpToDate": "Всё остальное актуально",
@@ -12835,6 +13104,7 @@ const ru: Dictionary = {
   "common.undo": "Отменить",
   "common.undone": "Отменено.",
   "common.retry": "Попробовать сейчас",
+  "common.tryAgain": "Попробовать снова",
   "common.save": "Сохранить",
   "common.saved": "Сохранено: {path}",
   "common.copyReport": "Копировать отчёт об ошибке",
@@ -13261,7 +13531,7 @@ const ru: Dictionary = {
     "Тогда {app} забудет учётную запись на этом устройстве. Твои файлы останутся здесь.",
   "removalReported.yes": "Да, забыть учётную запись здесь",
   "removed.notMeBody":
-    "Значит, кто-то имеет доступ к одному из твоих устройств. Настрой {app} заново с листом восстановления и удали устройства, которые ты не узнаёшь.",
+    "Значит, кто-то имеет доступ к одному из твоих устройств. Настрой {app} заново со своим ключом. При этом все остальные устройства будут удалены из твоего аккаунта.",
   "update.body": "Чтобы синхронизация продолжалась, {app} нужно обновить.",
   "update.now": "Обновить сейчас",
   "update.confirm.title": "Установить версию {version} сейчас?",
@@ -13542,16 +13812,16 @@ const ru: Dictionary = {
   "devices.disconnect.body":
     "Твои файлы останутся в папках, но больше не будут синхронизироваться. Позже это устройство можно привязать снова.",
   "devices.lastOne":
-    "Это твоё единственное устройство. Без устройства добраться до твоих файлов можно будет только с кодом восстановления.",
+    "Это твоё единственное устройство. Без устройства добраться до твоих файлов можно будет только с твоим ключом.",
   "devices.lastOne.confirm": "Всё равно отключить",
-  "devices.recovery": "Код восстановления",
+  "devices.recovery": "Твой ключ",
   "devices.recovery.created": "создан {date}",
   "devices.recovery.renew": "Создать новый",
   "devices.recovery.renewBody":
-    "Новый код заменяет старый. Старый перестаёт работать. Выбрось старый лист.",
-  "devices.recovery.renewed": "Новый код действует. Старый больше не работает.",
-  "devices.recovery.renewConfirm": "Использовать новый код восстановления?",
-  "devices.recovery.renewYes": "Использовать новый код",
+    "Новый ключ заменяет старый. Старый перестаёт работать. Выбрось его.",
+  "devices.recovery.renewed": "Новый ключ действует. Старый больше не работает.",
+  "devices.recovery.renewConfirm": "Использовать новый ключ?",
+  "devices.recovery.renewYes": "Использовать новый ключ",
 
   "settings.title": "Настройки",
   "settings.autostart": "Запускать при входе в систему",
@@ -13658,8 +13928,10 @@ const ru: Dictionary = {
   "keys.space": "Пробел",
 
   "error.invite.notALink": "Это не ссылка-приглашение. Она начинается с https:// и содержит #.",
-  "error.invite.used": "Это приглашение уже использовано. Попроси у администратора новое.",
-  "error.invite.expired": "Срок действия приглашения истёк. Попроси у администратора новое.",
+  "error.invite.used":
+    "Это приглашение уже использовано. Попроси у администратора новое. На твоём собственном сервере оно лежит в файле invite-link.txt.",
+  "error.invite.expired":
+    "Срок действия приглашения истёк. Попроси у администратора новое. На твоём собственном сервере оно лежит в файле invite-link.txt.",
   "error.invite.unreachable":
     "Сервер из ссылки не отвечает. Проверь подключение к интернету или спроси администратора.",
   "error.insecure":
@@ -13668,7 +13940,8 @@ const ru: Dictionary = {
     "Это не ссылка для привязки. Скопируй её на другом устройстве в разделе Устройства, затем Добавить устройство.",
   "error.link.damaged": "Ссылка неполная. Скопируй её ещё раз целиком.",
   "error.recover.notALink":
-    "Это не ссылка с твоего листа. Она начинается с hangar-drive://recover#.",
+    "Это не ссылка из файла с твоим ключом. Она начинается с hangar-drive://recover#.",
+  "error.recover.noKey": "В этом файле нет ключа. Открой файл, в котором сохранён твой ключ.",
   "error.pair.expired":
     "Срок действия кода истёк, или он уже использован. Создай новый на другом устройстве.",
   "error.pair.typo": "В коде опечатка. Сравни его символ за символом.",
@@ -13678,17 +13951,25 @@ const ru: Dictionary = {
     "Этот код относится к другой учётной записи. Используй код с одного из своих устройств.",
   "error.server.unreachable":
     "Сервер не отвечает. Проверь подключение к интернету или спроси администратора.",
-  "error.recovery.typo": "В коде опечатка. Сравни его со своим листом группу за группой.",
+  "error.recovery.typo": "В ключе опечатка. Сравни его группу за группой.",
   "error.recovery.unknown":
-    "Этот код не относится ни к одной учётной записи на этом сервере. Проверь адрес сервера на своём листе.",
-  "error.recovery.used": "Этот код заменён. Используй более новый лист.",
-  "error.recovery.otherApp": "Это код для Hangar. Здесь нужен код для {app}.",
+    "На этом сервере нет учётной записи для этого ключа. Проверь адрес и ключ.",
+  "error.recovery.used": "Этот ключ заменён более новым. Используй новый.",
+  "error.recovery.otherApp": "Это ключ для Hangar. Здесь нужен ключ для {app}.",
   "error.recovery.wrongSheet":
-    "Эта ссылка не подходит к твоему коду. Используй ссылку или QR-код с того же листа, что и код. Если эту ссылку тебе кто-то прислал, не используй её.",
+    "Файл или ссылка не подходит к твоему ключу. Возьми то и другое из одного файла. Если файл или ссылку тебе кто-то прислал, не используй их.",
+  "error.recovery.wrongServer":
+    "Этот ключ не подходит к этому адресу. Проверь адрес. Если твой сервер переехал, спроси администратора.",
+  "error.recovery.badAddress":
+    "Это не адрес сервера. Он выглядит, например, так: drive.example.com",
+  "error.recovery.serverTooOld":
+    "Этот сервер сначала нужно обновить. Спроси администратора или открой сохранённый файл.",
+  "error.recovery.needsFile":
+    "Для этого сервера одного ключа недостаточно. Открой файл, в котором сохранён твой ключ.",
   "error.recovery.savedInSync":
-    "Не сохраняй код в синхронизируемой папке, иначе он будет лежать рядом с файлами, которые открывает. Выбери другое место.",
+    "Не сохраняй ключ в синхронизируемой папке, иначе он будет лежать рядом с файлами, которые открывает. Выбери другое место.",
   "error.recovery.savedInCloud":
-    "Эта папка синхронизируется с облаком. Лучше сохрани лист там, где он останется только на этом устройстве, например в «Загрузках» или на флешке.",
+    "Эта папка синхронизируется с облаком. Лучше сохрани ключ там, где он останется только на этом устройстве, например в «Загрузках» или на флешке.",
   "error.folder.network": "Сетевые диски не подходят. Выбери папку на этом компьютере.",
   "error.folder.root": "Целый диск не подходит. Выбери папку на нём.",
   "error.folder.system": "Эта папка принадлежит системе. Выбери свою собственную папку.",
@@ -13707,6 +13988,7 @@ const ru: Dictionary = {
     "Эта версия {app} пока так не умеет. Устанавливай обновления, когда они появятся.",
   "error.unexpected":
     "Что-то пошло не так. С твоими файлами всё в порядке. Попробуй ещё раз. Если не получится, сохрани отчёт об ошибке в Настройках.",
+  "error.unexpectedSetup": "Что-то пошло не так. Попробуй ещё раз.",
 };
 
 const tr: Dictionary = {
@@ -13717,7 +13999,7 @@ const tr: Dictionary = {
     "Dosyaların tüm cihazlarında, kendi sunucunda. Onları yalnızca senin cihazların okuyabilir.",
   "welcome.invite": "Davet bağlantısıyla başla",
   "welcome.pair": "{app} uygulamasını başka bir cihazda zaten kullanıyorum",
-  "welcome.recover": "Hiç cihaz kalmadı mı? Kurtarma kâğıdını kullan",
+  "welcome.recover": "Yalnızca anahtarım kaldı",
   "setup.step": "Adım {step} / {total}",
   "setup.back": "Geri",
   "setup.next": "Devam",
@@ -13728,16 +14010,17 @@ const tr: Dictionary = {
   "setup.connect.paste": "Yapıştır",
   "setup.connect.scan": "Kamerayla tara",
   "setup.connect.checking": "Davet kontrol ediliyor …",
+  "setup.working": "Bir dakika …",
   "setup.connect.ok": "Bağlandı: {host}",
   "setup.connect.pinnedTitle": "Özel olarak kurulmuş bir sunucu",
   "setup.connect.pinned":
     "Bu sunucu kimliğini herkese açık bir kurum üzerinden kanıtlamıyor. {app} ona, bağlantı onu nasıl tanıyacağını belirttiği için güveniyor. Bağlantıyı yalnızca doğrudan sunucunun yöneticisinden geldiyse kabul et.",
   "link.isInvite": "Bu bir davet bağlantısı. Onunla yeni bir hesap kurarsın.",
   "link.isPair": "Bu, cihazlarından birinden gelen bir eşleştirme bağlantısı.",
-  "link.isRecover": "Bu, kurtarma kâğıdındaki bağlantı.",
+  "link.isRecover": "Bu, anahtar dosyandaki bağlantı.",
   "link.toInvite": "Yeni hesap kur",
   "link.toPair": "Bunun yerine eşleştir",
-  "link.toRecover": "Kâğıtla kur",
+  "link.toRecover": "Dosyalarını geri al",
   "link.needPair": "Buraya bir eşleştirme bağlantısı gerekiyor.",
   "link.notNeeded.title": "Bu cihaz zaten kurulu",
   "link.notNeeded.body": "Bu bağlantıya burada ihtiyacın yok. Onu kurmak istediğin cihazda aç.",
@@ -13768,27 +14051,26 @@ const tr: Dictionary = {
   "name.blank": "Ad boş. Görünür karakterlerden oluşan bir ad yaz.",
   "name.edgeWhitespace": "Ad boşlukla başlayamaz veya bitemez.",
   "setup.pasteNoLink": "Panoda {app} bağlantısı yok.",
-  "recovery.title": "Kurtarma kodun",
-  "recovery.body":
-    "Tüm cihazlarını kaybedersen dosyalarını bu kod geri getirir. Başka bir yolu yok, yönetici aracılığıyla bile.",
+  "recovery.title": "Anahtarın",
+  "recovery.body": "Tüm cihazlarını kaybedersen dosyalarını yalnızca bu anahtar geri getirir.",
   "recovery.print": "Yazdır",
-  "recovery.save": "Dosya olarak kaydet",
+  "recovery.save": "Anahtarı kaydet",
   "recovery.saveElsewhere": "Başka bir yer seç",
   "recovery.copy": "Kopyala",
   "recovery.copied": "Kopyalandı. 1 dakika sonra panodan silinecek.",
+  "recovery.otherWays": "Diğer yollar",
+  "recovery.printed": "Yazdırdım",
   "recovery.saved": "Kaydedildi: {path}",
   "recovery.keepSafe": "Onu ev anahtarın gibi sakla: kimde olursa dosyalarını okuyabilir.",
-  "recovery.confirmSaved": "Kaydettim",
   "recovery.check.title": "Kısa kontrol",
-  "recovery.check.body": "Kodunun {group}. grubunu yaz.",
+  "recovery.check.body": "Anahtarının {group}. grubunu yaz.",
   "recovery.check.label": "Grup {group}",
   "recovery.check.confirm": "Onayla",
-  "recovery.check.wrong": "Bu eşleşmiyor. Kâğıdını veya dosyanı tekrar kontrol et.",
-  "recovery.check.showAgain": "Kodu tekrar göster",
+  "recovery.check.wrong": "Bu eşleşmiyor. Anahtarını tekrar kontrol et.",
+  "recovery.check.showAgain": "Anahtarı tekrar göster",
   "recovery.groupLabel": "Grup {index}: {chars}",
-  "recovery.codeLabel": "Kurtarma kodu, 8 grup",
-  "sheet.more": "Kâğıtta başka neler var",
-  "sheet.title": "{app}: kurtarma kâğıdı",
+  "recovery.codeLabel": "Anahtar, 8 grup",
+  "sheet.title": "{app}: anahtarın",
   "sheet.serverId": "Sunucu kimliği",
   "sheet.accountId": "Hesap kimliği",
   "sheet.anchor": "Hesap kontrol değeri",
@@ -13796,14 +14078,13 @@ const tr: Dictionary = {
   "sheet.link": "Yapıştırılacak bağlantı",
   "sheet.date": "Oluşturulma tarihi",
   "sheet.device": "Cihaz",
-  "sheet.note.what": "Tüm cihazlarını kaybedersen bu kodla dosyalarını geri alırsın.",
-  "sheet.note.access":
-    "Kodu olan kişi, sunucunla birlikte tüm dosyalarını okuyabilir. Bu kâğıdı ev anahtarın gibi sakla.",
+  "sheet.note.what": "Tüm cihazlarını kaybedersen adres ve anahtarla dosyalarını geri alırsın.",
+  "sheet.note.access": "Anahtar kimdeyse tüm dosyalarını okuyabilir. Onu ev anahtarın gibi sakla.",
   "sheet.note.gone":
-    "Bu kod ve cihazlarından hiçbiri olmadan dosyaların artık açılamaz, yönetici aracılığıyla bile.",
+    "Bu anahtar ve cihazlarından hiçbiri olmadan dosyaların artık açılamaz, yönetici aracılığıyla bile.",
   "sheet.note.how":
-    "Nasıl yapılır: {app} uygulamasını kur, “{door}” seçeneğini seç, bağlantıyı yapıştır ya da QR kodunu tara ve kodu yaz.",
-  "sheet.fileName": "{app} kurtarma kâğıdı.txt",
+    "Nasıl yapılır: {app} uygulamasını kur, “{door}” seçeneğini seç, adresi ve anahtarı gir. Dosya hâlâ sendeyse onu orada açman yeterli.",
+  "sheet.fileName": "{app} anahtar.txt",
   "folder.setup.title": "Dosyaların nerede dursun?",
   "folder.setup.body":
     "Bu klasöre koyduğun her şey diğer cihazlarında da olur. Daha sonra başka klasörler de ekleyebilirsin.",
@@ -13846,6 +14127,7 @@ const tr: Dictionary = {
   "pair.folders.free": "Bu bilgisayarda {size} boş alan var.",
   "pair.folders.tooBig": "Bu, boş alandan {size} fazla. Disk dolunca indirmeler durur.",
   "pair.folders.none": "En az bir klasör seç.",
+  "pair.folders.empty": "Hesabında henüz klasör yok. Daha sonra ekleyebilirsin.",
   "pair.add.title": "Yeni cihaz ekle",
   "pair.add.step1": "Yeni cihaza {app} uygulamasını kur.",
   "pair.add.step2":
@@ -13890,44 +14172,59 @@ const tr: Dictionary = {
   "safety.label": "Güvenlik numarası",
   "safety.group": "Grup {index}: {digits}",
 
-  "recover.title": "Kurtarma kâğıdınla kur",
-  "recover.body":
-    "Kâğıdındaki bağlantıyı yapıştır ya da üzerindeki QR kodunu tara. Sonra kodu yaz.",
-  "recover.codeLabel": "Kurtarma kodu",
+  "recover.title": "Dosyalarını geri al",
+  "recover.addressLabel": "Sunucunun adresi",
+  "recover.codeLabel": "Anahtar",
+  "recover.openFile": "Kayıtlı dosyayı aç",
+  "recover.dropHint": "Ya da onu bu pencereye sürükle.",
+  "recover.filled": "Adres ve anahtar dolduruldu.",
+  "recover.filledAddress": "Adres dolduruldu. Şimdi yalnızca anahtarın eksik.",
+  "recover.filledKey": "Anahtar dolduruldu. Şimdi yalnızca adres eksik.",
+  "recover.note":
+    "Bu sırada eski cihazların kaldırılır. Eski anahtar bundan sonra geçmez, yenisini alırsın.",
+  "recover.trust.title": "Adres doğru mu?",
+  "recover.trust.body":
+    "Anahtarın eski. {app} onunla sunucunun gerçek olup olmadığını denetleyemez. Sunucunun adresi {host} mi?",
+  "recover.trust.yes": "Evet, devam et",
   "recover.cleanup.title": "Eski cihazları kaldır",
   "recover.cleanup.body":
     "Bu cihazlar hâlâ hesabına bağlı. Artık sende olmayanların ve tanımadıklarının hepsini kaldır.",
   "recover.cleanup.remove": "“{device}” cihazını kaldır",
   "recover.cleanup.device": "{date} tarihinde eklenen cihaz",
   "recover.cleanup.note":
-    "Bu cihaz hesabına ancak “{button}” ile katılır. Eski kodun bundan sonra geçmez. Daha önce vazgeçersen hiçbir şey değişmez.",
-  "recover.cleanup.confirm": "Geri yükle",
+    "Bu cihaz hesabına ancak “{button}” ile katılır. Eski anahtarın bundan sonra geçmez. Daha önce vazgeçersen hiçbir şey değişmez.",
+  "recover.cleanup.confirm": "Dosyaları geri al",
   "recover.ended": "Geri yükleme tamamlanmadı. Yeniden başlat.",
   "recover.cleanup.retry": "Tekrar dene",
-  "recoveryReminder.oldSheet.title": "Yeni bir kurtarma kâğıdı öneriyoruz",
+  "recoveryReminder.oldSheet.title": "Yeni bir anahtar öneriyoruz",
   "recoveryReminder.oldSheet.body":
-    "Kâğıdın {app} uygulamasının eski bir sürümünden. Yenisi seni daha iyi korur, çünkü hangi sunucuya ait olduğunu da kaydeder.",
-  "recoveryReminder.periodic.title": "Kurtarma kâğıdın hâlâ güvende mi?",
+    "Anahtarın {app} uygulamasının eski bir sürümünden. Yenisi seni daha iyi korur, çünkü hangi sunucuya ait olduğunu da kaydeder.",
+  "recoveryReminder.periodic.title": "Anahtarın hâlâ sende mi?",
   "recoveryReminder.periodic.body":
-    "Cihaz olmadan dosyalarını yalnızca bu kâğıt geri getirir. Kaybolduysa veya biri gördüyse yenisini yazdır.",
+    "Cihaz olmadan dosyalarını yalnızca bu anahtar geri getirir. Kaybolduysa veya biri gördüyse yenisini oluştur.",
   "recoveryReminder.keep": "Hâlâ bende",
-  "recoveryReminder.print": "Yeniden yazdır",
+  "recoveryReminder.print": "Yenisini oluştur",
   "recoveryReminder.kept": "Teşekkürler. Güvenli bir yerde saklamaya devam et.",
-  "noRecoveryCode.title": "Geçerli bir kurtarma kodu yok",
+  "noRecoveryCode.title": "Geçerli bir anahtar yok",
   "noRecoveryCode.body":
     "Yeni bir tane oluştur. O olmadan tüm cihazlarını kaybedersen dosyalarına artık ulaşamazsın.",
-  "noRecoveryCode.create": "Yeni kurtarma kodu oluştur",
+  "noRecoveryCode.create": "Yeni anahtar oluştur",
   "noRecoveryCode.intro":
-    "Hesabının geçerli bir kodu yoktu. Bu kod, onayladığın anda geçerli olur.",
+    "Hesabının geçerli bir anahtarı yoktu. Bu anahtar, onayladığın anda geçerli olur.",
+  "renewKey.notSaved.title": "Anahtarını sakla",
+  "renewKey.notSaved.body": "Yeni anahtarın henüz kaydedilmedi. Yeni bir tane oluştur ve kaydet.",
+  "renewKey.serverChanged.title": "Yeni anahtar gerekli",
+  "renewKey.serverChanged.body":
+    "Sunucun değişti. Şu anki anahtarın artık ona uymuyor. Yeni bir tane oluştur.",
   "recoveryPending.title": "Kurtarma tamamlanıyor …",
   "recoveryPending.body":
     "{app}, sunucuna ulaşılabildiği anda bu cihazı hesabına ekler. Bu kendiliğinden olur, bir şey yapman gerekmez.",
-  "recoveryPending.again": "Kodu yeniden gir",
+  "recoveryPending.again": "Anahtarı yeniden gir",
   "noRecoveryCode.confirmBody":
-    "Hesabının şu anda geçerli bir kurtarma kodu yok. Bu kodla, hiç cihazın kalmadığında dosyalarına yeniden ulaşırsın.",
+    "Hesabının şu anda geçerli bir anahtarı yok. Bu anahtarla, hiç cihazın kalmadığında dosyalarına yeniden ulaşırsın.",
   "reset.pending.title": "Kurtarma henüz tamamlanmadı",
   "reset.pending.body":
-    "Bu cihazı şimdi sıfırlarsan yeni anahtarı kaybolur. Başka bir cihazın yoksa hesabına bir daha hiç giremeyebilirsin.",
+    "Bu cihazı şimdi sıfırlarsan başlattığın kurtarma kaybolur. Başka bir cihazın yoksa hesabına bir daha hiç giremeyebilirsin.",
   "reset.pending.question": "Kurtarma bırakılıp sıfırlansın mı?",
   "reset.pending.anyway": "Yine de sıfırla",
   "recoveryPending.discard": "Kurtarmayı bırak …",
@@ -13994,10 +14291,7 @@ const tr: Dictionary = {
   "notes.ask.endYes": "Eşitlemeyi durdur",
   "recover.restart": "Yeniden başlat",
   "recover.cleanup.changed": "Hesabındaki cihazlar az önce değişti. Listeyi yeniden kontrol et.",
-  "recover.newCode": "Eski kod artık kullanıldı. İşte yeni kodun.",
-  "recover.linkLabel": "Kâğıttaki bağlantı",
-  "recover.linkOk": "Bulundu: {host}",
-  "recover.linkAccount": "Hesap {account}",
+  "recover.newCode": "Eski anahtar artık geçmiyor. İşte yenisi.",
 
   "tray.state.upToDate": "Güncel",
   "tray.state.restUpToDate": "Geri kalan her şey güncel",
@@ -14245,6 +14539,7 @@ const tr: Dictionary = {
   "common.undo": "Geri al",
   "common.undone": "Geri alındı.",
   "common.retry": "Şimdi dene",
+  "common.tryAgain": "Tekrar dene",
   "common.save": "Kaydet",
   "common.saved": "Kaydedildi: {path}",
   "common.copyReport": "Hata raporunu kopyala",
@@ -14579,7 +14874,7 @@ const tr: Dictionary = {
     "O zaman {app} bu cihazdaki hesabı unutur. Dosyaların burada kalır.",
   "removalReported.yes": "Evet, hesabı burada unut",
   "removed.notMeBody":
-    "O zaman biri cihazlarından birine erişebiliyor. {app} uygulamasını kurtarma kâğıdınla yeniden kur ve tanımadığın cihazları kaldır.",
+    "O zaman biri cihazlarından birine erişebiliyor. {app} uygulamasını anahtarınla yeniden kur. Bu sırada diğer tüm cihazlar hesabından kaldırılır.",
   "update.body": "{app} eşitlemeye devam etmek için güncellenmeli.",
   "update.now": "Şimdi güncelle",
   "update.confirm.title": "{version} sürümü şimdi yüklensin mi?",
@@ -14817,16 +15112,16 @@ const tr: Dictionary = {
   "devices.disconnect.body":
     "Dosyaların klasörlerde kalır ama artık eşitlenmez. Bu cihazı daha sonra yeniden eşleştirebilirsin.",
   "devices.lastOne":
-    "Bu senin tek cihazın. Cihaz olmadan dosyalarına yalnızca kurtarma kodunla ulaşabilirsin.",
+    "Bu senin tek cihazın. Cihaz olmadan dosyalarına yalnızca anahtarınla ulaşabilirsin.",
   "devices.lastOne.confirm": "Yine de bağlantıyı kes",
-  "devices.recovery": "Kurtarma kodu",
+  "devices.recovery": "Anahtarın",
   "devices.recovery.created": "oluşturulma: {date}",
   "devices.recovery.renew": "Yeni oluştur",
   "devices.recovery.renewBody":
-    "Yeni kod eskisinin yerini alır. Eskisi artık çalışmaz. Eski kâğıdı at.",
-  "devices.recovery.renewed": "Yeni kod etkin. Eskisi artık çalışmıyor.",
-  "devices.recovery.renewConfirm": "Yeni kurtarma kodu kullanılsın mı?",
-  "devices.recovery.renewYes": "Yeni kodu kullan",
+    "Yeni anahtar eskisinin yerini alır. Eskisi artık çalışmaz. Onu at.",
+  "devices.recovery.renewed": "Yeni anahtar etkin. Eskisi artık çalışmıyor.",
+  "devices.recovery.renewConfirm": "Yeni anahtar kullanılsın mı?",
+  "devices.recovery.renewYes": "Yeni anahtarı kullan",
 
   "settings.title": "Ayarlar",
   "settings.autostart": "Oturum açınca başlat",
@@ -14930,8 +15225,10 @@ const tr: Dictionary = {
   "keys.space": "Boşluk",
 
   "error.invite.notALink": "Bu bir davet bağlantısı değil. https:// ile başlar ve bir # içerir.",
-  "error.invite.used": "Bu davet zaten kullanıldı. Yöneticiden yenisini iste.",
-  "error.invite.expired": "Bu davetin süresi doldu. Yöneticiden yenisini iste.",
+  "error.invite.used":
+    "Bu davet zaten kullanıldı. Yöneticiden yenisini iste. Kendi sunucunda invite-link.txt dosyasındadır.",
+  "error.invite.expired":
+    "Bu davetin süresi doldu. Yöneticiden yenisini iste. Kendi sunucunda invite-link.txt dosyasındadır.",
   "error.invite.unreachable":
     "Bağlantıdaki sunucu yanıt vermiyor. İnternet bağlantını kontrol et veya yöneticiye sor.",
   "error.insecure":
@@ -14940,7 +15237,8 @@ const tr: Dictionary = {
     "Bu bir eşleştirme bağlantısı değil. Onu diğer cihazda Cihazlar, sonra Cihaz ekle altında kopyala.",
   "error.link.damaged": "Bağlantı eksik. Onu bir kez daha tamamen kopyala.",
   "error.recover.notALink":
-    "Bu, kâğıdındaki bağlantı değil. O bağlantı hangar-drive://recover# ile başlar.",
+    "Bu, anahtar dosyandaki bağlantı değil. O bağlantı hangar-drive://recover# ile başlar.",
+  "error.recover.noKey": "Bu dosyada anahtar yok. Anahtarını kaydettiğin dosyayı aç.",
   "error.pair.expired":
     "Bu kodun süresi doldu veya zaten kullanıldı. Diğer cihazda yeni bir kod oluştur.",
   "error.pair.typo": "Kodda bir yazım hatası var. Karakter karakter karşılaştır.",
@@ -14950,17 +15248,25 @@ const tr: Dictionary = {
     "Bu kod başka bir hesaba ait. Kendi cihazlarından birinin kodunu kullan.",
   "error.server.unreachable":
     "Sunucu yanıt vermiyor. İnternet bağlantını kontrol et veya yöneticiye sor.",
-  "error.recovery.typo": "Kodda bir yazım hatası var. Kâğıdınla grup grup karşılaştır.",
+  "error.recovery.typo": "Anahtarda bir yazım hatası var. Grup grup karşılaştır.",
   "error.recovery.unknown":
-    "Bu kod bu sunucudaki hiçbir hesaba ait değil. Kâğıdındaki sunucu adresini kontrol et.",
-  "error.recovery.used": "Bu kodun yerine yenisi geldi. Daha yeni kâğıdı kullan.",
-  "error.recovery.otherApp": "Bu, Hangar için bir kod. Burada {app} kodu gerekiyor.",
+    "Bu sunucuda bu anahtara ait bir hesap yok. Adresi ve anahtarı kontrol et.",
+  "error.recovery.used": "Bu anahtarın yerine yenisi geldi. Yeni olanı kullan.",
+  "error.recovery.otherApp": "Bu, Hangar için bir anahtar. Burada {app} anahtarı gerekiyor.",
   "error.recovery.wrongSheet":
-    "Bu bağlantı koduna ait değil. Kodla aynı kâğıttaki bağlantıyı veya QR kodunu kullan. Bu bağlantıyı sana biri gönderdiyse kullanma.",
+    "Dosya veya bağlantı anahtarına uymuyor. İkisini de aynı dosyadan al. Dosyayı veya bağlantıyı sana biri gönderdiyse kullanma.",
+  "error.recovery.wrongServer":
+    "Bu anahtar bu adrese uymuyor. Adresi kontrol et. Sunucun taşındıysa yöneticiye sor.",
+  "error.recovery.badAddress":
+    "Bu bir sunucu adresi değil. Örneğin şöyle görünür: drive.example.com",
+  "error.recovery.serverTooOld":
+    "Önce bu sunucunun güncellenmesi gerekiyor. Yöneticiye sor veya kayıtlı dosyanı aç.",
+  "error.recovery.needsFile":
+    "Bu sunucu için yalnızca anahtar yetmez. Anahtarını kaydettiğin dosyayı aç.",
   "error.recovery.savedInSync":
-    "Kodu eşitlenen bir klasöre kaydetme, yoksa açtığı dosyaların hemen yanında durur. Başka bir yer seç.",
+    "Anahtarı eşitlenen bir klasöre kaydetme, yoksa açtığı dosyaların hemen yanında durur. Başka bir yer seç.",
   "error.recovery.savedInCloud":
-    "Bu klasör bir bulutla eşitleniyor. Sayfayı yalnızca bu cihazda kalan bir yere kaydetmen daha iyi, örneğin “İndirilenler” klasörüne ya da bir USB belleğe.",
+    "Bu klasör bir bulutla eşitleniyor. Anahtarı yalnızca bu cihazda kalan bir yere kaydetmen daha iyi, örneğin “İndirilenler” klasörüne ya da bir USB belleğe.",
   "error.folder.network": "Ağ sürücüleri çalışmaz. Bu bilgisayarda bir klasör seç.",
   "error.folder.root": "Bütün bir sürücü olmaz. İçinde bir klasör seç.",
   "error.folder.system": "Bu klasör sisteme ait. Kendine ait bir klasör seç.",
@@ -14978,6 +15284,7 @@ const tr: Dictionary = {
     "{app} uygulamasının bu sürümü bunu henüz yapamıyor. Güncellemeler sunulduğunda yükle.",
   "error.unexpected":
     "Bir şeyler ters gitti. Dosyaların etkilenmedi. Tekrar dene. Yine olursa Ayarlar altında bir hata raporu kaydet.",
+  "error.unexpectedSetup": "Bir şeyler ters gitti. Tekrar dene.",
 };
 
 const zh: Dictionary = {
@@ -14987,7 +15294,7 @@ const zh: Dictionary = {
   "welcome.body": "文件在所有设备上同步，存放在自己的服务器上。只有自己的设备能读取。",
   "welcome.invite": "使用邀请链接开始",
   "welcome.pair": "已在另一台设备上使用 {app}",
-  "welcome.recover": "没有可用的设备了？使用恢复单",
+  "welcome.recover": "我只剩下密钥了",
   "setup.step": "第 {step} 步，共 {total} 步",
   "setup.back": "返回",
   "setup.next": "继续",
@@ -14998,16 +15305,17 @@ const zh: Dictionary = {
   "setup.connect.paste": "粘贴",
   "setup.connect.scan": "用相机扫描",
   "setup.connect.checking": "正在检查邀请…",
+  "setup.working": "请稍候…",
   "setup.connect.ok": "已连接到 {host}",
   "setup.connect.pinnedTitle": "私人配置的服务器",
   "setup.connect.pinned":
     "此服务器未经公共机构验证身份。{app} 信任它，是因为链接指明了如何识别它。只有当链接直接来自服务器管理员时才接受它。",
   "link.isInvite": "这是邀请链接，用于创建新账户。",
   "link.isPair": "这是来自其他设备的配对链接。",
-  "link.isRecover": "这是恢复单上的链接。",
+  "link.isRecover": "这是密钥文件中的链接。",
   "link.toInvite": "创建新账户",
   "link.toPair": "改为配对",
-  "link.toRecover": "用恢复单设置",
+  "link.toRecover": "找回文件",
   "link.needPair": "此处需要配对链接。",
   "link.notNeeded.title": "此设备已设置完成",
   "link.notNeeded.body": "此处不需要这个链接。请在要设置的设备上打开它。",
@@ -15035,27 +15343,26 @@ const zh: Dictionary = {
   "name.blank": "名称为空。请输入包含可见字符的名称。",
   "name.edgeWhitespace": "名称不能以空格开头或结尾。",
   "setup.pasteNoLink": "剪贴板中没有 {app} 链接。",
-  "recovery.title": "恢复码",
-  "recovery.body":
-    "如果所有设备都丢失了，可以用这个恢复码找回文件。没有其他办法，管理员也无法帮忙。",
+  "recovery.title": "你的密钥",
+  "recovery.body": "如果所有设备都丢失了，只有这个密钥能找回文件。",
   "recovery.print": "打印",
-  "recovery.save": "保存为文件",
+  "recovery.save": "保存密钥",
   "recovery.saveElsewhere": "选择其他位置",
   "recovery.copy": "复制",
   "recovery.copied": "已复制。1 分钟后将从剪贴板中清除。",
+  "recovery.otherWays": "其他方式",
+  "recovery.printed": "我已打印",
   "recovery.saved": "已保存：{path}",
   "recovery.keepSafe": "请像保管家门钥匙一样保管它：拿到它的人就能读取文件。",
-  "recovery.confirmSaved": "已保存好",
   "recovery.check.title": "快速检查",
-  "recovery.check.body": "请输入恢复码的第 {group} 组。",
+  "recovery.check.body": "请输入密钥的第 {group} 组。",
   "recovery.check.label": "第 {group} 组",
   "recovery.check.confirm": "确认",
-  "recovery.check.wrong": "不一致。请再检查一下恢复单或文件。",
-  "recovery.check.showAgain": "再次显示恢复码",
+  "recovery.check.wrong": "不一致。请再检查一下密钥。",
+  "recovery.check.showAgain": "再次显示密钥",
   "recovery.groupLabel": "第 {index} 组：{chars}",
-  "recovery.codeLabel": "恢复码，共 8 组",
-  "sheet.more": "恢复单上的其他内容",
-  "sheet.title": "{app}：恢复单",
+  "recovery.codeLabel": "密钥，共 8 组",
+  "sheet.title": "{app}：你的密钥",
   "sheet.serverId": "服务器 ID",
   "sheet.accountId": "账户 ID",
   "sheet.anchor": "账户校验值",
@@ -15063,12 +15370,12 @@ const zh: Dictionary = {
   "sheet.link": "用于粘贴的链接",
   "sheet.date": "创建日期",
   "sheet.device": "设备",
-  "sheet.note.what": "如果所有设备都丢失了，可以用这个恢复码找回文件。",
-  "sheet.note.access":
-    "持有恢复码的人结合服务器即可读取所有文件。请像保管家门钥匙一样保管这张恢复单。",
-  "sheet.note.gone": "没有这个恢复码，也没有任何设备时，文件将无法再打开，管理员也无能为力。",
-  "sheet.note.how": "操作方法：安装 {app}，选择“{door}”，粘贴链接或扫描二维码，然后输入恢复码。",
-  "sheet.fileName": "{app} 恢复单.txt",
+  "sheet.note.what": "如果所有设备都丢失了，可以用地址和密钥找回文件。",
+  "sheet.note.access": "持有密钥的人可以读取所有文件。请像保管家门钥匙一样保管它。",
+  "sheet.note.gone": "没有这个密钥，也没有任何设备时，文件将无法再打开，管理员也无能为力。",
+  "sheet.note.how":
+    "操作方法：安装 {app}，选择“{door}”，输入地址和密钥。如果文件还在，直接在那里打开即可。",
+  "sheet.fileName": "{app} 密钥.txt",
   "folder.setup.title": "文件放在哪里？",
   "folder.setup.body": "放入此文件夹的所有内容也会出现在其他设备上。以后可以添加更多文件夹。",
   "folder.setup.change": "更改",
@@ -15104,6 +15411,7 @@ const zh: Dictionary = {
   "pair.folders.free": "这台电脑上有 {size} 可用空间。",
   "pair.folders.tooBig": "比可用空间多出 {size}。磁盘满时下载会停止。",
   "pair.folders.none": "请至少选择一个文件夹。",
+  "pair.folders.empty": "你的账户中还没有文件夹。你可以稍后添加。",
   "pair.add.title": "添加新设备",
   "pair.add.step1": "在新设备上安装 {app}。",
   "pair.add.step2": "在那里选择“已在另一台设备上使用 {app}”。",
@@ -15143,40 +15451,54 @@ const zh: Dictionary = {
   "safety.label": "安全码",
   "safety.group": "第 {index} 组：{digits}",
 
-  "recover.title": "使用恢复单进行设置",
-  "recover.body": "粘贴恢复单上的链接，或扫描上面的二维码。然后输入恢复码。",
-  "recover.codeLabel": "恢复码",
+  "recover.title": "找回文件",
+  "recover.addressLabel": "服务器地址",
+  "recover.codeLabel": "密钥",
+  "recover.openFile": "打开已保存的文件",
+  "recover.dropHint": "也可以将它拖到此窗口。",
+  "recover.filled": "地址和密钥已填入。",
+  "recover.filledAddress": "地址已填入，现在只差密钥。",
+  "recover.filledKey": "密钥已填入，现在只差地址。",
+  "recover.note": "此操作会移除旧设备。之后旧密钥将失效，你会得到一个新密钥。",
+  "recover.trust.title": "地址正确吗？",
+  "recover.trust.body":
+    "这是较旧的密钥，{app} 无法用它确认服务器是否真实。{host} 是你的服务器地址吗？",
+  "recover.trust.yes": "是的，继续",
   "recover.cleanup.title": "移除旧设备",
   "recover.cleanup.body": "这些设备仍属于此账户。请移除所有已不在手边或你不认识的设备。",
   "recover.cleanup.remove": "移除“{device}”",
   "recover.cleanup.device": "{date} 添加的设备",
   "recover.cleanup.note":
-    "只有点击“{button}”后，此设备才会加入账户，旧恢复码随即失效。在此之前退出，一切保持不变。",
-  "recover.cleanup.confirm": "恢复",
+    "只有点击“{button}”后，此设备才会加入账户，旧密钥随即失效。在此之前退出，一切保持不变。",
+  "recover.cleanup.confirm": "找回文件",
   "recover.ended": "恢复没有完成。请重新开始。",
   "recover.cleanup.retry": "重试",
-  "recoveryReminder.oldSheet.title": "建议打印新的恢复单",
+  "recoveryReminder.oldSheet.title": "建议创建新的密钥",
   "recoveryReminder.oldSheet.body":
-    "此恢复单来自旧版 {app}。新的恢复单还会记录它所属的服务器，因此更安全。",
-  "recoveryReminder.periodic.title": "恢复单还妥善保管着吗？",
+    "此密钥来自旧版 {app}。新的密钥还会记录它所属的服务器，因此更安全。",
+  "recoveryReminder.periodic.title": "密钥还妥善保管着吗？",
   "recoveryReminder.periodic.body":
-    "没有设备时，只有这张恢复单能找回文件。如果它丢失或被他人看到，请重新打印。",
+    "没有设备时，只有这个密钥能找回文件。如果它丢失或被他人看到，请创建新的。",
   "recoveryReminder.keep": "我还留着",
-  "recoveryReminder.print": "重新打印",
+  "recoveryReminder.print": "创建新密钥",
   "recoveryReminder.kept": "谢谢。请继续妥善保管。",
-  "noRecoveryCode.title": "没有有效的恢复码",
-  "noRecoveryCode.body": "请创建一个新的恢复码。没有它，丢失所有设备后将无法再访问文件。",
-  "noRecoveryCode.create": "创建新的恢复码",
-  "noRecoveryCode.intro": "此账户之前没有有效的恢复码。确认后，这个恢复码即生效。",
+  "noRecoveryCode.title": "没有有效的密钥",
+  "noRecoveryCode.body": "请创建一个新的密钥。没有它，丢失所有设备后将无法再访问文件。",
+  "noRecoveryCode.create": "创建新的密钥",
+  "noRecoveryCode.intro": "此账户之前没有有效的密钥。确认后，这个密钥即生效。",
+  "renewKey.notSaved.title": "请保存密钥",
+  "renewKey.notSaved.body": "新密钥尚未保存。请重新创建一个并保存。",
+  "renewKey.serverChanged.title": "需要新的密钥",
+  "renewKey.serverChanged.body": "服务器已更改。现有密钥与其不再匹配。请创建一个新的密钥。",
   "recoveryPending.title": "正在完成恢复 …",
   "recoveryPending.body":
     "服务器可以连接后，{app} 会将此设备添加到账户中。此过程自动完成，无需任何操作。",
-  "recoveryPending.again": "重新输入恢复码",
+  "recoveryPending.again": "重新输入密钥",
   "noRecoveryCode.confirmBody":
-    "此账户目前没有有效的恢复码。有了这个恢复码，即使没有任何设备，也能重新访问文件。",
+    "此账户目前没有有效的密钥。有了这个密钥，即使没有任何设备，也能重新访问文件。",
   "reset.pending.title": "恢复尚未完成",
   "reset.pending.body":
-    "现在重置此设备，它的新密钥将会丢失。如果没有其他设备，可能再也无法进入账户。",
+    "现在重置此设备，已开始的恢复将会丢失。如果没有其他设备，可能再也无法进入账户。",
   "reset.pending.question": "放弃恢复并重置？",
   "reset.pending.anyway": "仍然重置",
   "recoveryPending.discard": "放弃恢复 …",
@@ -15230,10 +15552,7 @@ const zh: Dictionary = {
   "notes.ask.endYes": "停止同步",
   "recover.restart": "重新开始",
   "recover.cleanup.changed": "账户中的设备刚刚发生了变化。请再检查一遍列表。",
-  "recover.newCode": "旧恢复码现已失效。这是新的恢复码。",
-  "recover.linkLabel": "恢复单上的链接",
-  "recover.linkOk": "已找到：{host}",
-  "recover.linkAccount": "账户 {account}",
+  "recover.newCode": "旧密钥已失效。这是新的密钥。",
 
   "tray.state.upToDate": "已是最新",
   "tray.state.restUpToDate": "其余内容均已是最新",
@@ -15448,6 +15767,7 @@ const zh: Dictionary = {
   "common.undo": "撤销",
   "common.undone": "已撤销。",
   "common.retry": "立即重试",
+  "common.tryAgain": "重试",
   "common.save": "保存",
   "common.saved": "已保存：{path}",
   "common.copyReport": "复制错误报告",
@@ -15705,7 +16025,7 @@ const zh: Dictionary = {
   "removalReported.questionBody": "这样 {app} 会在此设备上忘记该账户。你的文件会留在这里。",
   "removalReported.yes": "是，在这里忘记账户",
   "removed.notMeBody":
-    "这说明有人能访问其中某台设备。请用恢复单重新设置 {app}，并移除不认识的设备。",
+    "这说明有人能访问其中某台设备。请用密钥重新设置 {app}，其他所有设备会随之从账户中移除。",
   "update.body": "{app} 需要更新才能继续同步。",
   "update.now": "立即更新",
   "update.confirm.title": "现在安装版本 {version}？",
@@ -15907,15 +16227,15 @@ const zh: Dictionary = {
   "devices.addedBy": "已添加“{device}”。",
   "devices.disconnect": "断开此设备",
   "devices.disconnect.body": "文件会保留在文件夹中，但不再同步。以后可以重新配对此设备。",
-  "devices.lastOne": "这是唯一的设备。没有设备时，只能用恢复码找回文件。",
+  "devices.lastOne": "这是唯一的设备。没有设备时，只能用密钥找回文件。",
   "devices.lastOne.confirm": "仍然断开",
-  "devices.recovery": "恢复码",
+  "devices.recovery": "你的密钥",
   "devices.recovery.created": "创建于 {date}",
   "devices.recovery.renew": "重新生成",
-  "devices.recovery.renewBody": "新的恢复码会替换旧的，旧的将失效。请丢弃旧的恢复单。",
-  "devices.recovery.renewed": "新的恢复码已生效，旧的已失效。",
-  "devices.recovery.renewConfirm": "使用新的恢复码？",
-  "devices.recovery.renewYes": "使用新码",
+  "devices.recovery.renewBody": "新的密钥会替换旧的，旧的将失效。请将旧的丢弃。",
+  "devices.recovery.renewed": "新的密钥已生效，旧的已失效。",
+  "devices.recovery.renewConfirm": "使用新的密钥？",
+  "devices.recovery.renewYes": "使用新密钥",
 
   "settings.title": "设置",
   "settings.autostart": "登录时启动",
@@ -16011,30 +16331,38 @@ const zh: Dictionary = {
   "keys.space": "空格键",
 
   "error.invite.notALink": "这不是邀请链接。邀请链接以 https:// 开头，并包含 #。",
-  "error.invite.used": "此邀请已被使用。请向管理员索取新的邀请。",
-  "error.invite.expired": "此邀请已过期。请向管理员索取新的邀请。",
+  "error.invite.used":
+    "此邀请已被使用。请向管理员索取新的邀请。如果是你自己的服务器，可在 invite-link.txt 文件中找到。",
+  "error.invite.expired":
+    "此邀请已过期。请向管理员索取新的邀请。如果是你自己的服务器，可在 invite-link.txt 文件中找到。",
   "error.invite.unreachable": "链接中的服务器没有响应。请检查网络连接，或询问管理员。",
   "error.insecure":
     "无法安全地连接此服务器，而 {app} 只通过 https 连接。请让服务器管理员启用 https。",
   "error.pair.notALink": "这不是配对链接。请在其他设备上的“设备”，“添加设备”中复制。",
   "error.link.damaged": "链接不完整。请重新完整复制。",
-  "error.recover.notALink": "这不是恢复单上的链接。恢复单上的链接以 hangar-drive://recover# 开头。",
+  "error.recover.notALink": "这不是密钥文件中的链接。该链接以 hangar-drive://recover# 开头。",
+  "error.recover.noKey": "此文件中没有密钥。请打开保存了密钥的文件。",
   "error.pair.expired": "此配对码已过期或已被使用。请在其他设备上生成新的配对码。",
   "error.pair.typo": "配对码中有输入错误。请逐个字符核对。",
   "error.pair.declined": "其他设备拒绝了请求。如果是误操作，请重新开始。",
   "error.pair.tooMany": "尝试次数过多。请等待几分钟后再试。",
   "error.server.otherAccount": "此配对码属于其他账户。请使用自己设备上的配对码。",
   "error.server.unreachable": "服务器没有响应。请检查网络连接，或询问管理员。",
-  "error.recovery.typo": "恢复码中有输入错误。请对照恢复单逐组核对。",
-  "error.recovery.unknown": "此恢复码不属于此服务器上的任何账户。请检查恢复单上的服务器地址。",
-  "error.recovery.used": "此恢复码已被替换。请使用较新的恢复单。",
-  "error.recovery.otherApp": "这是 Hangar 的恢复码。这里需要 {app} 的恢复码。",
+  "error.recovery.typo": "密钥中有输入错误。请逐组核对。",
+  "error.recovery.unknown": "此服务器上没有与此密钥对应的账户。请检查地址和密钥。",
+  "error.recovery.used": "此密钥已被新的密钥替换。请使用新的密钥。",
+  "error.recovery.otherApp": "这是 Hangar 的密钥。这里需要 {app} 的密钥。",
   "error.recovery.wrongSheet":
-    "此链接不属于该恢复码。请使用与恢复码同一张恢复单上的链接或二维码。如果此链接是他人发来的，请勿使用。",
+    "文件或链接与密钥不匹配。请使用同一个文件中的内容。如果文件或链接是他人发来的，请勿使用。",
+  "error.recovery.wrongServer":
+    "此密钥与此地址不匹配。请检查地址。如果服务器已搬迁，请询问管理员。",
+  "error.recovery.badAddress": "这不是服务器地址。正确的地址类似于：drive.example.com",
+  "error.recovery.serverTooOld": "需要先更新此服务器。请询问管理员，或打开已保存的文件。",
+  "error.recovery.needsFile": "对于此服务器，仅有密钥还不够。请打开保存了密钥的文件。",
   "error.recovery.savedInSync":
-    "不要把恢复码保存在同步的文件夹中，否则它就和它能打开的文件放在了一起。请选择其他位置。",
+    "不要把密钥保存在同步的文件夹中，否则它就和它能打开的文件放在了一起。请选择其他位置。",
   "error.recovery.savedInCloud":
-    "此文件夹会与云端同步。最好把这张表保存到只在这台设备上的位置，例如“下载”文件夹或 U 盘。",
+    "此文件夹会与云端同步。最好把密钥保存到只在这台设备上的位置，例如“下载”文件夹或 U 盘。",
   "error.folder.network": "不支持网络驱动器。请选择这台电脑上的文件夹。",
   "error.folder.root": "不能使用整个驱动器。请选择其中的一个文件夹。",
   "error.folder.system": "此文件夹属于系统。请选择自己的文件夹。",
@@ -16050,6 +16378,7 @@ const zh: Dictionary = {
   "error.notReady": "此版本的 {app} 暂时无法执行此操作。有更新时请安装。",
   "error.unexpected":
     "出了点问题。文件不受影响。请重试。如果问题仍然出现，请在“设置”中保存错误报告。",
+  "error.unexpectedSetup": "出了点问题。请重试。",
 };
 // @i18n-translations-end
 

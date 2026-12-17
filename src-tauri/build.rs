@@ -37,6 +37,7 @@ const COMMANDS: &[&str] = &[
     "list_account_folders",
     "join_folders",
     "recover_account",
+    "recover_with_key",
     "set_device_name",
     "recovery_devices",
     "finish_recovery_cleanup",

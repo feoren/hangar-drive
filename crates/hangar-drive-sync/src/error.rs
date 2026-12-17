@@ -204,6 +204,12 @@ impl SyncError {
         matches!(self, SyncError::Net(e) if e.is_transient())
     }
 
+    /// Whether a call gave way to a waiting command ([`NetError::Interrupted`]): no network
+    /// failure, the next pass tries again at once.
+    pub fn is_interrupted(&self) -> bool {
+        matches!(self, SyncError::Net(NetError::Interrupted))
+    }
+
     /// Whether the server said that this device was removed from its account: its own proof,
     /// made with its key, was answered with `DeviceRemoved` (never a mere `ProofInvalid`).
     pub fn is_device_removed(&self) -> bool {

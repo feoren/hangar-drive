@@ -8,6 +8,8 @@ export type BackendErrorCode =
   | "busy"
   /** A file is open in another program. */
   | "locked"
+  /** The server did not answer (the engine's error kind `offline`). */
+  | "offline"
   /** The backend answered with data the window could not read. */
   | "badResponse"
   /**

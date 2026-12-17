@@ -29,6 +29,7 @@
     "allow-list-account-folders",
     "allow-join-folders",
     "allow-recover-account",
+    "allow-recover-with-key",
     "allow-set-device-name",
     "allow-recovery-devices",
     "allow-finish-recovery-cleanup",

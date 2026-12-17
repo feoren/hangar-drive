@@ -19,7 +19,7 @@ use hangar_drive_crypto::identity::{DeviceIdentity, DevicePublicKeys};
 use hangar_drive_crypto::object::ObjectKeys;
 use hangar_drive_crypto::pairing::{parse_server_url, OfferContent, PairingOffer, PairingSecret};
 use hangar_drive_crypto::record::{record_header, RecordCipher};
-use hangar_drive_crypto::recovery::RecoveryCode;
+use hangar_drive_crypto::recovery::{CodeVersion, RecoveryCode};
 use hangar_drive_crypto::{Entropy, EntropyError, OsEntropy};
 use hangar_drive_protocol::api::{RecordKey, RecordKind};
 use hangar_drive_protocol::ids::{
@@ -453,9 +453,13 @@ proptest! {
     #[test]
     fn typed_codes_round_trip(seed in any::<[u8; 16]>()) {
         let code = RecoveryCode::generate(&mut Seeded(seed.to_vec(), 0)).unwrap();
-        let again = RecoveryCode::parse(&code.reveal()).unwrap();
-        let (a, b) = (again.reveal(), code.reveal());
-        prop_assert_eq!(a.as_str(), b.as_str());
+        for version in [CodeVersion::V1, CodeVersion::V2] {
+            let code = code.in_version(version);
+            let again = RecoveryCode::parse(&code.reveal()).unwrap();
+            let (a, b) = (again.reveal(), code.reveal());
+            prop_assert_eq!(a.as_str(), b.as_str());
+            prop_assert_eq!(again.version(), version);
+        }
         let secret = PairingSecret::generate(&mut Seeded(seed.to_vec(), 0)).unwrap();
         prop_assert_eq!(PairingSecret::parse(&secret.reveal()).unwrap(), secret);
     }

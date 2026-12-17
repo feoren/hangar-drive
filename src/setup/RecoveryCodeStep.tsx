@@ -1,7 +1,11 @@
 // The recovery code (UX 4.2 step 2), also used after a recovery (4.4) and for a new code (10.3):
-// show it, keep it (print, file, copy), then type one group back. The step cannot be skipped.
-// The sheet (version 2) also carries the server, the account and the link to paste during a
-// recovery; they sit folded under the code, because only the code needs attention here.
+// show it and keep it. Saving it as a file is the one click of this step: the check group is
+// confirmed by itself and the step is done. Printed instead, the person types one group back. A
+// key that was only copied is not kept yet (the clipboard is cleared), so it leads nowhere, and
+// the step cannot be skipped.
+// The step shows the key, one sentence and one button. Printing, copying and what else the sheet
+// carries (server, account, the link to paste during a recovery) sit folded under "Other ways",
+// because only saving needs attention here.
 
 import { useId, useState, type ReactNode } from "react";
 
@@ -9,9 +13,9 @@ import type { RecoveryCode } from "../backend/types";
 import { normalizeCode } from "../domain/codes";
 import { groupHex } from "../domain/links";
 import { useLanguage, useT } from "../i18n";
-import { useBackend, useNow } from "../ui/backendContext";
+import { useBackend } from "../ui/backendContext";
 import { CodeGroups, Feedback } from "../ui/parts";
-import { errorText, useAction } from "../ui/useAsync";
+import { setupErrorText, useAction } from "../ui/useAsync";
 import { recoverySheetDocument } from "./recoverySheet";
 
 /** Characters in one group of the recovery code. */
@@ -30,6 +34,8 @@ interface Props {
   readonly secondary?: ReactNode;
   /** The device that made the code, printed on the sheet. */
   readonly deviceName?: string | undefined;
+  /** The file is saved; the caller may take away what would make the file worthless (Back). */
+  readonly onSaved?: () => void;
 }
 
 export function RecoveryCodeStep({
@@ -40,13 +46,17 @@ export function RecoveryCodeStep({
   onConfirmed,
   secondary,
   deviceName,
+  onSaved,
 }: Props) {
   const t = useT();
   const language = useLanguage();
-  const now = useNow();
   const backend = useBackend();
-  const sheetDocument = () => recoverySheetDocument(code, t, language, now, deviceName);
+  const sheetDocument = () => recoverySheetDocument(code, t, language, Date.now(), deviceName);
   const [phase, setPhase] = useState<"show" | "check">("show");
+  const [saved, setSaved] = useState(false);
+  /** The saved key is being confirmed; for a new account this creates it on the server. */
+  const [confirming, setConfirming] = useState(false);
+  const [printed, setPrinted] = useState(false);
   /** `again`: the place was refused, offer to choose another one right at the message. */
   const [feedback, setFeedback] = useState<{
     tone: "ok" | "error";
@@ -59,15 +69,21 @@ export function RecoveryCodeStep({
   const inputId = useId();
   const messageId = useId();
 
+  const check = async (value: string) => {
+    const result = await backend.confirmRecoveryGroup(normalizeCode(value));
+    // "declined": the person kept the old code in the native question; nothing to say.
+    if (result === "confirmed") onConfirmed();
+    else if (result === "wrong") {
+      setWrong(true);
+      setPhase("check");
+    }
+  };
   const confirm = (value: string) => {
     if (value.trim() === "") return;
-    void action.run(async () => {
-      const check = await backend.confirmRecoveryGroup(normalizeCode(value));
-      // "declined": the person kept the old code in the native question; nothing to say.
-      if (check === "confirmed") onConfirmed();
-      else if (check === "wrong") setWrong(true);
-    });
+    void action.run(() => check(value));
   };
+  /** The group the app asks for: a saved file holds it, so nobody has to type it. */
+  const askedGroup = code.groups[code.checkGroup - 1] ?? "";
 
   if (phase === "check") {
     return (
@@ -111,7 +127,9 @@ export function RecoveryCodeStep({
             {wrong && <p className="field-help error-text">{t("recovery.check.wrong")}</p>}
           </div>
         </div>
-        {action.error !== null && <Feedback tone="error">{errorText(action.error, t)}</Feedback>}
+        {action.error !== null && (
+          <Feedback tone="error">{setupErrorText(action.error, t)}</Feedback>
+        )}
         <div className="step-actions">
           <button
             type="button"
@@ -136,18 +154,35 @@ export function RecoveryCodeStep({
     );
   }
 
-  /** "Save as file": a place in a synced or cloud folder is refused, with a way to try again. */
+  /**
+   * "Save key" saves and goes on at once. A place in a synced or cloud folder is refused, with a
+   * way to try again; when only the step after the saving fails, "Next" tries that one again.
+   */
   const save = () => {
     setFeedback(null);
     void action.run(async () => {
       const result = await backend.saveRecoveryFile(sheetDocument());
-      if (result.kind === "saved")
+      if (result.kind === "saved") {
+        setSaved(true);
+        onSaved?.();
         setFeedback({ tone: "ok", text: t("recovery.saved", { path: result.path }) });
+        await confirmSaved();
+      }
       if (result.kind === "inSyncFolder")
         setFeedback({ tone: "error", text: t("error.recovery.savedInSync"), again: true });
       if (result.kind === "inCloudFolder")
         setFeedback({ tone: "error", text: t("error.recovery.savedInCloud"), again: true });
     });
+  };
+
+  /** Confirms the group the saved file holds, saying meanwhile that something happens. */
+  const confirmSaved = async () => {
+    setConfirming(true);
+    try {
+      await check(askedGroup);
+    } finally {
+      setConfirming(false);
+    }
   };
 
   const keep = (run: () => Promise<string | null>) => {
@@ -167,38 +202,6 @@ export function RecoveryCodeStep({
       {intro && <p className="step-body">{intro}</p>}
       <p className="step-body">{t("recovery.body")}</p>
       <CodeGroups groups={code.groups} label={t("recovery.codeLabel")} />
-      {/* Keeping the code comes right after it; what else the sheet says waits below. */}
-      <div className="keep-actions">
-        <button
-          type="button"
-          className="button secondary"
-          disabled={action.pending}
-          onClick={() => {
-            keep(async () => {
-              await backend.printRecoverySheet(sheetDocument());
-              return null;
-            });
-          }}
-        >
-          {t("recovery.print")}
-        </button>
-        <button type="button" className="button secondary" disabled={action.pending} onClick={save}>
-          {t("recovery.save")}
-        </button>
-        <button
-          type="button"
-          className="button secondary"
-          disabled={action.pending}
-          onClick={() => {
-            keep(async () => {
-              await backend.copyRecoveryCode();
-              return t("recovery.copied");
-            });
-          }}
-        >
-          {t("recovery.copy")}
-        </button>
-      </div>
       {feedback && (
         <Feedback
           tone={feedback.tone}
@@ -218,10 +221,45 @@ export function RecoveryCodeStep({
           {feedback.text}
         </Feedback>
       )}
-      {action.error !== null && <Feedback tone="error">{errorText(action.error, t)}</Feedback>}
-      <p className="step-note">{t("recovery.keepSafe")}</p>
+      {confirming && (
+        <p className="field-help" role="status">
+          {t("setup.working")}
+        </p>
+      )}
+      {action.error !== null && <Feedback tone="error">{setupErrorText(action.error, t)}</Feedback>}
+      {/* Everything but saving waits here, folded: the one button below is the way on. */}
       <details className="disclosure">
-        <summary>{t("sheet.more")}</summary>
+        <summary>{t("recovery.otherWays")}</summary>
+        <div className="keep-actions">
+          <button
+            type="button"
+            className="button secondary"
+            disabled={action.pending}
+            onClick={() => {
+              keep(async () => {
+                await backend.printRecoverySheet(sheetDocument());
+                setPrinted(true);
+                return null;
+              });
+            }}
+          >
+            {t("recovery.print")}
+          </button>
+          <button
+            type="button"
+            className="button secondary"
+            disabled={action.pending}
+            onClick={() => {
+              keep(async () => {
+                await backend.copyRecoveryCode();
+                return t("recovery.copied");
+              });
+            }}
+          >
+            {t("recovery.copy")}
+          </button>
+        </div>
+        <p className="step-note">{t("recovery.keepSafe")}</p>
         <dl className="facts">
           <dt>{t("pair.check.server")}</dt>
           <dd>{code.sheet.serverUrl}</dd>
@@ -233,15 +271,31 @@ export function RecoveryCodeStep({
       </details>
       <div className="step-actions">
         {secondary ?? <span />}
-        <button
-          type="button"
-          className="button primary"
-          onClick={() => {
-            setPhase("check");
-          }}
-        >
-          {t("recovery.confirmSaved")}
-        </button>
+        <span className="step-forward">
+          {printed && !saved && (
+            <button
+              type="button"
+              className="link-button"
+              onClick={() => {
+                setPhase("check");
+              }}
+            >
+              {t("recovery.printed")}
+            </button>
+          )}
+          <button
+            type="button"
+            className="button primary"
+            aria-disabled={action.pending}
+            onClick={() => {
+              if (action.pending) return;
+              if (saved) void action.run(confirmSaved);
+              else save();
+            }}
+          >
+            {saved ? t("setup.next") : t("recovery.save")}
+          </button>
+        </span>
       </div>
     </div>
   );

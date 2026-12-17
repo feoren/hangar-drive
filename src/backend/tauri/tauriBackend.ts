@@ -246,18 +246,14 @@ export class TauriBackend implements Backend {
     return this.call(
       "recoverAccount",
       { sheet, code, deviceName },
-      d.result(
-        d.nothing,
-        "typo",
-        "unknown",
-        "used",
-        "otherApp",
-        "wrongSheet",
-        "unreachable",
-        "insecure",
-        "blank",
-        "edgeWhitespace",
-      ),
+      d.result(d.nothing, ...RECOVER_ERRORS, "blank", "edgeWhitespace"),
+    );
+  }
+  recoverWithKey(server: string, key: string, deviceName: string) {
+    return this.call(
+      "recoverWithKey",
+      { server, key, deviceName },
+      d.result(d.keyRecovery, ...RECOVER_ERRORS, "blank", "edgeWhitespace"),
     );
   }
   setDeviceName(name: string) {
@@ -614,6 +610,19 @@ export class TauriBackend implements Backend {
   }
 }
 
+const RECOVER_ERRORS = [
+  "typo",
+  "unknown",
+  "used",
+  "otherApp",
+  "wrongSheet",
+  "unreachable",
+  "insecure",
+  "badAddress",
+  "serverTooOld",
+  "needsFile",
+] as const;
+
 const PAIR_ERRORS = [
   "notALink",
   "expired",
@@ -633,11 +642,15 @@ const UPDATES_OFF = "updates are off";
 
 /**
  * The Rust side rejects with `{ code, kind, message }`: `code` "busy" or "locked" is kept, the
- * "updates are off" refusal becomes "updatesOff", anything else is unexpected.
+ * engine's `kind` "offline" (no answer from the server) becomes "offline", the "updates are off"
+ * refusal becomes "updatesOff", anything else is unexpected.
  */
-export function codeOf(error: unknown): "busy" | "locked" | "updatesOff" | "unexpected" {
+export function codeOf(
+  error: unknown,
+): "busy" | "locked" | "offline" | "updatesOff" | "unexpected" {
   if (typeof error === "object" && error !== null) {
     if ("code" in error && (error.code === "busy" || error.code === "locked")) return error.code;
+    if ("kind" in error && error.kind === "offline") return "offline";
     if (
       "message" in error &&
       typeof error.message === "string" &&

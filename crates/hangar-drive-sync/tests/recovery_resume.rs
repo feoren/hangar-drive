@@ -729,8 +729,11 @@ fn a_ring_the_server_damages_during_the_join_comes_back() {
             .unwrap(),
         ApiResult::Ok(())
     );
-    c.finish_recovery_cleanup(std::slice::from_ref(&lost))
+    let renewed = c
+        .finish_recovery_cleanup(std::slice::from_ref(&lost))
         .unwrap();
+    let group = renewed.groups[renewed.check_group as usize - 1].clone();
+    assert!(c.confirm_recovery_group(&group).unwrap());
     world.rounds(&mut c, 2);
     let warning = folders_unreadable(&c).expect("the folder is named");
     assert_eq!(warning["id"], "foldersUnreadable");
@@ -975,8 +978,11 @@ fn barriers_for_a_ring_that_came_back_survive_a_restart() {
             .unwrap(),
         ApiResult::Ok(())
     );
-    c.finish_recovery_cleanup(std::slice::from_ref(&lost))
+    let renewed = c
+        .finish_recovery_cleanup(std::slice::from_ref(&lost))
         .unwrap();
+    let group = renewed.groups[renewed.check_group as usize - 1].clone();
+    assert!(c.confirm_recovery_group(&group).unwrap());
     world.rounds(&mut c, 1);
     assert!(folders_unreadable(&c).is_some());
 

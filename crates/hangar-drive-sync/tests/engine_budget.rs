@@ -1358,6 +1358,139 @@ fn passes_that_carry_on_an_upload_read_the_feed_only_now_and_then() {
     panic!("the upload did not finish");
 }
 
+/// A question that only reads (`EngineHandle::query`) runs no pass, so asking often (another
+/// app's status requests) never makes the engine read the account feed from the server; a
+/// command (`EngineHandle::call`) is still followed by a pass, which does.
+#[test]
+fn read_only_questions_do_not_ask_the_server() {
+    let (handle, events) = Engine::spawn(
+        || {
+            let world = World::new(SharedClock::at(START_MS));
+            let mut core = world.device(1, &SharedKeychain::default(), &MemStore::new());
+            account_with_files(&world, &mut core, 3);
+            SERVER.with(|s| *s.borrow_mut() = Some(Rc::clone(&world.shared)));
+            Ok(core)
+        },
+        Duration::from_secs(3_600),
+    )
+    .unwrap();
+    std::thread::spawn(move || for _ in events {});
+    let feed = |handle: &hangar_drive_sync::engine::EngineHandle| {
+        handle
+            .query(|_| {
+                SERVER.with(|s| {
+                    let s = s.borrow();
+                    let n = s.as_ref().unwrap().borrow().feed_calls;
+                    n
+                })
+            })
+            .unwrap()
+    };
+    // Questions until the folder's work is done: a command would run one more pass after it,
+    // which could count after `before` is read.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while handle.query(|core| core.has_more_work()).unwrap() {
+        assert!(Instant::now() < deadline, "the work did not end");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let before = feed(&handle);
+    for _ in 0..20 {
+        handle.query(|core| core.snapshot()).unwrap();
+    }
+    assert_eq!(feed(&handle), before, "a question made a pass");
+    handle.call(|core| core.snapshot()).unwrap();
+    // A question sent right after the command's answer can still be taken before the pass
+    // that follows the command, so this waits for the pass instead of asking once.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while feed(&handle) == before {
+        assert!(Instant::now() < deadline, "a command is followed by a pass");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(
+        feed(&handle),
+        before + 1,
+        "a command is followed by one pass"
+    );
+    drop(handle);
+}
+
+/// Questions that come faster than the pause between two passes do not put the next pass off.
+#[test]
+fn frequent_questions_do_not_hold_the_regular_pass_back() {
+    let (handle, events) = Engine::spawn(
+        || {
+            let world = World::new(SharedClock::at(START_MS));
+            let mut core = world.device(1, &SharedKeychain::default(), &MemStore::new());
+            account_with_files(&world, &mut core, 3);
+            SERVER.with(|s| *s.borrow_mut() = Some(Rc::clone(&world.shared)));
+            Ok(core)
+        },
+        Duration::from_millis(300),
+    )
+    .unwrap();
+    std::thread::spawn(move || for _ in events {});
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while handle.call(|core| core.has_more_work()).unwrap() {
+        assert!(Instant::now() < deadline, "the work did not end");
+    }
+    let feed = || {
+        handle
+            .query(|_| SERVER.with(|s| s.borrow().as_ref().unwrap().borrow().feed_calls))
+            .unwrap()
+    };
+    let before = feed();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while feed() == before {
+        assert!(
+            Instant::now() < deadline,
+            "no pass ran between the questions"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A call that gives way to a waiting command is no lost connection: wherever in a pass it
+/// happens, the next pass follows at once and the window does not show an offline server.
+#[test]
+fn a_call_that_gave_way_to_a_command_is_not_offline() {
+    let mut cut_somewhere = 0;
+    for skip in 0..40 {
+        let world = World::new(SharedClock::at(START_MS));
+        let mut core = world.device(1, &SharedKeychain::default(), &MemStore::new());
+        account_with_files(&world, &mut core, 3);
+        world.clock.advance(10 * 60 * 1000);
+        {
+            let mut s = world.shared.borrow_mut();
+            s.interrupt_after_feed = true;
+            s.interrupt_skip = skip;
+        }
+        core.tick();
+        let served = world.shared.borrow().interrupts_served;
+        if served == 0 {
+            continue;
+        }
+        cut_somewhere += 1;
+        assert!(
+            core.has_more_work(),
+            "skip {skip}: the next pass is due at once"
+        );
+        assert_eq!(
+            core.snapshot().sync.connection,
+            hangar_drive_sync::api::Connection::Online,
+            "skip {skip}"
+        );
+        world.shared.borrow_mut().interrupted = false;
+        for _ in 0..10 {
+            core.tick();
+        }
+        assert_eq!(folder_status(&core.snapshot()), FolderStatus::UpToDate);
+    }
+    assert!(
+        cut_somewhere > 3,
+        "the cut hit too few places: {cut_somewhere}"
+    );
+}
+
 /// A pass yields to a waiting command before it starts a folder's round (scan, hashing,
 /// downloads, uploads), and the next pass carries on; without a command it works as before.
 #[test]

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { cleanLink, groupHex, linkKind } from "./links";
+import { cleanLink, findInvite, groupHex, linkKind } from "./links";
 
 describe("linkKind", () => {
   it.each([
@@ -49,5 +49,44 @@ describe("groupHex", () => {
     expect(groupHex("3F9A12C08B7E44D1A0B2C3D4E5F60718")).toBe(
       "3f9a 12c0 8b7e 44d1 a0b2 c3d4 e5f6 0718",
     );
+  });
+});
+
+describe("findInvite", () => {
+  const TOKEN = "k7Qm2xR9k7Qm2xR9k7Qm2x";
+  const ID = "3f9a12c08b7e44d1a0b2c3d4e5f60718";
+  const PIN = `${"Zp3Q".repeat(10)}Zp3`;
+  const PLAIN = `https://drive.example.org/join#${TOKEN}`;
+  const FULL = `https://drive.example.org/join#${TOKEN}.${ID}.${PIN}`;
+
+  it.each([
+    [`Hier ist dein Link: ${PLAIN}. Viele Grüße`, PLAIN],
+    [`Hier ist dein Link: ${PLAIN}\nViele Grüße`, PLAIN],
+    [`Dein Zugang (${FULL}), bis bald!`, FULL],
+    [`<${FULL}>`, FULL],
+    [`„${PLAIN}“`, PLAIN],
+    [
+      `Link: https://example.org/drive/join#${TOKEN}.${ID}; gültig 7 Tage`,
+      `https://example.org/drive/join#${TOKEN}.${ID}`,
+    ],
+    [
+      `Öffne hangar-drive://join#${TOKEN}.${ID}@https://example.org/drive/. Danke`,
+      `hangar-drive://join#${TOKEN}.${ID}@https://example.org/drive/`,
+    ],
+  ])("takes the whole invite out of %s", (text, invite) => {
+    expect(findInvite(text)).toBe(invite);
+  });
+
+  it.each([
+    // Not complete: a token of another length, an ID cut short or broken over a line.
+    ["a short token", "Link: https://drive.example.org/join#k7Qm2xR9 danke"],
+    ["a long token", `Link: https://drive.example.org/join#${TOKEN}x danke`],
+    ["an ID cut short", `Link: https://drive.example.org/join#${TOKEN}.3f9a12c0 danke`],
+    ["an ID on the next line", `Link: https://drive.example.org/join#${TOKEN}\n.${ID} danke`],
+    ["a pin on the next line", `Link: https://drive.example.org/join#${TOKEN}.${ID}\n.${PIN}`],
+    ["no invite at all", "Einkaufsliste: Milch, Brot"],
+    ["a pairing link", "Koppeln: hangar-drive://pair#Z4mK8q bitte"],
+  ])("leaves %s alone", (_, text) => {
+    expect(findInvite(text)).toBeNull();
   });
 });

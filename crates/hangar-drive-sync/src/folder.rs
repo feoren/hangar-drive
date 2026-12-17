@@ -2720,7 +2720,7 @@ impl FsDisk<'_> {
 
 /// The items of `tree` beyond a limit of the profile of `rule` ([`crate::profiled`]), each with
 /// everything below it; empty for a plain folder.
-fn too_large_items(tree: &Tree, rule: &Excluded) -> BTreeSet<ItemId> {
+pub(crate) fn too_large_items(tree: &Tree, rule: &Excluded) -> BTreeSet<ItemId> {
     if rule.profile() == FolderProfile::Plain {
         return BTreeSet::new();
     }
@@ -3977,7 +3977,9 @@ impl FolderSync {
                     self.pull_due = false;
                 }
                 Err(e) if e.is_offline() => {
-                    report.offline = true;
+                    // Gave way to a waiting command: not offline, the next pass follows at once.
+                    report.offline = !e.is_interrupted();
+                    report.more |= e.is_interrupted();
                     return Ok(report);
                 }
                 Err(e) => return self.stop_on(e, cx.store),
@@ -3999,7 +4001,9 @@ impl FolderSync {
             match self.repair(cx) {
                 Ok(()) => report.published = true,
                 Err(PublishFailure::Error(e)) if e.is_offline() => {
-                    report.offline = true;
+                    // Gave way to a waiting command: not offline, the next pass follows at once.
+                    report.offline = !e.is_interrupted();
+                    report.more |= e.is_interrupted();
                     self.save(cx.store)?;
                     return Ok(report);
                 }
@@ -4066,7 +4070,9 @@ impl FolderSync {
                     }
                     Ok(n) => report.pulled += n,
                     Err(e) if e.is_offline() => {
-                        report.offline = true;
+                        // Gave way to a waiting command: not offline, the next pass follows at once.
+                        report.offline = !e.is_interrupted();
+                        report.more |= e.is_interrupted();
                         self.save(cx.store)?;
                         return Ok(report);
                     }
@@ -4097,7 +4103,9 @@ impl FolderSync {
                     return Ok(report);
                 }
                 Err(PublishFailure::Error(e)) if e.is_offline() => {
-                    report.offline = true;
+                    // Gave way to a waiting command: not offline, the next pass follows at once.
+                    report.offline = !e.is_interrupted();
+                    report.more |= e.is_interrupted();
                     self.save(cx.store)?;
                     return Ok(report);
                 }

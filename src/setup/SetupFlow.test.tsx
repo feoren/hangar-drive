@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 
 import { act } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { BackendError } from "../backend/errors";
 import { MOCK_INPUTS, MockBackend } from "../backend/mock/mockBackend";
 import { TauriBackend } from "../backend/tauri/tauriBackend";
 import {
@@ -47,9 +48,7 @@ describe("welcome", () => {
     expect(button("Ich nutze Hangar Drive schon auf einem anderen Gerät").className).toContain(
       "secondary",
     );
-    expect(button("Kein Gerät mehr da? Wiederherstellungsblatt nutzen").className).toContain(
-      "link-button",
-    );
+    expect(button("Ich habe nur noch meinen Schlüssel").className).toContain("link-button");
   });
 });
 
@@ -63,32 +62,35 @@ describe("new account", () => {
     await click("Einfügen");
     await wait(400);
     expect(text()).toContain("Verbunden mit drive.example.org");
-    expect(field("Name dieses Geräts").value).toBe("Arbeitslaptop");
     await click("Weiter");
 
-    expect(heading()).toBe("Dein Wiederherstellungscode");
+    expect(heading()).toBe("Dein Schlüssel");
     const groups = all(".code-group").map((group) => group.textContent);
     expect(groups).toHaveLength(8);
     expect(all(".code-group")[0]?.getAttribute("aria-label")).toMatch(/^Gruppe 1: D \w \w \w$/);
     await click("Kopieren");
     expect(text()).toContain("Kopiert. Er wird nach 1 Minute aus der Zwischenablage entfernt.");
-    await click("Als Datei speichern");
-    expect(text()).toContain("Gespeichert: C:\\Users\\Alex\\Documents");
+    // A place that is refused does not count as saved.
     mock.controls.save = "inSync";
-    await click("Als Datei speichern");
-    expect(text()).toContain("Speichere den Code nicht in einem synchronisierten Ordner");
+    await click("Schlüssel speichern");
+    expect(text()).toContain("Speichere den Schlüssel nicht in einem synchronisierten Ordner");
+    expect(maybeButton("Weiter")).toBeUndefined();
     mock.controls.save = "inCloud";
     await click("Anderen Ort wählen");
     expect(text()).toContain("Dieser Ordner wird mit einer Cloud synchronisiert.");
     expect(text()).toContain("zum Beispiel in „Downloads“ oder auf einem USB-Stick.");
-    mock.controls.save = "saved";
+    mock.controls.save = "cancel";
     await click("Anderen Ort wählen");
-    expect(text()).toContain("Gespeichert: C:\\Users\\Alex\\Documents");
     expect(text()).not.toContain("Dieser Ordner wird mit einer Cloud synchronisiert.");
+    // Copied only, the key is not kept: there is no way on.
+    expect(maybeButton("Weiter")).toBeUndefined();
+    expect(maybeButton("Ich habe ihn gedruckt")).toBeUndefined();
     await click("Drucken");
     expect(mock.calls).toContain("printRecoverySheet");
 
-    await click("Ich habe ihn gesichert");
+    // Printed: the person types one group back.
+    expect(maybeButton("Weiter")).toBeUndefined();
+    await click("Ich habe ihn gedruckt");
     const match = /Tippe die (\d)\. Gruppe/.exec(text());
     const index = Number(match?.[1]);
     expect(index).toBeGreaterThan(1);
@@ -96,9 +98,9 @@ describe("new account", () => {
     await type(field(`Gruppe ${String(index)}`), "zzzz");
     expect(text()).toContain("Das passt nicht.");
     expect(heading()).toBe("Kurz prüfen");
-    await click("Code noch mal ansehen");
-    expect(heading()).toBe("Dein Wiederherstellungscode");
-    await click("Ich habe ihn gesichert");
+    await click("Schlüssel noch mal ansehen");
+    expect(heading()).toBe("Dein Schlüssel");
+    await click("Ich habe ihn gedruckt");
     await type(field(`Gruppe ${String(index)}`), ` ${(groups[index - 1] ?? "").toLowerCase()} `);
 
     expect(heading()).toBe("Wo sollen deine Dateien liegen?");
@@ -111,11 +113,39 @@ describe("new account", () => {
     expect(heading()).toBe("Alles aktuell");
   });
 
+  it("goes on by itself once the key is saved as a file", async () => {
+    const { mock } = await renderApp("setup");
+    await click("Mit Einladungslink starten");
+    await click("Einfügen");
+    await wait(400);
+    await click("Weiter");
+    expect(button("Schlüssel speichern").className).toContain("primary");
+    const confirm = vi.spyOn(mock, "confirmRecoveryGroup");
+    const groups = all(".code-group").map((group) => group.textContent);
+    await click("Schlüssel speichern");
+    expect(groups).toContain(confirm.mock.calls[0]?.[0]);
+    expect(heading()).toBe("Wo sollen deine Dateien liegen?");
+  });
+
+  it("keeps the saved key and offers the next step again when the server does not answer", async () => {
+    const { mock } = await renderApp("setup");
+    await click("Mit Einladungslink starten");
+    await click("Einfügen");
+    await wait(400);
+    await click("Weiter");
+    vi.spyOn(mock, "confirmRecoveryGroup").mockRejectedValueOnce(new Error("no answer"));
+    await click("Schlüssel speichern");
+    expect(heading()).toBe("Dein Schlüssel");
+    expect(text()).toContain("Gespeichert: C:\\Users\\Alex\\Documents");
+    await click("Weiter");
+    expect(heading()).toBe("Wo sollen deine Dateien liegen?");
+    expect(mock.calls.filter((call) => call === "saveRecoveryFile")).toHaveLength(1);
+  });
+
   it.each([
     ["kein Link", "Das ist kein Einladungslink."],
     ["https://drive.example.org/join#used", "Diese Einladung wurde schon benutzt."],
     ["https://drive.example.org/join#expired", "Diese Einladung ist abgelaufen."],
-    ["https://drive.example.org/join#offline", "Der Server aus dem Link antwortet nicht."],
     ["http://drive.example.org/join#x", "Bitte den Betreiber deines Servers, https einzurichten."],
   ])("explains a bad invite %s while typing", async (link, message) => {
     await renderApp("setup");
@@ -161,7 +191,8 @@ describe("folder step", () => {
     await wait(400);
     await click("Weiter");
     const groups = all(".code-group").map((group) => group.textContent);
-    await click("Ich habe ihn gesichert");
+    await click("Drucken");
+    await click("Ich habe ihn gedruckt");
     const index = Number(/Tippe die (\d)\./.exec(text())?.[1]);
     await type(field(`Gruppe ${String(index)}`), groups[index - 1] ?? "");
     return harness;
@@ -548,7 +579,7 @@ describe("links from the OS", () => {
   it.each([
     ["deepLinkInvite", "Mit deinem Server verbinden"],
     ["deepLinkPair", "Mit diesem Server verbinden?"],
-    ["deepLinkRecover", "Mit dem Wiederherstellungsblatt einrichten"],
+    ["deepLinkRecover", "Dateien zurückholen"],
   ] as const)("open the right door: %s", async (scenario, title) => {
     const { mock } = await renderApp(scenario);
     await wait(400);
@@ -568,7 +599,7 @@ describe("links from the OS", () => {
   });
 });
 
-describe("recovery with the sheet", () => {
+describe("getting the files back", () => {
   /** Whether each old device in the list is chosen for removal. */
   function checked(): boolean[] {
     return all('.choice-list input[type="checkbox"]').map(
@@ -576,59 +607,423 @@ describe("recovery with the sheet", () => {
     );
   }
 
-  const CODE = "d7kq-m2xp-9h4t-rw8c-zb3n-f6ja-q1ve-k5sy";
+  const KEY = "d7kq-m2xp-9h4t-rw8c-zb3n-f6ja-q1ve-k5sy";
+  const REST = " M2XP 9H4T RW8C ZB3N F6JA Q1VE K5SY";
+  const SERVER = "drive.example.org";
+  /** A file as versions up to 0.3.1 wrote it, the link in groups of four. */
+  const OLD_FILE = [
+    "Hangar Drive: Wiederherstellungsblatt",
+    "",
+    `Wiederherstellungscode: D7KQ${REST}`,
+    "Server: https://drive.example.org/",
+    "Server-Kennung: 5e5e 5e5e 5e5e 5e5e 5e5e 5e5e 5e5e 5e5e",
+    "Link zum Einfügen: hangar-drive://recover# AQ3f 9a12 c0sh eet",
+    "Erstellt am: 3. März 2026",
+    "",
+    "Mit diesem Code holst du deine Dateien zurück.",
+  ].join("\r\n");
 
-  async function enterSheet(link: string, code = CODE) {
-    const harness = await renderApp("setup");
-    await click("Kein Gerät mehr da? Wiederherstellungsblatt nutzen");
-    await type(field("Link vom Blatt"), link);
-    await wait(400);
-    await type(field("Wiederherstellungscode"), code);
+  async function open(scenario: "setup" | "recoveryPending" = "setup") {
+    const harness = await renderApp(scenario);
+    await click(
+      scenario === "setup" ? "Ich habe nur noch meinen Schlüssel" : "Schlüssel erneut eingeben",
+    );
     return harness;
   }
 
-  it("runs through the four screens with the link from the sheet", async () => {
-    const { mock } = await enterSheet(MOCK_INPUTS.recoverLink);
-    expect(text()).toContain("Schritt 1 von 4");
-    expect(text()).toContain("Gefunden: drive.example.org");
-    expect(text()).toContain("Konto 3f9a 12c0");
-    expect(text()).toContain("D7KQ M2XP 9H4T");
-    expect(field("Name dieses Geräts").value).toBe("Arbeitslaptop");
-    await click("Weiter");
-    expect(mock.calls).toContain("recoverAccount");
+  async function enter(key = KEY, server = SERVER) {
+    const harness = await open();
+    await type(field("Adresse deines Servers"), server);
+    await type(field("Schlüssel"), key);
+    return harness;
+  }
+
+  /** Enters, says no to the native question and so reaches the list of old devices. */
+  async function reachList(key = KEY) {
+    const harness = await enter(key);
+    harness.mock.controls.nativeConfirm = "no";
+    await click("Dateien zurückholen");
     expect(heading()).toBe("Alte Geräte entfernen");
-    expect(all('.choice-list input[type="checkbox"]')).toHaveLength(3);
-    await click(all('.choice-list input[type="checkbox"]')[0] ?? document.body);
-    await click("Wiederherstellen");
-    expect(mock.calls).toContain("finishRecoveryCleanup:2");
-    // The account exists now (the snapshot says so), and the setup stays for the new code.
-    expect(heading()).toBe("Dein Wiederherstellungscode");
-    const groups = all(".code-group").map((group) => group.textContent);
-    await click("Ich habe ihn gesichert");
-    const index = Number(/Tippe die (\d)\./.exec(text())?.[1]);
-    await type(field(`Gruppe ${String(index)}`), groups[index - 1] ?? "");
+    harness.mock.controls.nativeConfirm = "yes";
+    harness.mock.calls.length = 0;
+    return harness;
+  }
+
+  async function paste(target: HTMLElement, content: string): Promise<boolean> {
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", { value: { getData: () => content } });
+    act(() => {
+      target.dispatchEvent(event);
+    });
+    await flush();
+    return event.defaultPrevented;
+  }
+
+  async function chooseFile(content: string | File): Promise<void> {
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]');
+    if (!input) throw new Error("no file input");
+    const file = typeof content === "string" ? new File([content], "key.txt") : content;
+    Object.defineProperty(input, "files", { value: [file], configurable: true });
+    act(() => {
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flush(8);
+  }
+
+  async function drag(kind: "dragover" | "drop", files: readonly File[]): Promise<boolean> {
+    const event = new Event(kind, { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "dataTransfer", {
+      value: { types: files.length > 0 ? ["Files"] : ["text/plain"], files, dropEffect: "none" },
+    });
+    act(() => {
+      document.body.dispatchEvent(event);
+    });
+    await flush(8);
+    return event.defaultPrevented;
+  }
+
+  it("needs the server address and the key, then goes on to the new key by itself", async () => {
+    const { mock } = await enter();
+    const recover = vi.spyOn(mock, "recoverWithKey");
+    const finish = vi.spyOn(mock, "finishRecoveryCleanup");
+    expect(heading()).toBe("Dateien zurückholen");
+    expect(text()).toContain("Schritt 1 von 3");
+    expect(text()).toContain(
+      "Deine alten Geräte werden dabei entfernt. Der alte Schlüssel gilt danach nicht mehr, du bekommst einen neuen.",
+    );
+    expect(text()).toContain("D7KQ M2XP 9H4T");
+    // The name of this device is not asked for.
+    expect(all(".setup input:not([hidden])")).toHaveLength(2);
+    await click("Dateien zurückholen");
+    expect(recover).toHaveBeenCalledWith(
+      SERVER,
+      "D7KQM2XP9H4TRW8CZB3NF6JAQ1VEK5SY",
+      "Arbeitslaptop",
+    );
+    expect(mock.calls).not.toContain("recoverAccount");
+    // Every old device goes; the only question is the native one.
+    expect(finish.mock.calls).toEqual([[(await mock.recoveryDevices()).map(({ id }) => id)]]);
+    // The account exists now (the snapshot says so), and the setup stays for the new key.
+    expect((await mock.getSnapshot()).setup).toBe("done");
+    expect(heading()).toBe("Dein Schlüssel");
+    expect(text()).toContain("Schritt 2 von 3");
+    expect(text()).toContain("Der alte Schlüssel gilt nicht mehr. Hier ist dein neuer.");
+    await click("Schlüssel speichern");
     expect(heading()).toBe("Welche Ordner sollen auf dieses Gerät?");
+    expect(text()).toContain("Schritt 3 von 3");
   });
 
-  // Follow-up check N-2: removing old devices asks natively with their names; after a "no"
-  // the step stays and nothing went on.
-  it("stays at the old devices after a no in the system's question", async () => {
-    const { mock } = await enterSheet(MOCK_INPUTS.recoverLink);
-    await click("Weiter");
-    expect(heading()).toBe("Alte Geräte entfernen");
-    mock.controls.nativeConfirm = "no";
-    await click("Wiederherstellen");
+  it("waits for both fields", async () => {
+    const { mock } = await open();
+    expect(document.activeElement).toBe(field("Adresse deines Servers"));
+    expect(field("Adresse deines Servers").placeholder).toBe("drive.example.com");
+    expect(button("Dateien zurückholen").getAttribute("aria-disabled")).toBe("true");
+    await type(field("Adresse deines Servers"), SERVER);
+    await click("Dateien zurückholen");
+    expect(mock.calls).not.toContain("recoverWithKey");
+    await type(field("Schlüssel"), KEY);
+    expect(button("Dateien zurückholen").getAttribute("aria-disabled")).toBe("false");
+  });
+
+  // The link carries the pin of a server with a certificate of its own, so it goes first.
+  it.each([
+    ["the key field", "Schlüssel"],
+    ["the address field", "Adresse deines Servers"],
+  ])("fills both fields from a whole file pasted into %s and uses its link", async (_, label) => {
+    const { mock } = await open();
+    const recover = vi.spyOn(mock, "recoverAccount");
+    expect(await paste(field(label), OLD_FILE)).toBe(true);
+    expect(field("Adresse deines Servers").value).toBe(SERVER);
+    expect(field("Schlüssel").value).toBe(`D7KQ${REST}`);
+    expect(text()).toContain("Adresse und Schlüssel sind eingetragen.");
+    await click("Dateien zurückholen");
+    expect(recover).toHaveBeenCalledWith(
+      MOCK_INPUTS.recoverLink,
+      "D7KQM2XP9H4TRW8CZB3NF6JAQ1VEK5SY",
+      "Arbeitslaptop",
+    );
+    expect(mock.calls).not.toContain("recoverWithKey");
+    expect(heading()).toBe("Dein Schlüssel");
+  });
+
+  it("leaves a paste of one plain value to the field", async () => {
+    await open();
+    expect(await paste(field("Schlüssel"), KEY)).toBe(false);
+    expect(await paste(field("Adresse deines Servers"), "https://drive.example.org")).toBe(false);
+    expect(await paste(field("Schlüssel"), "Einkaufsliste")).toBe(false);
+    // In the wrong field it goes where it belongs.
+    expect(await paste(field("Adresse deines Servers"), KEY)).toBe(true);
+    expect(field("Schlüssel").value).toBe(`D7KQ${REST}`);
+    expect(field("Adresse deines Servers").value).toBe("");
+    expect(text()).toContain("Jetzt fehlt nur noch die Adresse.");
+  });
+
+  it("fills the fields from the saved file", async () => {
+    const { mock } = await open();
+    await chooseFile(OLD_FILE);
+    expect(field("Adresse deines Servers").value).toBe(SERVER);
+    expect(field("Schlüssel").value).toBe(`D7KQ${REST}`);
+    expect(all('[role="status"]').map((node) => node.textContent)).toContain(
+      "Adresse und Schlüssel sind eingetragen.",
+    );
+    await click("Dateien zurückholen");
+    expect(mock.calls).toContain("recoverAccount");
+  });
+
+  it("reads back the file this version saves", async () => {
+    const first = await enter();
+    await click("Dateien zurückholen");
+    await click("Schlüssel speichern");
+    const sheet = first.mock.sheet;
+    if (!sheet) throw new Error("nothing saved");
+    expect(sheet.fields[0]).toEqual({
+      label: "Adresse deines Servers",
+      value: "https://drive.example.org/",
+    });
+    expect(sheet.fields[1]?.label).toBe("Schlüssel");
+    const saved = sheet.fields.map(({ label, value }) => `${label}: ${value}`).join("\n");
+    const { mock } = await open();
+    await chooseFile(`${sheet.title}\n\n${saved}\n\n${sheet.notes.join("\n")}\n`);
+    expect(field("Schlüssel").value).toBe(sheet.fields[1]?.value);
+    await click("Dateien zurückholen");
+    expect(mock.calls).toContain("recoverAccount");
+  });
+
+  it("fills the fields from a file dropped anywhere in the window", async () => {
+    await open();
+    const file = new File([OLD_FILE], "key.txt");
+    expect(await drag("dragover", [file])).toBe(true);
+    expect(await drag("drop", [file])).toBe(true);
+    expect(field("Schlüssel").value).toBe(`D7KQ${REST}`);
+    // Dragged text stays with the field.
+    expect(await drag("dragover", [])).toBe(false);
+    await click("Zurück");
+    expect(await drag("drop", [file])).toBe(false);
+  });
+
+  it("says when there is no key in a file, and does not read a huge one", async () => {
+    await open();
+    await chooseFile("Einkaufsliste: Milch, Brot");
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+      "In dieser Datei steht kein Schlüssel. Öffne die Datei, die du mit deinem Schlüssel gespeichert hast.",
+    );
+    const huge = new File([OLD_FILE, " ".repeat(70_000)], "big.txt");
+    const read = vi.spyOn(huge, "text");
+    await chooseFile(huge);
+    expect(read).not.toHaveBeenCalled();
+    expect(field("Schlüssel").value).toBe("");
+    // The next file that fits clears the message.
+    await chooseFile(OLD_FILE);
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("uses the key alone once another address is typed, and the link again for its own", async () => {
+    const { mock } = await open();
+    await chooseFile(OLD_FILE);
+    await type(field("Adresse deines Servers"), "offline.example.org");
+    await click("Dateien zurückholen");
+    expect(mock.calls).toContain("recoverWithKey");
+    expect(mock.calls).not.toContain("recoverAccount");
+    expect(text()).toContain("Der Server antwortet nicht.");
+    await type(field("Adresse deines Servers"), SERVER);
+    await click("Dateien zurückholen");
+    expect(mock.calls).toContain("recoverAccount");
+  });
+
+  it("takes a link from the system and asks only for the key", async () => {
+    const { mock } = await renderApp("deepLinkRecover");
+    await wait(400);
+    expect(field("Adresse deines Servers").value).toBe(SERVER);
+    expect(text()).toContain("Die Adresse ist eingetragen. Jetzt fehlt nur noch dein Schlüssel.");
+    expect(document.activeElement).toBe(field("Schlüssel"));
+    await type(field("Schlüssel"), KEY);
+    await click("Dateien zurückholen");
+    expect(mock.calls).toContain("recoverAccount");
+  });
+
+  it("takes the link from the code on the paper where there is a camera", async () => {
+    const mock = new MockBackend({ scenario: "setup" });
+    await mock.setLanguage("de");
+    mock.setCamera(true);
+    vi.spyOn(mock, "scanWithCamera").mockResolvedValue(MOCK_INPUTS.recoverLink);
+    await renderWith(mock);
+    await click("Ich habe nur noch meinen Schlüssel");
+    await click("Mit Kamera scannen");
+    expect(field("Adresse deines Servers").value).toBe(SERVER);
+    expect(document.activeElement).toBe(field("Schlüssel"));
+  });
+
+  it("reads a link typed in groups once typing pauses", async () => {
+    await open();
+    await type(field("Adresse deines Servers"), "hangar-drive://recover# AQ3f 9a12 c0sh eet");
+    await wait(400);
+    expect(field("Adresse deines Servers").value).toBe(SERVER);
+  });
+
+  it.each([
+    ["hangar-drive://recover#damaged", "Der Link ist unvollständig."],
+    ["hangar-drive://recover#insecure", "Dieser Server ist nicht verschlüsselt erreichbar"],
+  ])("explains a link it cannot read: %s", async (link, message) => {
+    await enter(KEY, link);
+    await wait(400);
+    expect(text()).toContain(message);
+    expect(button("Dateien zurückholen").getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("goes on with address and key when only the file's link cannot be read", async () => {
+    const { mock } = await open();
+    await chooseFile(OLD_FILE.replace("AQ3f 9a12 c0sh eet", "dama ged"));
+    expect(field("Adresse deines Servers").value).toBe(SERVER);
+    await click("Dateien zurückholen");
+    expect(mock.calls).toContain("recoverWithKey");
+  });
+
+  it("names a pairing link and switches to pairing", async () => {
+    await enter(KEY, MOCK_INPUTS.pair);
+    expect(text()).toContain("Das ist ein Kopplungslink");
+    await click("Stattdessen koppeln");
+    expect(heading()).toBe("Mit diesem Server verbinden?");
+  });
+
+  it.each([
+    ["D7KQ", SERVER, "Im Schlüssel ist ein Tippfehler.", "Schlüssel"],
+    [`H7KQ${REST}`, SERVER, "Das ist ein Schlüssel für Hangar.", "Schlüssel"],
+    [
+      `0000${REST}`,
+      SERVER,
+      "Zu diesem Schlüssel gibt es auf diesem Server kein Konto.",
+      "Schlüssel",
+    ],
+    [`1111${REST}`, SERVER, "Dieser Schlüssel wurde durch einen neueren ersetzt.", "Schlüssel"],
+    [KEY, "server", "Das ist keine Serveradresse.", "Adresse deines Servers"],
+    [KEY, "offline.example.org", "Der Server antwortet nicht.", "Adresse deines Servers"],
+    [KEY, "http://drive.example.org", "nur über https", "Adresse deines Servers"],
+    [
+      KEY,
+      "old.example.org",
+      "Dieser Server muss zuerst aktualisiert werden. Frag den Betreiber, oder öffne deine gespeicherte Datei.",
+      "Adresse deines Servers",
+    ],
+  ])("explains a refusal: %s at %s", async (key, server, message, label) => {
+    const { mock } = await enter(key, server);
+    await click("Dateien zurückholen");
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(message);
+    expect(field(label).getAttribute("aria-invalid")).toBe("true");
+    expect(heading()).toBe("Dateien zurückholen");
+    expect(mock.calls.some((call) => call.startsWith("finishRecoveryCleanup"))).toBe(false);
+    await type(field(label), "x");
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("asks for the saved file when the key alone is not enough, and takes it", async () => {
+    const { mock } = await enter(KEY, "own.example.org");
+    await click("Dateien zurückholen");
+    expect(text()).toContain("Bei diesem Server reicht der Schlüssel allein nicht.");
+    await chooseFile(OLD_FILE);
+    expect(text()).not.toContain("Bei diesem Server reicht der Schlüssel allein nicht.");
+    await click("Dateien zurückholen");
+    expect(mock.calls).toContain("recoverAccount");
+    expect(heading()).toBe("Dein Schlüssel");
+  });
+
+  // Security review "recovery link as phishing": a link the key was not made for is refused with
+  // a reason and the next step, and the flow stays on the first screen.
+  it("refuses a link that does not belong to the key", async () => {
+    await open();
+    await paste(field("Schlüssel"), `hangar-drive://recover#foreign\n${KEY}`);
+    await click("Dateien zurückholen");
+    expect(text()).toContain("Die Datei oder der Link passt nicht zu deinem Schlüssel.");
+    expect(text()).toContain("Hat dir jemand die Datei oder den Link geschickt, nutze sie nicht.");
+    expect(text()).toContain("Schritt 1 von 3");
+  });
+
+  // Without a file or link the person only typed an address and a key, so the text speaks of these.
+  it("points at the address when the typed key belongs to another server", async () => {
+    const { mock } = await enter(KEY, "moved.example.org");
+    button("Dateien zurückholen").focus();
+    await click("Dateien zurückholen");
+    expect(mock.calls).toContain("recoverWithKey");
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+      "Dieser Schlüssel passt nicht zu dieser Adresse. Prüfe die Adresse. Ist dein Server umgezogen, frag den Betreiber.",
+    );
+    expect(field("Adresse deines Servers").getAttribute("aria-invalid")).toBe("true");
+    expect(field("Schlüssel").getAttribute("aria-invalid")).toBeNull();
+    expect(document.activeElement).toBe(field("Adresse deines Servers"));
+  });
+
+  it("describes a field only by a text that is on screen", async () => {
+    await open();
+    const dangling = () =>
+      all("[aria-describedby]").filter(
+        (node) => document.getElementById(node.getAttribute("aria-describedby") ?? "") === null,
+      );
+    expect(dangling()).toEqual([]);
+    await type(field("Schlüssel"), KEY);
+    expect(field("Schlüssel").getAttribute("aria-describedby")).not.toBeNull();
+    expect(dangling()).toEqual([]);
+    for (const label of ["Schlüssel", "Adresse deines Servers"]) {
+      await type(field(label), MOCK_INPUTS.pair);
+      const hint = field(label).getAttribute("aria-describedby") ?? "";
+      expect(document.getElementById(hint)?.textContent).toContain("Das ist ein Kopplungslink");
+      expect(dangling()).toEqual([]);
+      await type(field(label), "");
+    }
+  });
+
+  it("asks about the address only for an older key that cannot check the server", async () => {
+    const { mock } = await enter(`5555${REST}`, " https://drive.example.org/ ");
+    await click("Dateien zurückholen");
+    expect(heading()).toBe("Stimmt die Adresse?");
+    expect(text()).toContain("Ist drive.example.org die Adresse deines Servers?");
+    expect(mock.calls).not.toContain("recoveryDevices");
+    // A file dropped now must not change what the question is about.
+    await drag("drop", [new File([OLD_FILE], "key.txt")]);
+    expect(text()).toContain("Ist drive.example.org die Adresse deines Servers?");
+    await click("Zurück");
+    expect(heading()).toBe("Dateien zurückholen");
+    expect(field("Schlüssel").value).toBe(`5555${REST}`);
+    expect(mock.calls.some((call) => call.startsWith("finishRecoveryCleanup"))).toBe(false);
+    await click("Dateien zurückholen");
+    await click("Ja, weiter");
     expect(mock.calls).toContain("finishRecoveryCleanup:3");
-    expect(heading()).toBe("Alte Geräte entfernen");
+    expect(heading()).toBe("Dein Schlüssel");
+  });
+
+  it("asks about the address that was sent, also when the field changed meanwhile", async () => {
+    const { mock } = await enter(`5555${REST}`, "https://drive.example.org/");
+    const send = mock.recoverWithKey.bind(mock);
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.spyOn(mock, "recoverWithKey").mockImplementation(async (...args) => {
+      await gate;
+      return send(...args);
+    });
+    await click("Dateien zurückholen");
+    await type(field("Adresse deines Servers"), "https://other.example.org/");
+    release();
+    await flush();
+    expect(text()).toContain("Ist drive.example.org die Adresse deines Servers?");
+  });
+
+  // Follow-up check N-2: removing old devices asks natively with their names; after a "no" the
+  // person chooses from the list, and nothing went on.
+  it("shows the old devices to choose from after a no in the system's question", async () => {
+    const { mock } = await reachList();
+    expect(checked()).toEqual([true, true, true]);
     expect((await mock.getSnapshot()).setup).toBe("needed");
+    await click(all('.choice-list input[type="checkbox"]')[0] ?? document.body);
+    await click("Dateien zurückholen");
+    expect(mock.calls).toContain("finishRecoveryCleanup:2");
+    expect(heading()).toBe("Dein Schlüssel");
   });
 
   // ADR 0001, "the engine on the recovery in one piece": before the join the names are sealed,
   // so a device is named by the day it was added, never by an empty line; every device starts
-  // chosen, and the step says what "Recover" does and that stopping before changes nothing.
+  // chosen, and the step says what the button does and that stopping before changes nothing.
   it("names the old devices by the day they were added, all of them chosen", async () => {
-    await enterSheet(MOCK_INPUTS.recoverLink);
-    await click("Weiter");
+    await reachList();
     const names = all(".choice-list .row-name").map((name) => name.textContent);
     expect(names).toEqual([
       "Gerät, hinzugefügt am 27. Oktober 2026",
@@ -640,38 +1035,32 @@ describe("recovery with the sheet", () => {
       "„Gerät, hinzugefügt am 27. Oktober 2026“ entfernen",
     );
     expect(text()).toContain(
-      "Erst mit „Wiederherstellen“ kommt dieses Gerät in dein Konto. Dein alter Code gilt danach nicht mehr. Brichst du vorher ab, bleibt alles, wie es war.",
+      "Erst mit „Dateien zurückholen“ kommt dieses Gerät in dein Konto. Dein alter Schlüssel gilt danach nicht mehr. Brichst du vorher ab, bleibt alles, wie es war.",
     );
   });
 
-  it("keeps every old device when none is chosen, and the code still renews", async () => {
-    const { mock } = await enterSheet(MOCK_INPUTS.recoverLink);
-    await click("Weiter");
+  it("keeps every old device when none is chosen, and the key still renews", async () => {
+    const { mock } = await reachList();
     for (const box of all('.choice-list input[type="checkbox"]')) await click(box);
-    await click("Wiederherstellen");
+    await click("Dateien zurückholen");
     expect(mock.calls).toContain("finishRecoveryCleanup:0");
-    expect(heading()).toBe("Dein Wiederherstellungscode");
+    expect(heading()).toBe("Dein Schlüssel");
   });
 
-  it("ends without a change when the step is cancelled before Recover", async () => {
-    const { mock } = await enterSheet(MOCK_INPUTS.recoverLink);
-    await click("Weiter");
+  it("ends without a change when the list is cancelled", async () => {
+    const { mock } = await reachList();
     await click("Abbrechen");
-    expect(text()).toContain("Kein Gerät mehr da? Wiederherstellungsblatt nutzen");
+    expect(text()).toContain("Ich habe nur noch meinen Schlüssel");
     expect(mock.calls.some((call) => call.startsWith("finishRecoveryCleanup"))).toBe(false);
     expect((await mock.getSnapshot()).setup).toBe("needed");
   });
 
-  // Security review "recovery" M1: a device added while the person chose is shown, chosen, and
-  // nothing was written; the next "Recover" finishes.
+  // Security review "recovery" M1: a device added in between is shown, chosen, and nothing was
+  // written; the choice made so far stays, and the next try finishes.
   it("shows the new list when the account's devices changed in between", async () => {
-    const { mock } = await enterSheet(
-      MOCK_INPUTS.recoverLink,
-      "4444 M2XP 9H4T RW8C ZB3N F6JA Q1VE K5SY",
-    );
-    await click("Weiter");
+    const { mock } = await reachList(`4444${REST}`);
     await click(all('.choice-list input[type="checkbox"]')[2] ?? document.body);
-    await click("Wiederherstellen");
+    await click("Dateien zurückholen");
     expect(heading()).toBe("Alte Geräte entfernen");
     expect(text()).toContain(
       "Die Geräte deines Kontos haben sich gerade geändert. Prüfe die Liste noch einmal.",
@@ -681,92 +1070,59 @@ describe("recovery with the sheet", () => {
     expect(all(".choice-list .row-name").at(-1)?.textContent).toBe(
       "Gerät, hinzugefügt am 26. November 2026",
     );
-    await click("Wiederherstellen");
+    await click("Dateien zurückholen");
     expect(mock.calls).toContain("finishRecoveryCleanup:3");
-    expect(heading()).toBe("Dein Wiederherstellungscode");
+    expect(heading()).toBe("Dein Schlüssel");
   });
 
-  // The code can stop working between the steps (another device removed its recovery device):
-  // the recovery is over, and it starts again with the sheet's link.
-  it("offers to start again when the code stopped working in between", async () => {
-    const { mock } = await enterSheet(
-      MOCK_INPUTS.recoverLink,
-      "2222 M2XP 9H4T RW8C ZB3N F6JA Q1VE K5SY",
-    );
-    await click("Weiter");
-    await click("Wiederherstellen");
+  it("shows the list, not another automatic try, when the devices changed at once", async () => {
+    const { mock } = await enter(`4444${REST}`);
+    await click("Dateien zurückholen");
+    expect(heading()).toBe("Alte Geräte entfernen");
+    expect(checked()).toEqual([true, true, true, true]);
+    expect(mock.calls.filter((call) => call.startsWith("finishRecoveryCleanup"))).toHaveLength(1);
+    expect((await mock.getSnapshot()).setup).toBe("needed");
+  });
+
+  // The key can stop working between the steps (another device removed its recovery device): the
+  // recovery is over, and it starts again with the same server.
+  it("offers to start again when the key stopped working in between", async () => {
+    const { mock } = await enter(`2222${REST}`);
+    await click("Dateien zurückholen");
     expect(text()).toContain(
-      "Die Wiederherstellung ist nicht abgeschlossen. Starte sie noch einmal. Dieser Code wurde ersetzt. Nimm das neuere Blatt.",
+      "Die Wiederherstellung ist nicht abgeschlossen. Starte sie noch einmal. Dieser Schlüssel wurde durch einen neueren ersetzt. Nimm den neueren.",
     );
     expect(all(".choice-list")).toHaveLength(0);
     expect((await mock.getSnapshot()).setup).toBe("needed");
     await click("Von vorn beginnen");
-    expect(heading()).toBe("Mit dem Wiederherstellungsblatt einrichten");
-    expect(text()).toContain("Schritt 1 von 4");
-    expect(field("Link vom Blatt").value).toBe(MOCK_INPUTS.recoverLink);
-    expect(field("Wiederherstellungscode").value).toBe("");
+    expect(heading()).toBe("Dateien zurückholen");
+    expect(text()).toContain("Schritt 1 von 3");
+    expect(field("Adresse deines Servers").value).toBe(SERVER);
+    expect(field("Schlüssel").value).toBe("");
   });
 
-  // A server that does not answer: the step stays with the choice, and trying again finishes.
+  // A server that does not answer: the step stays, and trying again finishes.
   it("tries the last step again when the server did not answer", async () => {
-    const { mock } = await enterSheet(
-      MOCK_INPUTS.recoverLink,
-      "3333 M2XP 9H4T RW8C ZB3N F6JA Q1VE K5SY",
-    );
-    await click("Weiter");
-    await click(all('.choice-list input[type="checkbox"]')[0] ?? document.body);
-    await click("Wiederherstellen");
+    const { mock } = await enter(`3333${REST}`);
+    await click("Dateien zurückholen");
     expect(heading()).toBe("Alte Geräte entfernen");
     expect(text()).toContain("Der Server antwortet nicht.");
-    expect(checked()).toEqual([false, true, true]);
+    expect(checked()).toEqual([true, true, true]);
     // The same step finishes the recovery, and the button says so.
-    expect(maybeButton("Wiederherstellen")).toBeUndefined();
+    expect(maybeButton("Dateien zurückholen")).toBeUndefined();
     await click("Erneut versuchen");
-    expect(mock.calls.filter((call) => call === "finishRecoveryCleanup:2")).toHaveLength(2);
-    expect(heading()).toBe("Dein Wiederherstellungscode");
+    expect(mock.calls.filter((call) => call === "finishRecoveryCleanup:3")).toHaveLength(2);
+    expect(heading()).toBe("Dein Schlüssel");
   });
 
-  it("takes a link that broke over lines", async () => {
-    await enterSheet("hangar-drive://recover#AQ3f9a\n  12c0sheet");
-    expect(text()).toContain("Gefunden: drive.example.org");
-  });
-
-  it.each([
-    ["drive.example.org", "Das ist nicht der Link von deinem Blatt."],
-    ["hangar-drive://recover#damaged", "Der Link ist unvollständig."],
-    ["hangar-drive://recover#insecure", "Dieser Server ist nicht verschlüsselt erreichbar"],
-  ])("explains a sheet link it cannot read: %s", async (link, message) => {
-    await enterSheet(link);
-    expect(text()).toContain(message);
-    expect(button("Weiter").getAttribute("aria-disabled")).toBe("true");
-  });
-
-  it("names a pairing link and switches to pairing", async () => {
-    await enterSheet(MOCK_INPUTS.pair);
-    expect(text()).toContain("Das ist ein Kopplungslink");
-    await click("Stattdessen koppeln");
-    expect(heading()).toBe("Mit diesem Server verbinden?");
-  });
-
-  it.each([
-    ["D7KQ", "Im Code ist ein Tippfehler."],
-    ["H7KQ M2XP 9H4T RW8C ZB3N F6JA Q1VE K5SY", "Das ist ein Code für Hangar."],
-    ["0000 M2XP 9H4T RW8C ZB3N F6JA Q1VE K5SY", "Dieser Code gehört zu keinem Konto"],
-    ["1111 M2XP 9H4T RW8C ZB3N F6JA Q1VE K5SY", "Dieser Code wurde ersetzt."],
-  ])("explains a bad code %s", async (code, message) => {
-    await enterSheet(MOCK_INPUTS.recoverLink, code);
-    await click("Weiter");
-    expect(text()).toContain(message);
-  });
-
-  // Security review "recovery link as phishing": a link the code was not made for is refused
-  // with a reason and the next step, and the flow stays on the sheet.
-  it("refuses a link that does not belong to the code", async () => {
-    await enterSheet("hangar-drive://recover#foreign");
-    await click("Weiter");
-    expect(text()).toContain("Dieser Link gehört nicht zu deinem Code.");
-    expect(text()).toContain("Hat dir jemand diesen Link geschickt, nutze ihn nicht.");
-    expect(text()).toContain("Schritt 1 von 4");
+  it("offers another try when the old devices cannot be read", async () => {
+    const { mock } = await enter();
+    vi.spyOn(mock, "recoveryDevices").mockRejectedValueOnce(new BackendError("busy", "busy"));
+    await click("Dateien zurückholen");
+    expect(document.querySelector('[role="alert"]')).not.toBeNull();
+    expect(mock.calls.some((call) => call.startsWith("finishRecoveryCleanup"))).toBe(false);
+    await click("Erneut versuchen");
+    expect(heading()).toBe("Dein Schlüssel");
   });
 });
 
@@ -786,7 +1142,7 @@ describe("a pending recovery", () => {
     expect(maybeButton("Mit Einladungslink starten")).toBeUndefined();
     expect(maybeButton("Ich nutze Hangar Drive schon auf einem anderen Gerät")).toBeUndefined();
     expect(maybeButton("Zurücksetzen")).toBeUndefined();
-    expect(button("Code erneut eingeben")).toBeTruthy();
+    expect(button("Schlüssel erneut eingeben")).toBeTruthy();
   });
 
   it("opens only the sheet's link while it is pending", async () => {
@@ -800,22 +1156,26 @@ describe("a pending recovery", () => {
       mock.openLink(MOCK_INPUTS.recoverLink);
     });
     await wait(400);
-    expect(heading()).toBe("Mit dem Wiederherstellungsblatt einrichten");
+    expect(heading()).toBe("Dateien zurückholen");
   });
 
-  it("is finished by typing the code again, and the setup stays for the next steps", async () => {
+  it("is finished by typing the key again, and the setup stays for the next steps", async () => {
     const { mock } = await renderApp("recoveryPending");
-    await click("Code erneut eingeben");
-    expect(heading()).toBe("Mit dem Wiederherstellungsblatt einrichten");
-    await type(field("Link vom Blatt"), MOCK_INPUTS.recoverLink);
-    await wait(400);
-    await type(field("Wiederherstellungscode"), CODE);
-    await click("Weiter");
-    // The pending device joined in this call: the account exists, the setup stays on screen.
-    expect((await mock.getSnapshot()).setup).toBe("done");
-    expect(heading()).toBe("Alte Geräte entfernen");
-    await click("Wiederherstellen");
-    expect(heading()).toBe("Dein Wiederherstellungscode");
+    await click("Schlüssel erneut eingeben");
+    expect(heading()).toBe("Dateien zurückholen");
+    await type(field("Adresse deines Servers"), "drive.example.org");
+    await type(field("Schlüssel"), CODE);
+    // The pending device joins in this call: the account exists, the setup stays on screen.
+    let shown = "";
+    const finish = mock.finishRecoveryCleanup.bind(mock);
+    vi.spyOn(mock, "finishRecoveryCleanup").mockImplementationOnce(async (remove) => {
+      expect((await mock.getSnapshot()).setup).toBe("done");
+      shown = heading();
+      return finish(remove);
+    });
+    await click("Dateien zurückholen");
+    expect(shown).toBe("Dateien zurückholen");
+    expect(heading()).toBe("Dein Schlüssel");
   });
 
   // Follow-up review LOW 7: a way out stays, behind a warning and the native question, so a
@@ -839,33 +1199,33 @@ describe("a pending recovery", () => {
     expect(heading()).toBe("Willkommen bei Hangar Drive");
   });
 
-  it("comes back to the notice when the sheet step is left", async () => {
+  it("comes back to the notice when the first step is left", async () => {
     await renderApp("recoveryPending");
-    await click("Code erneut eingeben");
+    await click("Schlüssel erneut eingeben");
     await click("Zurück");
     expect(heading()).toBe("Wiederherstellung wird abgeschlossen …");
   });
 });
 
-describe("recovery sheet, version 3", () => {
+describe("the saved and printed key", () => {
   it("prints and saves the sheet with server, IDs, anchor and link, worded in German", async () => {
     const { mock } = await renderApp("setup");
     await click("Mit Einladungslink starten");
     await click("Einfügen");
     await wait(400);
     await click("Weiter");
-    await click("Was noch auf dem Blatt steht");
+    await click("Andere Wege");
     expect(text()).toContain("https://drive.example.org/");
     expect(text()).toContain(MOCK_INPUTS.recoverLink);
     await click("Drucken");
     const sheet = mock.sheet;
-    expect(sheet?.title).toBe("Hangar Drive: Wiederherstellungsblatt");
+    expect(sheet?.title).toBe("Hangar Drive: dein Schlüssel");
     expect(sheet?.language).toBe("de-DE");
     expect(sheet?.qrLink).toBe(MOCK_INPUTS.recoverLink);
     const labels = sheet?.fields.map((entry) => entry.label) ?? [];
     expect(labels).toEqual([
-      "Wiederherstellungscode",
-      "Server",
+      "Adresse deines Servers",
+      "Schlüssel",
       "Server-Kennung",
       "Konto-Kennung",
       "Prüfwert des Kontos",
@@ -875,7 +1235,292 @@ describe("recovery sheet, version 3", () => {
     ]);
     expect(sheet?.fields.at(-1)?.value).toBe("Arbeitslaptop");
     expect(sheet?.notes.join(" ")).not.toMatch(/D7KQ|[0-9A-Z]{4} [0-9A-Z]{4}/);
-    await click("Als Datei speichern");
-    expect(text()).toContain("Hangar Drive Wiederherstellungsblatt.txt");
+    expect(sheet?.notes.at(-1)).toBe(
+      "So geht es: Installiere Hangar Drive, wähle „Ich habe nur noch meinen Schlüssel“ und gib Adresse und Schlüssel ein. Hast du die Datei noch, öffne sie dort einfach.",
+    );
+    await click("Schlüssel speichern");
+    expect(mock.calls).toContain("saveRecoveryFile");
+    expect(mock.sheet?.fileName).toMatch(
+      /^Hangar Drive Schlüssel \d{4}-\d\d-\d\d \d\d-\d\d-\d\d\.txt$/,
+    );
+  });
+});
+
+describe("the invite, made simple", () => {
+  const TOKEN = "k7Qm2xR9k7Qm2xR9k7Qm2x";
+  const INVITE = `https://drive.example.org/join#${TOKEN}`;
+  const MAIL = `Hallo Alex,\nhier ist dein Link: ${INVITE}.\nViele Grüße`;
+
+  async function connect() {
+    const harness = await renderApp("setup");
+    await click("Mit Einladungslink starten");
+    return harness;
+  }
+
+  async function toKey() {
+    const harness = await connect();
+    await click("Einfügen");
+    await wait(400);
+    await click("Weiter");
+    expect(heading()).toBe("Dein Schlüssel");
+    return harness;
+  }
+
+  it("takes the invite out of a mail's text pasted into the field", async () => {
+    await connect();
+    const input = field("Einladungslink");
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", { value: { getData: () => MAIL } });
+    act(() => {
+      input.dispatchEvent(event);
+    });
+    await flush();
+    expect(event.defaultPrevented).toBe(true);
+    expect(field("Einladungslink").value).toBe(INVITE);
+    await wait(400);
+    expect(text()).toContain("Verbunden mit drive.example.org");
+  });
+
+  it("takes the invite out of a line of text typed into the field", async () => {
+    await connect();
+    await type(field("Einladungslink"), `Hier ist dein Link: ${INVITE}. Viele Grüße`);
+    expect(field("Einladungslink").value).toBe(INVITE);
+  });
+
+  it("takes the invite out of a mail's text with the paste button", async () => {
+    const { mock } = await connect();
+    mock.controls.clipboard = MAIL;
+    await click("Einfügen");
+    expect(field("Einladungslink").value).toBe(INVITE);
+    await wait(400);
+    expect(text()).toContain("Verbunden mit drive.example.org");
+  });
+
+  it("still reads a link that was broken over lines", async () => {
+    await connect();
+    await type(field("Einladungslink"), "https://drive.example.org/join#k7Qm\n2xR9");
+    expect(field("Einladungslink").value).toBe("https://drive.example.org/join#k7Qm2xR9");
+    await wait(400);
+    expect(text()).toContain("Verbunden mit drive.example.org");
+  });
+
+  it("asks no device name, and sends the computer's", async () => {
+    const { mock } = await connect();
+    const begin = vi.spyOn(mock, "beginAccount");
+    await click("Einfügen");
+    await wait(400);
+    expect(text()).not.toContain("Name dieses Geräts");
+    await click("Weiter");
+    expect(begin).toHaveBeenCalledWith(MOCK_INPUTS.invite, "Arbeitslaptop");
+  });
+
+  it("checks again after the server did not answer", async () => {
+    const { mock } = await connect();
+    vi.spyOn(mock, "checkInvite").mockResolvedValueOnce({ ok: false, error: "unreachable" });
+    await click("Einfügen");
+    await wait(400);
+    expect(text()).toContain("Der Server aus dem Link antwortet nicht.");
+    await click("Erneut versuchen");
+    await wait(400);
+    expect(text()).toContain("Verbunden mit drive.example.org");
+    await click("Weiter");
+    expect(heading()).toBe("Dein Schlüssel");
+  });
+
+  it("checks again when the paste button brings the same link once more", async () => {
+    const { mock } = await connect();
+    vi.spyOn(mock, "checkInvite").mockResolvedValueOnce({ ok: false, error: "unreachable" });
+    await click("Einfügen");
+    await wait(400);
+    await click("Einfügen");
+    await wait(400);
+    expect(text()).toContain("Verbunden mit drive.example.org");
+  });
+
+  it("says so when the check itself failed, and tries again", async () => {
+    const { mock } = await connect();
+    vi.spyOn(mock, "checkInvite").mockRejectedValueOnce(
+      new BackendError("unexpected", "check_invite"),
+    );
+    await click("Einfügen");
+    await wait(400);
+    expect(text()).toContain("Etwas ist schiefgegangen.");
+    await click("Erneut versuchen");
+    await wait(400);
+    expect(text()).toContain("Verbunden mit drive.example.org");
+  });
+
+  it("says that it is working while the invite is checked once more", async () => {
+    const { mock } = await connect();
+    await click("Einfügen");
+    await wait(400);
+    let release: () => void = () => undefined;
+    const original = mock.beginAccount.bind(mock);
+    vi.spyOn(mock, "beginAccount").mockImplementationOnce(
+      (link, name) =>
+        new Promise((resolve) => {
+          release = () => {
+            resolve(original(link, name));
+          };
+        }),
+    );
+    await click("Weiter");
+    expect(all('[role="status"]').map((node) => node.textContent)).toContain(
+      "Einladung wird geprüft …",
+    );
+    release();
+    await flush();
+    expect(heading()).toBe("Dein Schlüssel");
+  });
+
+  it("shows the key with one big button, the other ways folded away", async () => {
+    await toKey();
+    expect(all(".step-form .button.primary").map((element) => element.textContent)).toEqual([
+      "Schlüssel speichern",
+    ]);
+    const other = button("Andere Wege").closest("details");
+    expect(other?.open).toBe(false);
+    expect(button("Drucken").closest("details")).toBe(other);
+    expect(button("Kopieren").closest("details")).toBe(other);
+    expect(text()).toContain("https://drive.example.org/");
+  });
+
+  it("does not leave the key on screen for a link that arrives meanwhile", async () => {
+    const { mock } = await toKey();
+    act(() => {
+      mock.openLink(MOCK_INPUTS.pair);
+    });
+    await wait(400);
+    expect(heading()).toBe("Dein Schlüssel");
+    // Back in step 1 nothing holds the setup any more: the next link opens its door.
+    await click("Zurück");
+    act(() => {
+      mock.openLink(MOCK_INPUTS.pair);
+    });
+    await wait(400);
+    expect(heading()).toBe("Mit diesem Server verbinden?");
+  });
+
+  it("offers no way back once the key is saved, and names a server that did not answer", async () => {
+    const { mock } = await toKey();
+    vi.spyOn(mock, "confirmRecoveryGroup").mockRejectedValueOnce(
+      new BackendError("offline", "confirm_recovery_group"),
+    );
+    await click("Schlüssel speichern");
+    expect(heading()).toBe("Dein Schlüssel");
+    expect(maybeButton("Zurück")).toBeUndefined();
+    expect(text()).toContain("Der Server antwortet nicht.");
+    await click("Weiter");
+    expect(heading()).toBe("Wo sollen deine Dateien liegen?");
+  });
+
+  it("never points at the settings, which the setup does not have", async () => {
+    const { mock } = await toKey();
+    vi.spyOn(mock, "confirmRecoveryGroup").mockRejectedValueOnce(
+      new BackendError("unexpected", "confirm_recovery_group"),
+    );
+    await click("Schlüssel speichern");
+    expect(text()).toContain("Etwas ist schiefgegangen.");
+    expect(text()).not.toContain("Einstellungen");
+  });
+
+  it("lets the person try again when the folder's place cannot be read", async () => {
+    const { mock } = await toKey();
+    vi.spyOn(mock, "defaultFolderPlace").mockRejectedValueOnce(
+      new BackendError("unexpected", "default_folder_place"),
+    );
+    await click("Schlüssel speichern");
+    expect(heading()).toBe("Wo sollen deine Dateien liegen?");
+    expect(text()).toContain("Etwas ist schiefgegangen.");
+    await click("Erneut versuchen");
+    expect(text()).toContain("C:\\Users\\Alex\\Hangar Drive");
+    await click("Fertig");
+    expect(heading()).toBe("Alles bereit");
+  });
+
+  it("starts with the welcome after a reset, not with a link of the last setup", async () => {
+    const { mock } = await renderApp("setup");
+    act(() => {
+      mock.openLink(MOCK_INPUTS.inviteDeep);
+    });
+    await wait(400);
+    await click("Weiter");
+    await click("Schlüssel speichern");
+    await click("Fertig");
+    await click("Zum Fenster");
+    expect(heading()).toBe("Alles aktuell");
+    await act(async () => {
+      await mock.resetDevice();
+    });
+    await flush();
+    expect(heading()).toBe("Willkommen bei Hangar Drive");
+  });
+});
+
+describe("folders and devices that cannot be read while pairing", () => {
+  async function toDevices() {
+    const harness = await renderApp("setup", { timeScale: 0.04 });
+    harness.mock.controls.clipboard = MOCK_INPUTS.pair;
+    await click("Ich nutze Hangar Drive schon auf einem anderen Gerät");
+    await click("Einfügen");
+    await wait(ARM_DELAY_MS + 50);
+    await click("Verbinden");
+    await wait(1100);
+    expect(heading()).toBe("Das sind deine Geräte?");
+    return harness;
+  }
+
+  it("tries the devices again", async () => {
+    const harness = await renderApp("setup", { timeScale: 0.04 });
+    vi.spyOn(harness.mock, "listDevices").mockRejectedValueOnce(
+      new BackendError("unexpected", "list_devices"),
+    );
+    harness.mock.controls.clipboard = MOCK_INPUTS.pair;
+    await click("Ich nutze Hangar Drive schon auf einem anderen Gerät");
+    await click("Einfügen");
+    await wait(ARM_DELAY_MS + 50);
+    await click("Verbinden");
+    await wait(1100);
+    expect(text()).toContain("Etwas ist schiefgegangen.");
+    await click("Erneut versuchen");
+    expect(text()).toContain("Büro-PC");
+    await click("Ja, das sind meine");
+    expect(heading()).toBe("Welche Ordner sollen auf dieses Gerät?");
+  });
+
+  it("tries the folders again instead of loading for ever", async () => {
+    const { mock } = await toDevices();
+    vi.spyOn(mock, "listAccountFolders").mockRejectedValueOnce(
+      new BackendError("unexpected", "list_account_folders"),
+    );
+    await click("Ja, das sind meine");
+    expect(text()).toContain("Etwas ist schiefgegangen.");
+    await click("Erneut versuchen");
+    expect(text()).toContain("Auf diesem Computer sind 120 GB frei.");
+  });
+
+  it("finishes an account without folders", async () => {
+    const { mock } = await toDevices();
+    vi.spyOn(mock, "listAccountFolders").mockResolvedValue({ folders: [], free: 1_000 });
+    await click("Ja, das sind meine");
+    expect(text()).toContain("In deinem Konto gibt es noch keine Ordner.");
+    expect(text()).not.toContain("Wähle mindestens einen Ordner.");
+    await click("Fertig");
+    expect(heading()).toBe("Alles aktuell");
+  });
+
+  it("says why cancelling the wait did not work", async () => {
+    const harness = await renderApp("setup", { timeScale: 1 });
+    harness.mock.controls.clipboard = MOCK_INPUTS.pair;
+    await click("Ich nutze Hangar Drive schon auf einem anderen Gerät");
+    await click("Einfügen");
+    await wait(ARM_DELAY_MS + 50);
+    await click("Verbinden");
+    expect(text()).toContain("Bestätige jetzt auf deinem anderen Gerät.");
+    vi.spyOn(harness.mock, "cancelPairing").mockRejectedValueOnce(
+      new BackendError("unexpected", "cancel_pairing"),
+    );
+    await click("Abbrechen");
+    expect(text()).toContain("Etwas ist schiefgegangen.");
   });
 });

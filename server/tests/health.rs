@@ -18,7 +18,10 @@ async fn health_reports_version_and_protocol() {
     assert_eq!(reply.status, 200);
     let info: ServerInfo = reply.json();
     assert_eq!(info.protocol_version, PROTOCOL_VERSION);
-    assert_eq!(info, ServerInfo::new(hangar_drive_server::VERSION));
+    assert_eq!(
+        info,
+        ServerInfo::new(hangar_drive_server::VERSION).with_recovery_find()
+    );
     assert_eq!(
         reply.header("x-content-type-options").as_deref(),
         Some("nosniff")

@@ -374,7 +374,7 @@ describe("reset this device", () => {
     await click("Dieses Gerät zurücksetzen");
     expect(text()).toContain("Die Wiederherstellung ist noch nicht abgeschlossen");
     expect(text()).toContain(
-      "Setzt du dieses Gerät jetzt zurück, geht sein neuer Schlüssel verloren. Hast du kein anderes Gerät mehr, kommst du dann vielleicht nie mehr an dein Konto.",
+      "Setzt du dieses Gerät jetzt zurück, geht die begonnene Wiederherstellung verloren. Hast du kein anderes Gerät mehr, kommst du dann vielleicht nie mehr an dein Konto.",
     );
     await click("Abbrechen");
     expect(text()).not.toContain("Die Wiederherstellung ist noch nicht abgeschlossen");

@@ -389,7 +389,7 @@ function SafetyDialog({
 }
 
 /**
- * A new recovery code: shown, kept, one group typed back. Also opened by the banner of an
+ * A new recovery code: shown, saved as a file or one group typed back. Also opened by the banner of an
  * account without a valid code, with its own `intro`.
  */
 export function RenewDialog({

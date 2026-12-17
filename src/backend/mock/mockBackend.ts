@@ -4,7 +4,7 @@
 // produce the error texts of the setup flows (listed in MOCK_INPUTS).
 
 import { normalizeCode } from "../../domain/codes";
-import { linkKind } from "../../domain/links";
+import { findInvite, linkKind } from "../../domain/links";
 import { strictNameProblem } from "../../domain/names";
 import { windowsNameProblem } from "../../domain/windowsNames";
 import type { Language } from "../../i18n";
@@ -120,8 +120,11 @@ export const MOCK_INPUTS = {
   pairErrors: "…#expired, …#declined, …#toomany, …#other, …#offline, …#damaged",
   recoverLink: START_LINKS.recover,
   recoverLinkErrors: "…#damaged, …#offline, …#insecure",
+  recoverServer: "drive.example.org",
+  recoverServerErrors:
+    "offline.…, insecure.…, old.…: server too old, own.…: needs the file, moved.…: not the key's server, http://…, a word without a dot",
   recovery:
-    "any 32 characters; starting with H: other app, 0000…: unknown, 1111…: used; at the last step 2222…: used meanwhile, 3333…: offline once, 4444…: the list changes once",
+    "any 32 characters; starting with H: other app, 0000…: unknown, 1111…: used; at the last step 2222…: used meanwhile, 3333…: offline once, 4444…: the list changes once, 5555…: an older key (server not checked)",
 } as const;
 
 /**
@@ -820,11 +823,12 @@ export class MockBackend implements Backend {
       this.state.setup = "folder";
       this.emitSnapshot();
     }
-    // As the engine: a confirmed code ends "no valid recovery code".
-    if (this.state.warnings.some((warning) => warning.kind === "noRecoveryCode")) {
-      this.state.warnings = this.state.warnings.filter(
-        (warning) => warning.kind !== "noRecoveryCode",
-      );
+    // As the engine: a confirmed code ends "no valid recovery code" and "new key needed".
+    const left = this.state.warnings.filter(
+      (warning) => warning.kind !== "noRecoveryCode" && warning.kind !== "renewKey",
+    );
+    if (left.length < this.state.warnings.length) {
+      this.state.warnings = left;
       this.emitSnapshot();
     }
     return "confirmed";
@@ -1046,11 +1050,22 @@ export class MockBackend implements Backend {
     if (fragment === "offline") return { ok: false, error: "unreachable" };
     if (fragment === "damaged") return { ok: false, error: "unknown" };
     if (fragment === "foreign") return { ok: false, error: "wrongSheet" };
+    return this.startRecovery(code, deviceName, () => null);
+  }
+
+  /** What both ways into a recovery share; `server` answers for the server, asked last. */
+  private startRecovery(
+    code: string,
+    deviceName: string,
+    server: () => RecoverError | null,
+  ): Result<null, RecoverError | NameError> {
     const nameError = strictNameProblem(deviceName);
     if (nameError) return { ok: false, error: nameError };
     const clean = normalizeCode(code);
     if (clean.startsWith("H") && clean.length === 32) return { ok: false, error: "otherApp" };
     if (!/^[0-9A-HJKMNP-TV-Z]{32}$/.test(clean)) return { ok: false, error: "typo" };
+    const refused = server();
+    if (refused) return { ok: false, error: refused };
     if (clean.startsWith("0000")) return { ok: false, error: "unknown" };
     if (clean.startsWith("1111")) return { ok: false, error: "used" };
     // As the engine: an earlier attempt that is still pending lets its device join first, so the
@@ -1067,6 +1082,32 @@ export class MockBackend implements Backend {
     this.recoveryAdded = null;
     this.recoveryUnanswered = false;
     return { ok: true, value: null };
+  }
+
+  /**
+   * As the engine: the same recovery without the link. The server's name picks the case (see
+   * MOCK_INPUTS); a key that starts with 5555 is an older one that cannot check the server.
+   */
+  async recoverWithKey(
+    server: string,
+    key: string,
+    deviceName: string,
+  ): Promise<Result<{ readonly verified: boolean }, RecoverError | NameError>> {
+    await this.call("recoverWithKey");
+    const host = server.replace(/^https:\/\//i, "").replace(/\/.*$/, "");
+    if (/^http:\/\//i.test(server)) return { ok: false, error: "insecure" };
+    if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?$/i.test(host))
+      return { ok: false, error: "badAddress" };
+    const started = this.startRecovery(key, deviceName, () => {
+      if (host.startsWith("offline.")) return "unreachable";
+      if (host.startsWith("insecure.")) return "insecure";
+      if (host.startsWith("old.")) return "serverTooOld";
+      if (host.startsWith("own.")) return "needsFile";
+      if (host.startsWith("moved.")) return "wrongSheet";
+      return null;
+    });
+    if (!started.ok) return started;
+    return { ok: true, value: { verified: !normalizeCode(key).startsWith("5555") } };
   }
 
   async setDeviceName(name: string): Promise<Result<null, DeviceNameError>> {
@@ -1613,10 +1654,11 @@ export class MockBackend implements Backend {
 
   async dismissSuspect(warningId: string): Promise<void> {
     await this.call("dismissSuspect");
-    // As the engine: "no valid recovery code" goes only with a new code, never by hiding it.
+    // As the engine: these two go only with a new code, never by hiding them.
     const warning = this.state.warnings.find((item) => item.id === warningId);
     if (
       warning?.kind === "noRecoveryCode" ||
+      warning?.kind === "renewKey" ||
       warning?.kind === "removalReported" ||
       warning?.kind === "foldersNeedUpdate" ||
       warning?.kind === "scopeLocked" ||
@@ -2512,19 +2554,20 @@ export class MockBackend implements Backend {
  */
 export function readableClipboard(text: string): string {
   const trimmed = text.trim();
+  if (trimmed === "" || trimmed.length > 16 * 1024) return "";
   const joined = trimmed.replace(/\s+/g, "").toLowerCase();
   const link =
     /^hangar-drive:\/\/(join|pair|recover)#/.test(joined) ||
     (/^https?:\/\//.test(joined) && joined.includes("/join#"));
-  const groups = trimmed.split(/[\s-]+/).filter((group) => group !== "");
-  const letters = groups.join("").length;
+  if (link) return trimmed;
+  // A whole invite inside the words of a mail comes back alone, as the shell does.
+  const invite = findInvite(trimmed);
+  if (invite !== null) return invite;
+  // A code exactly as the app prints it: eight groups of four, apart by "-" or single spaces.
+  const groups = trimmed.split(trimmed.includes("-") ? "-" : " ");
   const code =
-    groups.length > 0 &&
-    groups.every((group) => /^[0-9A-TV-Z]{2,8}$/i.test(group)) &&
-    letters >= 8 &&
-    letters <= 80 &&
-    /\d/.test(trimmed);
-  return link || code ? trimmed : "";
+    groups.length === 8 && groups.every((group) => /^[0-9A-HJKMNP-TV-Z]{4}$/i.test(group));
+  return code ? trimmed : "";
 }
 
 /** Both invite forms; the fragment `<token>.<server ID>.<pin>` marks a pinned server. */

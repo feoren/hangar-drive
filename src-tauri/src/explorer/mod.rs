@@ -196,7 +196,7 @@ fn folders_now(app: &AppHandle) -> Option<Vec<(String, String)>> {
         return Some(folders);
     }
     let engine = shell.engine_slot().wait().ok()?;
-    engine.call(|core| synced_folders(&core.snapshot())).ok()
+    engine.query(|core| synced_folders(&core.snapshot())).ok()
 }
 
 /// What the menu entries reflect: the paths of the synced folders and the language.

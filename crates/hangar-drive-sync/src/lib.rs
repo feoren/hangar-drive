@@ -32,6 +32,7 @@
 //! | `listAccountFolders`, `joinFolders`, `addAccountFolder` | `snapshot().remote_folders`, `add_account_folder` |
 //! | `finishSetup`, `addFolder` | `add_folder` |
 //! | `recoverAccount`, `recoveryDevices`, `finishRecoveryCleanup` | same names; `recover_account` takes the sheet's link (`hangar-drive://recover#...`), the code and the device name; `finish_recovery_cleanup` answers `RecoveryListChanged` when the devices changed (list again), and a recovery pending after its append shows the `recoveryPending` warning |
+//! | `recoverWithKey` | `recover_with_key` with the typed server address, the code and the device name; then as `recoverAccount` |
 //! | `acceptRemovedHeads` | `accept_removed_heads`, after the `removedHeads` event or warning |
 //! | `pause`, `resume`, `pauseFolder`, `resumeFolder` | `pause`, `resume`, `set_folder_paused` |
 //! | `stopFolder`, `deleteFolderEverywhere`, `restoreDeletedFolder` | same names; deleted folders are `snapshot().deleted_folders` |

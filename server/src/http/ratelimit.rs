@@ -106,6 +106,9 @@ pub enum Scope {
     ChallengeNet,
     ProofIp,
     ProofNet,
+    /// Finding an account by its recovery device, without a session.
+    RecoveryFindIp,
+    RecoveryFindNet,
     /// Failed proofs per account and listed device.
     ProofFailures,
     InviteIp,
@@ -152,11 +155,13 @@ impl Scope {
     /// A network gets four times the limit of one address.
     pub const fn rule(self) -> Rule {
         match self {
-            Scope::ChallengeIp | Scope::ProofIp => Rule {
+            // Finding an account by its recovery device is asked once per typed code; its ID has
+            // 128 bits, so the limit bounds the database reads, not a search.
+            Scope::ChallengeIp | Scope::ProofIp | Scope::RecoveryFindIp => Rule {
                 limit: 60,
                 window_s: 60,
             },
-            Scope::ChallengeNet | Scope::ProofNet => Rule {
+            Scope::ChallengeNet | Scope::ProofNet | Scope::RecoveryFindNet => Rule {
                 limit: 240,
                 window_s: 60,
             },
@@ -544,6 +549,10 @@ pub fn check_address(
         Handler::CreateAccount => &[(Scope::InviteNet, false), (Scope::InviteIp, true)],
         Handler::Challenge => &[(Scope::ChallengeNet, false), (Scope::ChallengeIp, true)],
         Handler::Proof => &[(Scope::ProofNet, false), (Scope::ProofIp, true)],
+        Handler::RecoveryFind => &[
+            (Scope::RecoveryFindNet, false),
+            (Scope::RecoveryFindIp, true),
+        ],
         Handler::PostPairing => &[(Scope::PairingNet, false), (Scope::PairingIp, true)],
         _ => &[],
     };

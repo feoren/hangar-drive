@@ -6,17 +6,26 @@
 //! Built after the sister project's `hangar-team-crypto` (`src/recovery.rs`, MIT, same owner),
 //! with Drive's labels.
 //!
-//! # Code (version 1)
+//! # Code (version 2, version 1 still read)
 //!
 //! ```text
-//! payload  = 0x01 || entropy (16 bytes) || checksum (3 bytes)
-//! checksum = SHA-256( field("hangar-drive/v1/recovery-code") || field(0x01) || field(entropy) )[0..3]
+//! payload  = version (0x02, or 0x01) || entropy (16 bytes) || checksum (3 bytes)
+//! checksum = SHA-256( field("hangar-drive/v1/recovery-code") || field(version) || field(entropy) )[0..3]
 //! code     = Crockford base32 of payload (20 bytes, 32 characters), 8 groups of 4 joined by "-"
 //! ```
 //!
 //! Crockford's alphabet (`0123456789ABCDEFGHJKMNPQRSTVWXYZ`) has no `I`, `L`, `O` or `U`; reading
 //! accepts lower case, ignores spaces and hyphens, and reads `O` as `0`, `I` and `L` as `1`. The
 //! checksum catches typos (a wrong code passes with probability 2^-24).
+//!
+//! Both versions have the same form and derive the same recovery device from the same entropy.
+//! The version says only what the person may rely on when they recover with the server's address
+//! and the code, without the sheet (ADR 0001, amendment 2026-12-15): the app that made a version
+//! 2 code hands the sheet's version 4 tag to the server, so a recovery without the sheet must
+//! find that tag and check it ([`CodeVersion::needs_tag`]). A server that leaves the tag out
+//! cannot pass for one of an older code, because the version byte is part of the checksum and on
+//! the person's paper, not on the server. Version 1 codes were printed before the tag was handed
+//! over; for them a missing tag is reported to the person and not refused.
 //!
 //! # Identity
 //!
@@ -115,7 +124,6 @@ const LABEL_ANCHOR: &[u8] = b"hangar-drive/v1/recovery-anchor";
 const LABEL_SHEET_TAG: &[u8] = b"hangar-drive/v1/recovery-sheet-tag";
 /// The length of a sheet's anchor tag (module docs, "Sheet").
 pub const ANCHOR_TAG_LEN: usize = 16;
-const CODE_VERSION: u8 = 1;
 pub(crate) const ENTROPY_LEN: usize = 16;
 const PAYLOAD_LEN: usize = 1 + ENTROPY_LEN + 3;
 const CHARS: usize = PAYLOAD_LEN * 8 / 5;
@@ -225,14 +233,48 @@ pub(crate) fn decode_code(
     Ok(entropy)
 }
 
+/// The versions of the printed code (module docs, "Code").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CodeVersion {
+    /// Printed before the app handed the sheet's tag to the server. Still accepted.
+    V1,
+    /// The app that made it hands the sheet's tag to the server.
+    V2,
+}
+
+impl CodeVersion {
+    /// The version new codes are made in.
+    pub const CURRENT: Self = Self::V2;
+
+    /// The version byte at the start of the code's payload.
+    pub const fn byte(self) -> u8 {
+        match self {
+            Self::V1 => 1,
+            Self::V2 => 2,
+        }
+    }
+
+    /// Whether a recovery without the sheet must find and check the sheet's tag on the server.
+    pub const fn needs_tag(self) -> bool {
+        match self {
+            Self::V1 => false,
+            Self::V2 => true,
+        }
+    }
+}
+
 /// A recovery code. Wiped on drop; `Debug` hides it, and it has no `Display` so it is not
 /// printed by accident: [`RecoveryCode::reveal`] gives the text to show once.
 #[derive(Clone)]
-pub struct RecoveryCode(Zeroizing<[u8; ENTROPY_LEN]>);
+pub struct RecoveryCode {
+    version: CodeVersion,
+    entropy: Zeroizing<[u8; ENTROPY_LEN]>,
+}
 
 impl PartialEq for RecoveryCode {
     fn eq(&self, other: &Self) -> bool {
-        constant_time_eq(self.0.as_ref(), other.0.as_ref())
+        constant_time_eq(self.entropy.as_ref(), other.entropy.as_ref())
+            && self.version == other.version
     }
 }
 
@@ -249,30 +291,57 @@ impl RecoveryCode {
     pub fn generate(entropy: &mut impl Entropy) -> Result<Self, EntropyError> {
         let mut bytes = Zeroizing::new([0u8; ENTROPY_LEN]);
         entropy.fill(bytes.as_mut())?;
-        Ok(Self(bytes))
+        Ok(Self {
+            version: CodeVersion::CURRENT,
+            entropy: bytes,
+        })
     }
 
     /// The code as text to show once: 8 groups of 4 characters.
     pub fn reveal(&self) -> Zeroizing<String> {
-        encode_code(LABEL_CODE, CODE_VERSION, &self.0)
+        encode_code(LABEL_CODE, self.version.byte(), &self.entropy)
     }
 
-    /// Reads a typed code.
+    /// Reads a typed code of either version. A version this crate does not know is named as
+    /// such, with the byte the code carries.
     pub fn parse(text: &str) -> Result<Self, CodeError> {
-        decode_code(text, LABEL_CODE, CODE_VERSION).map(Self)
+        let read = |version: CodeVersion| {
+            decode_code(text, LABEL_CODE, version.byte()).map(|entropy| Self { version, entropy })
+        };
+        match read(CodeVersion::V2) {
+            Err(CodeError::Version(byte)) if byte == CodeVersion::V1.byte() => {
+                read(CodeVersion::V1)
+            }
+            result => result,
+        }
+    }
+
+    /// The version the code carries.
+    pub fn version(&self) -> CodeVersion {
+        self.version
+    }
+
+    /// The code of `version` with the same entropy, so for the same recovery device. The app
+    /// only makes [`CodeVersion::CURRENT`]; this writes the codes older apps printed, for the
+    /// test vectors and the tests that such codes keep working.
+    pub fn in_version(&self, version: CodeVersion) -> Self {
+        Self {
+            version,
+            entropy: self.entropy.clone(),
+        }
     }
 
     /// The device ID of the offline recovery device this code stands for (module docs).
     pub fn device_id(&self) -> Result<DeviceId, IdentityError> {
-        let okm =
-            hkdf::<16>(self.0.as_ref(), &framed(&[LABEL_DEVICE_ID])).ok_or(IdentityError::Key)?;
+        let okm = hkdf::<16>(self.entropy.as_ref(), &framed(&[LABEL_DEVICE_ID]))
+            .ok_or(IdentityError::Key)?;
         Ok(DeviceId::from_bytes(*okm))
     }
 
     /// The offline recovery device this code stands for.
     pub fn identity(&self) -> Result<DeviceIdentity, IdentityError> {
-        let okm =
-            hkdf::<64>(self.0.as_ref(), &framed(&[LABEL_IDENTITY])).ok_or(IdentityError::Key)?;
+        let okm = hkdf::<64>(self.entropy.as_ref(), &framed(&[LABEL_IDENTITY]))
+            .ok_or(IdentityError::Key)?;
         DeviceIdentity::from_seeds(&okm)
     }
 
@@ -284,7 +353,7 @@ impl RecoveryCode {
         genesis: &LogHash,
     ) -> Result<[u8; ANCHOR_TAG_LEN], IdentityError> {
         let okm = hkdf::<ANCHOR_TAG_LEN>(
-            self.0.as_ref(),
+            self.entropy.as_ref(),
             &framed(&[LABEL_ANCHOR, account.as_bytes(), genesis.as_bytes()]),
         )
         .ok_or(IdentityError::Key)?;
@@ -309,7 +378,7 @@ impl RecoveryCode {
             None => (0, &[]),
         };
         let okm = hkdf::<ANCHOR_TAG_LEN>(
-            self.0.as_ref(),
+            self.entropy.as_ref(),
             &framed(&[
                 LABEL_SHEET_TAG,
                 account.as_bytes(),
@@ -939,6 +1008,47 @@ mod tests {
             RecoveryCode::parse(&format!("2{}", &text[1..])),
             Err(CodeError::Version(_))
         ));
+    }
+
+    // Codes printed by older apps (version 1) keep working, and both versions stand for the same
+    // recovery device; only version 2 insists on the tag when the sheet is missing.
+    #[test]
+    fn both_code_versions_are_read_and_derive_the_same_device() {
+        let new = RecoveryCode::generate(&mut FixedEntropy::counting(0xd0, 16)).unwrap();
+        assert_eq!(new.version(), CodeVersion::V2);
+        assert!(new.version().needs_tag());
+        let old = new.in_version(CodeVersion::V1);
+        assert_eq!(old.reveal().len(), new.reveal().len());
+        assert_ne!(old.reveal().as_str(), new.reveal().as_str());
+        let read = RecoveryCode::parse(&old.reveal()).unwrap();
+        assert_eq!(read.version(), CodeVersion::V1);
+        assert!(!read.version().needs_tag());
+        assert_eq!(read, old);
+        assert_ne!(read, new, "the version is part of the code");
+        assert_eq!(read.device_id().unwrap(), new.device_id().unwrap());
+        assert_eq!(
+            read.identity().unwrap().public_keys(),
+            new.identity().unwrap().public_keys()
+        );
+        assert_eq!(RecoveryCode::parse(&new.reveal()).unwrap(), new);
+    }
+
+    // The version byte is under the checksum: a version 2 code whose byte was changed to
+    // version 1 is a typo, and a later version is named as such.
+    #[test]
+    fn the_code_version_cannot_be_swapped() {
+        let entropy = [7u8; ENTROPY_LEN];
+        let mut payload = vec![CodeVersion::V1.byte()];
+        payload.extend_from_slice(&entropy);
+        payload.extend_from_slice(&checksum(LABEL_CODE, CodeVersion::V2.byte(), &entropy));
+        let bits: String = payload.iter().map(|b| format!("{b:08b}")).collect();
+        let swapped: String = (0..CHARS)
+            .map(|i| usize::from_str_radix(&bits[i * 5..i * 5 + 5], 2).unwrap())
+            .map(|v| char::from(ALPHABET[v]))
+            .collect();
+        assert_eq!(RecoveryCode::parse(&swapped), Err(CodeError::Checksum));
+        let later = encode_code(LABEL_CODE, 3, &entropy);
+        assert_eq!(RecoveryCode::parse(&later), Err(CodeError::Version(3)));
     }
 
     #[test]

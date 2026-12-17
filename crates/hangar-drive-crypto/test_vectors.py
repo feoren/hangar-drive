@@ -437,8 +437,9 @@ def safety_number(digest):
 ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
 
-def crockford_code(code_label, entropy):
-    payload = b"\x01" + entropy + sha256(framed(label(code_label), b"\x01", entropy))[:3]
+def crockford_code(code_label, entropy, version=1):
+    version = bytes([version])
+    payload = version + entropy + sha256(framed(label(code_label), version, entropy))[:3]
     bits = "".join(format(b, "08b") for b in payload)
     chars = [ALPHABET[int(bits[i : i + 5], 2)] for i in range(0, len(bits), 5)]
     return "-".join("".join(chars[i : i + 4]) for i in range(0, len(chars), 4))
@@ -839,7 +840,9 @@ def compute():
     ).hex()
 
     # Recovery code and recovery identity.
+    # Version 1 is what older apps printed; version 2 differs only in the version byte.
     out["recovery.code"] = crockford_code("recovery-code", RECOVERY_ENTROPY)
+    out["recovery.code_v2"] = crockford_code("recovery-code", RECOVERY_ENTROPY, version=2)
     okm = hkdf(RECOVERY_ENTROPY, framed(label("recovery-identity")), 64)
     out["recovery.sign_public"] = ed25519_public(okm[:32]).hex()
     out["recovery.kem_public"] = x25519_public(okm[32:]).hex()

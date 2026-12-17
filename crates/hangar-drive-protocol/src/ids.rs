@@ -10,6 +10,7 @@
 //! | [`CommitId`], [`LogHash`] | 32 | SHA-256 of the signed body or log entry | lowercase hex |
 //! | [`PublicKey`], [`Challenge`] | 32 | | base64url without padding |
 //! | [`Signature`] | 64 | | base64url without padding |
+//! | [`RecoveryTag`] | 16 | keyed hash under the recovery code | base64url without padding |
 //! | [`SessionToken`] | 32 | the server | base64url without padding |
 //! | [`InviteToken`] | 16 | the server CLI | base64url without padding |
 //!
@@ -258,6 +259,14 @@ b64_value!(
     Challenge,
     32,
     "challenge"
+);
+b64_value!(
+    /// The tag of a version 4 recovery sheet (`hangar-drive-crypto`, `recovery`, "Sheet"): only
+    /// who holds the recovery code can make it, and it tells nothing about the code, so the
+    /// server may keep it and hand it out.
+    RecoveryTag,
+    16,
+    "recovery tag"
 );
 
 macro_rules! secret_token {

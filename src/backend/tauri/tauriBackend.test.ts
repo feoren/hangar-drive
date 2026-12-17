@@ -202,6 +202,8 @@ describe("tauri backend", () => {
   it("decodes the two recovery warnings", async () => {
     for (const scenario of [
       "noRecoveryCode",
+      "renewKeyNotSaved",
+      "renewKeyServerChanged",
       "recoveryPending",
       "foldersUnreadable",
       "folderListUnreadable",
@@ -220,6 +222,24 @@ describe("tauri backend", () => {
     };
     const decoded = await backendWith({ get_snapshot: wire }).backend.getSnapshot();
     expect(decoded.warnings).toEqual(wire.warnings);
+  });
+
+  it("decodes why a new key is needed, and refuses another reason", async () => {
+    const snapshot = await new MockBackend({ scenario: "upToDate" }).getSnapshot();
+    for (const reason of ["notSaved", "serverChanged"]) {
+      const warnings = [{ kind: "renewKey", id: "renewKey", reason }];
+      const bridge = backendWith({ get_snapshot: { ...snapshot, warnings } });
+      expect((await bridge.backend.getSnapshot()).warnings).toEqual(warnings);
+    }
+    for (const warning of [
+      { kind: "renewKey", id: "renewKey", reason: "other" },
+      { kind: "renewKey", id: "renewKey", reason: null },
+      { kind: "renewKey", id: "renewKey" },
+      { kind: "renewKey", reason: "notSaved" },
+    ]) {
+      const bridge = backendWith({ get_snapshot: { ...snapshot, warnings: [warning] } });
+      await expect(bridge.backend.getSnapshot()).rejects.toMatchObject({ code: "badResponse" });
+    }
   });
 
   // Follow-up review LOW 2 and LOW 7: the unreadable folders as the engine writes them, a wrong
@@ -571,6 +591,48 @@ describe("the sync engine's shapes", () => {
       code: "C",
       deviceName: " N",
     });
+  });
+
+  it("sends the address and the key, and reads whether the server was checked", async () => {
+    for (const answer of [
+      { ok: true, value: { verified: true } },
+      { ok: true, value: { verified: false } },
+      ...[
+        "typo",
+        "unknown",
+        "used",
+        "otherApp",
+        "unreachable",
+        "insecure",
+        "wrongSheet",
+        "badAddress",
+        "serverTooOld",
+        "needsFile",
+        "blank",
+        "edgeWhitespace",
+      ].map((error) => ({ ok: false, error })),
+    ]) {
+      const { backend, calls } = backendWith({ recover_with_key: answer });
+      await expect(backend.recoverWithKey("drive.example.org", "K", "N")).resolves.toEqual(answer);
+      expect(calls).toEqual([
+        {
+          command: "recover_with_key",
+          args: { server: "drive.example.org", key: "K", deviceName: "N" },
+        },
+      ]);
+    }
+    for (const answer of [
+      null,
+      { ok: true, value: null },
+      { ok: true, value: {} },
+      { ok: true, value: { verified: "yes" } },
+      { ok: false, error: "listChanged" },
+    ]) {
+      const { backend } = backendWith({ recover_with_key: answer });
+      await expect(backend.recoverWithKey("s", "k", "n")).rejects.toMatchObject({
+        code: "badResponse",
+      });
+    }
   });
 
   // The last step of a recovery: the new code, a "no" in the native question, or the end of
@@ -997,6 +1059,8 @@ describe("tauri backend after the security review (L2, M2)", () => {
     await expect(off.checkUpdate()).rejects.toMatchObject({ code: "updatesOff" });
     expect(codeOf({ code: "busy" })).toBe("busy");
     expect(codeOf({ code: "unexpected", message: "disk full" })).toBe("unexpected");
+    // The engine's kind says when the server did not answer; the window says so in words.
+    expect(codeOf({ code: "unexpected", kind: "offline", message: "unreachable" })).toBe("offline");
   });
 
   it("reads the update check, sends the update setting and reads the download events", async () => {

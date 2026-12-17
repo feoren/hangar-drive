@@ -37,7 +37,7 @@ use crate::db::{begin_write, i64_of, u64_of};
 use crate::error::{ApiError, ApiResult};
 use crate::http::ratelimit::{RateLimiter, Scope};
 use crate::service::sessions::Session;
-use crate::service::{devices, feed, objects, retention};
+use crate::service::{devices, feed, objects, recovery as recovery_devices, retention};
 
 /// `GET /account/log?after=N`.
 pub async fn page(app: &App, session: &Session, after: u64) -> ApiResult<LogPage> {
@@ -131,6 +131,8 @@ pub async fn append(
             .execute(&mut *tx)
             .await?;
     }
+    let entries = request.entries.iter().map(Blob::as_bytes);
+    recovery_devices::note_entries(&mut tx, account.pk, entries).await?;
     let length = batch.state.len();
     sqlx::query("UPDATE accounts SET log_length = ? WHERE pk = ?")
         .bind(i64_of(length))

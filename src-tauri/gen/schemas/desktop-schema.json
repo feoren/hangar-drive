@@ -693,6 +693,12 @@
           "markdownDescription": "Enables the recover_account command without any pre-configured scope."
         },
         {
+          "description": "Enables the recover_with_key command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-recover-with-key",
+          "markdownDescription": "Enables the recover_with_key command without any pre-configured scope."
+        },
+        {
           "description": "Enables the recovery_devices command without any pre-configured scope.",
           "type": "string",
           "const": "allow-recovery-devices",
@@ -1453,6 +1459,12 @@
           "type": "string",
           "const": "deny-recover-account",
           "markdownDescription": "Denies the recover_account command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the recover_with_key command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-recover-with-key",
+          "markdownDescription": "Denies the recover_with_key command without any pre-configured scope."
         },
         {
           "description": "Denies the recovery_devices command without any pre-configured scope.",

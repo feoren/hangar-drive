@@ -216,9 +216,17 @@ function Shell({
   // "folder": the account exists, the setup's last step is still open (UX 4.2 step 3).
   const inSetup = snapshot.setup !== "done" || holdSetup;
   // A link belongs to the view that was on screen when it came: the setup reads it, a set-up
-  // window says it is not needed here. Decided once, so finishing the setup does not replay it.
-  const [route, setRoute] = useState<{ link: IncomingLink; setup: boolean } | null>(null);
-  if (link && link.at !== route?.link.at) setRoute({ link, setup: inSetup });
+  // window says it is not needed here. Decided once, so finishing the setup does not replay it,
+  // and spent once that view is gone, so a setup after "Reset this device" does not open the
+  // door of the last setup's link again (nor a window after it its old notice).
+  const [route, setRoute] = useState<{
+    link: IncomingLink;
+    to: "setup" | "main" | "spent";
+  } | null>(null);
+  if (link && link.at !== route?.link.at) setRoute({ link, to: inSetup ? "setup" : "main" });
+  else if (route && route.to !== "spent" && (route.to === "setup") !== inSetup) {
+    setRoute({ link: route.link, to: "spent" });
+  }
 
   // The tray shows what the window computed (UX 6.1, 6.2). Most snapshots leave the model as it
   // was; only a changed one crosses to the shell, which redraws the native menu for it.
@@ -283,7 +291,8 @@ function Shell({
     <TrayStateContext.Provider value={state}>
       {inSetup ? (
         <SetupFlow
-          link={route?.setup ? route.link : null}
+          link={route?.to === "setup" ? route.link : null}
+          held={holdSetup}
           onHold={setHoldSetup}
           onFinished={() => {
             setHoldSetup(false);
@@ -294,7 +303,7 @@ function Shell({
           <NotesProvider>
             <MainWindow
               focus={focus}
-              link={route && !route.setup ? route.link : null}
+              link={route?.to === "main" ? route.link : null}
               heads={heads}
               explorer={explorer}
             />

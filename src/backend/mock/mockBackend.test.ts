@@ -41,6 +41,7 @@ describe("mock scenarios", () => {
         "removalReported",
         "removed",
         "removedHeads",
+        "renewKey",
         "scopeLocked",
         "serverDisk",
         "serverIdentity",
@@ -156,6 +157,47 @@ describe("mock magic inputs", () => {
       error: "unreachable",
     });
     expect(await recover(sheet, code, " Laptop")).toEqual({ ok: false, error: "edgeWhitespace" });
+  });
+
+  it.each(["renewKeyNotSaved", "renewKeyServerChanged"] as const)(
+    "keep %s until a new key is confirmed",
+    async (scenario) => {
+      const backend = new MockBackend({ scenario });
+      await expect(backend.dismissSuspect("renewKey")).rejects.toMatchObject({
+        code: "unexpected",
+      });
+      expect((await backend.getSnapshot()).warnings).toHaveLength(1);
+      const code = await backend.renewRecoveryCode();
+      await backend.confirmRecoveryGroup(code.groups[code.checkGroup - 1] ?? "");
+      expect((await backend.getSnapshot()).warnings).toEqual([]);
+    },
+  );
+
+  it("recover with the address and the key alone", async () => {
+    const code = "D7KQ M2XP 9H4T RW8C ZB3N F6JA Q1VE K5SY";
+    const server = MOCK_INPUTS.recoverServer;
+    const recover = (host: string, typed = code, name = "Laptop") =>
+      mock.recoverWithKey(host, typed, name);
+    expect(await recover(server)).toEqual({ ok: true, value: { verified: true } });
+    expect(await recover(`https://${server}/`)).toMatchObject({ ok: true });
+    // An older key cannot tell whether the server is the right one.
+    expect(await recover(server, `5555${code.slice(4)}`)).toEqual({
+      ok: true,
+      value: { verified: false },
+    });
+    for (const [host, error] of [
+      ["server", "badAddress"],
+      ["http://drive.example.org", "insecure"],
+      ["insecure.example.org", "insecure"],
+      ["offline.example.org", "unreachable"],
+      ["old.example.org", "serverTooOld"],
+      ["own.example.org", "needsFile"],
+      ["moved.example.org", "wrongSheet"],
+    ] as const)
+      expect(await recover(host)).toEqual({ ok: false, error });
+    expect(await recover(server, "D7KQ")).toEqual({ ok: false, error: "typo" });
+    expect(await recover(server, `1111${code.slice(4)}`)).toEqual({ ok: false, error: "used" });
+    expect(await recover(server, code, "")).toEqual({ ok: false, error: "blank" });
   });
 
   // As the engine: nameless devices before the join, the account only after the last step,
@@ -374,6 +416,15 @@ describe("native confirmations, updates and the clipboard", () => {
     expect(readableClipboard("Einkaufsliste: Milch, Brot")).toBe("");
     expect(readableClipboard("nope")).toBe("");
     expect(readableClipboard("")).toBe("");
+  });
+
+  it("take a whole invite out of a mail's text and only exact codes, like the shell", () => {
+    const invite = "https://example.org/drive/join#k7Qm2xR9k7Qm2xR9k7Qm2x";
+    expect(readableClipboard(`Hier ist dein Link: ${invite}. Viele Grüße`)).toBe(invite);
+    expect(readableClipboard(MOCK_INPUTS.inviteDeep)).toBe(MOCK_INPUTS.inviteDeep);
+    expect(readableClipboard("D7KQ-M2XP-9H4T-RW8C-ZB3N-F6JA-Q1VE-K5SY")).not.toBe("");
+    expect(readableClipboard("D7KQ M2XP 9H4T")).toBe("");
+    expect(readableClipboard("Termin 2026 12 17")).toBe("");
   });
 
   it("reset this device into the setup", async () => {

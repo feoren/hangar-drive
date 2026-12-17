@@ -15,6 +15,8 @@ export function errorKey(error: unknown): MessageKey {
       return "error.busy";
     case "locked":
       return "error.lockedFile";
+    case "offline":
+      return "error.server.unreachable";
     default:
       return "error.unexpected";
   }
@@ -22,6 +24,15 @@ export function errorKey(error: unknown): MessageKey {
 
 export function errorText(error: unknown, t: Translate): string {
   return t(errorKey(error), { app: t("app.name") });
+}
+
+/**
+ * The same sentence during the setup, which has no settings yet: the general one there does not
+ * send the person to the error report in the settings.
+ */
+export function setupErrorText(error: unknown, t: Translate): string {
+  const key = errorKey(error);
+  return t(key === "error.unexpected" ? "error.unexpectedSetup" : key, { app: t("app.name") });
 }
 
 export type Loaded<T> =

@@ -27,19 +27,20 @@ use hangar_drive_protocol::api::{
     ChallengeResponse, CommitRequest, CommitResponse, CommitRole, CreateAccountRequest,
     CreateAccountResponse, DeltaCommit, DeltaPage, ErrorBody, ErrorCode, FeedChange, FeedEntry,
     FeedPage, LogAppendRequest, LogAppendResponse, LogPage, PairingRequest, RecordKey, RecordPut,
-    RecordResponse, SessionResponse, UploadResponse, WrappedKeyResponse,
+    RecordResponse, RecoveryFindRequest, RecoveryFound, RecoveryTagPut, SessionResponse,
+    UploadResponse, WrappedKeyResponse,
 };
 use hangar_drive_protocol::ids::{
-    AccountId, Blob, Challenge, CommitId, DeviceId, Epoch, FolderId, ItemId, ObjectId, PairingId,
-    ServerId, SessionToken, Signature,
+    AccountId, Blob, Challenge, CommitId, DeviceId, Epoch, FolderId, ItemId, LogHash, ObjectId,
+    PairingId, RecoveryTag, ServerId, SessionToken, Signature,
 };
 use hangar_drive_protocol::name::case_key;
 use zeroize::Zeroizing;
 
 use crate::ports::{
     ChunkList, Clock, EntryType, Expect, FileSystem, FsError, Keychain, KeychainError, ListEntry,
-    NetError, ObjectUploader, PartialCheck, PartialFile, SaveBatch, ScopeHold, ScopeLockError,
-    ServerApi, Stat, Store, StoreError, StoredFolder,
+    NetError, ObjectUploader, PartialCheck, PartialFile, RecoveryLookup, SaveBatch, ScopeHold,
+    ScopeLockError, ServerApi, Stat, Store, StoreError, StoredFolder,
 };
 use crate::tree::{ContentKey, Node, TreeDelta};
 
@@ -49,12 +50,17 @@ use crate::tree::{ContentKey, Node, TreeDelta};
 
 /// A clock the test moves by hand. Clones share the time.
 #[derive(Debug, Clone, Default)]
-pub struct ManualClock(Rc<RefCell<i64>>);
+pub struct ManualClock(Rc<RefCell<i64>>, Rc<std::cell::Cell<i64>>);
 
 impl ManualClock {
     /// A clock at `now_ms`.
     pub fn at(now_ms: i64) -> Self {
-        Self(Rc::new(RefCell::new(now_ms)))
+        Self(Rc::new(RefCell::new(now_ms)), Rc::default())
+    }
+
+    /// Makes every reading cost `ms`, as work that takes time does (0: readings are free).
+    pub fn set_read_cost(&self, ms: i64) {
+        self.1.set(ms);
     }
 
     /// Moves the clock forward.
@@ -65,7 +71,10 @@ impl ManualClock {
 
 impl Clock for ManualClock {
     fn now_ms(&self) -> i64 {
-        *self.0.borrow()
+        let mut now = self.0.borrow_mut();
+        let at = *now;
+        *now += self.1.get();
+        at
     }
 }
 
@@ -1571,6 +1580,15 @@ struct MemFolder {
 pub struct ServerState {
     /// While false, every call fails with [`NetError::Unreachable`].
     pub online: bool,
+    /// While true, every call fails with [`NetError::Interrupted`], as when a command waits.
+    pub interrupted: bool,
+    /// The next feed read is served, and every call after it fails with
+    /// [`NetError::Interrupted`] ([`Self::interrupted`] is set by it).
+    pub interrupt_after_feed: bool,
+    /// Calls that still succeed after the feed read before the interruptions begin.
+    pub interrupt_skip: u32,
+    /// Calls that failed with [`NetError::Interrupted`] so far, for the tests.
+    pub interrupts_served: u64,
     /// The next commit call is applied but its reply is lost.
     pub lose_next_commit_reply: bool,
     /// The next commit call is applied, its reply is lost, and the connection's own retry of
@@ -1640,6 +1658,19 @@ pub struct ServerState {
     pub usage_calls: u64,
     /// `GET /account/usage` answers `rate_limited`, as a busy server does, for the tests.
     pub usage_busy: bool,
+    /// While false the server knows neither `POST /recovery/find` nor
+    /// `PUT /account/recovery-tag`, as a server older than them.
+    pub recovery_find: bool,
+    /// The stored sheet tags of the recovery devices; the tests drop and forge them here.
+    pub recovery_tags: BTreeMap<DeviceId, RecoveryTag>,
+    /// While set, `POST /recovery/find` names this genesis anchor (a server that lies).
+    pub forged_genesis: Option<LogHash>,
+    /// While set, `PUT /account/recovery-tag` is refused with this code.
+    pub refuse_tags: Option<ErrorCode>,
+    /// `PUT /account/recovery-tag` calls that reached the server, for the tests.
+    pub tag_calls: u64,
+    /// While set, only a connection with a pin trusts the server (a self-signed certificate).
+    pub self_signed: bool,
     /// How often `get_object` served each object, for the tests.
     pub object_gets: BTreeMap<ObjectId, u64>,
     /// Objects `get_object` answers as unavailable (a server error) while they are named here,
@@ -1839,6 +1870,10 @@ impl ServerState {
     fn new() -> Self {
         Self {
             online: true,
+            interrupted: false,
+            interrupt_after_feed: false,
+            interrupt_skip: 0,
+            interrupts_served: 0,
             lose_next_commit_reply: false,
             repeat_next_commit: false,
             lose_next_append_reply: false,
@@ -1873,6 +1908,12 @@ impl ServerState {
             usage: None,
             usage_calls: 0,
             usage_busy: false,
+            recovery_find: true,
+            recovery_tags: BTreeMap::new(),
+            forged_genesis: None,
+            refuse_tags: None,
+            tag_calls: 0,
+            self_signed: false,
             object_gets: BTreeMap::new(),
             unavailable_objects: BTreeSet::new(),
             object_puts: BTreeMap::new(),
@@ -2115,8 +2156,19 @@ impl MemServer {
         if !s.online {
             return Err(NetError::Unreachable);
         }
+        if s.interrupted {
+            if s.interrupt_skip > 0 {
+                s.interrupt_skip -= 1;
+            } else {
+                s.interrupts_served += 1;
+                return Err(NetError::Interrupted);
+            }
+        }
         if self.other_key(&s).is_some() {
             return Err(NetError::PinMismatch);
+        }
+        if s.self_signed && self.pin.is_none() {
+            return Err(NetError::Tls("unknown issuer".into()));
         }
         if let Some(code) = s.refuse_all {
             return Err(refuse(code));
@@ -2348,6 +2400,7 @@ impl ServerApi for MemServer {
     fn feed(&mut self, after: u64) -> Result<FeedPage, NetError> {
         let mut s = self.enter()?;
         s.feed_calls += 1;
+        s.interrupted |= std::mem::take(&mut s.interrupt_after_feed);
         let entries: Vec<FeedEntry> = s
             .feed
             .iter()
@@ -2398,6 +2451,62 @@ impl ServerApi for MemServer {
             s.usage_calls += 1;
         }
         Ok(s.usage.clone())
+    }
+
+    fn find_recovery(&mut self, request: &RecoveryFindRequest) -> Result<RecoveryLookup, NetError> {
+        let s = self.enter()?;
+        if !s.recovery_find {
+            return Ok(RecoveryLookup::Unsupported);
+        }
+        let Some((account, state)) = s.account.zip(s.state.as_ref()) else {
+            return Ok(RecoveryLookup::Unknown);
+        };
+        // As the real server: a removed recovery device is found too.
+        let known = state
+            .device(&request.device)
+            .is_some_and(|d| d.recovery && d.keys.sign == request.key);
+        match state.hash_at(1) {
+            Some(genesis) if known => Ok(RecoveryLookup::Found(RecoveryFound {
+                server: s.server,
+                account,
+                genesis: s.forged_genesis.unwrap_or(*genesis),
+                tag: s.recovery_tags.get(&request.device).copied(),
+            })),
+            _ => Ok(RecoveryLookup::Unknown),
+        }
+    }
+
+    fn put_recovery_tag(&mut self, put: &RecoveryTagPut) -> Result<bool, NetError> {
+        let mut s = self.enter()?;
+        s.tag_calls += 1;
+        if let Some(code) = s.refuse_tags {
+            return Err(refuse(code));
+        }
+        let added_at = s
+            .state
+            .as_ref()
+            .and_then(|state| state.device(&put.device))
+            .filter(|d| d.recovery && d.is_current())
+            .and_then(|d| usize::try_from(d.added_at).ok());
+        let Some(added_at) = added_at.filter(|_| s.recovery_find) else {
+            return Ok(false);
+        };
+        // As the real server: only the device that issued the entry.
+        let issuer = s
+            .log
+            .get(added_at.saturating_sub(1))
+            .and_then(|e| hangar_drive_crypto::devicelog::LogEntry::decode(e).ok())
+            .map(|e| e.issuer);
+        if issuer != Some(self.device) {
+            return Err(refuse(ErrorCode::Forbidden));
+        }
+        match s.recovery_tags.get(&put.device) {
+            Some(stored) if *stored != put.tag => Err(refuse(ErrorCode::AlreadyExists)),
+            _ => {
+                s.recovery_tags.insert(put.device, put.tag);
+                Ok(true)
+            }
+        }
     }
 
     fn reserve_pairing(

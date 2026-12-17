@@ -1155,12 +1155,22 @@ impl FileSystem for LocalFs {
                 // A link or a directory at the name fails the open (`ELOOP`, `EISDIR`, or "is a
                 // directory" for a junction): a refusal, not a lack of rights.
                 Err(e) => {
-                    return Err(match spot.stat() {
+                    let error = match spot.stat() {
                         Ok(Some(s)) if s.kind != EntryType::File => {
                             ScopeLockError::Refused(format!("{:?} at the name", s.kind))
                         }
                         _ => ScopeLockError::Fs(io_error(&e)),
-                    })
+                    };
+                    // macOS answers "not found" to one of two programs that create the file at
+                    // the same moment, although the open asks to create it: the next pass opens
+                    // the one there now. A scope directory that is gone fails that pass above.
+                    if error == ScopeLockError::Fs(FsError::NotFound)
+                        && std::time::Instant::now() < deadline
+                    {
+                        std::thread::sleep(crate::scope_lock::LOCK_RETRY);
+                        continue;
+                    }
+                    return Err(error);
                 }
             };
             let held = plat::lock_identity_of(&file)

@@ -275,7 +275,7 @@ fn look_of(look: NotesLook) -> FolderLook {
 
 impl NotesBackend for EngineBackend {
     fn look(&self) -> FolderLook {
-        let look = self.engine.call(|core| core.notes_look()).map_or(
+        let look = self.engine.query(|core| core.notes_look()).map_or(
             FolderLook {
                 state: FolderState::Missing,
                 marker: None,
@@ -300,7 +300,7 @@ impl NotesBackend for EngineBackend {
     }
 
     fn sync_info(&self) -> Option<SyncInfo> {
-        let (name, last) = self.engine.call(|core| core.notes_sync_info()).ok()??;
+        let (name, last) = self.engine.query(|core| core.notes_sync_info()).ok()??;
         Some(SyncInfo {
             name,
             last_sync_ms: last.and_then(|ms| u64::try_from(ms).ok()),
@@ -309,7 +309,7 @@ impl NotesBackend for EngineBackend {
 
     fn account_has_notes_folder(&self) -> bool {
         self.engine
-            .call(|core| core.notes_folder().is_some())
+            .query(|core| core.notes_folder().is_some())
             .unwrap_or(false)
     }
 
@@ -347,7 +347,7 @@ impl NotesBackend for EngineBackend {
         answer_items(&queries, |batch| {
             let batch = batch.to_vec();
             self.engine
-                .call(move |core| core.notes_items_status(&batch))
+                .query(move |core| core.notes_items_status(&batch))
                 .unwrap_or(Err(ItemStatusError::UnknownFolder))
         })
     }
@@ -516,7 +516,7 @@ impl Runtime {
         let orphaned = !inner.reconciled
             && grant_without_root(
                 service.is_granted(),
-                backend.engine.call(|core| core.notes_root_id()).ok(),
+                backend.engine.query(|core| core.notes_root_id()).ok(),
             );
         inner.reconciled = true;
         let changed = inner.last_activity != Some(view.activity);
@@ -579,13 +579,13 @@ impl Runtime {
 
     /// The folder ID of the notes folder this device syncs, asked of the engine.
     fn notes_folder_of(&self, backend: &EngineBackend) -> Option<String> {
-        backend.engine.call(|core| core.notes_root_id()).ok()?
+        backend.engine.query(|core| core.notes_root_id()).ok()?
     }
 
     /// The folder ID of the notes folder this device syncs.
     pub fn notes_folder_id(&self) -> Option<String> {
         let backend = lock(&self.inner).backend.clone()?;
-        backend.engine.call(|core| core.notes_root_id()).ok()?
+        backend.engine.query(|core| core.notes_root_id()).ok()?
     }
 
     /// Stops the server (the endpoint file goes with it); at exit.

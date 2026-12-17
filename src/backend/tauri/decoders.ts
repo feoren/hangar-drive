@@ -180,6 +180,7 @@ const warningVariants = {
   updateRequired: { id: str },
   refused: { id: str },
   noRecoveryCode: { id: str },
+  renewKey: { id: str, reason: literal("notSaved", "serverChanged") },
   recoveryPending: { id: str },
   foldersUnreadable: { id: str, folders: array(str), folderList: bool },
   foldersNeedUpdate: { id: str, folders: array(str) },
@@ -405,6 +406,9 @@ export const storageOverview = object({
     }) satisfies Decoder<LargeFile>,
   ),
 }) satisfies Decoder<StorageOverview>;
+
+/** Whether the key could prove that the server is the right one. */
+export const keyRecovery = object({ verified: bool });
 
 export const recoveryReminder = object({
   due: bool,

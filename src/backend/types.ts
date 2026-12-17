@@ -331,6 +331,16 @@ export type Warning =
    */
   | { readonly kind: "noRecoveryCode"; readonly id: string }
   /**
+   * The account has a recovery code, but the person needs a new one: the newest was never confirmed
+   * as kept (`notSaved`), or it belongs to the server as it was before (`serverChanged`). Cannot be
+   * dismissed; it goes like `noRecoveryCode`.
+   */
+  | {
+      readonly kind: "renewKey";
+      readonly id: string;
+      readonly reason: "notSaved" | "serverChanged";
+    }
+  /**
    * A recovery sent its one change, but this device could not join the account yet (setup is
    * still "needed"). The engine tries again about every minute; typing the code again finishes
    * it too. Resetting the device now would throw away this device's new key.
@@ -713,8 +723,22 @@ export interface FolderChoice {
   readonly token: string;
 }
 
+/**
+ * Why a recovery did not start. `badAddress`: the typed server address is none. `serverTooOld`:
+ * the server cannot find an account by its key yet. `needsFile`: the key alone is not enough here
+ * (a server with a certificate of its own), the saved file or its link is needed.
+ */
 export type RecoverError =
-  "typo" | "unknown" | "used" | "otherApp" | "wrongSheet" | "unreachable" | "insecure";
+  | "typo"
+  | "unknown"
+  | "used"
+  | "otherApp"
+  | "wrongSheet"
+  | "unreachable"
+  | "insecure"
+  | "badAddress"
+  | "serverTooOld"
+  | "needsFile";
 
 /**
  * Why the last step of a recovery did not add this device. `listChanged`: the account's devices
@@ -1478,7 +1502,18 @@ export interface Backend {
     code: string,
     deviceName: string,
   ): Promise<Result<null, RecoverError | NameError>>;
-  /** No longer called by the window (the name goes with `recoverAccount`); kept for the shell. */
+  /**
+   * Recovery with the server address and the key alone (UX 4.4): `server` as the person typed it
+   * (trimmed), `key` normalized, `deviceName` the name of this new device (trimmed).
+   * `verified: false`: an older key, which cannot prove that the server is the right one; the
+   * window asks the person about the address before it goes on.
+   */
+  recoverWithKey(
+    server: string,
+    key: string,
+    deviceName: string,
+  ): Promise<Result<{ readonly verified: boolean }, RecoverError | NameError>>;
+  /** No longer called by the window (the name goes with the recovery); kept for the shell. */
   setDeviceName(name: string): Promise<Result<null, DeviceNameError>>;
   /**
    * The devices of the account during a recovery. Before this device joined, `name` is empty

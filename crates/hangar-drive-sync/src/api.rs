@@ -368,6 +368,18 @@ pub enum ActivityEntry {
     },
 }
 
+/// Why the person should make a new recovery code ([`Warning::RenewKey`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RenewKeyReason {
+    /// The app ended after a recovery put its new code into the log and before the person
+    /// confirmed having saved it: the old code is used up and nobody may have the new one.
+    NotSaved,
+    /// The server's address or key changed on this device: the code's tag and the link of its
+    /// sheet name the old one.
+    ServerChanged,
+}
+
 /// A banner of the window.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -539,6 +551,16 @@ pub enum Warning {
     NoRecoveryCode {
         /// Warning ID.
         id: String,
+    },
+    /// The account's recovery code works, but the person should make a new one
+    /// (`renewRecoveryCode`, ADR 0001, amendment 2026-12-15). At most one, and not beside
+    /// [`Self::NoRecoveryCode`], which asks for the same. Cannot be dismissed; it goes once a
+    /// newer code is confirmed, on this device or another one.
+    RenewKey {
+        /// Warning ID.
+        id: String,
+        /// Why.
+        reason: RenewKeyReason,
     },
     /// A recovery sent its one append, but this device could not join the account yet (no
     /// connection, or the app ended in between; security review "recovery" H1). The engine
@@ -1014,7 +1036,17 @@ pub struct RecoverySheetView {
     pub link: String,
 }
 
-/// Why a recovery with the sheet failed (the window's `RecoverError`).
+/// What a recovery with the server address and the code could check (`recoverWithKey`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyRecovery {
+    /// Whether the code's own tag proved the account, the server and its address. False only for
+    /// a version 1 code whose account has no tag on the server, or one that does not fit: the
+    /// window then asks the person to check the address.
+    pub verified: bool,
+}
+
+/// Why a recovery failed (the window's `RecoverError`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RecoverError {
@@ -1037,6 +1069,13 @@ pub enum RecoverError {
     Blank,
     /// The new device's name has white space at an edge.
     EdgeWhitespace,
+    /// The typed server address cannot be read (`recoverWithKey`, as the next two).
+    BadAddress,
+    /// The server is older than the search for an account by its code.
+    ServerTooOld,
+    /// The address and the code are not enough: the server has no tag for the code, or its
+    /// certificate is trusted only with the sheet's pin. The sheet's link still works.
+    NeedsFile,
 }
 
 /// One version of a conflict group.
@@ -1799,6 +1838,16 @@ mod tests {
             serde_json::to_value(w).unwrap(),
             json!({"kind": "massDelete", "id": "w", "folderId": "f", "folderName": "Docs", "count": 3, "sample": ["a"]})
         );
+        for (reason, name) in [
+            (RenewKeyReason::NotSaved, "notSaved"),
+            (RenewKeyReason::ServerChanged, "serverChanged"),
+        ] {
+            let id = "renewKey".into();
+            assert_eq!(
+                serde_json::to_value(Warning::RenewKey { id, reason }).unwrap(),
+                json!({"kind": "renewKey", "id": "renewKey", "reason": name})
+            );
+        }
         let w = Warning::IncomingDelete {
             id: "w".into(),
             folder_id: "f".into(),

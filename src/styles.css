@@ -4004,6 +4004,19 @@ label.setting-text {
   margin-top: 10px;
 }
 
+/* The way on: the primary button last, a quiet second way before it. */
+.step-forward {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1) var(--space-2);
+}
+
+.key-file {
+  align-items: center;
+}
+
 .keep-actions {
   display: flex;
   flex-wrap: wrap;

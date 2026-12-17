@@ -7,7 +7,7 @@ import { useId } from "react";
 import { useT } from "../i18n";
 import { useBackend } from "../ui/backendContext";
 import { Feedback } from "../ui/parts";
-import { errorText, useAction } from "../ui/useAsync";
+import { setupErrorText, useAction } from "../ui/useAsync";
 
 export function PendingResetWarning({ onCancel }: { readonly onCancel: () => void }) {
   const t = useT();
@@ -20,7 +20,7 @@ export function PendingResetWarning({ onCancel }: { readonly onCancel: () => voi
         {t("reset.pending.title")}
       </p>
       <p>{t("reset.pending.body")}</p>
-      {action.error !== null && <Feedback tone="error">{errorText(action.error, t)}</Feedback>}
+      {action.error !== null && <Feedback tone="error">{setupErrorText(action.error, t)}</Feedback>}
       <div className="step-actions">
         <button
           type="button"

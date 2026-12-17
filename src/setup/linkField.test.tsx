@@ -56,8 +56,8 @@ describe("link fields", () => {
   it("sends the recovery sheet's link typed in groups of four without the spaces", async () => {
     const { mock } = await renderApp("setup");
     const inspect = vi.spyOn(mock, "inspectLink");
-    await click("Kein Gerät mehr da? Wiederherstellungsblatt nutzen");
-    await type(field("Link vom Blatt"), inGroupsOfFour(MOCK_INPUTS.recoverLink));
+    await click("Ich habe nur noch meinen Schlüssel");
+    await type(field("Adresse deines Servers"), inGroupsOfFour(MOCK_INPUTS.recoverLink));
     await wait(400);
     expect(inspect).toHaveBeenLastCalledWith(MOCK_INPUTS.recoverLink);
     expect(text()).not.toContain("Der Link ist unvollständig.");

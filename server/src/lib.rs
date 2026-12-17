@@ -290,6 +290,9 @@ pub async fn build(config: &Config, deps: Deps) -> Result<Server, StartError> {
         clear_dir(&dir).map_err(|e| data_dir_error(&config.data_dir, e))?;
     }
     let (app, shutdown) = open_app(config, deps).await?;
+    // Here and not in `open_app`: only the serving process appends to the logs, so no admin
+    // command may set the marker while a server without the table still runs.
+    service::recovery::backfill(&app.db).await?;
     if app.disk.available().is_none() {
         tracing::warn!(
             "free disk space is unknown on this platform; the disk reserve is not enforced"

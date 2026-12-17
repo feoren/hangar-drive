@@ -10,12 +10,12 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use hangar_drive_protocol::api::{ErrorCode, LogPage};
-use hangar_drive_protocol::ids::{AccountId, Blob, DeviceId, FolderId, Signature};
+use hangar_drive_protocol::api::{ErrorCode, LogPage, RecoveryFindRequest};
+use hangar_drive_protocol::ids::{AccountId, Blob, DeviceId, FolderId, PublicKey, Signature};
 use hangar_drive_sync::http::{
     HttpServer, PinVerifier, RetryPolicy, ServerConfig, SessionIdentity,
 };
-use hangar_drive_sync::ports::{NetError, ServerApi};
+use hangar_drive_sync::ports::{NetError, RecoveryLookup, ServerApi};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 
 const CA: &str = "3082019c30820141a003020102021479d702a5e2b79a02374f0f8c60f089938ba5e344300a06082a8648ce3d04030230143112301006035504030c096c6f63616c686f73743020170d3236313132363036333433345a180f32313236313130323036333433345a30143112301006035504030c096c6f63616c686f73743059301306072a8648ce3d020106082a8648ce3d03010703420004cd761b63398e4aeb59c2afedc7033a71f5198e1f1dd24face4bd180bef43372281e323ff6f156babb07054a5324d476690bd287fbbdcd7dddbf383d6a045f36ea36f306d301d0603551d0e0416041451ada22fd80f8856196462487c5b3d6c236ed462301f0603551d2304183016801451ada22fd80f8856196462487c5b3d6c236ed462300f0603551d130101ff040530030101ff301a0603551d110413301182096c6f63616c686f737487047f000001300a06082a8648ce3d0403020349003046022100e74d9cab16fdafc06104260d7ee4ce9e3a4580d37b8b9eb3ba765d742174a21f022100dfebc8e15db95a1b2a326eb275ce00cfb307fad19146083d1ab1a9e69bf78ed3";
@@ -662,6 +662,45 @@ fn a_retry_after_wait_gives_way_to_a_waiting_command() {
     raiser.join().unwrap();
 }
 
+/// A session that ran out while commands keep waiting: the call gives way, but the refused token
+/// is dropped, so the next call signs in. Kept, it would be sent again by every pass, each one
+/// refused and given up in turn, for as long as a command waits at that moment.
+#[test]
+fn an_expired_session_is_renewed_although_commands_keep_waiting() {
+    let challenge = r#"{"server":"5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e","challenge":"BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc","expires_in_secs":60}"#;
+    let session =
+        r#"{"token":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE","expires_in_secs":3600}"#;
+    let (port, seen) = script_server(vec![
+        ("200 OK", challenge),
+        ("200 OK", session),
+        ("200 OK", r#"{"entries":[],"sequence":2,"more":false}"#),
+        ("401 Unauthorized", r#"{"code":"unauthorized"}"#),
+        ("200 OK", challenge),
+        ("200 OK", session),
+        ("200 OK", r#"{"entries":[],"sequence":3,"more":false}"#),
+    ]);
+    let config = one_attempt(ServerConfig::new(&format!("http://127.0.0.1:{port}"), None).unwrap());
+    let identity = SessionIdentity {
+        account: AccountId::from_bytes([1; 16]),
+        device: DeviceId::from_bytes([2; 16]),
+        prover: Box::new(|_, _, _, _, _| Signature::from_bytes([3; 64])),
+    };
+    let mut server = HttpServer::new(config, Some(identity)).unwrap();
+    let interrupt = hangar_drive_sync::interrupt::Interrupt::default();
+    server.set_interrupt(interrupt.clone());
+    assert_eq!(server.feed(0).unwrap().sequence, 2);
+    let _waiting = interrupt.raise();
+    assert_eq!(server.feed(2).unwrap_err(), NetError::Interrupted);
+    assert_eq!(
+        seen.lock().unwrap().len(),
+        4,
+        "the sign-in gives way to the waiting command"
+    );
+    assert_eq!(server.feed(2).unwrap().sequence, 3);
+    let requests = seen.lock().unwrap();
+    assert!(requests[4].starts_with("POST /api/v1/session/challenge"));
+}
+
 /// The client gives up a connection that stayed idle longer than its pool limit, so it never
 /// sends on one the server (10 s) or a proxy closed meanwhile: after the limit the next
 /// request opens a new connection instead of reusing the old one.
@@ -785,4 +824,107 @@ fn last_seen_times_are_read_with_the_session_and_an_older_server_has_none() {
     assert!(requests[2].starts_with("GET /api/v1/account/devices HTTP/1.1"));
     assert!(requests[2].to_ascii_lowercase().contains("bearer aqebaq"));
     assert!(requests[6].starts_with("GET /api/v1/account/devices"));
+}
+
+fn recovery_device() -> RecoveryFindRequest {
+    RecoveryFindRequest {
+        device: DeviceId::from_bytes([3; 16]),
+        key: PublicKey::from_bytes([4; 32]),
+    }
+}
+
+/// ADR 0001, amendment 2026-12-15: the search for an account by its recovery device. A server
+/// older than the call answers the same `not_found` as one that knows no such device; the health
+/// check tells them apart, and also that no Hangar Drive server answers at all.
+#[test]
+fn finding_a_recovery_device_tells_unknown_from_an_older_server() {
+    let found = r#"{"server":"5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e","account":"01010101010101010101010101010101","genesis":"0202020202020202020202020202020202020202020202020202020202020202"}"#;
+    let with_find = r#"{"version":"0.3.2","protocol_version":1,"recovery_find":true}"#;
+    let not_found = ("404 Not Found", r#"{"code":"not_found"}"#);
+    let (port, seen) = script_server(vec![
+        ("200 OK", found),
+        not_found,
+        ("200 OK", with_find),
+        not_found,
+        ("200 OK", HEALTH),
+        ("404 Not Found", "<html></html>"),
+        ("404 Not Found", "<html></html>"),
+        ("429 Too Many Requests", r#"{"code":"rate_limited"}"#),
+    ]);
+    let config = one_attempt(ServerConfig::new(&format!("http://127.0.0.1:{port}"), None).unwrap());
+    let mut server = HttpServer::new(config, None).unwrap();
+    let device = recovery_device();
+    let RecoveryLookup::Found(account) = server.find_recovery(&device).unwrap() else {
+        panic!("not found");
+    };
+    assert_eq!(account.account, AccountId::from_bytes([1; 16]));
+    assert_eq!(account.tag, None);
+    assert_eq!(
+        server.find_recovery(&device).unwrap(),
+        RecoveryLookup::Unknown
+    );
+    assert_eq!(
+        server.find_recovery(&device).unwrap(),
+        RecoveryLookup::Unsupported
+    );
+    assert!(matches!(
+        server.find_recovery(&device).unwrap_err(),
+        NetError::Protocol(_)
+    ));
+    assert_eq!(
+        server.find_recovery(&device).unwrap_err().code(),
+        Some(ErrorCode::RateLimited)
+    );
+    let seen = seen.lock().unwrap();
+    assert!(seen[0].starts_with("POST /api/v1/recovery/find "));
+    assert!(!seen[0].to_ascii_lowercase().contains("authorization:"));
+}
+
+/// The engine asks for the sheet's link when the certificate is not trusted without a pin, so
+/// the search must report it as a certificate error, never as "not reachable".
+#[test]
+fn finding_on_a_self_signed_server_reports_the_certificate() {
+    let (port, seen) = tls_server(CA, KA);
+    let config =
+        one_attempt(ServerConfig::new(&format!("https://127.0.0.1:{port}"), None).unwrap());
+    let mut server = HttpServer::new(config, None).unwrap();
+    let error = server.find_recovery(&recovery_device()).unwrap_err();
+    assert!(matches!(error, NetError::Tls(_)), "{error:?}");
+    assert!(seen.lock().unwrap().is_empty());
+}
+
+/// The sheet tag goes up with the device's session and in one attempt; an older server's
+/// `not_found` is an answer, not an error.
+#[test]
+fn storing_a_recovery_tag_takes_one_attempt() {
+    use hangar_drive_protocol::api::RecoveryTagPut;
+    use hangar_drive_protocol::ids::RecoveryTag;
+    let challenge = r#"{"server":"5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e","challenge":"BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc","expires_in_secs":60}"#;
+    let session =
+        r#"{"token":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE","expires_in_secs":3600}"#;
+    let (port, seen) = script_server(vec![
+        ("200 OK", challenge),
+        ("200 OK", session),
+        ("204 No Content", ""),
+        ("404 Not Found", r#"{"code":"not_found"}"#),
+        ("503 Service Unavailable", ""),
+    ]);
+    let config = ServerConfig::new(&format!("http://127.0.0.1:{port}"), None).unwrap();
+    let identity = SessionIdentity {
+        account: AccountId::from_bytes([1; 16]),
+        device: DeviceId::from_bytes([2; 16]),
+        prover: Box::new(|_, _, _, _, _| Signature::from_bytes([0; 64])),
+    };
+    let mut server = HttpServer::new(config, Some(identity)).unwrap();
+    let put = RecoveryTagPut {
+        device: DeviceId::from_bytes([3; 16]),
+        tag: RecoveryTag::from_bytes([4; 16]),
+    };
+    assert_eq!(server.put_recovery_tag(&put), Ok(true));
+    assert_eq!(server.put_recovery_tag(&put), Ok(false));
+    assert!(server.put_recovery_tag(&put).is_err());
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 5, "no second attempt");
+    assert!(seen[2].starts_with("PUT /api/v1/account/recovery-tag "));
+    assert!(seen[2].to_ascii_lowercase().contains("authorization:"));
 }

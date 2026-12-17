@@ -513,6 +513,49 @@ fn the_newest_version_is_never_kept_over_a_change_that_is_not_synced() {
     }
 }
 
+// Files at the front of a long list that another program holds open cannot be settled; each try
+// costs time. The answer goes past them and, over a few calls, to every pair that can be
+// settled, instead of ending at the same front again and again.
+#[test]
+fn pairs_another_program_holds_open_do_not_stop_the_answer_at_the_front() {
+    let world = World::new();
+    let (mut a, mut b, _folder) = two_devices(&world);
+    many_conflicts(&world, &mut a, &mut b, 8);
+    let disk = world.disk("mem:/b/Docs");
+    let open: Vec<Vec<String>> = names_on(&world, "mem:/b/Docs")
+        .into_iter()
+        .filter(|n| {
+            ["file000", "file001", "file002", "file003"]
+                .iter()
+                .any(|k| n.starts_with(k))
+        })
+        .map(|n| p(&[n.as_str()]))
+        .collect();
+    for path in &open {
+        disk.set_locked(path, true);
+    }
+    // Every reading of the clock costs a quarter of the answer's budget, as reading and trying
+    // to replace large files does.
+    world.clock.set_read_cost(250);
+    let shown = conflicts_shown(&b);
+    let mut settled = 0;
+    for _ in 0..12 {
+        settled += b
+            .settle_conflicts(ConflictChoice::Newest, shown - settled)
+            .unwrap()
+            .settled;
+    }
+    world.clock.set_read_cost(0);
+    assert_eq!(settled, 4, "every pair that could be settled was");
+    assert_eq!(b.list_conflicts().len(), 4, "the open ones stay");
+    for path in &open {
+        assert!(
+            disk.stat(path).unwrap().is_some(),
+            "nothing of them was touched"
+        );
+    }
+}
+
 /// `count` files on both devices, each in a directory of its own, and links another device forged
 /// from all of them to the first one.
 fn forged_links(

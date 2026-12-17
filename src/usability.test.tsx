@@ -61,13 +61,14 @@ describe("new account: focus and steps", () => {
   it("puts the focus on the title of each new step, so reading starts there", async () => {
     await reachRecoveryCode();
     expect(focused()?.tagName).toBe("H1");
-    expect(focused()?.textContent).toBe("Dein Wiederherstellungscode");
+    expect(focused()?.textContent).toBe("Dein Schlüssel");
   });
 
   it("checks the typed group without a button and lands on the finish button", async () => {
     await reachRecoveryCode();
     const groups = all(".code-group").map((group) => group.textContent);
-    await click("Ich habe ihn gesichert");
+    await click("Drucken");
+    await click("Ich habe ihn gedruckt");
     const index = Number(/Tippe die (\d)\./.exec(text())?.[1]);
     const input = field(`Gruppe ${String(index)}`);
     expect(focused()).toBe(input);
@@ -79,12 +80,16 @@ describe("new account: focus and steps", () => {
   });
 
   it("keeps the focus on a button while its action runs and gives it back after", async () => {
-    await reachRecoveryCode();
-    const save = button("Als Datei speichern");
+    const { mock } = await reachRecoveryCode();
+    // The file is saved, but the step after it fails.
+    mock.confirmRecoveryGroup = () => Promise.reject(new BackendError("busy", "test"));
+    const save = button("Schlüssel speichern");
     save.focus();
     await click(save);
     expect(text()).toContain("Gespeichert:");
+    // The same button goes on now, so a second Enter is the next step.
     expect(focused()).toBe(save);
+    expect(focused()?.textContent).toBe("Weiter");
   });
 });
 
@@ -94,13 +99,12 @@ describe("recovery: nothing to remove", () => {
     await mock.setLanguage("de");
     mock.recoveryDevices = () => Promise.resolve([]);
     await renderWith(mock);
-    await click("Kein Gerät mehr da? Wiederherstellungsblatt nutzen");
-    await type(field("Link vom Blatt"), "hangar-drive://recover#AQ3f9a12c0sheet");
-    await wait(400);
-    await type(field("Wiederherstellungscode"), "D7KQ M2XP 9H4T 6RWB 3NCF 8VJA 5GYE 2SZD");
-    await click("Weiter");
+    await click("Ich habe nur noch meinen Schlüssel");
+    await type(field("Adresse deines Servers"), "drive.example.org");
+    await type(field("Schlüssel"), "D7KQ M2XP 9H4T 6RWB 3NCF 8VJA 5GYE 2SZD");
+    await click("Dateien zurückholen");
     expect(mock.calls).toContain("finishRecoveryCleanup:0");
-    expect(document.querySelector("h1")?.textContent).toBe("Dein Wiederherstellungscode");
+    expect(document.querySelector("h1")?.textContent).toBe("Dein Schlüssel");
   });
 
   it("stops loading and offers the step again when passing the empty step fails", async () => {
@@ -109,11 +113,10 @@ describe("recovery: nothing to remove", () => {
     mock.recoveryDevices = () => Promise.resolve([]);
     mock.finishRecoveryCleanup = () => Promise.reject(new BackendError("busy", "test"));
     await renderWith(mock);
-    await click("Kein Gerät mehr da? Wiederherstellungsblatt nutzen");
-    await type(field("Link vom Blatt"), "hangar-drive://recover#AQ3f9a12c0sheet");
-    await wait(400);
-    await type(field("Wiederherstellungscode"), "D7KQ M2XP 9H4T 6RWB 3NCF 8VJA 5GYE 2SZD");
-    await click("Weiter");
+    await click("Ich habe nur noch meinen Schlüssel");
+    await type(field("Adresse deines Servers"), "drive.example.org");
+    await type(field("Schlüssel"), "D7KQ M2XP 9H4T 6RWB 3NCF 8VJA 5GYE 2SZD");
+    await click("Dateien zurückholen");
     expect(document.querySelector("h1")?.textContent).toBe("Alte Geräte entfernen");
     expect(document.querySelector(".loading")).toBeNull();
     expect(document.querySelector(".feedback")).not.toBeNull();

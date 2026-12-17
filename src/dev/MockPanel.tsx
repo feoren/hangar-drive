@@ -52,7 +52,8 @@ const CLIPBOARDS = {
   "pair (damaged)": "hangar-drive://pair#damaged",
   "recovery link": MOCK_INPUTS.recoverLink,
   "recovery link (damaged)": "hangar-drive://recover#damaged",
-  "recovery code": "D7KQ M2XP 9H4T RW8C ZB3N F6JA Q1VE K5SY",
+  "recovery key": "D7KQ M2XP 9H4T RW8C ZB3N F6JA Q1VE K5SY",
+  "saved key file": `Server: https://${MOCK_INPUTS.recoverServer}/\nKey: D7KQ M2XP 9H4T RW8C ZB3N F6JA Q1VE K5SY\nLink: ${MOCK_INPUTS.recoverLink}\n`,
   "other text (shell hides it)": "Einkaufsliste: Milch, Brot",
   empty: "",
 } as const;
@@ -225,7 +226,8 @@ export default function MockPanel() {
       </div>
       <p className="mock-note">
         Invite errors: {MOCK_INPUTS.inviteErrors}. Pairing: {MOCK_INPUTS.pairErrors}. Recovery link:{" "}
-        {MOCK_INPUTS.recoverLinkErrors}. Recovery code: {MOCK_INPUTS.recovery}.
+        {MOCK_INPUTS.recoverLinkErrors}. Recovery server: {MOCK_INPUTS.recoverServerErrors}.
+        Recovery key: {MOCK_INPUTS.recovery}.
       </p>
     </aside>
   );

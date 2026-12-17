@@ -829,14 +829,15 @@ function DialogHost({
 
 /**
  * A new recovery code from a banner: the same steps as "Create new" in Devices. An account
- * without a valid code (banner `noRecoveryCode`) gets an intro that says why; the reminder of the
- * recovery sheet keeps the one of Devices, since its new code replaces a working one.
+ * without a valid code (banner `noRecoveryCode`) gets an intro that says why; the banner
+ * `renewKey` and the reminder of the recovery sheet keep the one of Devices, since the new code
+ * replaces another one.
  */
 function RenewRecoveryDialog({
   from,
   onClose,
 }: {
-  readonly from: "noRecoveryCode" | "reminder";
+  readonly from: Extract<OpenDialog, { kind: "renewRecovery" }>["from"];
   readonly onClose: () => void;
 }) {
   const t = useT();

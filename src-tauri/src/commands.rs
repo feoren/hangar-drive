@@ -11,9 +11,9 @@ use std::time::Duration;
 use hangar_drive_sync::api::{
     AcceptedHeads, ApiResult, BeginError, ChangePage, ConflictGroup, Device, DeviceList,
     DeviceNameError, FixServerError, FolderRefusal, FolderRefusalView, GeneratedAnswer,
-    GeneratedEntry, GeneratedFiles, InspectedLink, InviteCheck, InviteError, LinkProblem,
-    NameError, NameIssue, NotSyncedEntry, NumberRows, PairError, PauseDuration, QrMatrix,
-    RecoverError, RecoveryCodeView, RecoveryReminder, RenameError, RestoreOutcome,
+    GeneratedEntry, GeneratedFiles, InspectedLink, InviteCheck, InviteError, KeyRecovery,
+    LinkProblem, NameError, NameIssue, NotSyncedEntry, NumberRows, PairError, PauseDuration,
+    QrMatrix, RecoverError, RecoveryCodeView, RecoveryReminder, RenameError, RestoreOutcome,
     ServerNumberView, SetupState, Snapshot, StorageOverview, Timeline, TrashItem, VersionTree,
     Warning,
 };
@@ -1436,6 +1436,26 @@ pub async fn recover_account(
         .engine(move |core| core.recover_account(&sheet, &code, &device_name))
         .await?;
     if result == ApiResult::Ok(()) {
+        *lock(&shell.device_name) = Some(name);
+    }
+    Ok(result)
+}
+
+/// Recovery without the sheet's link: `server` is the address as the person typed it, `key` the
+/// recovery code.
+#[tauri::command]
+pub async fn recover_with_key(
+    shell: State<'_, Shell>,
+    server: String,
+    key: String,
+    device_name: String,
+) -> Answer<ApiResult<KeyRecovery, RecoverError>> {
+    let key = Zeroizing::new(key);
+    let name = device_name.clone();
+    let result = shell
+        .engine(move |core| core.recover_with_key(&server, &key, &device_name))
+        .await?;
+    if matches!(result, ApiResult::Ok(_)) {
         *lock(&shell.device_name) = Some(name);
     }
     Ok(result)
@@ -3891,6 +3911,7 @@ macro_rules! command_handler {
             $crate::commands::list_account_folders,
             $crate::commands::join_folders,
             $crate::commands::recover_account,
+            $crate::commands::recover_with_key,
             $crate::commands::set_device_name,
             $crate::commands::recovery_devices,
             $crate::commands::finish_recovery_cleanup,
@@ -4023,6 +4044,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "list_account_folders",
     "join_folders",
     "recover_account",
+    "recover_with_key",
     "set_device_name",
     "recovery_devices",
     "finish_recovery_cleanup",

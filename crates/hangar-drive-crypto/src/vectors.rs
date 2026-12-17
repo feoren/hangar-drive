@@ -27,7 +27,7 @@ use crate::identity::{folder_safety_number, safety_number, server_key_number, De
 use crate::object::{padme, ObjectKeys};
 use crate::pairing::{parse_server_url, OfferContent, PairingSecret};
 use crate::record::RecordCipher;
-use crate::recovery::{RecoveryCode, RecoverySheet, SheetVersion, VersionedSheet};
+use crate::recovery::{CodeVersion, RecoveryCode, RecoverySheet, SheetVersion, VersionedSheet};
 
 fn counting(start: u8, len: usize) -> Vec<u8> {
     (0..len).map(|i| start.wrapping_add(i as u8)).collect()
@@ -483,7 +483,11 @@ fn compute() -> BTreeMap<String, String> {
 
     // Recovery.
     let code = RecoveryCode::generate(&mut FixedEntropy::counting(0xd0, 16)).unwrap();
-    put("recovery.code", code.reveal().to_string());
+    put(
+        "recovery.code",
+        code.in_version(CodeVersion::V1).reveal().to_string(),
+    );
+    put("recovery.code_v2", code.reveal().to_string());
     let recovery = code.identity().unwrap().public_keys();
     put("recovery.sign_public", hex(recovery.sign.as_bytes()));
     put("recovery.kem_public", hex(recovery.kem.as_bytes()));
@@ -691,6 +695,15 @@ fn the_vectors_open_and_verify() {
     // Every stored sheet verifies with the stored code in its own version, and a version 4
     // sheet moved to another server address does not.
     let code = RecoveryCode::parse(&file["recovery.code"]).unwrap();
+    assert_eq!(code.version(), CodeVersion::V1);
+    let newer = RecoveryCode::parse(&file["recovery.code_v2"]).unwrap();
+    assert_eq!(newer.version(), CodeVersion::V2);
+    for code in [&code, &newer] {
+        assert_eq!(
+            code.device_id().unwrap().to_hex(),
+            file["recovery.device_id"]
+        );
+    }
     for (name, version) in [
         ("recovery.sheet", SheetVersion::V3),
         ("recovery.sheet_unpinned", SheetVersion::V3),

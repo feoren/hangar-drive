@@ -28,7 +28,7 @@ import { useBackendEvent } from "../ui/appContext";
 import { useBackend } from "../ui/backendContext";
 import { DesktopIcon, LaptopIcon } from "../ui/icons";
 import { ArmedButton, Feedback, Loading, NumberRows } from "../ui/parts";
-import { errorText, useAction, useLoad } from "../ui/useAsync";
+import { setupErrorText, useAction, useLoad } from "../ui/useAsync";
 import { DeviceNameField, FolderChoiceStep, StepIndicator } from "./common";
 import { LinkField } from "./LinkField";
 
@@ -271,6 +271,9 @@ function PairStep({
           <span />
           <span />
         </div>
+        {action.error !== null && (
+          <Feedback tone="error">{setupErrorText(action.error, t)}</Feedback>
+        )}
         <div className="step-actions">
           <button
             type="button"
@@ -314,7 +317,9 @@ function PairStep({
           </div>
         )}
         <p className="step-body">{t("pair.check.body")}</p>
-        {action.error !== null && <Feedback tone="error">{errorText(action.error, t)}</Feedback>}
+        {action.error !== null && (
+          <Feedback tone="error">{setupErrorText(action.error, t)}</Feedback>
+        )}
         <div className="step-actions">
           <button
             type="button"
@@ -447,7 +452,7 @@ function PairStep({
           setName(next);
         }}
       />
-      {action.error !== null && <Feedback tone="error">{errorText(action.error, t)}</Feedback>}
+      {action.error !== null && <Feedback tone="error">{setupErrorText(action.error, t)}</Feedback>}
       <div className="step-actions">
         <button type="button" className="button secondary" onClick={onBack}>
           {t("setup.back")}
@@ -476,7 +481,7 @@ function DevicesCheck({
 }) {
   const t = useT();
   const backend = useBackend();
-  const [list] = useLoad(() => backend.listDevices(), [backend]);
+  const [list, reload] = useLoad(() => backend.listDevices(), [backend]);
   const action = useAction();
   return (
     <div className="step-form">
@@ -486,7 +491,18 @@ function DevicesCheck({
       </h1>
       <p className="step-body">{t("pair.devices.body")}</p>
       {list.status === "loading" && <Loading />}
-      {list.status === "failed" && <Feedback tone="error">{errorText(list.error, t)}</Feedback>}
+      {list.status === "failed" && (
+        <Feedback
+          tone="error"
+          action={
+            <button type="button" className="button secondary small" onClick={reload}>
+              {t("common.tryAgain")}
+            </button>
+          }
+        >
+          {setupErrorText(list.error, t)}
+        </Feedback>
+      )}
       {list.status === "ready" && (
         <ul className="device-check" aria-label={t("devices.title")}>
           {list.data.devices.map((device) => (
@@ -498,7 +514,7 @@ function DevicesCheck({
           ))}
         </ul>
       )}
-      {action.error !== null && <Feedback tone="error">{errorText(action.error, t)}</Feedback>}
+      {action.error !== null && <Feedback tone="error">{setupErrorText(action.error, t)}</Feedback>}
       <div className="step-actions">
         <button
           type="button"

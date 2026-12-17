@@ -47,23 +47,24 @@ async function toConnectWithName() {
 }
 
 describe("device name in the setup", () => {
-  it("sends ' Laptop ' trimmed", async () => {
+  // The computer's name goes without a question; only a refused one brings the field.
+  it("asks only when the backend refuses the name, then trims and refuses at the field", async () => {
     const { mock } = await toConnectWithName();
+    vi.spyOn(mock, "defaultDeviceName").mockResolvedValue(FILLER);
     const begin = vi.spyOn(mock, "beginAccount");
-    await type(field("Name dieses Geräts"), " Laptop ");
+    expect(text()).not.toContain("Name dieses Geräts");
     await click("Weiter");
-    expect(begin).toHaveBeenCalledWith(expect.any(String), "Laptop");
-    expect(document.querySelector("h1")?.textContent).toBe("Dein Wiederherstellungscode");
-  });
-
-  it("refuses a name of only filler characters at the field", async () => {
-    const { mock } = await toConnectWithName();
-    await type(field("Name dieses Geräts"), FILLER);
+    expect(begin).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(field("Name dieses Geräts"));
     expect(text()).toContain("Der Name ist leer. Gib einen Namen mit sichtbaren Zeichen ein.");
     expect(field("Name dieses Geräts").getAttribute("aria-invalid")).toBe("true");
     expect(button("Weiter").getAttribute("aria-disabled")).toBe("true");
     await click("Weiter");
-    expect(mock.calls).not.toContain("beginAccount");
+    expect(begin).toHaveBeenCalledTimes(1);
+    await type(field("Name dieses Geräts"), " Laptop ");
+    await click("Weiter");
+    expect(begin).toHaveBeenLastCalledWith(expect.any(String), "Laptop");
+    expect(document.querySelector("h1")?.textContent).toBe("Dein Schlüssel");
   });
 
   it("shows the backend's refusal at the field until the name changes", async () => {
@@ -74,28 +75,56 @@ describe("device name in the setup", () => {
     await type(field("Name dieses Geräts"), "Büro");
     expect(text()).not.toContain("Der Name darf nicht mit einem Leerzeichen");
   });
+
+  it("asks for the name when the system gives none", async () => {
+    const { mock } = await toConnectWithName();
+    vi.spyOn(mock, "defaultDeviceName").mockRejectedValue(
+      new BackendError("unexpected", "default_device_name"),
+    );
+    await click("Weiter");
+    expect(document.activeElement).toBe(field("Name dieses Geräts"));
+  });
 });
 
 describe("device name in the recovery", () => {
-  it("trims and refuses at the field", async () => {
-    const { mock } = await renderApp("setup");
-    await click("Kein Gerät mehr da? Wiederherstellungsblatt nutzen");
-    await type(field("Link vom Blatt"), MOCK_INPUTS.recoverLink);
-    await wait(400);
-    await type(field("Wiederherstellungscode"), "D7KQ M2XP 9H4T RW8C ZB3N F6JA Q1VE K5SY");
-    const recover = vi.spyOn(mock, "recoverAccount");
-    await type(field("Name dieses Geräts"), FILLER);
+  async function toRecovery() {
+    const harness = await renderApp("setup");
+    await click("Ich habe nur noch meinen Schlüssel");
+    await type(field("Adresse deines Servers"), "drive.example.org");
+    await type(field("Schlüssel"), "D7KQ M2XP 9H4T RW8C ZB3N F6JA Q1VE K5SY");
+    return harness;
+  }
+
+  // The computer's name goes without a question; only a refused one brings the field.
+  it("asks only when the backend refuses the name, then trims and refuses at the field", async () => {
+    const { mock } = await toRecovery();
+    vi.spyOn(mock, "defaultDeviceName").mockResolvedValue(FILLER);
+    const recover = vi.spyOn(mock, "recoverWithKey");
+    expect(text()).not.toContain("Name dieses Geräts");
+    await click("Dateien zurückholen");
+    expect(recover).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(field("Name dieses Geräts"));
     expect(text()).toContain("Der Name ist leer.");
-    await click("Weiter");
-    expect(recover).not.toHaveBeenCalled();
+    expect(button("Dateien zurückholen").getAttribute("aria-disabled")).toBe("true");
+    await click("Dateien zurückholen");
+    expect(recover).toHaveBeenCalledTimes(1);
     await type(field("Name dieses Geräts"), " Laptop ");
-    await click("Weiter");
-    expect(recover).toHaveBeenCalledWith(
-      MOCK_INPUTS.recoverLink,
+    await click("Dateien zurückholen");
+    expect(recover).toHaveBeenLastCalledWith(
+      "drive.example.org",
       "D7KQM2XP9H4TRW8CZB3NF6JAQ1VEK5SY",
       "Laptop",
     );
-    expect(document.querySelector("h1")?.textContent).toBe("Alte Geräte entfernen");
+    expect(document.querySelector("h1")?.textContent).toBe("Dein Schlüssel");
+  });
+
+  it("asks for the name when the system gives none", async () => {
+    const { mock } = await toRecovery();
+    vi.spyOn(mock, "defaultDeviceName").mockRejectedValue(
+      new BackendError("unexpected", "default_device_name"),
+    );
+    await click("Dateien zurückholen");
+    expect(document.activeElement).toBe(field("Name dieses Geräts"));
   });
 });
 

@@ -12,6 +12,8 @@
 //! | `POST /api/v1/accounts` | [`CreateAccountRequest`] | [`CreateAccountResponse`] |
 //! | `POST /api/v1/session/challenge` | [`ChallengeRequest`] | [`ChallengeResponse`] |
 //! | `POST /api/v1/session/proof` | [`ProofRequest`] | [`SessionResponse`] |
+//! | `POST /api/v1/recovery/find` | [`RecoveryFindRequest`] | [`RecoveryFound`] |
+//! | `PUT /api/v1/account/recovery-tag` | [`RecoveryTagPut`] | `204` |
 //! | `GET /api/v1/account/log?after=N` | | [`LogPage`] |
 //! | `POST /api/v1/account/log` | [`LogAppendRequest`] | [`LogAppendResponse`] |
 //! | `GET /api/v1/account/epochs/{epoch}/key` | | [`WrappedKeyResponse`] |
@@ -59,8 +61,8 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::ids::{
-    AccountId, Blob, Challenge, CommitId, DeviceId, Epoch, FolderId, InviteToken, LogHead,
-    ObjectId, PairingId, PublicKey, ServerId, SessionToken, Signature,
+    AccountId, Blob, Challenge, CommitId, DeviceId, Epoch, FolderId, InviteToken, LogHash, LogHead,
+    ObjectId, PairingId, PublicKey, RecoveryTag, ServerId, SessionToken, Signature,
 };
 
 /// Prefix of every path of this protocol version.
@@ -71,6 +73,10 @@ pub const ACCOUNTS_PATH: &str = "/api/v1/accounts";
 pub const CHALLENGE_PATH: &str = "/api/v1/session/challenge";
 /// `POST`: answer the challenge and get a session token.
 pub const PROOF_PATH: &str = "/api/v1/session/proof";
+/// `POST`: find the account of a recovery device, without a session.
+pub const RECOVERY_FIND_PATH: &str = "/api/v1/recovery/find";
+/// `PUT`: store the tag of a current recovery device of the session's own account.
+pub const RECOVERY_TAG_PATH: &str = "/api/v1/account/recovery-tag";
 /// `GET` with `?after=N`: device log entries after index N. `POST`: append entries.
 pub const LOG_PATH: &str = "/api/v1/account/log";
 /// `GET` with `?after=N`: account change feed after sequence N.
@@ -255,6 +261,52 @@ pub struct SessionResponse {
     pub token: SessionToken,
     /// Seconds until the token expires (about an hour); renewed by a new proof.
     pub expires_in_secs: u32,
+}
+
+/// Asks which account lists the recovery device `device` with the signing key `key` (ADR 0001,
+/// amendment 2026-12-15). Both are derived from the recovery code (128 bits, not guessable); the
+/// code itself and its secrets never travel. The key is asked for as well because any account can
+/// list a copied device ID, but only who holds the code can prove the key for an account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecoveryFindRequest {
+    /// The recovery device.
+    pub device: DeviceId,
+    /// Its public signing key.
+    pub key: PublicKey,
+}
+
+/// The account of a recovery device, with what its recovery sheet would say about it. Found also
+/// after the device was removed, so the sign-in can say that the code was already used. An
+/// unknown device answers [`ErrorCode::NotFound`].
+///
+/// Nothing here is proven: whoever recovers checks `tag` with the code, and the account's log
+/// against `genesis`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecoveryFound {
+    /// The server's ID.
+    pub server: ServerId,
+    /// The account.
+    pub account: AccountId,
+    /// The hash of the first entry of the account's device log.
+    pub genesis: LogHash,
+    /// The sheet's tag, if a device of the account stored it ([`RecoveryTagPut`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<RecoveryTag>,
+}
+
+/// Stores the tag of `device`, a current recovery device of the session's own account. Only the
+/// device that issued the log entry listing it may do this ([`ErrorCode::Forbidden`] otherwise):
+/// it made the code, and nobody else can make or check the tag, so any other device could only
+/// take the code out of use. A tag is written once: the same one again is a repeat, another one
+/// is [`ErrorCode::AlreadyExists`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecoveryTagPut {
+    /// The recovery device.
+    pub device: DeviceId,
+    /// The tag of its version 4 sheet.
+    pub tag: RecoveryTag,
 }
 
 /// Milliseconds the server rounds a last seen time down to: one hour.
@@ -448,6 +500,8 @@ pub enum ApiCall {
     GetDevices,
     /// `GET /api/v1/account/usage`: the account's storage as the server counts it.
     GetUsage,
+    /// `PUT /api/v1/account/recovery-tag`: the tag of a current recovery device.
+    PutRecoveryTag,
     /// `PUT /api/v1/pairing/{pairing id}`: the inviting device reserves the slot before it
     /// shows the offer; a new device can post only into a reserved, empty slot.
     ReservePairing,
@@ -473,8 +527,8 @@ pub enum ApiCall {
 
 /// What a session may do (module docs). The server sets it at sign-in from the verified device
 /// log (recovery device or not) and keeps it with the session's token hash. Calls without a
-/// session (creating an account, the challenge and proof, a new device's pairing request) are
-/// outside every scope.
+/// session (creating an account, the challenge and proof, finding an account by its recovery
+/// device, a new device's pairing request) are outside every scope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionScope {
     /// A regular device: every call.
@@ -1239,6 +1293,52 @@ mod tests {
             DevicesSeen::default()
         );
         assert!(SessionScope::Device.allows(ApiCall::GetDevices));
+    }
+
+    #[test]
+    fn a_recovery_device_finds_its_account_with_or_without_a_tag() {
+        assert_eq!(RECOVERY_FIND_PATH, "/api/v1/recovery/find");
+        assert_eq!(RECOVERY_TAG_PATH, "/api/v1/account/recovery-tag");
+        let device = DeviceId::from_bytes([2; 16]);
+        let mut found = RecoveryFound {
+            server: ServerId::from_bytes([4; 16]),
+            account: AccountId::from_bytes([1; 16]),
+            genesis: LogHash::from_bytes([7; 32]),
+            tag: None,
+        };
+        let value = serde_json::to_value(&found).unwrap();
+        assert_eq!(
+            value,
+            json!({
+                "server": "04".repeat(16),
+                "account": "01".repeat(16),
+                "genesis": "07".repeat(32),
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<RecoveryFound>(value).unwrap(),
+            found
+        );
+        found.tag = Some(RecoveryTag::from_bytes([0; 16]));
+        let value = serde_json::to_value(&found).unwrap();
+        assert_eq!(value["tag"], "AAAAAAAAAAAAAAAAAAAAAA");
+        assert_eq!(
+            serde_json::from_value::<RecoveryFound>(value).unwrap(),
+            found
+        );
+        // Requests are strict: a tag of another length or a field too many is refused.
+        let put = json!({ "device": device.to_hex(), "tag": "AAAA" });
+        assert!(serde_json::from_value::<RecoveryTagPut>(put).is_err());
+        let key = PublicKey::from_bytes([3; 32]);
+        let mut find = serde_json::to_value(RecoveryFindRequest { device, key }).unwrap();
+        assert_eq!(find, json!({ "device": "02".repeat(16), "key": key }));
+        find["code"] = json!("");
+        assert!(serde_json::from_value::<RecoveryFindRequest>(find).is_err());
+        let without_key = json!({ "device": device.to_hex() });
+        assert!(serde_json::from_value::<RecoveryFindRequest>(without_key).is_err());
+        // A recovery session does not write tags.
+        assert!(SessionScope::Device.allows(ApiCall::PutRecoveryTag));
+        assert!(!SessionScope::for_device(true).allows(ApiCall::PutRecoveryTag));
     }
 
     #[test]

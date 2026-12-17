@@ -1,7 +1,9 @@
 // @vitest-environment happy-dom
 
 import { act } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { BackendError } from "../backend/errors";
 
 import {
   all,
@@ -52,7 +54,7 @@ describe("devices (UX 10)", () => {
     expect(rows[1]).toMatch(/^Büro-PC, zuletzt in der letzten Stunde, seit /);
     expect(rows[1]).not.toContain("Lange nicht gesehen");
     expect(rows[2]).toContain("Lange nicht gesehen. Entferne es, wenn du es nicht mehr hast.");
-    expect(text()).toContain("Wiederherstellungscode");
+    expect(text()).toContain("Dein Schlüssel");
   });
 
   it("renames a device", async () => {
@@ -118,19 +120,46 @@ describe("devices (UX 10)", () => {
     expect(text()).toContain("Willkommen bei Hangar Drive");
   });
 
+  it("takes the new key without typing once it is saved, after the native question", async () => {
+    const { mock } = await openDevices();
+    await click("Neu erzeugen");
+    // A no keeps the old key, and the new one stays on screen.
+    mock.controls.nativeConfirm = "no";
+    await click("Schlüssel speichern");
+    expect(text()).not.toContain("Der neue Schlüssel gilt.");
+    expect(all(".code-group")).toHaveLength(8);
+    mock.controls.nativeConfirm = "yes";
+    await click("Weiter");
+    expect(text()).toContain("Der neue Schlüssel gilt. Der alte funktioniert nicht mehr.");
+  });
+
   it("creates a new recovery code and checks one group", async () => {
     await openDevices();
     await click("Neu erzeugen");
-    expect(text()).toContain("Der neue Code ersetzt den alten.");
+    expect(text()).toContain("Der neue Schlüssel ersetzt den alten.");
     const groups = all(".code-group").map((group) => group.textContent);
-    await click("Ich habe ihn gesichert");
+    await click("Drucken");
+    await click("Ich habe ihn gedruckt");
     const index = Number(/Tippe die (\d)\./.exec(text())?.[1]);
     await type(field(`Gruppe ${String(index)}`), groups[index - 1] ?? "");
-    expect(text()).toContain("Neuer Code gilt. Der alte funktioniert nicht mehr.");
+    expect(text()).toContain("Der neue Schlüssel gilt. Der alte funktioniert nicht mehr.");
   });
 });
 
 describe("adding a device (UX 5)", () => {
+  it("makes a new code after the first one could not be made", async () => {
+    const { mock } = await openDevices();
+    mock.controls.pairAnswer = "none";
+    vi.spyOn(mock, "createPairingOffer").mockRejectedValueOnce(
+      new BackendError("unexpected", "create_pairing_offer"),
+    );
+    await click("Gerät hinzufügen");
+    expect(text()).toContain("Etwas ist schiefgegangen.");
+    await click("Erneut versuchen");
+    expect(document.querySelector("img.qr")).not.toBeNull();
+    expect(text()).not.toContain("Etwas ist schiefgegangen.");
+  });
+
   it("shows a code and link valid until a fixed time", async () => {
     const { mock } = await openDevices();
     mock.controls.pairAnswer = "none";

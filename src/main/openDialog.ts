@@ -65,10 +65,10 @@ export type OpenDialog =
     }
   | { readonly kind: "notMe" }
   /**
-   * A new recovery code, from the banner of an account without a valid one or from the reminder
-   * of the recovery sheet ("Neu drucken").
+   * A new recovery code, from the banner of an account without a valid one, from the one that asks
+   * for a new key, or from the reminder of the recovery sheet ("Neu erstellen").
    */
-  | { readonly kind: "renewRecovery"; readonly from: "noRecoveryCode" | "reminder" }
+  | { readonly kind: "renewRecovery"; readonly from: "noRecoveryCode" | "renewKey" | "reminder" }
   | { readonly kind: "repair"; readonly link?: string };
 
 export type Open = (dialog: OpenDialog) => void;

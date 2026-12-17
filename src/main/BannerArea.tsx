@@ -433,6 +433,23 @@ function content(
           },
         ],
       };
+    // There is a key, but it was never saved or no longer fits the server. Like the one above it
+    // cannot be hidden and goes once a new key is confirmed.
+    case "renewKey":
+      return {
+        ...(warning.reason === "notSaved"
+          ? { title: t("renewKey.notSaved.title"), body: t("renewKey.notSaved.body") }
+          : { title: t("renewKey.serverChanged.title"), body: t("renewKey.serverChanged.body") }),
+        buttons: [
+          {
+            label: t("noRecoveryCode.create"),
+            primary: true,
+            onClick: () => {
+              open({ kind: "renewRecovery", from: "renewKey" });
+            },
+          },
+        ],
+      };
     // Only shown before the device has an account (the setup says it there); kept here so a
     // pending recovery never ends up without a word.
     case "recoveryPending":

@@ -6,7 +6,8 @@
 use hangar_drive_protocol::api::{
     ChallengeRequest, ChallengeResponse, CommitRequest, CommitResponse, CreateAccountRequest,
     DeltaPage, ErrorBody, FeedPage, LogAppendRequest, LogPage, MissingObjectsRequest,
-    PairingRequest, ProofRequest, RecordPut, RecordResponse, SessionResponse,
+    PairingRequest, ProofRequest, RecordPut, RecordResponse, RecoveryFindRequest, RecoveryFound,
+    RecoveryTagPut, SessionResponse,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -29,6 +30,9 @@ fuzz_target!(|data: &[u8]| {
     let _ = decode::<MissingObjectsRequest>(data);
     let _ = decode::<RecordPut>(data);
     let _ = decode::<RecordResponse>(data);
+    let _ = decode::<RecoveryFindRequest>(data);
+    let _ = decode::<RecoveryFound>(data);
+    let _ = decode::<RecoveryTagPut>(data);
     let _ = decode::<ErrorBody>(data);
     if let Some(request) = decode::<PairingRequest>(data) {
         let _ = request.validate();

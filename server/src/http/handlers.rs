@@ -16,7 +16,7 @@ use hangar_drive_crypto::object::OBJECT_HEADER_LEN;
 use hangar_drive_protocol::api::{
     ChallengeRequest, CommitRequest, CreateAccountRequest, ErrorCode, LogAppendRequest,
     MissingObjectsRequest, PairingRequest, ProofRequest, RecordKey, RecordKind, RecordPut,
-    SequenceEvent, UploadResponse,
+    RecoveryFindRequest, RecoveryTagPut, SequenceEvent, UploadResponse,
 };
 use hangar_drive_protocol::ids::{FolderId, ObjectId, PairingId};
 use hangar_drive_protocol::ServerInfo;
@@ -30,7 +30,9 @@ use crate::http::extract::{
 };
 use crate::service::objects::{self, Precheck, Staged};
 use crate::service::sessions::{self, Session};
-use crate::service::{accounts, commits, devicelog, devices, feed, folders, pairing, records};
+use crate::service::{
+    accounts, commits, devicelog, devices, feed, folders, pairing, records, recovery,
+};
 
 /// The session the authorization layer put on the request.
 pub struct Authed(pub Session);
@@ -137,7 +139,11 @@ fn folder_of(params: &PathParams) -> ApiResult<FolderId> {
 }
 
 pub async fn health(State(app): State<AppState>) -> Json<ServerInfo> {
-    Json(ServerInfo::new(crate::VERSION).with_min_client_version(app.min_client_version))
+    Json(
+        ServerInfo::new(crate::VERSION)
+            .with_min_client_version(app.min_client_version)
+            .with_recovery_find(),
+    )
 }
 
 pub async fn create_account(
@@ -160,6 +166,22 @@ pub async fn proof(
     PublicJsonBody(request): PublicJsonBody<ProofRequest, SMALL_JSON>,
 ) -> ApiResult<Response> {
     Ok(Json(sessions::proof(&app, &request).await?).into_response())
+}
+
+pub async fn recovery_find(
+    State(app): State<AppState>,
+    PublicJsonBody(request): PublicJsonBody<RecoveryFindRequest, SMALL_JSON>,
+) -> ApiResult<Response> {
+    Ok(Json(recovery::find(&app, &request).await?).into_response())
+}
+
+pub async fn put_recovery_tag(
+    State(app): State<AppState>,
+    Authed(s): Authed,
+    JsonBody(request): JsonBody<RecoveryTagPut, SMALL_JSON>,
+) -> ApiResult<Response> {
+    recovery::put_tag(&app, &s, &request).await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 pub async fn get_log(

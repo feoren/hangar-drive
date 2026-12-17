@@ -234,9 +234,11 @@ fn build_main_window(app: &tauri::App) -> tauri::Result<()> {
     .prevent_overflow()
     .center()
     .visible(false)
-    // A file dropped on the window would reach the page as a drop event with its path; the
-    // window has no use for it, and the backend takes places only through its own dialogs
-    // (security review, information finding).
+    // Tauri's own handler would give the page the paths of dropped files, and the backend takes
+    // places only through its own dialogs (security review, information finding). Off, a drop is
+    // a plain HTML5 one: the recovery screen reads the content of a dropped key file (at most
+    // 64 KiB) and never learns its path. Dropped anywhere else, a file the WebView would open
+    // in place of the app is stopped by the two guards below.
     .disable_drag_drop_handler()
     .on_navigation(|url| main_may_navigate(url, cfg!(debug_assertions)))
     // `window.open` and links with a target would open a second WebView without the navigation
@@ -249,7 +251,7 @@ fn build_main_window(app: &tauri::App) -> tauri::Result<()> {
 /// Whether the device is set up, asked of the engine directly (no event has come yet).
 fn is_set_up(engine: &EngineHandle) -> bool {
     engine
-        .call(|core| core.snapshot().setup == hangar_drive_sync::api::SetupState::Done)
+        .query(|core| core.snapshot().setup == hangar_drive_sync::api::SetupState::Done)
         .unwrap_or(false)
 }
 
@@ -369,7 +371,7 @@ fn start_engine(
                     let set_up = is_set_up(&engine);
                     // On every start, so the sister apps find this one (family.rs), once the
                     // synced folders are known: no entry ever names a program inside one.
-                    match engine.call(|core| core.snapshot().folders) {
+                    match engine.query(|core| core.snapshot().folders) {
                         Ok(folders) => {
                             let roots: Vec<std::path::PathBuf> = folders
                                 .iter()
@@ -727,10 +729,11 @@ mod tests {
         &source[start..end]
     }
 
-    // Security review, information finding: files dropped on the main window never reach the
-    // page; the builder turns the WebView's drag and drop handler off.
+    // Security review, information finding: the page never gets the path of a dropped file; the
+    // builder turns Tauri's drag and drop handler off. (The page may read a dropped file's
+    // content through HTML5, as the recovery screen does with a key file.)
     #[test]
-    fn the_main_window_takes_no_dropped_files() {
+    fn the_main_window_gets_no_paths_of_dropped_files() {
         let builder = main_window_builder();
         assert!(
             builder.contains(".disable_drag_drop_handler()"),

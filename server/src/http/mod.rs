@@ -28,6 +28,8 @@ fn method_router(handler: Handler, filter: MethodFilter) -> MethodRouter<AppStat
         Handler::CreateAccount => on(filter, h::create_account),
         Handler::Challenge => on(filter, h::challenge),
         Handler::Proof => on(filter, h::proof),
+        Handler::RecoveryFind => on(filter, h::recovery_find),
+        Handler::PutRecoveryTag => on(filter, h::put_recovery_tag),
         Handler::GetLog => on(filter, h::get_log),
         Handler::AppendLog => on(filter, h::append_log),
         Handler::EpochKey => on(filter, h::epoch_key),

@@ -14,7 +14,7 @@ use hangar_drive_protocol::ids::{InviteToken, ServerId};
 use crate::app::{account_by_id, sha256, App};
 use crate::db::{begin_write, i64_of, Db};
 use crate::error::{ApiError, ApiResult};
-use crate::service::feed;
+use crate::service::{feed, recovery};
 
 const SERVER_ID_KEY: &str = "server_id";
 const DAY_MS: u64 = 86_400_000;
@@ -146,6 +146,7 @@ pub async fn create_account(
         .bind(genesis)
         .execute(&mut *tx)
         .await?;
+    recovery::note_entries(&mut tx, pk, [genesis]).await?;
     let pushed = feed::push(&mut tx, pk, &FeedChange::DeviceLog { length: 1 }).await?;
     tx.commit().await?;
     app.states.put(pk, std::sync::Arc::new(state));

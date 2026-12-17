@@ -41,9 +41,9 @@ describe("a recovery that ended in its last step", () => {
   it("says so and names the reason", () => {
     const lead = "Die Wiederherstellung ist nicht abgeschlossen. Starte sie noch einmal.";
     expect(recoveryEndedText("used", t)).toBe(
-      `${lead} Dieser Code wurde ersetzt. Nimm das neuere Blatt.`,
+      `${lead} Dieser Schlüssel wurde durch einen neueren ersetzt. Nimm den neueren.`,
     );
-    expect(recoveryEndedText("unknown", t)).toContain("gehört zu keinem Konto");
+    expect(recoveryEndedText("unknown", t)).toContain("auf diesem Server kein Konto");
     expect(recoveryEndedText("insecure", t)).toContain("nicht verschlüsselt");
   });
 });

@@ -127,6 +127,7 @@ export function AddDeviceDialog({
           error={action.error}
           onRenew={() => {
             setOffer(null);
+            setOfferError(null);
             setShowCode(false);
             setCopied(false);
             setRound((value) => value + 1);
@@ -274,7 +275,21 @@ function OfferView({
         <li className="step">{t("pair.add.step3")}</li>
       </ol>
       {offerError !== null ? (
-        <Feedback tone="error">{errorText(offerError, t)}</Feedback>
+        <Feedback
+          tone="error"
+          action={
+            <button
+              type="button"
+              className="button secondary small"
+              data-autofocus
+              onClick={onRenew}
+            >
+              {t("common.tryAgain")}
+            </button>
+          }
+        >
+          {errorText(offerError, t)}
+        </Feedback>
       ) : !offer ? (
         <Loading />
       ) : expired ? (

@@ -38,7 +38,7 @@ describe("focus after a banner goes (UX 12)", () => {
   it("goes to the status heading while the answer runs, then to the line with the answer", async () => {
     const { mock } = await renderApp("recoveryPeriodic");
     mock.holdCalls("confirmRecoveryReminder");
-    await pressWithKeyboard("Ich habe es noch");
+    await pressWithKeyboard("Ich habe ihn noch");
     expect(banner()).toBeNull();
     // No next banner and no line yet: the heading that opens the content, never the page.
     expect(document.activeElement).toBe(heading());
@@ -46,7 +46,7 @@ describe("focus after a banner goes (UX 12)", () => {
     mock.releaseCalls();
     await flush();
     const slot = document.querySelector(".banner-slot");
-    expect(slot?.textContent).toContain("Danke. Bewahre es weiter sicher auf.");
+    expect(slot?.textContent).toContain("Danke. Bewahre ihn weiter sicher auf.");
     expect(document.activeElement).toBe(slot);
   });
 
@@ -87,7 +87,7 @@ describe("focus after a banner goes (UX 12)", () => {
 
   it("follows a banner that ended while its dialog was open", async () => {
     const { mock } = await renderApp("recoveryPeriodic");
-    await pressWithKeyboard("Neu drucken");
+    await pressWithKeyboard("Neu erstellen");
     const open = dialog();
     expect(open).not.toBeNull();
     // A new code made in the dialog ends the reminder; the window asks again once it closes.

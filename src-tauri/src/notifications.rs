@@ -267,15 +267,20 @@ mod tests {
             .is_empty());
     }
 
-    // A missing recovery code is not urgent (the tray shows "needs you" and the window's banner
-    // offers a new code), and a pending recovery and folders unreadable after a recovery resolve
-    // by themselves: none of them interrupts.
+    // A missing recovery code, one nobody saved or one that names the old server is not urgent
+    // (the tray shows "needs you" and the window's banner offers a new code), and a pending
+    // recovery and folders unreadable after a recovery resolve by themselves: none of them
+    // interrupts.
     #[test]
     fn the_recovery_warnings_raise_no_notice() {
         let mut policy = Policy::default();
         let warnings = vec![
             Warning::NoRecoveryCode {
                 id: "noRecoveryCode".into(),
+            },
+            Warning::RenewKey {
+                id: "renewKey".into(),
+                reason: RenewKeyReason::NotSaved,
             },
             Warning::RecoveryPending {
                 id: "recoveryPending".into(),

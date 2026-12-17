@@ -137,14 +137,18 @@ describe("warnings", () => {
   it("ranks the recovery warnings: no code needs you, a pending recovery is calm", () => {
     const noCode: Warning = { kind: "noRecoveryCode", id: "noRecoveryCode" };
     const pending: Warning = { kind: "recoveryPending", id: "recoveryPending" };
-    expect(needsAttention(noCode)).toBe(true);
-    expect(tone(noCode)).toBe("attention");
+    const renew: Warning = { kind: "renewKey", id: "renewKey", reason: "notSaved" };
+    for (const warning of [noCode, renew]) {
+      expect(needsAttention(warning)).toBe(true);
+      expect(tone(warning)).toBe("attention");
+    }
     expect(needsAttention(pending)).toBe(false);
     expect(tone(pending)).toBe("info");
-    const list = shownWarnings(snapshot([conflicts, pending, noCode, missing]), NOW);
+    const list = shownWarnings(snapshot([conflicts, pending, renew, noCode, missing]), NOW);
     expect(list.map((warning) => warning.kind)).toEqual([
       "missingFolder",
       "noRecoveryCode",
+      "renewKey",
       "recoveryPending",
       "conflicts",
     ]);

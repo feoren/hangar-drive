@@ -32,6 +32,36 @@ export function linkKind(text: string): LinkKind | null {
   return INVITE_HTTPS.test(link) ? "invite" : null;
 }
 
+/**
+ * A whole invite fragment as the server makes it: the 22 character token, optionally a dot and
+ * the 32 hex digits of the server ID, optionally a dot and the 43 character pin. Nothing after
+ * it may continue the fragment: a longer token, an ID cut short or a part on the next line
+ * (white space, then a dot) is not a whole invite, and dropping the rest would lose the ID or pin.
+ */
+const FRAGMENT =
+  "[A-Za-z0-9_-]{22}(?:\\.[0-9a-f]{32}(?:\\.[A-Za-z0-9_-]{43})?)?(?![A-Za-z0-9_-])(?!\\.[A-Za-z0-9_-])(?!\\s+\\.)(?!\\.\\s+[0-9a-f]{4})";
+/** A server URL inside running text, up to white space, quotes or brackets. */
+const URL_IN_TEXT = "https?:\\/\\/[^\\s<>\"'()\\[\\]{}„“”«»#]+";
+const INVITE_IN_TEXT = new RegExp(
+  `${URL_IN_TEXT}\\/join#${FRAGMENT}|hangar-drive:\\/\\/join#${FRAGMENT}@${URL_IN_TEXT}`,
+  "i",
+);
+/** Punctuation that ends a sentence or a bracket around a link, never the end of the link. */
+const TRAILING = /[.,;:!?'"’“”»)\]}>]+$/;
+
+/**
+ * The first whole invite in a text a person pasted from a mail or a message ("Here is your link:
+ * https://.../join#... . See you"), without the words and punctuation around it; null when the
+ * text holds none. A text that is a link as a whole (also one broken over lines) is the field's
+ * own business (`cleanLink`).
+ */
+export function findInvite(text: string): string | null {
+  const found = INVITE_IN_TEXT.exec(text)?.[0];
+  if (found === undefined) return null;
+  // Only the deep form ends in a URL, which may have taken a full stop or a bracket with it.
+  return /^hangar-drive:/i.test(found) ? found.replace(TRAILING, "") : found;
+}
+
 /** An ID in hex as groups of four, so it can be compared group by group ("3f9a 12c0 ..."). */
 export function groupHex(id: string): string {
   const clean = id.replace(/\s+/g, "").toLowerCase();

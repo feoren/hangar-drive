@@ -70,7 +70,7 @@ use serde::Serialize;
 use bytes::Bytes;
 
 use crate::interrupt::Interrupt;
-use crate::ports::{NetError, ObjectFetcher, ObjectUploader, ServerApi};
+use crate::ports::{NetError, ObjectFetcher, ObjectUploader, RecoveryLookup, ServerApi};
 use crate::traffic::{CountingReader, TrafficCounter};
 use crate::upload::{UploadSlots, UPLOAD_WORKERS};
 
@@ -514,11 +514,12 @@ impl HttpServer {
             Err(Failure::Net(e)) => Err(e),
             Err(Failure::Unauthorized(_)) => {
                 // The token ran out: one new proof, then the same request again. A waiting
-                // command goes first; the next pass signs in.
+                // command goes first; the next pass signs in. The token goes in either case:
+                // kept, every pass that meets a waiting command would send it again.
+                self.token.set(None);
                 if self.interrupt.as_ref().is_some_and(Interrupt::pending) {
                     return Err(NetError::Interrupted);
                 }
-                self.token.set(None);
                 self.sign_in()?;
                 self.wire()
                     .send(&method, &url, path, &body, auth, false)
@@ -1225,6 +1226,45 @@ impl ServerApi for HttpServer {
             Ok(usage) => Ok(Some(usage)),
             // A server older than the route answers its fallback `not_found`.
             Err(e) if e.code() == Some(api::ErrorCode::NotFound) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn find_recovery(
+        &mut self,
+        device: &api::RecoveryFindRequest,
+    ) -> Result<RecoveryLookup, NetError> {
+        let request = json(device)?;
+        let refused = match self.call(Method::POST, api::RECOVERY_FIND_PATH, None, request, false) {
+            Ok(found) => return Ok(RecoveryLookup::Found(found)),
+            Err(e) => e,
+        };
+        let no_such_device = refused.code() == Some(api::ErrorCode::NotFound);
+        if !no_such_device && !matches!(refused, NetError::Protocol(_)) {
+            return Err(refused);
+        }
+        // A server older than the call answers its fallback `not_found`, the same as for a
+        // device it does not know; only its health check tells the two apart. The check also
+        // fails at an address where no Hangar Drive server answers.
+        if !self.check_health()?.recovery_find {
+            Ok(RecoveryLookup::Unsupported)
+        } else if no_such_device {
+            Ok(RecoveryLookup::Unknown)
+        } else {
+            Err(refused)
+        }
+    }
+
+    fn put_recovery_tag(&mut self, tag: &api::RecoveryTagPut) -> Result<bool, NetError> {
+        // One attempt only, as for `usage`: the engine tries again later by itself.
+        let retry = self.config.retry;
+        self.config.retry.attempts = 1;
+        let result = json(tag)
+            .and_then(|body| self.call_empty(Method::PUT, api::RECOVERY_TAG_PATH, body, true));
+        self.config.retry = retry;
+        match result {
+            Ok(()) => Ok(true),
+            Err(e) if e.code() == Some(api::ErrorCode::NotFound) => Ok(false),
             Err(e) => Err(e),
         }
     }

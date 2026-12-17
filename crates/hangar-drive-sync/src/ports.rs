@@ -688,6 +688,17 @@ impl NetError {
     }
 }
 
+/// The answer to [`ServerApi::find_recovery`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecoveryLookup {
+    /// The account of the recovery device, also when that device was removed since.
+    Found(hangar_drive_protocol::api::RecoveryFound),
+    /// The server knows no such recovery device.
+    Unknown,
+    /// The server is older than the call.
+    Unsupported,
+}
+
 /// The server API of `hangar-drive-protocol::api`, one method per call. The session (token,
 /// renewal by a new proof) is the implementation's concern.
 pub trait ServerApi {
@@ -746,6 +757,26 @@ pub trait ServerApi {
     /// no such numbers (the default).
     fn usage(&mut self) -> Result<Option<hangar_drive_protocol::api::AccountUsage>, NetError> {
         Ok(None)
+    }
+    /// `POST /recovery/find`, without a session: the account of a recovery device (ADR 0001,
+    /// amendment 2026-12-15). Nothing of the answer is trusted before its tag was checked with
+    /// the code. [`RecoveryLookup::Unsupported`] from a server without the call and from
+    /// implementations that find nothing (the default).
+    fn find_recovery(
+        &mut self,
+        _device: &hangar_drive_protocol::api::RecoveryFindRequest,
+    ) -> Result<RecoveryLookup, NetError> {
+        Ok(RecoveryLookup::Unsupported)
+    }
+    /// `PUT /account/recovery-tag`: stores the sheet tag of a current recovery device of this
+    /// account, which is no secret; only the device that issued the code may. False when the
+    /// server does not take it: it is older than the call or does not list the device (the
+    /// default).
+    fn put_recovery_tag(
+        &mut self,
+        _tag: &hangar_drive_protocol::api::RecoveryTagPut,
+    ) -> Result<bool, NetError> {
+        Ok(false)
     }
     /// `PUT /pairing/{id}` (the inviting device, with its session): reserves the slot before
     /// the offer is shown; the server allows a few open slots per account, and the new device

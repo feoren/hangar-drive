@@ -48,8 +48,8 @@ use hangar_drive_server::config::{
 };
 use hangar_drive_server::Deps;
 use hangar_drive_sync::api::{
-    ApiResult, BackendEvent, Connection, FolderStatus, InspectedLink, PairResult, RecoverError,
-    RestoreOutcome, SetupState, StopReasonApi, Warning,
+    ApiResult, BackendEvent, Connection, FolderStatus, InspectedLink, KeyRecovery, PairResult,
+    RecoverError, RestoreOutcome, SetupState, StopReasonApi, Warning,
 };
 use hangar_drive_sync::engine::{
     prover, real_root_check, real_server_factory, EngineCore, EnginePorts, EngineSettings,
@@ -59,8 +59,8 @@ use hangar_drive_sync::http::{HttpServer, RetryPolicy, ServerConfig, SessionIden
 use hangar_drive_sync::index::SqliteStore;
 use hangar_drive_sync::localfs::LocalFs;
 use hangar_drive_sync::ports::{
-    Clock, Expect, FileSystem, FsError, Keychain, KeychainError, ListEntry, NetError, ServerApi,
-    Stat,
+    Clock, Expect, FileSystem, FsError, Keychain, KeychainError, ListEntry, NetError,
+    RecoveryLookup, ServerApi, Stat,
 };
 use hangar_drive_sync::scratch::ScratchDir;
 use hangar_drive_sync::trash::Trashed;
@@ -469,6 +469,17 @@ impl ServerApi for Recorded {
     fn usage(&mut self) -> Result<Option<api::AccountUsage>, NetError> {
         let result = self.inner.usage();
         self.note("usage", result)
+    }
+    fn find_recovery(
+        &mut self,
+        device: &api::RecoveryFindRequest,
+    ) -> Result<RecoveryLookup, NetError> {
+        let result = self.inner.find_recovery(device);
+        self.note("find_recovery", result)
+    }
+    fn put_recovery_tag(&mut self, tag: &api::RecoveryTagPut) -> Result<bool, NetError> {
+        let result = self.inner.put_recovery_tag(tag);
+        self.note("put_recovery_tag", result)
     }
     fn reserve_pairing(&mut self, id: &PairingId) -> Result<api::PairingReservation, NetError> {
         let result = self.inner.reserve_pairing(id);
@@ -1233,6 +1244,72 @@ fn a_used_recovery_code_is_reported_as_used() {
             .recover_account(&code.sheet.link, &text, "Again")
             .expect("used code"),
         ApiResult::Err(RecoverError::Used)
+    );
+}
+
+/// ADR 0001, amendment 2026-12-15: the server address and the code recover the account against
+/// the real server, whose own find and tag calls and log mirror are used. The tag reaches the
+/// server with the loop; a version 1 code (an account from before the tags) works unverified;
+/// the used code is reported as used, since its device stays findable.
+#[test]
+fn the_address_and_the_code_recover_the_account() {
+    use hangar_drive_crypto::recovery::{CodeVersion, RecoveryCode};
+    let scratch = scratch_dir("key");
+    let clock = TestClock::default();
+    let mut server = TestServer::start(scratch.join("server"));
+    let mut a = Peer::open(&scratch, "a", &clock);
+    let code = create_account(&mut a, &server, "Laptop A");
+    let text = code.groups.join("-");
+    let address = format!("  http://localhost:{} ", server.port());
+
+    let mut early = Peer::open(&scratch, "early", &clock);
+    let older = RecoveryCode::parse(&text)
+        .expect("code")
+        .in_version(CodeVersion::V1);
+    assert_eq!(
+        early
+            .core
+            .recover_with_key(&address, &text, "Early")
+            .expect("no tag yet"),
+        ApiResult::Err(RecoverError::NeedsFile)
+    );
+    assert_eq!(
+        early
+            .core
+            .recover_with_key(&address, &older.reveal(), "Early")
+            .expect("a version 1 code"),
+        ApiResult::Ok(KeyRecovery { verified: false })
+    );
+    drop(early);
+
+    run_rounds(&mut [&mut a], &clock, 2);
+    server.restart();
+    let mut c = Peer::open(&scratch, "c", &clock);
+    assert_eq!(
+        c.core
+            .recover_with_key(&address, &text, "Rescue C")
+            .expect("recover"),
+        ApiResult::Ok(KeyRecovery { verified: true })
+    );
+    let lost = c.core.recovery_devices().expect("old devices");
+    let lost: Vec<String> = lost.into_iter().map(|d| d.id).collect();
+    let renewed = c.core.finish_recovery_cleanup(&lost).expect("cleanup");
+    run_rounds(&mut [&mut c], &clock, 2);
+
+    let mut again = Peer::open(&scratch, "again", &clock);
+    assert_eq!(
+        again
+            .core
+            .recover_with_key(&address, &text, "Again")
+            .expect("used code"),
+        ApiResult::Err(RecoverError::Used)
+    );
+    assert_eq!(
+        again
+            .core
+            .recover_with_key(&address, &renewed.groups.join(""), "Again")
+            .expect("the new code"),
+        ApiResult::Ok(KeyRecovery { verified: true })
     );
 }
 

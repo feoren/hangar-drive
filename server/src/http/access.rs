@@ -1,5 +1,6 @@
 //! The access table (ADR 0001, section 6, "Scope"): every route of the router is listed here,
-//! either as public (no session: health, account creation, sign-in, a new device's pairing
+//! either as public (no session: health, account creation, sign-in, finding an account by its
+//! recovery device, a new device's pairing
 //! request into a slot the inviting device reserved) or mapped to exactly one `ApiCall`, which the session's `SessionScope` must allow.
 //! The router is built from this table, and the authorization layer looks every request up in
 //! it again: a route that is not in the table, or a method the table does not name, is refused
@@ -24,6 +25,8 @@ pub enum Handler {
     CreateAccount,
     Challenge,
     Proof,
+    RecoveryFind,
+    PutRecoveryTag,
     GetLog,
     AppendLog,
     EpochKey,
@@ -86,6 +89,18 @@ pub fn routes() -> Vec<Route> {
             "/api/v1/session/proof",
             Public,
             Handler::Proof,
+        ),
+        route(
+            Method::POST,
+            "/api/v1/recovery/find",
+            Public,
+            Handler::RecoveryFind,
+        ),
+        route(
+            Method::PUT,
+            "/api/v1/account/recovery-tag",
+            Call(ApiCall::PutRecoveryTag),
+            Handler::PutRecoveryTag,
         ),
         route(
             Method::GET,
@@ -260,6 +275,8 @@ mod tests {
             (ACCOUNTS_PATH.to_owned(), "/api/v1/accounts"),
             (CHALLENGE_PATH.to_owned(), "/api/v1/session/challenge"),
             (PROOF_PATH.to_owned(), "/api/v1/session/proof"),
+            (RECOVERY_FIND_PATH.to_owned(), "/api/v1/recovery/find"),
+            (RECOVERY_TAG_PATH.to_owned(), "/api/v1/account/recovery-tag"),
             (LOG_PATH.to_owned(), "/api/v1/account/log"),
             (FEED_PATH.to_owned(), "/api/v1/account/feed"),
             (EVENTS_PATH.to_owned(), "/api/v1/account/events"),
@@ -307,7 +324,7 @@ mod tests {
             lookup(&Method::HEAD, "/api/v1/account/feed"),
             Some(Access::Call(ApiCall::GetFeed))
         );
-        // Only the health check and the four calls without a session are public; reserving a
+        // Only the health check and the five calls without a session are public; reserving a
         // pairing slot needs a session (finding M2).
         assert_eq!(
             lookup(&Method::PUT, "/api/v1/pairing/{pairing}"),
@@ -325,6 +342,7 @@ mod tests {
                 "/api/v1/accounts",
                 "/api/v1/session/challenge",
                 "/api/v1/session/proof",
+                "/api/v1/recovery/find",
                 "/api/v1/pairing/{pairing}"
             ]
         );

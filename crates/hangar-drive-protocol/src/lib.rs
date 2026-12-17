@@ -55,6 +55,12 @@ pub struct ServerInfo {
     /// not send it, which an app reads as "no minimum".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_client_version: Option<String>,
+    /// Whether the server finds an account by its recovery device ([`api::RECOVERY_FIND_PATH`],
+    /// ADR 0001, amendment 2026-12-15); left out when it does not. A server without the call
+    /// answers its path with the same `not_found` as a server that knows no such device, so an
+    /// app reads this field to tell the two apart.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub recovery_find: bool,
 }
 
 impl ServerInfo {
@@ -65,12 +71,19 @@ impl ServerInfo {
             version: version.into(),
             protocol_version: PROTOCOL_VERSION,
             min_client_version: None,
+            recovery_find: false,
         }
     }
 
     /// The same info with the operator's minimum app version.
     pub fn with_min_client_version(mut self, minimum: Option<version::AppVersion>) -> Self {
         self.min_client_version = minimum.map(|v| v.to_string());
+        self
+    }
+
+    /// The same info for a server that finds an account by its recovery device.
+    pub fn with_recovery_find(mut self) -> Self {
+        self.recovery_find = true;
         self
     }
 }
@@ -130,6 +143,17 @@ mod tests {
         assert_eq!(old.min_client_version, None);
         let without = serde_json::to_value(ServerInfo::new("0.2.3")).unwrap();
         assert!(without.get("min_client_version").is_none());
+    }
+
+    #[test]
+    fn finding_by_recovery_device_is_optional_on_the_wire() {
+        let with = ServerInfo::new("0.3.2").with_recovery_find();
+        let json = serde_json::to_value(&with).unwrap();
+        assert_eq!(json["recovery_find"], true);
+        assert_eq!(serde_json::from_value::<ServerInfo>(json).unwrap(), with);
+        let old: ServerInfo =
+            serde_json::from_str(r#"{ "version": "0.3.1", "protocol_version": 1 }"#).unwrap();
+        assert!(!old.recovery_find);
     }
 
     #[test]

@@ -42,10 +42,10 @@ use hangar_drive_crypto::pairing::{
 };
 use hangar_drive_crypto::recovery::RecoveryCode;
 use hangar_drive_crypto::Entropy;
-use hangar_drive_protocol::api::{ErrorCode, Notice};
+use hangar_drive_protocol::api::{ErrorCode, Notice, RecoveryFindRequest, RecoveryTagPut};
 use hangar_drive_protocol::ids::{
     base64url, AccountId, CommitId, DeviceId, FolderId, InviteToken, ItemId, LogHash, LogHead,
-    ServerId,
+    RecoveryTag, ServerId,
 };
 use hangar_drive_protocol::name::{check_display_name, windows_problem, WindowsNameProblem};
 use serde::{Deserialize, Serialize};
@@ -61,7 +61,9 @@ use crate::folder::{
 use crate::http::{HttpServer, ServerConfig, SessionIdentity};
 use crate::interrupt::Interrupt;
 use crate::names::LabelWords;
-use crate::ports::{Clock, FileSystem, FsError, Keychain, NetError, ServerApi, Store};
+use crate::ports::{
+    Clock, FileSystem, FsError, Keychain, NetError, RecoveryLookup, ServerApi, Store,
+};
 use crate::progress::Live;
 use crate::removal::{accept_removed_heads, complete_pending, remove_devices_later, JobCtx};
 use crate::traffic::TrafficCounter;
@@ -112,6 +114,10 @@ const NOT_SEEN_DAYS: i64 = if RETENTION_DAYS < 30 {
 const SEEN_REFRESH_MS: i64 = 60 * 60 * 1000;
 /// After a failed read of the times the next one waits this long.
 const SEEN_RETRY_MS: i64 = 5 * 60 * 1000;
+/// After a failed upload of a recovery tag the next one waits this long.
+const TAG_RETRY_MS: i64 = 15 * 60 * 1000;
+/// A server that does not take recovery tags (an older one) is asked again after this long.
+const TAG_REFUSED_MS: i64 = 24 * 60 * 60 * 1000;
 /// The server's storage report is read again after this long: the overview opened twice in a
 /// row reads it once, and the server's own limit stays far away.
 const USAGE_REFRESH_MS: i64 = 60 * 1000;
@@ -296,7 +302,20 @@ struct Persisted {
     /// a recovery. A code this device issued without it was printed on a version 3 sheet
     /// ([`crate::reminder::SheetKnown::Old`]).
     #[serde(default)]
-    sheet_v4: Option<SheetIssued>,
+    sheet_v4: Option<IssuedCode>,
+    /// The sheet tag of this device's newest code, until the server has it
+    /// ([`EngineCore::upload_recovery_tag`]). The tag is no secret.
+    #[serde(default)]
+    recovery_tag: Option<PendingTag>,
+    /// The code a recovery of this device puts into the log before the person confirmed having
+    /// saved it; written before the append, so an end of the app right after it is covered.
+    /// Names the code, never holds it. Counts only while the log's newest code is this one.
+    #[serde(default)]
+    unconfirmed_code: Option<IssuedCode>,
+    /// The code that was the newest when this device took another server address or pin: its
+    /// tag and its sheet's link name the old one. Counts as [`Self::unconfirmed_code`].
+    #[serde(default)]
+    outdated_code: Option<IssuedCode>,
     /// This device made its account through the setup (`confirm_recovery_group`) and has not
     /// added a folder since: the setup ends with the first folder, so the window keeps showing
     /// its last step, across restarts too ([`SetupState::Folder`]). Pairing and a recovery have
@@ -308,11 +327,19 @@ struct Persisted {
     first_folder_pending: bool,
 }
 
-/// The account and the recovery device of a code whose sheet was issued in version 4.
+/// A recovery code without its secret: the account and the code's recovery device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-struct SheetIssued {
+struct IssuedCode {
     account: AccountId,
     recovery: DeviceId,
+}
+
+/// The tag of a recovery device's sheet that the server does not have yet (ADR 0001, amendment
+/// 2026-12-15).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct PendingTag {
+    account: AccountId,
+    put: RecoveryTagPut,
 }
 
 /// An anomaly pin from the change feed: the server pinned `commit`, the last commit of `folder`
@@ -416,6 +443,10 @@ struct LocalFolder {
     /// Conflict copies an answer or the tidying removed from the disk. They stay in the local
     /// tree until the next scan ends, and are no question meanwhile; emptied by a round in sync.
     settled: BTreeSet<ItemId>,
+    /// Originals of conflict groups the last answer could not settle (a file another program
+    /// holds open). The next answer tries them last, so they do not use up its time at the
+    /// front every time while the groups behind them wait.
+    stuck: BTreeSet<ItemId>,
     /// Copies the tidying removed since the start: one that comes back (the person refused the
     /// delete, or restored it) is wanted and becomes a file of its own.
     tidied: BTreeSet<ItemId>,
@@ -474,9 +505,11 @@ struct Renewal {
     /// Already in the log (after a recovery); otherwise the group check adds it and removes the
     /// old recovery device, so closing the dialog midway leaves the old code valid.
     added: bool,
+    /// The server's address or pin changed since the code was shown: its sheet names the old one.
+    outdated: bool,
 }
 
-/// A recovery between `recover_account` and `finish_recovery_cleanup`.
+/// A recovery between `recover_account` or `recover_with_key` and `finish_recovery_cleanup`.
 struct Recovering {
     /// The server address of the sheet, for the new code's sheet.
     url: String,
@@ -653,6 +686,8 @@ pub struct EngineCore {
     seen: Option<SeenTimes>,
     /// The times are read again from this clock time on.
     seen_next_ms: i64,
+    /// A waiting recovery tag is sent from this clock time on.
+    tag_next_ms: i64,
     /// The server's last storage report ([`Self::storage_overview`]), for the display only.
     usage: UsageState,
     /// The report is read again from this clock time on.
@@ -710,6 +745,37 @@ fn name_error(name: &str) -> Option<NameError> {
         }
         Err(_) => Some(NameError::Blank),
     }
+}
+
+/// The recovery code as the person typed it.
+fn typed_recovery_code(text: &str) -> Result<RecoveryCode, RecoverError> {
+    RecoveryCode::parse(text).map_err(|e| match e {
+        hangar_drive_crypto::recovery::CodeError::Version(_) => RecoverError::OtherApp,
+        _ => RecoverError::Typo,
+    })
+}
+
+/// The server address as the person typed it: space around it is dropped and an address without
+/// a scheme means `https`. Plain `http` is refused as everywhere, except on this computer
+/// ([`hangar_drive_crypto::pairing::parse_server_url`]).
+fn typed_server_address(text: &str) -> Result<reqwest::Url, RecoverError> {
+    let text = text.trim();
+    let full = if text.contains("://") {
+        text.to_owned()
+    } else {
+        format!("https://{text}")
+    };
+    hangar_drive_crypto::pairing::parse_server_url(&full).map_err(|_| {
+        // A readable address that is only not secure is told apart from a typing mistake.
+        let secure = full
+            .split_once("://")
+            .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("http"))
+            .map(|(_, rest)| format!("https://{rest}"));
+        match secure.map(|url| hangar_drive_crypto::pairing::parse_server_url(&url)) {
+            Some(Ok(_)) => RecoverError::Insecure,
+            _ => RecoverError::BadAddress,
+        }
+    })
 }
 
 /// The sheet view of a recovery code's account: its server, its genesis anchor, the pin this
@@ -838,6 +904,7 @@ impl EngineCore {
             commit_times: VecDeque::new(),
             seen: None,
             seen_next_ms: 0,
+            tag_next_ms: 0,
             usage: UsageState::Unknown,
             usage_next_ms: 0,
             usage_read_ms: 0,
@@ -995,6 +1062,7 @@ impl EngineCore {
                 last_error: None,
                 disk_full: BTreeMap::new(),
                 settled: BTreeSet::new(),
+                stuck: BTreeSet::new(),
                 tidied: BTreeSet::new(),
                 sums: std::cell::RefCell::new(None),
                 counts: CountStop::default(),
@@ -1101,6 +1169,12 @@ impl EngineCore {
     }
 
     fn note_net(&mut self, error: &SyncError) {
+        // A call that gave way to a waiting command says nothing about the connection: no
+        // silent server, and the next pass follows once the command ran.
+        if error.is_interrupted() {
+            self.more_work = true;
+            return;
+        }
         if let SyncError::Net(NetError::PinMismatch) = error {
             self.pin_mismatch = true;
         }
@@ -1176,6 +1250,7 @@ impl EngineCore {
         }
         self.after_recovery_join();
         self.after_newer_rings_opened();
+        self.upload_recovery_tag();
         self.poll_joining();
         let snapshot = self.snapshot();
         if self.last_snapshot.as_ref() != Some(&snapshot) {
@@ -1206,7 +1281,11 @@ impl EngineCore {
             return;
         }
         if let Err(e) = self.resume_recovery() {
-            self.recovery_retry_at = now.saturating_add(POLL_INTERVAL_MS);
+            // A call that gave way to a waiting command is tried again in the next pass, not in
+            // a minute.
+            if !e.is_interrupted() {
+                self.recovery_retry_at = now.saturating_add(POLL_INTERVAL_MS);
+            }
             self.note_net(&e);
         }
     }
@@ -2380,6 +2459,11 @@ impl EngineCore {
             warnings.push(Warning::NoRecoveryCode {
                 id: "noRecoveryCode".into(),
             });
+        } else if let Some(reason) = self.renew_key_reason() {
+            warnings.push(Warning::RenewKey {
+                id: "renewKey".into(),
+                reason,
+            });
         }
         if conflicts > 0 {
             warnings.push(Warning::Conflicts {
@@ -2497,6 +2581,7 @@ impl EngineCore {
         link: &str,
         device_name: &str,
     ) -> Result<ApiResult<RecoveryCodeView, BeginError>, SyncError> {
+        self.drop_unsent_choice();
         if self.account.is_some() {
             return Err(SyncError::Invalid(
                 "this device already belongs to an account",
@@ -2634,13 +2719,14 @@ impl EngineCore {
         }
         // The account exists on the server now, so nothing may fail before it is kept: without
         // the recovery device only the note of the sheet is missing (one reminder too many).
-        self.persisted.sheet_v4 = pending.code.device_id().ok().map(|recovery| SheetIssued {
+        self.persisted.sheet_v4 = pending.code.device_id().ok().map(|recovery| IssuedCode {
             account: *account.id(),
             recovery,
         });
         self.account = Some(account);
         self.persisted.server_url = Some(pending.url);
         self.persisted.pin = pending.pin;
+        self.hold_recovery_tag(&pending.code);
         // The setup goes on with its last step, the first folder (ux-concept 4.2 step 3).
         self.persisted.first_folder_pending = self.persisted.folders.is_empty();
         self.save()?;
@@ -2664,7 +2750,8 @@ impl EngineCore {
         )
     }
 
-    /// The group check of a renewed code (ux-concept 10.3).
+    /// The group check of a renewed code (ux-concept 10.3). The person may have saved the code
+    /// already, so a failure keeps it and the same group can be confirmed again.
     fn confirm_renewal(&mut self, typed: &str) -> Result<bool, SyncError> {
         let Some(renewal) = &self.renewal else {
             return Ok(false);
@@ -2676,11 +2763,30 @@ impl EngineCore {
             return Ok(false);
         };
         if renewal.added {
+            self.persisted.unconfirmed_code = None;
+            // A failed write costs one question too many after a restart, not the confirmation.
+            let _ = self.save();
             return Ok(true);
         }
+        if let Err(e) = self.take_renewed_code(&renewal) {
+            self.renewal = Some(renewal);
+            return Err(e);
+        }
+        Ok(true)
+    }
+
+    /// Makes the renewed code the account's only one. Repeating it after a failure carries on
+    /// where the last try stopped.
+    fn take_renewed_code(&mut self, renewal: &Renewal) -> Result<(), SyncError> {
         let (Some(account), Some(server)) = (self.account.as_mut(), self.server.as_mut()) else {
             return Err(SyncError::NotSetUp("no account"));
         };
+        // Shows whether an earlier try reached the log although its answer was lost.
+        account.refresh(
+            server.as_mut(),
+            &mut *self.ports.keychain,
+            &mut *self.ports.store,
+        )?;
         let recovery_identity = renewal
             .code
             .identity()
@@ -2697,38 +2803,197 @@ impl EngineCore {
             .collect();
         let now = u64::try_from(self.ports.clock.now_ms()).unwrap_or(0);
         // The new code first: should the removal fail after this, both codes work, never none.
-        account.add_recovery_device(
-            server.as_mut(),
-            &mut *self.ports.store,
-            LogDevice::of(&recovery_identity, account.id(), recovery_id, true),
-            now,
-            &mut *self.ports.entropy,
-        )?;
-        self.note_sheet_v4(recovery_id);
+        let added = account
+            .state()
+            .current_devices()
+            .any(|d| d.recovery && d.id == recovery_id);
+        if !added {
+            account.add_recovery_device(
+                server.as_mut(),
+                &mut *self.ports.store,
+                LogDevice::of(&recovery_identity, account.id(), recovery_id, true),
+                now,
+                &mut *self.ports.entropy,
+            )?;
+        }
+        self.persisted.unconfirmed_code = None;
+        self.persisted.outdated_code = None;
+        if renewal.outdated {
+            self.persisted.outdated_code = self.newest_code();
+        }
+        self.note_new_code(&renewal.code, recovery_id);
         if !old.is_empty() {
             self.remove_with_barriers(&old)?;
         }
-        Ok(true)
+        Ok(())
     }
 
-    /// Notes that the code of the recovery device `recovery` came with a version 4 sheet. The
-    /// code is in the log already, so a failed write is not the caller's error: it costs at most
-    /// one reminder of an old sheet too many.
-    fn note_sheet_v4(&mut self, recovery: DeviceId) {
+    /// Notes that `code`, whose recovery device is `recovery`, came with a version 4 sheet and
+    /// that the server needs its tag. The code is in the log already, so a failed write is not
+    /// the caller's error: it costs at most one reminder of an old sheet too many, and the tag
+    /// is written with the next save.
+    fn note_new_code(&mut self, code: &RecoveryCode, recovery: DeviceId) {
         let Some(account) = self.account.as_ref() else {
             return;
         };
-        self.persisted.sheet_v4 = Some(SheetIssued {
+        self.persisted.sheet_v4 = Some(IssuedCode {
             account: *account.id(),
             recovery,
         });
+        self.hold_recovery_tag(code);
         let _ = self.save();
+    }
+
+    /// Keeps the sheet tag of `code` until the server has it. A server this device pins gets
+    /// none: a recovery with the address and the code knows no pin, so it could never check the
+    /// tag, and without one the window asks for the sheet's link right away.
+    fn hold_recovery_tag(&mut self, code: &RecoveryCode) {
+        self.persisted.recovery_tag = self.recovery_tag(code);
+        self.tag_next_ms = 0;
+    }
+
+    /// The tag of [`Self::hold_recovery_tag`]. None where any part of it is missing: the code's
+    /// sheet works without it.
+    fn recovery_tag(&self, code: &RecoveryCode) -> Option<PendingTag> {
+        if self.persisted.pin.is_some() {
+            return None;
+        }
+        let account = self.account.as_ref()?;
+        let url = self.persisted.server_url.as_deref()?;
+        let url = hangar_drive_crypto::pairing::parse_server_url(url).ok()?;
+        let tag = code
+            .sheet_tag(
+                account.id(),
+                account.state().hash_at(1)?,
+                &account.server_id()?,
+                &url,
+                None,
+            )
+            .ok()?;
+        Some(PendingTag {
+            account: *account.id(),
+            put: RecoveryTagPut {
+                device: code.device_id().ok()?,
+                tag: RecoveryTag::from_bytes(tag),
+            },
+        })
+    }
+
+    /// Sends a waiting recovery tag when it is due. Only the loop does this, with one attempt
+    /// and never as an error: neither the setup nor the sync may wait for it or fail with it.
+    fn upload_recovery_tag(&mut self) {
+        let Some(waiting) = self.persisted.recovery_tag.clone() else {
+            return;
+        };
+        let now = self.now();
+        let busy = self.recovering.is_some() || self.recovery_pending || self.pending.is_some();
+        // A clock set back after an attempt must not postpone the next one by the jump.
+        let later =
+            now < self.tag_next_ms && self.tag_next_ms.saturating_sub(now) <= TAG_REFUSED_MS;
+        if later || busy || self.connection != Connection::Online {
+            return;
+        }
+        let (Some(account), Some(server)) = (self.account.as_ref(), self.server.as_mut()) else {
+            return;
+        };
+        if account.setup_pending() {
+            return;
+        }
+        // A code replaced meanwhile needs no tag any more.
+        let current = waiting.account == *account.id()
+            && account
+                .state()
+                .device(&waiting.put.device)
+                .is_some_and(|d| d.recovery && d.is_current());
+        let done = !current
+            || match server.put_recovery_tag(&waiting.put) {
+                Ok(true) => true,
+                Ok(false) => {
+                    self.tag_next_ms = now.saturating_add(TAG_REFUSED_MS);
+                    false
+                }
+                // No honest server answers this: it takes a tag only from the device that issued
+                // the code, which is this one, and a code has one tag (it is dropped here when
+                // the address changes). So it is no success, and it needs no hint of its own: the
+                // tag stays and the server is asked again as rarely as an older one.
+                Err(e) if e.code() == Some(ErrorCode::AlreadyExists) => {
+                    self.tag_next_ms = now.saturating_add(TAG_REFUSED_MS);
+                    false
+                }
+                // A waiting command goes first; the next pass sends the tag.
+                Err(NetError::Interrupted) => {
+                    self.more_work = true;
+                    false
+                }
+                Err(_) => {
+                    self.tag_next_ms = now.saturating_add(TAG_RETRY_MS);
+                    false
+                }
+            };
+        if done {
+            self.persisted.recovery_tag = None;
+            // Should this write fail, the same tag is sent once more after a restart, which the
+            // server takes as the same success.
+            let _ = self.save();
+        }
     }
 
     /// Whether the window reminds the person of the recovery sheet (`getRecoveryReminder`,
     /// [`crate::reminder`]), with the shell's time of the last "I still have it".
     pub fn recovery_reminder(&self, last_reminded_ms: Option<i64>) -> RecoveryReminder {
         crate::reminder::recovery_reminder(self.sheet_facts(), last_reminded_ms, self.now())
+    }
+
+    /// The newest current recovery code of the verified log.
+    fn newest_code(&self) -> Option<IssuedCode> {
+        let account = self.account.as_ref()?;
+        let recovery = account
+            .state()
+            .current_devices()
+            .filter(|d| d.recovery)
+            .max_by_key(|d| d.added_at)?
+            .id;
+        Some(IssuedCode {
+            account: *account.id(),
+            recovery,
+        })
+    }
+
+    /// Why the person should make a new code ([`Warning::RenewKey`]). The notes count only for
+    /// the log's newest code: a newer one, from any device, settles both. A code nobody saved
+    /// goes first, since nothing would recover the account.
+    fn renew_key_reason(&self) -> Option<RenewKeyReason> {
+        let newest = self.newest_code()?;
+        // Also while the window still asks for it: the engine cannot tell when a reload or an end
+        // of the window took that step off the screen.
+        if self.persisted.unconfirmed_code == Some(newest) {
+            Some(RenewKeyReason::NotSaved)
+        } else if self.persisted.outdated_code == Some(newest) {
+            Some(RenewKeyReason::ServerChanged)
+        } else {
+            None
+        }
+    }
+
+    /// Takes the server address and pin the device connects with from now on; the caller saves.
+    /// Another address or pin outdates the account's code, and a tag still waiting for the old
+    /// address is not sent any more; the same ones change nothing.
+    fn take_server(&mut self, url: &str, pin: Option<[u8; 32]>) {
+        // Compared as the tag binds them, so another spelling of one address is no change.
+        let parsed = |url: &str| hangar_drive_crypto::pairing::parse_server_url(url).ok();
+        let same_url =
+            self.persisted.server_url.as_deref().is_some_and(|old| {
+                old == url || (parsed(old).is_some() && parsed(old) == parsed(url))
+            });
+        if !same_url || self.persisted.pin != pin {
+            self.persisted.recovery_tag = None;
+            self.persisted.outdated_code = self.newest_code();
+            if let Some(renewal) = self.renewal.as_mut() {
+                renewal.outdated = true;
+            }
+        }
+        self.persisted.server_url = Some(url.to_owned());
+        self.persisted.pin = pin;
     }
 
     /// What the rule of [`crate::reminder`] reads: the newest recovery device of the verified
@@ -2799,6 +3064,7 @@ impl EngineCore {
             code,
             check_group,
             added: false,
+            outdated: false,
         });
         Ok(RecoveryCodeView {
             groups,
@@ -2851,17 +3117,9 @@ impl EngineCore {
         code: &str,
         device_name: &str,
     ) -> Result<ApiResult<(), RecoverError>, SyncError> {
-        if self.account.is_some() {
-            return Err(SyncError::Invalid(
-                "this device already belongs to an account",
-            ));
-        }
-        match name_error(device_name) {
-            Some(NameError::Blank) => return Ok(ApiResult::Err(RecoverError::Blank)),
-            Some(NameError::EdgeWhitespace) => {
-                return Ok(ApiResult::Err(RecoverError::EdgeWhitespace))
-            }
-            None => {}
+        self.drop_unsent_choice();
+        if let Some(refused) = self.recovery_refused(device_name)? {
+            return Ok(ApiResult::Err(refused));
         }
         let sheet = match crate::links::parse_recovery_link(sheet) {
             Ok(s) => s,
@@ -2870,17 +3128,135 @@ impl EngineCore {
             }
             Err(_) => return Ok(ApiResult::Err(RecoverError::Unknown)),
         };
-        let code = match RecoveryCode::parse(code) {
-            Ok(c) => c,
-            Err(hangar_drive_crypto::recovery::CodeError::Version(_)) => {
-                return Ok(ApiResult::Err(RecoverError::OtherApp))
-            }
-            Err(_) => return Ok(ApiResult::Err(RecoverError::Typo)),
+        let code = match typed_recovery_code(code) {
+            Ok(code) => code,
+            Err(e) => return Ok(ApiResult::Err(e)),
         };
-        // A sheet the code was not made for is refused before anything is sent anywhere: a link
-        // can come from anyone (security review "recovery link as phishing"). A version 4 sheet
-        // binds the server address, server ID and pin as well, so a link to a mirror or with a
-        // foreign pin is refused here too. Only the checked fields are read below.
+        self.recover_with_sheet(sheet, code, device_name)
+    }
+
+    /// Account recovery with the server address and the code alone (`recoverWithKey`, ADR 0001,
+    /// amendment 2026-12-15), for a person who lost every device and has no link of the sheet.
+    ///
+    /// The server names the account of the code's recovery device; neither the code nor a secret
+    /// of it is sent. Its answer is trusted only as far as the code proves it: the tag covers
+    /// the account, its genesis anchor, the server and the address **as typed here**. A version
+    /// 2 code goes no further without it; for a version 1 code, made before servers kept tags,
+    /// the recovery goes on and [`KeyRecovery::verified`] is false. From there on it is
+    /// [`Self::recover_account`].
+    pub fn recover_with_key(
+        &mut self,
+        server_address: &str,
+        code: &str,
+        device_name: &str,
+    ) -> Result<ApiResult<KeyRecovery, RecoverError>, SyncError> {
+        self.drop_unsent_choice();
+        if let Some(refused) = self.recovery_refused(device_name)? {
+            return Ok(ApiResult::Err(refused));
+        }
+        let url = match typed_server_address(server_address) {
+            Ok(url) => url,
+            Err(e) => return Ok(ApiResult::Err(e)),
+        };
+        let code = match typed_recovery_code(code) {
+            Ok(code) => code,
+            Err(e) => return Ok(ApiResult::Err(e)),
+        };
+        let device = RecoveryFindRequest {
+            device: code
+                .device_id()
+                .map_err(|_| SyncError::Invalid("recovery identity"))?,
+            key: code
+                .identity()
+                .map_err(|_| SyncError::Invalid("recovery identity"))?
+                .public_keys()
+                .sign,
+        };
+        let config = ServerConfig::new(url.as_str(), None)?;
+        let found = match (self.ports.server)(&config, None)
+            .and_then(|mut server| server.find_recovery(&device))
+        {
+            Ok(RecoveryLookup::Found(found)) => found,
+            Ok(RecoveryLookup::Unknown) => return Ok(ApiResult::Err(RecoverError::Unknown)),
+            Ok(RecoveryLookup::Unsupported) => {
+                return Ok(ApiResult::Err(RecoverError::ServerTooOld))
+            }
+            // Only the sheet carries the pin such a server is trusted with.
+            Err(NetError::Tls(_) | NetError::PinMismatch) => {
+                return Ok(ApiResult::Err(RecoverError::NeedsFile))
+            }
+            // Nothing here says anything about the code: no server, a busy one, or a page that
+            // is no Hangar Drive server.
+            Err(_) => return Ok(ApiResult::Err(RecoverError::Unreachable)),
+        };
+        // The sheet the code makes itself for what the server says; the server's tag fits when it
+        // is this sheet's.
+        let sheet = crate::links::VersionedSheet::new(
+            url,
+            found.server,
+            found.account,
+            found.genesis,
+            None,
+            &code,
+        )
+        .map_err(|_| SyncError::Invalid("recovery anchor tag"))?;
+        let verified = found
+            .tag
+            .is_some_and(|tag| *tag.as_bytes() == sheet.sheet().anchor_tag);
+        // A version 1 code was never promised a tag: one that does not fit says no more than a
+        // missing one, and whoever stored it must not take the code out of use.
+        if !verified && code.version().needs_tag() {
+            return Ok(ApiResult::Err(match found.tag {
+                Some(_) => RecoverError::WrongSheet,
+                None => RecoverError::NeedsFile,
+            }));
+        }
+        Ok(match self.recover_with_sheet(sheet, code, device_name)? {
+            ApiResult::Ok(()) => ApiResult::Ok(KeyRecovery { verified }),
+            ApiResult::Err(e) => ApiResult::Err(e),
+        })
+    }
+
+    /// Drops a recovery whose devices the person has not chosen yet, at the start of every other
+    /// way into an account: stepping back in the window leaves it here, and it must not be
+    /// finished at an address the person declined (security review M1). Nothing of it was sent.
+    /// One that was sent has no choice any more and stays.
+    fn drop_unsent_choice(&mut self) {
+        if self
+            .recovering
+            .as_ref()
+            .is_some_and(|r| r.before_join.is_some())
+        {
+            self.recovering = None;
+        }
+    }
+
+    /// What refuses a recovery before anything else is read: this device has an account
+    /// already, or the new device's name does not fit.
+    fn recovery_refused(&self, device_name: &str) -> Result<Option<RecoverError>, SyncError> {
+        if self.account.is_some() {
+            return Err(SyncError::Invalid(
+                "this device already belongs to an account",
+            ));
+        }
+        Ok(name_error(device_name).map(|e| match e {
+            NameError::Blank => RecoverError::Blank,
+            NameError::EdgeWhitespace => RecoverError::EdgeWhitespace,
+        }))
+    }
+
+    /// The recovery both ways share: `sheet` from its link or from the server's answer.
+    fn recover_with_sheet(
+        &mut self,
+        sheet: crate::links::VersionedSheet,
+        code: RecoveryCode,
+        device_name: &str,
+    ) -> Result<ApiResult<(), RecoverError>, SyncError> {
+        // A sheet the code was not made for is refused before this device signs in anywhere: a
+        // link can come from anyone (security review "recovery link as phishing"), and so can a
+        // server's answer. A version 4 sheet binds the server address, server ID and pin as
+        // well, so a link to a mirror or with a foreign pin is refused here too. Only the
+        // checked fields are read below.
         let Ok(sheet_version) = sheet.verify(&code) else {
             return Ok(ApiResult::Err(RecoverError::WrongSheet));
         };
@@ -2894,10 +3270,17 @@ impl EngineCore {
                     "a recovery of another account is not finished",
                 ));
             }
+            // Another first entry is another account under the same ID; nothing is finished or
+            // given up for it (security review N2).
+            if marker.genesis != fields.genesis {
+                return Ok(ApiResult::Err(RecoverError::WrongSheet));
+            }
             match self.resume_recovery() {
                 Ok(_) => {
                     self.recovering = Some(Recovering {
-                        url,
+                        // The server the append went to, not the one typed now: the new code's
+                        // sheet names it.
+                        url: marker.server_url.clone(),
                         sheet_version,
                         before_join: None,
                     });
@@ -3384,6 +3767,20 @@ impl EngineCore {
         } else if self.recovery_pending {
             self.resume_recovery()?;
         }
+        // An earlier attempt may have put a code into the log whose answer was lost. Read first,
+        // it is among the devices removed below; unread, the note of this attempt's code would
+        // replace its note while it stays the account's code.
+        if self.persisted.unconfirmed_code.is_some() {
+            let (Some(account), Some(server)) = (self.account.as_mut(), self.server.as_mut())
+            else {
+                return Err(SyncError::NotSetUp("no account"));
+            };
+            account.refresh(
+                server.as_mut(),
+                &mut *self.ports.keychain,
+                &mut *self.ports.store,
+            )?;
+        }
         let account = self
             .account
             .as_ref()
@@ -3408,15 +3805,21 @@ impl EngineCore {
         }
         self.write_own_name_if_missing()?;
         let code = RecoveryCode::generate(&mut DynEntropy(&mut *self.ports.entropy))?;
-        let (Some(account), Some(server)) = (self.account.as_mut(), self.server.as_mut()) else {
-            return Err(SyncError::NotSetUp("no account"));
-        };
         let recovery_identity = code
             .identity()
             .map_err(|_| SyncError::Invalid("recovery identity"))?;
         let recovery_id = code
             .device_id()
             .map_err(|_| SyncError::Invalid("recovery identity"))?;
+        // Noted before the append: the code is valid from then on, and only this memory has it.
+        self.persisted.unconfirmed_code = self.account.as_ref().map(|account| IssuedCode {
+            account: *account.id(),
+            recovery: recovery_id,
+        });
+        self.save()?;
+        let (Some(account), Some(server)) = (self.account.as_mut(), self.server.as_mut()) else {
+            return Err(SyncError::NotSetUp("no account"));
+        };
         let now = u64::try_from(self.ports.clock.now_ms()).unwrap_or(0);
         account.add_recovery_device(
             server.as_mut(),
@@ -3426,7 +3829,7 @@ impl EngineCore {
             &mut *self.ports.entropy,
         )?;
         // The new code always comes with a version 4 sheet.
-        self.note_sheet_v4(recovery_id);
+        self.note_new_code(&code, recovery_id);
         let account = self
             .account
             .as_ref()
@@ -3440,6 +3843,7 @@ impl EngineCore {
             code,
             check_group,
             added: true,
+            outdated: false,
         });
         Ok(RecoveryCodeView {
             groups,
@@ -3689,6 +4093,7 @@ impl EngineCore {
         link: &str,
         device_name: &str,
     ) -> Result<ApiResult<NumberRows, PairError>, SyncError> {
+        self.drop_unsent_choice();
         // Only a device without an account pairs (security review H1). A set-up device that
         // joined another account would overwrite its own identity in the keychain, and the
         // clean-up of a failed join would delete its epoch secrets; a window that called this
@@ -3812,6 +4217,7 @@ impl EngineCore {
         self.server_candidate = None;
         self.seen = None;
         self.seen_next_ms = 0;
+        self.tag_next_ms = 0;
         self.usage = UsageState::Unknown;
         self.usage_next_ms = 0;
         self.usage_read_ms = 0;
@@ -4795,8 +5201,12 @@ impl EngineCore {
             ));
         }
         self.server_candidate = None;
-        let pin = candidate;
-        self.persisted.pin = Some(pin);
+        let url = self
+            .persisted
+            .server_url
+            .clone()
+            .ok_or(SyncError::NotSetUp("no server"))?;
+        self.take_server(&url, Some(candidate));
         self.save()?;
         self.connect()?;
         self.pin_mismatch = false;
@@ -4840,8 +5250,7 @@ impl EngineCore {
             }
             Err(_) => return Ok(ApiResult::Err(FixServerError::OtherAccount)),
         };
-        self.persisted.server_url = Some(address.url.to_string());
-        self.persisted.pin = address.spki_pin;
+        self.take_server(address.url.as_str(), address.spki_pin);
         self.save()?;
         self.connect()?;
         self.pin_mismatch = false;
@@ -5166,6 +5575,8 @@ impl EngineCore {
             let mut removed: Vec<ItemId> = Vec::new();
             let mut unlinked = false;
             let mut touched = false;
+            let mut groups = groups;
+            groups.sort_by_key(|(original, _)| f.stuck.contains(original));
             for (original, copies) in groups {
                 let count = copies.len() as u64;
                 if self.ports.clock.now_ms() > until {
@@ -5190,6 +5601,11 @@ impl EngineCore {
                 touched = true;
                 let gone = settle_versions(f, &versions, &*self.ports.clock);
                 let done = gone.len() as u64;
+                if gone.is_empty() {
+                    f.stuck.insert(original);
+                } else {
+                    f.stuck.remove(&original);
+                }
                 may_remove -= done;
                 total.settled += done;
                 total.left += count - done;
@@ -7178,10 +7594,16 @@ fn conflict_groups_in(
     rule: &crate::exclusions::Excluded,
 ) -> Vec<(ItemId, Vec<ItemId>)> {
     let ignored = crate::ignored::ignored_items(tree, rule);
+    // What is over a limit of the folder's profile is never synced, so no answer could settle it.
+    let too_large = crate::folder::too_large_items(tree, rule);
     let mut groups: BTreeMap<ItemId, Vec<ItemId>> = BTreeMap::new();
     for (id, node) in tree.iter() {
         if let Some(original) = node.conflict_of {
-            if tree.contains(&original) && !ignored.contains(&original) && !ignored.contains(id) {
+            if tree.contains(&original)
+                && ![&original, id]
+                    .iter()
+                    .any(|i| ignored.contains(i) || too_large.contains(i))
+            {
                 groups.entry(original).or_default().push(*id);
             }
         }
@@ -7286,8 +7708,10 @@ type Job = Box<dyn FnOnce(&mut EngineCore) + Send>;
 
 /// What the engine thread receives.
 enum Msg {
-    /// A command.
+    /// A command: a pass follows it.
     Job(Job),
+    /// A read-only question ([`EngineHandle::query`]): answered between passes, none follows.
+    Query(Job),
     /// A watcher saw a change: a pass after [`WAKE_DEBOUNCE_MS`].
     Wake,
     /// The last handle is gone: the thread ends.
@@ -7331,13 +7755,31 @@ impl EngineHandle {
         &self,
         command: impl FnOnce(&mut EngineCore) -> T + Send + 'static,
     ) -> Result<T, SyncError> {
+        self.send(command, Msg::Job)
+    }
+
+    /// Runs a read-only `question` on the engine thread and returns its answer. Unlike
+    /// [`Self::call`] no pass follows it, so a caller that asks often (another app's status
+    /// requests, a menu) does not make the engine ask the server once per question.
+    pub fn query<T: Send + 'static>(
+        &self,
+        question: impl FnOnce(&EngineCore) -> T + Send + 'static,
+    ) -> Result<T, SyncError> {
+        self.send(|core| question(core), Msg::Query)
+    }
+
+    fn send<T: Send + 'static>(
+        &self,
+        command: impl FnOnce(&mut EngineCore) -> T + Send + 'static,
+        wrap: fn(Job) -> Msg,
+    ) -> Result<T, SyncError> {
         let (tx, rx) = channel();
         // Raised until the command starts, so a pass with a budget stops at its next clean
         // point instead of at the end of its budget; a command that is not sent drops it.
         let waiting = self.inner.interrupt.raise();
         self.inner
             .jobs
-            .send(Msg::Job(Box::new(move |core| {
+            .send(wrap(Box::new(move |core| {
                 drop(waiting);
                 let _ = tx.send(command(core));
             })))
@@ -7390,16 +7832,21 @@ impl Engine {
                 // When a pass is due for a watcher event, counted from the first event of a
                 // burst, so a long burst cannot hold the pass back.
                 let mut wake_at: Option<Instant> = None;
+                // When the next regular pass is due, fixed at the end of the last one: questions
+                // run no pass, so they must not put it off either.
+                let mut due_at: Option<Instant> = None;
                 loop {
                     // With work left from the last pass the loop does not pause: it takes the
                     // commands that came in meanwhile and goes on.
                     let wait = if core.has_more_work() {
                         Duration::ZERO
                     } else {
-                        let due = core.next_due_in().map_or(tick, |d| d.min(tick));
-                        wake_at.map_or(due, |at| {
-                            at.saturating_duration_since(Instant::now()).min(due)
-                        })
+                        let due = *due_at.get_or_insert_with(|| {
+                            Instant::now() + core.next_due_in().map_or(tick, |d| d.min(tick))
+                        });
+                        wake_at
+                            .map_or(due, |at| at.min(due))
+                            .saturating_duration_since(Instant::now())
                     };
                     let (first, mut pass) = match job_rx.recv_timeout(wait) {
                         Ok(msg) => (Some(msg), false),
@@ -7417,6 +7864,7 @@ impl Engine {
                                 job(&mut core);
                                 ran = true;
                             }
+                            Msg::Query(job) => job(&mut core),
                             Msg::Wake => {
                                 wake_at.get_or_insert_with(|| Instant::now() + debounce);
                             }
@@ -7435,7 +7883,10 @@ impl Engine {
                     // A command runs a pass at once; a wake waits for its debounce.
                     let continuing = core.has_more_work();
                     let wake_due = wake_at.is_some_and(|at| Instant::now() >= at);
-                    pass |= ran || continuing || wake_due;
+                    pass |= ran
+                        || continuing
+                        || wake_due
+                        || due_at.is_some_and(|at| Instant::now() >= at);
                     if !pass {
                         continue;
                     }
@@ -7443,6 +7894,7 @@ impl Engine {
                         core.note_continuation();
                     }
                     wake_at = None;
+                    due_at = None;
                     for event in core.tick() {
                         if event_tx.send(event).is_err() {
                             return;
@@ -7568,6 +8020,41 @@ mod tests {
 
     // Security review of the `.git` exclusion, N1: a conflict link that names a `.git` hook (or
     // a copy below `.git`) never makes a group, so "keep this version" is never offered for it.
+    // A pair with a note over the profile's limit is no question: that note is never synced,
+    // so "keep the newest" could never end it and the banner would stay for good.
+    #[test]
+    fn a_pair_with_a_note_over_the_limit_makes_no_group() {
+        use crate::tree::Node;
+        use hangar_drive_protocol::profile::{FolderProfile, GENERAL_SCOPE, MAX_NOTE_BYTES};
+        let id = |n: u8| ItemId::from_bytes([n; 16]);
+        let version = |n: u8, size: u64| FileVersion {
+            size,
+            mtime_ms: 1000,
+            executable: false,
+            content: crate::tree::ContentKey([n; 32]),
+        };
+        let mut tree = Tree::new();
+        tree.insert(id(1), Node::dir(ROOT, GENERAL_SCOPE));
+        tree.insert(id(2), Node::file(id(1), "a.md", version(2, 10)));
+        tree.insert(
+            id(3),
+            Node {
+                conflict_of: Some(id(2)),
+                ..Node::file(id(1), "a (copy).md", version(3, MAX_NOTE_BYTES + 1))
+            },
+        );
+        tree.insert(id(4), Node::file(id(1), "b.md", version(4, 10)));
+        tree.insert(
+            id(5),
+            Node {
+                conflict_of: Some(id(4)),
+                ..Node::file(id(1), "b (copy).md", version(5, 10))
+            },
+        );
+        let rule = crate::exclusions::Excluded::none().with_profile(FolderProfile::HangarNote1);
+        assert_eq!(conflict_groups_in(&tree, &rule), vec![(id(4), vec![id(5)])]);
+    }
+
     #[test]
     fn a_conflict_link_into_git_makes_no_group() {
         use crate::tree::Node;

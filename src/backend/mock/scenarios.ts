@@ -177,6 +177,8 @@ export const SCENARIOS = [
   { id: "updateOff", label: "Update required, updates off" },
   { id: "refused", label: "Server refuses this device" },
   { id: "noRecoveryCode", label: "No valid recovery code" },
+  { id: "renewKeyNotSaved", label: "New key not saved yet" },
+  { id: "renewKeyServerChanged", label: "New key needed, the server changed" },
   { id: "recoveryOldSheet", label: "Recovery sheet from before version 4" },
   { id: "recoveryPeriodic", label: "Recovery sheet reminder (six months)" },
   { id: "recoveryPending", label: "Recovery being finished (setup)" },
@@ -970,6 +972,12 @@ export function scenarioState(id: ScenarioId, now: Millis): MockState {
     case "noRecoveryCode":
       // The app ended between a recovery's join and its new code (security review "recovery" L1).
       state.warnings = [{ kind: "noRecoveryCode", id: "noRecoveryCode" }];
+      break;
+    case "renewKeyNotSaved":
+      state.warnings = [{ kind: "renewKey", id: "renewKey", reason: "notSaved" }];
+      break;
+    case "renewKeyServerChanged":
+      state.warnings = [{ kind: "renewKey", id: "renewKey", reason: "serverChanged" }];
       break;
     case "foldersUnreadable":
       // After this device's recovery two folder keys could not be read yet (follow-up review

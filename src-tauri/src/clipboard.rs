@@ -119,19 +119,23 @@ pub fn clear_now<C: Clipboard>(clipboard: &C, held: &Mutex<Option<Zeroizing<Stri
 }
 
 /// The clipboard text the window may see: a `hangar-drive://join#`, `pair#` or `recover#` link,
-/// an `http(s)://<host>/join#` invite, or a recovery or pairing code in its exact printed form;
-/// `""` for anything else, so the window never reads unrelated clipboard contents (security
-/// review L2, N10).
+/// an `http(s)://<host>[/<base>]/join#` invite, or a recovery or pairing code in its exact printed
+/// form. A complete invite inside other text, such as a copied mail, is cut out of it. `""` for
+/// anything else, so the window never reads unrelated clipboard contents (security review L2,
+/// N10).
 pub fn readable(text: &str) -> String {
     let trimmed = text.trim();
     if trimmed.is_empty() || trimmed.chars().count() > MAX_READ_CHARS {
         return String::new();
     }
     if looks_like_link(trimmed) || looks_like_code(trimmed) {
-        trimmed.to_owned()
-    } else {
-        String::new()
+        return trimmed.to_owned();
     }
+    trimmed
+        .split_whitespace()
+        .map(|word| word.trim_matches(|c: char| "<>()[]{}\"'“”„‘’«».,;:!?".contains(c)))
+        .find(|word| is_complete_invite(word))
+        .map_or_else(String::new, str::to_owned)
 }
 
 /// The app's own link prefixes.
@@ -149,12 +153,59 @@ fn fragment_ok(fragment: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
 }
 
+/// The server part of an invite: a host, maybe a port, and the path a proxy puts before `/join`.
+/// No user name and no query.
+fn server_ok(server: &str) -> bool {
+    let (authority, path) = server.split_once('/').unwrap_or((server, ""));
+    !authority.is_empty()
+        && authority
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b':' | b'[' | b']'))
+        && path.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~' | b'%' | b'/')
+        })
+}
+
+/// A server address as the `/join` page puts it behind the `@` of `hangar-drive://join#`.
+fn address_ok(address: &str) -> bool {
+    let lower = address.to_ascii_lowercase();
+    lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"))
+        .is_some_and(server_ok)
+}
+
+/// An invite with every part the server prints: the token (22 characters), the server ID (32 hex
+/// digits) and maybe the pin (43 characters). Strict, because it is looked for inside other text.
+fn is_complete_invite(word: &str) -> bool {
+    let Some((_, rest)) = word.split_once('#') else {
+        return false;
+    };
+    let fragment = rest.split('@').next().unwrap_or_default();
+    let parts: Vec<&str> = fragment.split('.').collect();
+    let complete = match parts.as_slice() {
+        [token, server] => token.len() == 22 && is_server_id(server),
+        [token, server, pin] => token.len() == 22 && is_server_id(server) && pin.len() == 43,
+        _ => false,
+    };
+    complete && looks_like_link(word)
+}
+
+fn is_server_id(text: &str) -> bool {
+    text.len() == 32 && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 fn looks_like_link(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
+    if lower.starts_with(APP_LINKS[0]) {
+        if let Some((invite, address)) = text[APP_LINKS[0].len()..].split_once('@') {
+            return fragment_ok(invite) && address_ok(address);
+        }
+    }
     if let Some(prefix) = APP_LINKS.iter().find(|p| lower.starts_with(*p)) {
         return fragment_ok(&text[prefix.len()..]);
     }
-    // An invite as the server prints it: `https://host/join#...`, the path exactly `/join`
+    // An invite as the server prints it: `https://host[/base]/join#...`
     // (http only for localhost, which the engine's parser decides).
     let Some(rest) = lower
         .strip_prefix("https://")
@@ -162,15 +213,11 @@ fn looks_like_link(text: &str) -> bool {
     else {
         return false;
     };
-    let Some((authority, fragment)) = rest.split_once("/join#") else {
+    let Some((server, fragment)) = rest.split_once("/join#") else {
         return false;
     };
-    let authority_ok = !authority.is_empty()
-        && authority
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b':' | b'[' | b']'));
     // The fragment from the original text, its case kept.
-    authority_ok && fragment_ok(&text[text.len() - fragment.len()..])
+    server_ok(server) && fragment_ok(&text[text.len() - fragment.len()..])
 }
 
 /// Crockford's base32 alphabet, as the codes are printed (no I, L, O or U).
@@ -375,6 +422,9 @@ mod tests {
             "hangar-drive://join#AQ_d-x",
             "https://drive.example/join#abc.def",
             "http://localhost:8080/join#CQkJ",
+            "https://example.org/drive/join#abc.def",
+            "hangar-drive://join#AQ_d@https://drive.example/",
+            "hangar-drive://join#AQ_d@https://example.org/drive/",
             "D7KQ-M2XP-9H4T-RW8C-ZB3N-F6JA-Q1VE-K5SY",
             "d7kq m2xp 9h4t rw8c zb3n f6ja q1ve k5sy",
             "07GE-3RQ3-WKJY-DSZ8-X7NE-QV7D-XVQJ-SKJC",
@@ -397,6 +447,27 @@ mod tests {
         }
     }
 
+    /// Whoever copies a whole mail gets the invite in it and nothing else of the mail.
+    #[test]
+    fn a_complete_invite_is_cut_out_of_other_text() {
+        let id = "5e".repeat(16);
+        let token = "CQkJCQkJCQkJCQkJCQkJCQ";
+        let invite = format!("https://drive.example/join#{token}.{id}");
+        let pinned = format!("{invite}.{}", "A".repeat(43));
+        let deep = format!("hangar-drive://join#{token}.{id}@https://drive.example/");
+        for link in [&invite, &pinned, &deep] {
+            for mail in [
+                format!("Hi Sam,\nhere is your link: {link}\nBye"),
+                format!("<{link}>."),
+                format!("Link: \u{201e}{link}\u{201c}, private PIN 1234"),
+            ] {
+                assert_eq!(&readable(&mail), link, "{mail:?}");
+            }
+        }
+        let user = format!("my password is secret https://user@drive.example/join#{token}.{id}");
+        assert_eq!(readable(&user), "");
+    }
+
     // Security review N10: only the exact code format and the link prefixes pass; text that
     // merely contains a link part or looks a bit like a code stays on the clipboard.
     #[test]
@@ -417,6 +488,9 @@ mod tests {
             "see https://drive.example/join#abc",
             "https://evil.example/x?/join#abc",
             "https://user@drive.example/join#abc",
+            "hangar-drive://join#AQ_d@https://user@drive.example/",
+            "hangar-drive://join#AQ_d@file:///etc",
+            "hangar-drive://pair#AQ_d@https://drive.example/",
             "https://drive.example/join#abc def",
             "https://drive.example/join#",
             "https://drive.example/join#abc!x",

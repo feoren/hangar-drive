@@ -397,6 +397,9 @@ fn recovery_with_the_sheet_replaces_every_lost_device() {
     assert_eq!(renewed.groups.len(), 8);
     assert_ne!(renewed.groups, code.groups);
     assert_eq!(renewed.sheet.account_id, sheet.account_id);
+    // The person keeps the new code; until then the window asks for it (`Warning::RenewKey`).
+    let group = renewed.groups[renewed.check_group as usize - 1].clone();
+    assert!(c.confirm_recovery_group(&group).unwrap());
     // Only the new device is left; the old code is used up.
     let devices = c.list_devices().unwrap().devices;
     assert_eq!(devices.len(), 1);
