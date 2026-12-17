@@ -163,14 +163,14 @@ const SCENES = [
   },
   {
     // The account's devices: this one, another one and one not seen for months, with the
-    // recovery code below them.
+    // key below them.
     name: "devices",
     file: "hangar-drive-devices",
     maxBytes: 300 * KB,
     steps: [
       {
         run: key("D", { ctrl: true, shift: true }),
-        ready: shows("[role=dialog]", "Recovery code"),
+        ready: shows("[role=dialog]", "Your key"),
       },
       { run: BLUR, ready: "true" },
     ],
