@@ -32,58 +32,17 @@ pub fn invite_link(
     link
 }
 
-/// The page under `/join`: plain English, no inline script or style, no third-party resource.
-pub const JOIN_HTML: &str = r#"<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="referrer" content="no-referrer">
-<title>Join Hangar Drive</title>
-<link rel="stylesheet" href="join.css">
-<script src="join.js" defer></script>
-</head>
-<body>
-<main>
-<h1>Open this invite in Hangar Drive</h1>
-<p>This is an invite to a Hangar Drive server. Your files are synced by the Hangar Drive app on your computer, not in the browser.</p>
-<p><a id="open" class="button" href="hangar-drive://join" hidden>Open in Hangar Drive</a></p>
-<p id="missing" hidden>This link has no invite in it. Ask the operator of your server for the full link.</p>
-<p>If the button does nothing, install Hangar Drive, choose "Start with an invite link" and paste the whole link from your browser's address bar.</p>
-<noscript><p>Without JavaScript, copy the whole link from the address bar and paste it into Hangar Drive.</p></noscript>
-</main>
-</body>
-</html>
-"#;
+/// The page under `/join`: no inline script or style, no third-party resource. English; the
+/// script words it in the browser's language.
+pub const JOIN_HTML: &str = include_str!("join/join.html");
 
-/// The page's script: builds the deep link from the fragment in the browser. It only reads
-/// `location`, checks the fragment's characters and length, and sets `href` and `hidden`;
-/// nothing is written as markup.
-pub const JOIN_JS: &str = r#""use strict";
-document.addEventListener("DOMContentLoaded", function () {
-  var fragment = location.hash.slice(1);
-  var open = document.getElementById("open");
-  var missing = document.getElementById("missing");
-  // <token>[.<server ID>[.<pin>]]: base64url, hex and dots only, a few hundred characters.
-  var valid = /^[A-Za-z0-9_-]{22}(\.[0-9a-f]{32}(\.[A-Za-z0-9_-]{43})?)?$/.test(fragment);
-  if (!valid || !open || !missing) {
-    if (missing) missing.hidden = false;
-    return;
-  }
-  var path = location.pathname.replace(/\/join\/?$/, "/");
-  var base = location.origin + path;
-  open.href = "hangar-drive://join#" + fragment + "@" + base;
-  open.hidden = false;
-});
-"#;
+/// The page's script: the texts per language, and the deep link built from the fragment in the
+/// browser. It only reads `location`, checks the fragment's characters and length, and sets
+/// text, `href` and `hidden`; nothing is written as markup.
+pub const JOIN_JS: &str = include_str!("join/join.js");
 
 /// The page's style sheet.
-pub const JOIN_CSS: &str =
-    "body{font-family:system-ui,sans-serif;max-width:36rem;margin:3rem auto;\
-padding:0 1rem;line-height:1.5;color:#1f2328;background:#fff}\
-@media (prefers-color-scheme:dark){body{color:#d6dde6;background:#0e1116}}\
-.button{display:inline-block;padding:.6rem 1.2rem;border-radius:.4rem;background:#2f6feb;\
-color:#fff;text-decoration:none;font-weight:600}\n";
+pub const JOIN_CSS: &str = include_str!("join/join.css");
 
 /// The CSP of the three `/join` replies: the page's own script and style, nothing else.
 pub const JOIN_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; \
@@ -126,6 +85,24 @@ mod tests {
         assert!(!JOIN_HTML.contains("<script>") && !JOIN_HTML.contains("<style"));
         assert!(!JOIN_HTML.contains(" style=") && !JOIN_HTML.contains("onclick"));
         assert!(!JOIN_JS.contains("innerHTML") && !JOIN_JS.contains("document.write"));
-        assert!(!JOIN_HTML.contains("http://") && !JOIN_HTML.contains("https://"));
+        // The download is a link the person follows, never something the page loads.
+        assert!(!JOIN_HTML.contains("http://") && !JOIN_HTML.contains("src=\"https://"));
+        assert_eq!(JOIN_HTML.matches("https://").count(), 1);
+    }
+
+    #[test]
+    fn the_page_is_worded_in_every_language_of_the_app() {
+        for language in [
+            "de", "el", "es", "fr", "it", "ja", "pl", "pt", "ru", "tr", "zh",
+        ] {
+            assert!(
+                JOIN_JS.contains(&format!("\n  {language}: {{")),
+                "{language}"
+            );
+        }
+        for id in JOIN_HTML.split("data-text=\"").skip(1) {
+            let id = id.split('"').next().unwrap_or_default();
+            assert_eq!(JOIN_JS.matches(&format!("\n    {id}:")).count(), 11, "{id}");
+        }
     }
 }

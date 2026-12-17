@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Your invite to Hangar Drive</title>
+    <link rel="stylesheet" href="join.css" />
+    <script src="join.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <h1 data-text="title">Your invite to Hangar Drive</h1>
+      <p id="missing" hidden data-text="missing">
+        The invite is missing from this link. Copy the whole link again.
+      </p>
+      <div id="steps" hidden>
+        <p data-text="body">Hangar Drive is an app for your computer. Two steps and you are in.</p>
+        <ol>
+          <li>
+            <span data-text="install">Download and install Hangar Drive</span>
+            <a
+              class="button quiet"
+              href="https://github.com/feoren/hangar-drive/releases/latest"
+              target="_blank"
+              rel="noopener noreferrer"
+              data-text="download"
+              >Download</a
+            >
+          </li>
+          <li>
+            <span data-text="use">Open the invite in the app</span>
+            <a id="open" class="button" href="hangar-drive://join" data-text="open"
+              >Open in Hangar Drive</a
+            >
+          </li>
+        </ol>
+        <p class="note" data-text="fallback">
+          Nothing opens? Copy the link, start Hangar Drive and paste it there.
+        </p>
+        <button id="copy" class="button quiet" type="button" hidden data-text="copy">
+          Copy link
+        </button>
+      </div>
+      <noscript>
+        <p>Copy the whole link from the address bar and paste it into Hangar Drive.</p>
+      </noscript>
+    </main>
+  </body>
+</html>
