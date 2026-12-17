@@ -285,7 +285,10 @@ pub async fn build(config: &Config, deps: Deps) -> Result<Server, StartError> {
     let lock = DataDirLock::acquire(&config.data_dir)?;
     // Only the serving process clears it, under the lock: an admin command beside it must not
     // remove the temporary files of the server's open database.
-    clear_dir(&config.sqlite_tmp_dir()).map_err(|e| data_dir_error(&config.data_dir, e))?;
+    // The same holds for the staging area with its uploads in flight.
+    for dir in [config.sqlite_tmp_dir(), config.data_dir.join("staging")] {
+        clear_dir(&dir).map_err(|e| data_dir_error(&config.data_dir, e))?;
+    }
     let (app, shutdown) = open_app(config, deps).await?;
     if app.disk.available().is_none() {
         tracing::warn!(

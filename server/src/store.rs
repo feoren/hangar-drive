@@ -66,16 +66,11 @@ pub struct FsStore {
 
 impl FsStore {
     /// A store under `root`, staging under `staging` (same file system, so the rename is
-    /// atomic). Removes staging files a crash left behind.
+    /// atomic). Leaves the staging area as it is: admin commands open the store beside a running
+    /// server, whose uploads are in there.
     pub fn open(root: PathBuf, staging: PathBuf) -> io::Result<Self> {
         fs::create_dir_all(&root)?;
         fs::create_dir_all(&staging)?;
-        for entry in fs::read_dir(&staging)? {
-            let entry = entry?;
-            if entry.file_type()?.is_file() {
-                let _ = fs::remove_file(entry.path());
-            }
-        }
         Ok(Self {
             root,
             staging,
@@ -200,29 +195,30 @@ impl ObjectStore for FsStore {
             let Ok(account_id) = AccountId::from_hex(&account.file_name().to_string_lossy()) else {
                 continue;
             };
-            for folder in fs::read_dir(account.path())? {
-                let folder = folder?;
+            for folder in read_dir_if_there(&account.path())? {
                 let Ok(folder_id) = FolderId::from_hex(&folder.file_name().to_string_lossy())
                 else {
                     continue;
                 };
-                for a in fs::read_dir(folder.path())? {
-                    let a = a?;
+                for a in read_dir_if_there(&folder.path())? {
                     if !a.file_type()?.is_dir() {
                         continue;
                     }
-                    for b in fs::read_dir(a.path())? {
-                        let b = b?;
+                    for b in read_dir_if_there(&a.path())? {
                         if !b.file_type()?.is_dir() {
                             continue;
                         }
-                        for object in fs::read_dir(b.path())? {
-                            let object = object?;
+                        for object in read_dir_if_there(&b.path())? {
                             let Ok(id) = ObjectId::from_hex(&object.file_name().to_string_lossy())
                             else {
                                 continue;
                             };
-                            let modified = object.metadata()?.modified()?;
+                            // Deleted since the directory was read: nothing to visit.
+                            let modified = match object.metadata() {
+                                Ok(meta) => meta.modified()?,
+                                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                                Err(e) => return Err(e),
+                            };
                             visit(
                                 ObjectKey {
                                     account: account_id,
@@ -237,6 +233,16 @@ impl ObjectStore for FsStore {
             }
         }
         Ok(())
+    }
+}
+
+/// The entries of `dir`, none when it was deleted meanwhile: the walk runs beside uploads and
+/// deletions, and one that stopped at the first missing directory would leave orphans for a day.
+fn read_dir_if_there(dir: &Path) -> io::Result<Vec<fs::DirEntry>> {
+    match fs::read_dir(dir) {
+        Ok(entries) => entries.collect(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e),
     }
 }
 
@@ -330,14 +336,5 @@ mod tests {
         store.delete_folder(&account, &folder).unwrap();
         assert_eq!(install([0xab; 32]), 4);
         let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn leftover_staging_files_are_removed_at_open() {
-        let root = temp_root("staging");
-        fs::create_dir_all(root.join("staging")).unwrap();
-        fs::write(root.join("staging/old.part"), b"x").unwrap();
-        FsStore::open(root.join("objects"), root.join("staging")).unwrap();
-        assert!(!root.join("staging/old.part").exists());
     }
 }
