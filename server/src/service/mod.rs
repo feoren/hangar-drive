@@ -9,6 +9,7 @@ pub mod devicelog;
 pub mod devices;
 pub mod feed;
 pub mod folders;
+pub mod invites;
 pub mod notices;
 pub mod objects;
 pub mod pairing;

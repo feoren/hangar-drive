@@ -15,7 +15,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use hangar_drive_crypto::identity::server_key_number;
 use hangar_drive_protocol::ids::{AccountId, CommitId, FolderId};
 use hangar_drive_server::config::Config;
-use hangar_drive_server::service::{accounts, admin, retention};
+use hangar_drive_server::service::{accounts, admin, invites, retention};
 use hangar_drive_server::{DataDirLock, Deps, StartError};
 use tracing_subscriber::EnvFilter;
 
@@ -180,28 +180,13 @@ async fn serve(config: Config) -> Result<()> {
              uploads are refused until space is freed"
         );
     }
-    first_start_invite(&config, &server.app).await;
+    tokio::spawn(invites::run_job(
+        server.app.clone(),
+        config.data_dir.clone(),
+    ));
     hangar_drive_server::serve(server, listener, shutdown_signal()).await?;
     tracing::info!("stopped");
     Ok(())
-}
-
-/// While no account exists, prints a fresh invite link to the log, for hosts without a terminal
-/// to run `invite` in (accounts::first_start_invite). A failure only costs the convenience.
-async fn first_start_invite(config: &Config, app: &hangar_drive_server::app::AppState) {
-    let Some(public_url) = config.public_url.as_deref() else {
-        return;
-    };
-    match accounts::first_start_invite(&app.db, app.now_ms()).await {
-        Ok(Some((token, expires_ms))) => tracing::info!(
-            link = %hangar_drive_server::links::invite_link(public_url, &token, &app.server_id, None),
-            valid_until = %format!("{} UTC", format_ms(expires_ms)),
-            "no account yet: open this invite link on your first device to create the account; \
-             every start replaces it until the account exists"
-        ),
-        Ok(None) => {}
-        Err(error) => tracing::warn!(%error, "could not create the first-start invite"),
-    }
 }
 
 /// The trusted proxies as configured, or `none`.
