@@ -2,7 +2,92 @@
   {
     "version": "0.3.2",
     "date": null,
-    "items": []
+    "items": [
+      {
+        "de": "Dateien zurückholen ist jetzt ganz einfach: Hast du kein Gerät mehr, gib die Adresse deines Servers und deinen Schlüssel ein, oder öffne die gespeicherte Datei. „Schlüssel“ heißt jetzt, was bisher Wiederherstellungscode und Wiederherstellungsblatt hieß. Deine alten Codes und Blätter funktionieren weiter.",
+        "en": "Getting your files back is now very simple: if you have no device left, enter your server’s address and your key, or open the saved file. “Key” is the new name for what used to be the recovery code and the recovery sheet. Your existing codes and sheets keep working.",
+        "el": "Η ανάκτηση των αρχείων σου είναι πλέον πολύ απλή: αν δεν σου έχει μείνει καμία συσκευή, γράψε τη διεύθυνση του διακομιστή σου και το κλειδί σου ή άνοιξε το αποθηκευμένο αρχείο. «Κλειδί» λέγεται πλέον ό,τι ήταν μέχρι τώρα ο κωδικός και το φύλλο ανάκτησης. Οι κωδικοί και τα φύλλα που έχεις ήδη εξακολουθούν να λειτουργούν.",
+        "es": "Recuperar tus archivos ahora es muy sencillo: si ya no tienes ningún dispositivo, escribe la dirección de tu servidor y tu clave, o abre el archivo guardado. «Clave» es el nuevo nombre del código y de la hoja de recuperación. Los códigos y las hojas que ya tienes siguen funcionando.",
+        "fr": "Récupérer tes fichiers est maintenant très simple : si tu n’as plus aucun appareil, saisis l’adresse de ton serveur et ta clé, ou ouvre le fichier enregistré. « Clé » est le nouveau nom du code et de la feuille de récupération. Tes codes et tes feuilles actuels fonctionnent toujours.",
+        "it": "Recuperare i tuoi file ora è semplicissimo: se non hai più nessun dispositivo, inserisci l’indirizzo del tuo server e la tua chiave, oppure apri il file salvato. «Chiave» è il nuovo nome del codice e del foglio di recupero. I codici e i fogli che hai già continuano a funzionare.",
+        "ja": "ファイルを取り戻す手順がとても簡単になりました。使えるデバイスが 1 台も残っていないときは、サーバーのアドレスとキーを入力するか、保存したファイルを開くだけです。これまでの復元コードと復元シートは「キー」という名前になりました。お持ちのコードとシートは引き続き使えます。",
+        "pl": "Odzyskiwanie plików jest teraz bardzo proste: jeśli nie masz już żadnego urządzenia, wpisz adres swojego serwera i swój klucz albo otwórz zapisany plik. „Klucz” to nowa nazwa kodu i arkusza odzyskiwania. Kody i arkusze, które już masz, nadal działają.",
+        "pt": "Recuperar seus arquivos agora é muito simples: se você não tem mais nenhum dispositivo, digite o endereço do seu servidor e a sua chave, ou abra o arquivo salvo. “Chave” é o novo nome do código e da folha de recuperação. Os códigos e as folhas que você já tem continuam funcionando.",
+        "ru": "Вернуть файлы теперь очень просто: если устройств больше не осталось, введи адрес своего сервера и свой ключ или открой сохранённый файл. Ключом теперь называется то, что раньше было кодом и листом восстановления. Твои прежние коды и листы продолжают работать.",
+        "tr": "Dosyalarını geri almak artık çok kolay: Hiç cihazın kalmadıysa sunucunun adresini ve anahtarını gir ya da kayıtlı dosyayı aç. Kurtarma kodu ve kurtarma sayfasının yeni adı “anahtar”. Elindeki kodlar ve sayfalar çalışmaya devam eder.",
+        "zh": "找回文件现在非常简单：如果已经没有任何设备，只需输入服务器地址和密钥，或打开已保存的文件。以前的恢复码和恢复表现在统称为“密钥”。你已有的恢复码和恢复表仍然有效。"
+      },
+      {
+        "de": "Beim Einrichten speicherst du deinen Schlüssel jetzt mit einem Klick, und es geht von selbst weiter. Ohne gespeicherten oder gedruckten Schlüssel geht es nicht weiter, damit du nie ohne dastehst.",
+        "en": "When you set up Hangar Drive, one click now saves your key and takes you to the next step. You can only go on once the key is saved or printed, so you never end up without it.",
+        "el": "Στη ρύθμιση αποθηκεύεις πλέον το κλειδί σου με ένα κλικ και προχωράς αυτόματα στο επόμενο βήμα. Συνεχίζεις μόνο αφού το αποθηκεύσεις ή το εκτυπώσεις, ώστε να μη μείνεις ποτέ χωρίς αυτό.",
+        "es": "Al configurar Hangar Drive, ahora guardas tu clave con un clic y pasas solo al siguiente paso. Solo puedes continuar cuando la clave está guardada o impresa, para que nunca te quedes sin ella.",
+        "fr": "Lors de la configuration, un clic suffit maintenant pour enregistrer ta clé et passer à l’étape suivante. Tu ne peux continuer qu’une fois la clé enregistrée ou imprimée, pour ne jamais te retrouver sans elle.",
+        "it": "Durante la configurazione ora salvi la tua chiave con un clic e passi da solo al passaggio successivo. Puoi continuare solo dopo aver salvato o stampato la chiave, così non resti mai senza.",
+        "ja": "セットアップでは、ワンクリックでキーを保存すると自動で次の手順に進むようになりました。キーを保存または印刷するまで先に進めないので、キーをなくす心配がありません。",
+        "pl": "Podczas konfiguracji zapisujesz teraz klucz jednym kliknięciem i od razu przechodzisz do następnego kroku. Dalej przejdziesz dopiero po zapisaniu lub wydrukowaniu klucza, więc nigdy nie zostaniesz bez niego.",
+        "pt": "Na configuração, agora você salva sua chave com um clique e já passa para a próxima etapa. Só dá para continuar depois de salvar ou imprimir a chave, para você nunca ficar sem ela.",
+        "ru": "При настройке ключ теперь сохраняется одним щелчком, и сразу открывается следующий шаг. Продолжить можно, только когда ключ сохранён или распечатан, поэтому он всегда будет у тебя под рукой.",
+        "tr": "Kurulumda anahtarını artık tek tıkla kaydediyorsun ve sonraki adım kendiliğinden açılıyor. Yalnızca anahtarı kaydettikten veya yazdırdıktan sonra devam edebilirsin, böylece hiç anahtarsız kalmazsın.",
+        "zh": "设置时，现在只需点击一次即可保存密钥，并自动进入下一步。只有保存或打印密钥后才能继续，这样你就不会丢失密钥。"
+      },
+      {
+        "de": "Einladen ist jetzt ganz einfach: Auf dem Server liegt immer ein gültiger Einladungslink in der Datei invite-link.txt, ohne Terminal und auch nach einem Neustart. Der Link öffnet eine Seite in deiner Sprache mit zwei Schritten: App herunterladen, Einladung öffnen.",
+        "en": "Inviting is now very simple: the server always keeps a valid invite link in the file invite-link.txt, with no terminal needed and also after a restart. The link opens a page in your language with two steps: download the app, open the invite.",
+        "el": "Η πρόσκληση είναι πλέον πολύ απλή: ο διακομιστής έχει πάντα έναν έγκυρο σύνδεσμο πρόσκλησης στο αρχείο invite-link.txt, χωρίς τερματικό και ακόμη και μετά από επανεκκίνηση. Ο σύνδεσμος ανοίγει μια σελίδα στη γλώσσα σου με δύο βήματα: λήψη της εφαρμογής, άνοιγμα της πρόσκλησης.",
+        "es": "Invitar ahora es muy sencillo: el servidor siempre tiene un enlace de invitación válido en el archivo invite-link.txt, sin terminal y también después de un reinicio. El enlace abre una página en tu idioma con dos pasos: descargar la aplicación y abrir la invitación.",
+        "fr": "Inviter est maintenant très simple : le serveur garde toujours un lien d’invitation valable dans le fichier invite-link.txt, sans terminal et même après un redémarrage. Le lien ouvre une page dans ta langue avec deux étapes : télécharger l’application, ouvrir l’invitation.",
+        "it": "Invitare ora è semplicissimo: sul server c’è sempre un link di invito valido nel file invite-link.txt, senza terminale e anche dopo un riavvio. Il link apre una pagina nella tua lingua con due passaggi: scarica l’app, apri l’invito.",
+        "ja": "招待がとても簡単になりました。サーバーの invite-link.txt ファイルに常に有効な招待リンクがあり、ターミナルは不要で、再起動後もそのまま使えます。リンクを開くと、あなたの言語のページに「アプリをダウンロード」「招待を開く」の 2 つの手順が表示されます。",
+        "pl": "Zapraszanie jest teraz bardzo proste: na serwerze w pliku invite-link.txt zawsze jest ważny link z zaproszeniem, bez terminala i także po ponownym uruchomieniu. Link otwiera stronę w twoim języku z dwoma krokami: pobierz aplikację, otwórz zaproszenie.",
+        "pt": "Convidar agora é muito simples: o servidor sempre tem um link de convite válido no arquivo invite-link.txt, sem terminal e mesmo depois de reiniciar. O link abre uma página no seu idioma com dois passos: baixar o aplicativo e abrir o convite.",
+        "ru": "Приглашать теперь очень просто: на сервере в файле invite-link.txt всегда лежит действующая ссылка-приглашение, без терминала и даже после перезапуска. Ссылка открывает страницу на твоём языке с двумя шагами: скачать приложение и открыть приглашение.",
+        "tr": "Davet etmek artık çok kolay: Sunucudaki invite-link.txt dosyasında her zaman geçerli bir davet bağlantısı bulunur; terminal gerekmez, yeniden başlatmadan sonra da çalışır. Bağlantı, kendi dilinde iki adımlı bir sayfa açar: uygulamayı indir, daveti aç.",
+        "zh": "邀请现在非常简单：服务器上的 invite-link.txt 文件中始终有一个有效的邀请链接，无需终端，重启后也有效。链接会打开一个使用你的语言的页面，只有两步：下载应用，打开邀请。"
+      },
+      {
+        "de": "Die Einrichtung braucht weniger Schritte und führt nicht mehr in Sackgassen: Antwortet der Server gerade nicht, versuchst du es einfach noch mal. Einen Einladungslink findet die App auch in einer ganzen kopierten E-Mail.",
+        "en": "Setup takes fewer steps and no longer ends in a dead end: if the server does not answer, you simply try again. The app also finds an invite link inside a whole copied email.",
+        "el": "Η ρύθμιση έχει λιγότερα βήματα και δεν καταλήγει πια σε αδιέξοδο: αν ο διακομιστής δεν απαντά, απλώς δοκιμάζεις ξανά. Η εφαρμογή βρίσκει τον σύνδεσμο πρόσκλησης ακόμη και μέσα σε ολόκληρο αντιγραμμένο email.",
+        "es": "La configuración tiene menos pasos y ya no acaba en un callejón sin salida: si el servidor no responde, simplemente vuelve a intentarlo. La aplicación también encuentra el enlace de invitación dentro de un correo copiado entero.",
+        "fr": "La configuration demande moins d’étapes et ne mène plus à une impasse : si le serveur ne répond pas, il te suffit de réessayer. L’application trouve aussi le lien d’invitation dans un e-mail copié en entier.",
+        "it": "La configurazione richiede meno passaggi e non finisce più in un vicolo cieco: se il server non risponde, basta riprovare. L’app trova il link di invito anche in un’intera e-mail copiata.",
+        "ja": "セットアップの手順が減り、途中で行き詰まることもなくなりました。サーバーが応答しないときは、もう一度試すだけです。コピーしたメール全体の中からも招待リンクを見つけます。",
+        "pl": "Konfiguracja ma mniej kroków i nie kończy się już w ślepym zaułku: jeśli serwer nie odpowiada, po prostu spróbuj ponownie. Aplikacja znajdzie link z zaproszeniem także w całej skopiowanej wiadomości e-mail.",
+        "pt": "A configuração tem menos etapas e não termina mais em um beco sem saída: se o servidor não responder, é só tentar de novo. O aplicativo também encontra o link de convite dentro de um e-mail copiado inteiro.",
+        "ru": "Настройка стала короче и больше не заводит в тупик: если сервер не отвечает, просто попробуй ещё раз. Приложение найдёт ссылку-приглашение даже в целиком скопированном письме.",
+        "tr": "Kurulumda artık daha az adım var ve çıkmaza girmiyorsun: Sunucu yanıt vermezse yeniden denemen yeterli. Uygulama, davet bağlantısını kopyalanmış bir e-postanın tamamı içinde de bulur.",
+        "zh": "设置步骤更少，也不会再卡住：如果服务器没有响应，再试一次即可。即使复制了整封邮件，应用也能从中找到邀请链接。"
+      },
+      {
+        "de": "Nach längerer Zeit meldet sich Hangar Drive wieder zuverlässig beim Server an. Bisher konnte die Synchronisierung hängen bleiben und den Server pausenlos anfragen.",
+        "en": "After running for a while, Hangar Drive signs in to the server again reliably. Until now, syncing could get stuck and keep asking the server without a pause.",
+        "el": "Μετά από αρκετή ώρα λειτουργίας, το Hangar Drive συνδέεται ξανά αξιόπιστα στον διακομιστή. Μέχρι τώρα ο συγχρονισμός μπορούσε να κολλήσει και να στέλνει ασταμάτητα αιτήματα στον διακομιστή.",
+        "es": "Tras un tiempo en marcha, Hangar Drive vuelve a iniciar sesión en el servidor de forma fiable. Hasta ahora la sincronización podía quedarse atascada y consultar al servidor sin pausa.",
+        "fr": "Après un certain temps, Hangar Drive se reconnecte de nouveau au serveur de façon fiable. Jusqu’ici, la synchronisation pouvait se bloquer et interroger le serveur sans arrêt.",
+        "it": "Dopo un po’ di tempo, Hangar Drive accede di nuovo al server in modo affidabile. Finora la sincronizzazione poteva bloccarsi e interrogare il server senza sosta.",
+        "ja": "しばらく動作した後も、Hangar Drive が確実にサーバーへ再サインインするようになりました。これまでは同期が止まり、サーバーに絶え間なく問い合わせ続けることがありました。",
+        "pl": "Po dłuższym działaniu Hangar Drive znów niezawodnie loguje się na serwerze. Do tej pory synchronizacja mogła się zawiesić i bez przerwy wysyłać zapytania do serwera.",
+        "pt": "Depois de algum tempo em uso, o Hangar Drive volta a entrar no servidor de forma confiável. Até agora, a sincronização podia travar e consultar o servidor sem parar.",
+        "ru": "После долгой работы Hangar Drive снова надёжно входит на сервер. Раньше синхронизация могла зависнуть и непрерывно отправлять запросы серверу.",
+        "tr": "Hangar Drive uzun süre çalıştıktan sonra sunucuda yeniden güvenilir şekilde oturum açıyor. Şimdiye kadar eşitleme takılıp sunucuya durmadan istek gönderebiliyordu.",
+        "zh": "运行较长时间后，Hangar Drive 现在能可靠地重新登录服务器。以前同步可能会卡住，并不停地向服务器发送请求。"
+      },
+      {
+        "de": "Die Antwort auf Dateien in zwei Versionen hört nicht mehr auf, wenn einzelne davon gerade in einem anderen Programm geöffnet sind.",
+        "en": "Answering the question about files in two versions no longer stops when some of them are open in another program.",
+        "el": "Η απάντηση για αρχεία σε δύο εκδόσεις δεν σταματά πλέον όταν κάποια από αυτά είναι ανοιχτά σε άλλο πρόγραμμα.",
+        "es": "La respuesta para los archivos con dos versiones ya no se detiene cuando algunos están abiertos en otro programa.",
+        "fr": "La réponse pour les fichiers en deux versions ne s’arrête plus quand certains sont ouverts dans un autre programme.",
+        "it": "La risposta per i file in due versioni non si ferma più quando alcuni sono aperti in un altro programma.",
+        "ja": "2 つのバージョンがあるファイルへの回答が、一部のファイルを別のプログラムで開いていても途中で止まらなくなりました。",
+        "pl": "Odpowiedź dotycząca plików w dwóch wersjach nie zatrzymuje się już, gdy niektóre z nich są otwarte w innym programie.",
+        "pt": "A resposta para arquivos em duas versões não para mais quando alguns deles estão abertos em outro programa.",
+        "ru": "Ответ о файлах в двух версиях больше не прерывается, если некоторые из них открыты в другой программе.",
+        "tr": "İki sürümü olan dosyalar için verdiğin yanıt, bazıları başka bir programda açık olduğunda artık yarıda kalmıyor.",
+        "zh": "处理有两个版本的文件时，即使其中一些正在其他程序中打开，也不会再中途停止。"
+      }
+    ]
   },
   {
     "version": "0.3.1",
