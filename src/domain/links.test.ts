@@ -89,4 +89,23 @@ describe("findInvite", () => {
   ])("leaves %s alone", (_, text) => {
     expect(findInvite(text)).toBeNull();
   });
+
+  it("takes no part of the text after the address into a deep link", () => {
+    const text = `hangar-drive://join#${TOKEN}.${ID}@https://drive.example.org/,Notiz`;
+    expect(findInvite(text)).toBe(`hangar-drive://join#${TOKEN}.${ID}@https://drive.example.org/`);
+  });
+
+  it("answers at once for a pasted text that is far too long to be a message", () => {
+    const text = "http://a".repeat(40_000);
+    const started = performance.now();
+    expect(findInvite(text)).toBeNull();
+    expect(performance.now() - started).toBeLessThan(100);
+  });
+
+  it("searches a long text up to the limit without a pause", () => {
+    const text = "http://a/b".repeat(1_600);
+    const started = performance.now();
+    expect(findInvite(text)).toBeNull();
+    expect(performance.now() - started).toBeLessThan(100);
+  });
 });

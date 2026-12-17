@@ -40,8 +40,14 @@ export function linkKind(text: string): LinkKind | null {
  */
 const FRAGMENT =
   "[A-Za-z0-9_-]{22}(?:\\.[0-9a-f]{32}(?:\\.[A-Za-z0-9_-]{43})?)?(?![A-Za-z0-9_-])(?!\\.[A-Za-z0-9_-])(?!\\s+\\.)(?!\\.\\s+[0-9a-f]{4})";
-/** A server URL inside running text, up to white space, quotes or brackets. */
-const URL_IN_TEXT = "https?:\\/\\/[^\\s<>\"'()\\[\\]{}„“”«»#]+";
+/**
+ * A server URL inside running text: a host, maybe a port, and the path a proxy puts before
+ * `/join`, with the same characters the backend accepts (`clipboard.rs`, `server_ok`), so a word
+ * stuck to the link never becomes part of the address.
+ */
+const URL_IN_TEXT = "https?:\\/\\/[A-Za-z0-9.:\\[\\]-]+(?:\\/[A-Za-z0-9._~%\\/-]*)?";
+/** The most a pasted text may hold to be searched, the backend's limit for the clipboard. */
+const MAX_TEXT = 16 * 1024;
 const INVITE_IN_TEXT = new RegExp(
   `${URL_IN_TEXT}\\/join#${FRAGMENT}|hangar-drive:\\/\\/join#${FRAGMENT}@${URL_IN_TEXT}`,
   "i",
@@ -56,6 +62,7 @@ const TRAILING = /[.,;:!?'"’“”»)\]}>]+$/;
  * own business (`cleanLink`).
  */
 export function findInvite(text: string): string | null {
+  if (text.length > MAX_TEXT) return null;
   const found = INVITE_IN_TEXT.exec(text)?.[0];
   if (found === undefined) return null;
   // Only the deep form ends in a URL, which may have taken a full stop or a bracket with it.
