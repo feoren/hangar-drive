@@ -4,7 +4,7 @@ type: synthesis
 tags: [ux, ui, onboarding, tray, conflicts, restore, devices, settings, accessibility, i18n, plurals, re-anchor, ignore-list]
 sources: ["[[threat-model-and-crypto-design]]", "[[sync-prior-art-research]]", "[[recycle-bin-measurement]]"]
 created: 2026-11-26
-updated: 2026-12-14
+updated: 2026-12-17
 ---
 
 # UX concept of the desktop app
@@ -61,16 +61,17 @@ The interface uses the left column only. Internal terms stay in code and docs.
 | Sicherheitsnummer / safety number | 30 digit safety number over the device key | [Design]; the term is the sister app's |
 | Ordnernummer / folder number | folder safety number over the frontier | [ADR 4]; shown like the safety number (8.6, 8.7) |
 | Servernummer / server number | server key number over the server's SPKI | [ADR 6]; shown like the safety number (8.3), only as a row of numbers to compare |
-| Wiederherstellungscode / recovery code | recovery device secret | same term as the sister app |
-| Wiederherstellungsblatt / recovery sheet | printed sheet with code, server address, server ID, account ID, genesis anchor, optional pin and the link `hangar-drive://recover#...` (which alone also carries the code's anchor tag) | [ADR 4]; version 3 (4.4) |
+| Schlüssel / key | recovery device secret (recovery code) | [Design, owner 2026-12-15]; the one thing called "key" in the interface |
+| Schlüsseldatei / key file | saved or printed recovery sheet with server address, code, server ID, account ID, genesis anchor, optional pin and the link `hangar-drive://recover#...` (which alone also carries the code's anchor tag) | [ADR 4]; version 3 (4.4) |
 | Version, früherer Stand / version, earlier state | commit | [Design] |
 | Papierkorb / trash | files dropped by retained commits | [ADR 5] |
 | zwei Fassungen / two versions | conflict copy | [Design]; the word "Konflikt" appears only in the file name |
 | dein Server, der Betreiber / your server, the operator | sync server, operator | [Design] |
 
-Never shown: commit, head, epoch, key, encryption key, token, hash, frontier, chunk, manifest,
-SPKI, sync root, protocol version. "Verschlüsselt" / "encrypted" appears exactly twice: in the
-first setup step ("Nur deine Geräte können deine Dateien lesen") and in the "About" area.
+Never shown: commit, head, epoch, encryption key (the person's one "Schlüssel" is the recovery
+code), token, hash, frontier, chunk, manifest, SPKI, sync root, protocol version. "Verschlüsselt" /
+"encrypted" appears exactly twice: in the first setup step ("Nur deine Geräte können deine Dateien
+lesen") and in the "About" area.
 
 ## 3. Shell: tray, window, background
 
@@ -118,7 +119,7 @@ first setup step ("Nur deine Geräte können deine Dateien lesen") and in the "A
 |            [ Ich nutze Hangar Drive schon auf                |
 |              einem anderen Gerät ]          (secondary)      |
 |                                                              |
-|        Kein Gerät mehr da? Wiederherstellungsblatt nutzen    |
+|             Ich habe nur noch meinen Schlüssel               |
 |                                                (link)       |
 +--------------------------------------------------------------+
 ```
@@ -129,7 +130,8 @@ is rare, and it must not tempt first-time users.
 ### 4.2 New account: three steps
 
 A step indicator "Schritt 1 von 3" sits above the title; the steps really are a sequence.
-"Zurück" is available in steps 2 and 3 until the account exists (see 4.2.1). [Design]
+"Zurück" is available in step 2 until the key is saved: going back makes a new account with a new
+key, so a saved file would open nothing (see 4.2.1). [Design, 2026-12-17]
 
 #### Step 1: connect to the server
 
@@ -144,8 +146,7 @@ A step indicator "Schritt 1 von 3" sits above the title; the steps really are a 
 |  [ https://drive.example.org/join#...            ] [Einfügen] |
 |                                                              |
 |  (after a valid link:)                                       |
-|  ✓ drive.example.org                                         |
-|    Name dieses Geräts  [ Arbeitslaptop                    ]  |
+|  ✓ Verbunden mit drive.example.org                           |
 |                                                              |
 |                                         [ Weiter ]           |
 +--------------------------------------------------------------+
@@ -159,10 +160,22 @@ A step indicator "Schritt 1 von 3" sits above the title; the steps really are a 
      reading). Pasting with Ctrl+V into the field works too. The shell hands over only a link or
      code of the app (security review L2); for anything else, as for an empty clipboard, the field
      says calmly, without error colour, "In der Zwischenablage ist kein Link von Hangar Drive."
-  2. Click in a browser or mail: the server serves a small static page at `/join` with a button
-     that opens `hangar-drive://join#<invite>`; the app receives it and fills the field. [Backend]
+  2. Click in a browser or mail: the server serves a small static page at `/join` in the browser's
+     language with exactly two steps, "Herunterladen" and "In Hangar Drive öffnen", which opens
+     `hangar-drive://join#<invite>`; the app receives it and fills the field. Below them one line
+     and "Link kopieren" for a browser that opens nothing. [Backend, 2026-12-17]
   3. QR code: the operator can show the same link as a QR code. A desktop rarely has a camera, so
      scanning is offered only when one exists ("Mit Kamera scannen"). [Design]
+- **An invite is always at hand.** [Design, owner, 2026-12-17] The server keeps one unused link in
+  `invite-link.txt` in its data folder and replaces it after use, so nobody needs a terminal, and
+  a restart never makes a link worthless. The texts for a used or expired invite name the file.
+- **Out of a mail.** [Design, 2026-12-17] People paste the whole mail, not only the link. Pasting
+  or typing text that holds one complete invite takes just that invite out of it
+  (`findInvite` in `src/domain/links.ts`): a token of 22 characters, optionally "." and 32 hex
+  characters, optionally "." and 43 characters, or the form `hangar-drive://join#...@https://...`,
+  with punctuation and brackets around it cut off. A link broken over lines still works as one
+  link. Ctrl+V takes the invite from the pasted text as it was (a text field drops line breaks),
+  "Einfügen" from what the shell hands over, which filters the same way.
 - **The invite stays in the fragment** after `#`, so it does not land in proxy or access logs.
   [Design, in the spirit of ADR 6]
 - **Link formats.** [ADR 6, sync engine `links.rs`] The invite is
@@ -179,7 +192,9 @@ A step indicator "Schritt 1 von 3" sits above the title; the steps really are a 
   device that is already set up they show "Dieses Gerät ist schon eingerichtet" (`link.notNeeded.*`),
   except a pairing link while the server identifies itself differently (8.3) or after this device
   was removed (8.8), which fills the field of that flow. Nothing is sent before the person presses
-  the button of the flow. [Design]
+  the button of the flow. [Design] A link belongs to the view it came to: once that view is gone (the
+  setup ended, or "Dieses Gerät zurücksetzen" brought the setup back), it is spent and never
+  opens a door again (`App.tsx`, found 2026-12-17).
 - **A pinned invite (N3).** When the invite carries a pin, the server has no certificate from a
   public authority and the device will trust the key the link names. Below "Verbunden mit {host}"
   a calm notice in the banner's warn tone says so and advises to accept the link only straight from
@@ -191,70 +206,93 @@ A step indicator "Schritt 1 von 3" sits above the title; the steps really are a 
   that look alike cannot hide another server. [Design, Backend]
 - **Validation happens while typing**, not on "Weiter". A recognised link shows the server's host
   name with a check mark. The app contacts the server at once to check the invite, so an expired
-  or used link is reported in step 1, not after the recovery code. [Design]
-- **Device name** is prefilled with the computer name and can be changed here or later under
-  Devices. [Design]
+  or used link is reported in step 1, not after the key. [Design]
+- **Device name.** [Design, 2026-12-17] No question: the device takes the computer's name, as in
+  the recovery (4.4), and can be renamed later under Devices. The field "Name dieses Geräts"
+  appears, focused, only when the backend refuses that name (blank, or white space at the edge)
+  or the system gives none.
+- **Try again.** [Design, 2026-12-17] When the server did not answer ("Der Server aus dem Link
+  antwortet nicht.") or the check itself failed, the main button says "Erneut versuchen"
+  (`common.tryAgain`) and checks the same link again; pasting the same link again does too.
+- **Feedback while it works.** "Weiter" announces "Einladung wird geprüft …" as a status line until
+  the backend answered. [Design]
+- **No way into the Settings.** [Design, 2026-12-17] Setup has no Settings, so an unexpected error
+  there says `error.unexpectedSetup` ("Etwas ist schiefgegangen. Versuch es noch mal.") instead of
+  `error.unexpected`, and a server that cannot be reached (`offline` from the backend) says
+  `error.server.unreachable`.
 - **What "Weiter" does:** it checks the invite and creates the device identity locally. The
   invite is redeemed only after step 2, because the recovery device must be in the log from the
   start (4.2.1). [Backend]
 
-#### Step 2: recovery code
+#### Step 2: the key
 
 ```text
 +--------------------------------------------------------------+
 | Schritt 2 von 3                                              |
-| Dein Wiederherstellungscode                                  |
-| Wenn du alle Geräte verlierst, holt dieser Code deine        |
-| Dateien zurück. Es gibt keinen anderen Weg, auch nicht über  |
-| den Betreiber.                                               |
+| Dein Schlüssel                                               |
+| Wenn du alle Geräte verlierst, holt nur dieser Schlüssel     |
+| deine Dateien zurück.                                        |
 |                                                              |
 |   +------------------------------------------------------+   |
 |   |  D7KQ  M2XP  9H4T  RW8C  ZB3N  F6JA  Q1VE  K5SY       |   |
 |   +------------------------------------------------------+   |
 |                                                              |
-|   [ Drucken ]  [ Als Datei speichern ]  [ Kopieren ]         |
+|   > Andere Wege        (folded: Drucken, Kopieren, keep-safe |
+|                         sentence, server, account, link)     |
 |                                                              |
-|   Bewahre ihn auf wie einen Haustürschlüssel: Wer ihn hat,   |
-|   kann deine Dateien lesen.                                  |
-|                                                              |
-|                                   [ Ich habe ihn gesichert ] |
+|  [ Zurück ]                          [ Schlüssel speichern ] |
 +--------------------------------------------------------------+
 ```
 
-then, after "Ich habe ihn gesichert":
+Saving the file is the whole step: the next one opens by itself, with "Einen Moment …" as a status
+line while the saved group is confirmed. "Schlüssel speichern" is the only large button; everything
+else waits folded under "Andere Wege" (`recovery.otherWays`). [Design, 2026-12-17] After "Drucken"
+the link "Ich habe ihn gedruckt" appears next to the main button and leads to:
 
 ```text
 | Kurz prüfen                                                  |
-| Tippe die 5. Gruppe deines Codes ab.                         |
+| Tippe die 5. Gruppe deines Schlüssels ab.                    |
 |   Gruppe 5  [ ____ ]                                         |
 |                                         [ Bestätigen ]       |
-|                         Code noch mal ansehen (link)         |
+|                         Schlüssel noch mal ansehen (link)    |
 ```
 
 - **Format.** [ADR 4] 128 random bits, Crockford base32 with checksum, the sister app's structure:
   32 characters in 8 groups of 4. On screen the groups are separated by spaces and the code is set
   in the monospace token, large (20 px), selectable. [Design]
-- **Print** produces the recovery sheet, version 3 [ADR 4, threat model 2.3]: the code, in the
-  clear the server address, server ID, account ID, genesis anchor, the pin when there is one, the
-  link `hangar-drive://recover#...`, the date, the device that created it, and four plain
+- **Print** produces the recovery sheet, version 3 [ADR 4, threat model 2.3]: in the clear the
+  server address, the code, the server ID, account ID, genesis anchor, the pin when there is one,
+  the link `hangar-drive://recover#...`, the date, the device that created it, and four plain
   sentences (4.4, "The sheet, version 3"). [Design] The QR code on the sheet holds the link only,
   never the code, which is always typed. [ADR 4]
-- **Save as file** writes a short text file with the same content. The save dialog proposes the
-  Documents folder; choosing a place inside a synced folder is refused with a reason
-  ("recovery.savedInSync"), because the code must not travel to the server next to the data it
-  opens. [Design, same reasoning as the sister app's repository check]
+- **Save key** is the main button [Design, owner 2026-12-15] and writes a short text file with the
+  same content. The save dialog proposes the Documents folder; choosing a place inside a synced
+  folder is refused with a reason ("recovery.savedInSync"), because the code must not travel to the
+  server next to the data it opens. [Design, same reasoning as the sister app's repository check]
 - **Copy** puts the code on the clipboard and clears it after one minute, with that said in the
   feedback text. [Design, sister app pattern]
-- **Typing one group back** [ADR 4]: the group is chosen at random, never group 1 (people copy
-  the first group from memory). Input ignores case and spaces, and maps `O` to `0`, `I` and `L`
-  to `1` (Crockford). A wrong group says so without revealing the right one; after it, a link
-  shows the code again. [Design]
+- **After saving, no typing and no second click.** [Design, owner 2026-12-15 and 2026-12-16] The
+  file proves that the key is kept, so the app answers the group check by itself
+  (`confirmRecoveryGroup` with the asked group) and goes on. Only when that call fails does the
+  step stay, with the place of the file and "Weiter" to try the call again without saving twice. A
+  refused place or a cancelled save dialog does not count as saved.
+- **Copying alone does not count.** [Design, owner 2026-12-16] The clipboard is cleared after a
+  minute, so a key that was only copied is lost. "Kopieren" stays for a password manager, but the
+  only ways on are the saved file and the printed sheet.
+- **Typing one group back** [ADR 4], when the key was printed: the group is chosen at random, never
+  group 1 (people copy the first group from memory). Input ignores case and spaces, and maps `O` to
+  `0`, `I` and `L` to `1` (Crockford). A wrong group says so without revealing the right one; after
+  it, a link shows the code again. [Design]
+- **The step holds the setup.** [Design, 2026-12-17] While the key is on screen, the setup holds
+  itself (`onHold`, as in 4.3), so a link the OS hands over meanwhile does not replace a key that
+  may already be saved. The hold ends with the step, whichever way it is left. Once the file is
+  saved, "Zurück" is gone.
 - **This step cannot be skipped.** [Design] The owner asked for "extremely simple", but a skipped
-  code turns a lost laptop into lost data with no way back, which is the opposite of simple. The
-  step costs about 30 seconds and is the only place where the app asks for attention.
+  key turns a lost laptop into lost data with no way back, which is the opposite of simple. The step
+  costs one click and a place for the file and is the only place where the app asks for attention.
 - **Code prefix.** [Design] Drive codes should start with a fixed letter (proposal: `D`, through
-  the version byte), so the recovery screen can say "Das ist ein Code für ... , hier gehört der
-  Code für Hangar Drive hin" when someone types a sister app code. [Backend]
+  the version byte), so the recovery screen can say "Das ist ein Schlüssel für ... Hier gehört
+  der Schlüssel für Hangar Drive hin" when someone types a sister app code. [Backend]
 
 #### Step 3: choose the folder
 
@@ -283,6 +321,8 @@ then, after "Ich habe ihn gesichert":
   schon {count} Dateien, die hochgeladen werden." (`folder.setup.existing`, plural forms per
   section 13). Nothing is on the server yet, so nothing can clash. [Design] A non-empty folder
   for a folder that already has files on the server is a different case: section 6.5.
+- **The proposed place cannot be read.** [Design, 2026-12-17] The step shows the error with
+  "Erneut versuchen" and "Ändern" instead of loading forever.
 - **Asked once more, natively (security review 2026-12-03).** A first folder that holds files
   when "Fertig" is pressed (the default place after "Dieses Gerät zurücksetzen", or a folder from
   the picker) is added only after the shell's native question, which names the number of files,
@@ -400,7 +440,8 @@ Gerät", with "Kennst du die Geräte nicht, brich ab: Dann wird es wieder getren
 übertragen werden." "Ja, das sind meine" goes on to step 2; "Nein, abbrechen" disconnects this
 device (`disconnectThisDevice`) and returns to step 1 with "Abgebrochen. Dieses Gerät ist wieder
 getrennt, es wurden keine Dateien übertragen." A link that leads to a stranger's account shows
-strangers here, before anything of this device reaches it.
+strangers here, before anything of this device reaches it. A list that cannot be read shows the
+error with "Erneut versuchen". [Design, 2026-12-17]
 
 **Step 2: choose folders.**
 
@@ -421,42 +462,53 @@ strangers here, before anything of this device reaches it.
 - If a chosen place already holds files, "Fertig" first shows the merge question of section 6.5
   for that folder. [Design] A proposed place is always made as a new folder when "Fertig" is
   pressed, so it holds nothing to ask about (see "Proposed places are made new" in section 11).
+- **No folders yet.** [Design, 2026-12-17] An account without folders says "In deinem Konto gibt es
+  noch keine Ordner. Du kannst später welche hinzufügen." (`pair.folders.empty`) and "Fertig"
+  finishes. A list that cannot be read shows the error with "Erneut versuchen".
+- **Errors while waiting.** A failed "Abbrechen" during the wait for the other device shows its
+  error in the waiting view. [Design, 2026-12-17]
 
-### 4.4 Recovery with the sheet
+### 4.4 Getting the files back with the key
 
-Chosen with "Kein Gerät mehr da?". [ADR 4, threat model 2.3]
+Chosen with "Ich habe nur noch meinen Schlüssel". [ADR 4, threat model 2.3] The owner's
+requirement (2026-12-15), verbatim: "es muss absolut einfach werden". The server address and the
+key are enough; everything else the app does itself.
 
-1. **Enter the sheet.** [ADR 4 "Sheet", open point A] The person pastes the sheet's link
-   `hangar-drive://recover#...` (from the saved file or a password manager) or scans its QR code,
-   and types the recovery code (8 groups of 4, one field that accepts the whole code pasted, spaces
-   and dashes ignored). The link carries the server address, the server ID, the account ID, the
-   genesis anchor and, for a self-signed server, the pin; the code is never part of it and is always
-   typed. **The account ID is not looked up by the server and not typed separately: it comes with
-   the link.** (The first version of this concept proposed a lookup by the recovery device's key;
-   the ADR decided against it, because the sheet is the only place the account is named and the
-   anchor binds the recovery to that account's log.) Once the link is read offline
-   (`inspectLink`), the field says "Gefunden: {host}" and "Konto {account}" in groups of four, so
-   the person can compare with the paper, and the device name appears, prefilled. Without a camera
-   and with only the paper, the link is typed; white space is ignored, and the printed sheet sets
-   the link in groups for that. [Backend: layout of the printed link] "Weiter" calls
-   `recoverAccount(sheet, code, name)`, which checks the sheet and the account's log and writes
-   nothing.
-2. **Clean up**, one screen: "Diese Geräte gehören noch zu deinem Konto. Entferne alle, die du
-   nicht mehr hast oder nicht kennst." All old devices are listed and checked; each can be
-   unchecked, and unchecking all of them is allowed. Below the list: "Erst mit
-   „Wiederherstellen“ kommt dieses Gerät in dein Konto. Dein alter Code gilt danach nicht mehr.
-   Brichst du vorher ab, bleibt alles, wie es war." The buttons are "Abbrechen" (back to the
-   welcome screen) and "Wiederherstellen", which calls `finishRecoveryCleanup` and does the
-   recovery in one step: this device joins, the chosen devices and the used recovery device are
-   removed. [ADR 0001, amendment "the engine on the recovery in one piece"; ADR 4]
-3. **New recovery code**, the same screen as setup step 2: the used code stops working. [ADR 4]
+1. **Address and key**, one screen, "Dateien zurückholen": the fields "Adresse deines Servers" and
+   "Schlüssel" (8 groups of 4, one field that accepts the whole key pasted, spaces and dashes
+   ignored, with a readable preview), one sentence that the old devices are removed and the old key
+   stops working, and one button, "Dateien zurückholen". [Design]
+   - **The saved file fills both.** "Gespeicherte Datei öffnen", dropping the file anywhere in the
+     window, or pasting its whole text into either field. Files of earlier versions work too
+     (`src/domain/keyFile.ts`). The file is read in the window only, up to 64 KiB. [Design]
+   - **The link goes first.** Only the sheet's link names the account and carries the pin of a
+     server with a certificate of its own. When a valid `hangar-drive://recover#...` is there (file,
+     paste, handed over by the OS, scanned), the window calls `recoverAccount(link, key, name)`, and
+     the address shown is the link's. Once the person types another address, or without a link, it
+     is `recoverWithKey(address, key, name)`. [Design, Backend]
+   - **No question for the device name.** The computer's name is taken; the field appears only when
+     the backend refuses that name. [Design]
+   - **An older key** cannot tell whether the server is the right one (`verified: false`). Only then
+     a short question follows: "Stimmt die Adresse?" with the host, "Ja, weiter" and "Zurück", which
+     keeps the fields. [Design]
+   - **New reasons.** `badAddress`, `serverTooOld` (the operator has to update the server) and
+     `needsFile` (the key alone is not enough here, the saved file is needed). `wrongSheet` without
+     a file or link has its own text, `error.recovery.wrongServer`: the key does not belong to this
+     address; the address field is marked and gets the focus.
+2. **The old devices go without a screen.** The window calls `finishRecoveryCleanup` with all of
+   them at once; the native question names them and is the only question. This device joins, the old
+   devices and the used recovery device are removed, in one step. [ADR 0001, amendment "the engine
+   on the recovery in one piece"; ADR 4] Only after a "no", or when the call did not go through, the
+   list "Alte Geräte entfernen" appears to choose from, with "Abbrechen" (back to the welcome
+   screen) and "Dateien zurückholen".
+3. **The new key**, the same screen as setup step 2: the used key stops working. [ADR 4]
 4. **Choose folders**, as in 4.3 step 2.
 
-Four screens: the name moved onto the first one, where it appears only after the link is read,
-as in 4.2 step 1. Every screen is still one decision. [Design]
+The step line counts three steps: address and key with everything that may follow it, the new key,
+the folders. [Design]
 
-**The clean-up screen in detail.** [ADR 0001, amendment "the engine on the recovery in one piece",
-Design]
+**The list of old devices in detail.** [ADR 0001, amendment "the engine on the recovery in one
+piece", Design]
 - **Devices without names.** Before this device joins, the recovery can read the account's log but
   not the sealed device names, so a device is listed as "Gerät, hinzugefügt am {date}" (the long
   date in the UI language; with the time as well when two were added on the same day). A blank name
@@ -467,18 +519,18 @@ Design]
   the account keeps reading it; a device that turns up while the person chooses starts checked as
   well. Keeping devices is one click per device; keeping all of them still renews the code, since
   the used code always stops working.
-- **Nothing happens before "Wiederherstellen".** The account does not exist on this device until
-  then, and the snapshot says `setup: "needed"`, so the window stays in the setup and does not
-  start it over. Once the step succeeds, the snapshot says `"done"`; the setup holds itself on
-  screen (`onHold`, as the new account does for its "Fertig" screen) until the folders are chosen,
-  so the new code is never skipped.
+- **Nothing happens before "Dateien zurückholen" is confirmed natively.** The account does not exist
+  on this device until then, and the snapshot says `setup: "needed"`, so the window stays in the
+  setup and does not start it over. Once the step succeeds, the snapshot says `"done"`; the setup
+  holds itself on screen (`onHold`, as the new account does for its "Fertig" screen) until the
+  folders are chosen, so the new code is never skipped.
 - **When the step does not go through** (`RecoveryCleanupError`):
 
   | Reason | Screen |
   | --- | --- |
-  | `listChanged`: the account's devices changed while the person chose; nothing was written | the list again, with "Die Geräte deines Kontos haben sich gerade geändert. Prüfe die Liste noch einmal." |
+  | `listChanged`: the account's devices changed in between; nothing was written | the list, never another automatic try, with "Die Geräte deines Kontos haben sich gerade geändert. Prüfe die Liste noch einmal." |
   | `unreachable` | the same screen with the choice kept and the server text; the button now says "Erneut versuchen" and runs the same step |
-  | `used`, `unknown`, `insecure`: the code stopped working in between (another device removed its recovery device), it does not belong to the account, or the server is not the sheet's | "Die Wiederherstellung ist nicht abgeschlossen. Starte sie noch einmal." plus the reason from step 1, and "Abbrechen" / "Von vorn beginnen", which opens step 1 with the sheet's link filled in and the code empty |
+  | `used`, `unknown`, `insecure`: the code stopped working in between (another device removed its recovery device), it does not belong to the account, or the server is not the sheet's | "Die Wiederherstellung ist nicht abgeschlossen. Starte sie noch einmal." plus the reason from step 1, and "Abbrechen" / "Von vorn beginnen", which opens step 1 with the address (and the link, if there was one) kept and the key empty |
   | any other error | the general error text; the choice stays, and "Erneut versuchen" runs the same step again (before the append the engine kept the choice, after it the pending recovery is completed) |
 
   The reasons come from the engine's typed errors only (`RecoveryListChanged`, `RecoveryCodeUsed`,
@@ -493,16 +545,16 @@ The engine tries again by itself about every minute; typing the code again finis
 - The welcome screen is replaced by a calm notice: "Wiederherstellung wird abgeschlossen …" and
   "Hangar Drive fügt dieses Gerät deinem Konto hinzu, sobald dein Server erreichbar ist. Das
   geschieht von selbst, du musst nichts tun." (`role="status"`, the syncing mark). Its one action
-  is the quiet "Code erneut eingeben", which opens step 1 of the recovery; "Zurück" there comes
+  is the quiet "Schlüssel erneut eingeben", which opens step 1 of the recovery; "Zurück" there comes
   back to the notice.
 - The other doors (new account, pairing) are not offered while the recovery is pending, and a link
   the OS hands over opens only when it is a recovery sheet's link.
-- **A way out, behind a warning.** [ADR 0001, amendment "follow-up review of the recovery after
-  its append", LOW 7] Below "Code erneut eingeben" a second quiet link, "Wiederherstellung
+- **A way out, behind a warning.** [ADR 0001, amendment "follow-up review of the recovery after its
+  append", LOW 7] Below "Schlüssel erneut eingeben" a second quiet link, "Wiederherstellung
   verwerfen …", opens an inline warning (`role="alert"`): "Die Wiederherstellung ist noch nicht
-  abgeschlossen" and "Setzt du dieses Gerät jetzt zurück, geht sein neuer Schlüssel verloren. Hast
-  du kein anderes Gerät mehr, kommst du dann vielleicht nie mehr an dein Konto." with "Abbrechen"
-  (focused) and the danger button "Trotzdem zurücksetzen". That button calls
+  abgeschlossen" and "Setzt du dieses Gerät jetzt zurück, geht die begonnene Wiederherstellung
+  verloren. Hast du kein anderes Gerät mehr, kommst du dann vielleicht nie mehr an dein Konto." with
+  "Abbrechen" (focused) and the danger button "Trotzdem zurücksetzen". That button calls
   `resetDeviceDiscardingRecovery`, which asks natively first ("Wiederherstellung verwerfen und
   zurücksetzen?", the same text, "no" as the default button); "no" keeps everything. Without this
   way out, a recovery whose server is gone for good would lock the device in this screen.
@@ -512,23 +564,29 @@ The engine tries again by itself about every minute; typing the code again finis
   `ResetOutcome` (`confirmed`, `declined`, `recoveryPending`); with `recoveryPending` the shell
   asked nothing and the engine refused the plain reset (`SyncError::RecoveryPending`), and the
   settings show the same inline warning.
-- Typing the code again lets the pending device join inside `recoverAccount`, so the account can
-  come into being in step 1: the setup holds itself on screen from that call on (as it does at
-  "Wiederherstellen"), and the person goes on with the old devices, the new code and the folders.
+- Typing the key again lets the pending device join inside `recoverAccount` or `recoverWithKey`, so
+  the account can come into being in step 1: the setup holds itself on screen from that call on (as
+  it does at "Dateien zurückholen"), and the person goes on with the new key and the folders.
 - When the engine finishes the join by itself, the window switches to the main window; if the app
   ended before the new code was added, the banner below takes over.
 - Not a native notification and not "needs you" in the tray: nothing waits for the person.
 
 **No valid recovery code.** [ADR 0001, same amendment, L1; Design] An account without a current
 recovery device (the app ended between a recovery's join and its new code) shows the warning
-`noRecoveryCode` in the main window: title "Kein gültiger Wiederherstellungscode", body "Erstelle
+`noRecoveryCode` in the main window: title "Kein gültiger Schlüssel", body "Erstelle
 einen neuen. Ohne ihn kommst du nicht mehr an deine Dateien, wenn du alle Geräte verlierst.", one
-button "Neuen Wiederherstellungscode erstellen". It opens the dialog of 10.3 (`renewRecoveryCode`,
+button "Neuen Schlüssel erstellen". It opens the dialog of 10.3 (`renewRecoveryCode`,
 then the group check with `confirmRecoveryGroup`) with the intro "Dein Konto hatte keinen gültigen
-Code. Dieser hier gilt, sobald du ihn bestätigt hast." The banner cannot be hidden (the engine
+Schlüssel. Dieser hier gilt, sobald du ihn bestätigt hast." The banner cannot be hidden (the engine
 answers `dismiss_warning` with `Invalid`); it goes once the new code is confirmed. Tone
 "attention", so the tray shows "needs you"; no native notification, because nothing is urgent.
 It ranks after the missing folder and before the storage banners.
+
+**A new key needed.** [Design] The warning `renewKey` looks and works like `noRecoveryCode`, right
+after it in rank, with the same button and dialog; the dialog keeps its default intro, since the new
+key replaces another one. Its `reason` picks the text: `notSaved` (the newest key was never kept)
+"Sichere deinen Schlüssel", `serverChanged` (the key belongs to the server as it was before) "Neuer
+Schlüssel nötig" (13.9). It cannot be hidden and goes once a new key is confirmed.
 
 **Folders not readable after the recovery.** [ADR 0001, amendment "follow-up review of the
 recovery after its append", LOW 2; Design] After this device's own recovery, the key of some
@@ -551,20 +609,19 @@ before the two-versions banner:
 by leaving them out, so a newer engine never empties the window; a known kind with a wrong shape
 still fails the snapshot (`knownArray` in `src/backend/tauri/decode.ts`).
 
-**The sheet, version 3.** [ADR 4, Design] Print and "Als Datei speichern" lay out the same
-document, worded by the window in the UI language (`sheet.*`, `RecoverySheetDocument`): the
-code, the server address, server ID, account ID, the account's check value (genesis anchor), the
-server's check value (pin, only when there is one), the link to paste, the date and the device
-that made it, then four plain sentences (what the code does, that it is full access together with
-the server, that without it and without a device the data is gone, and how a recovery goes). The
-printed sheet carries a QR code of the link, never of the code. On screen, the code step keeps the
-code in front and folds the rest under "Was noch auf dem Blatt steht". Since version 3 the link
-also carries the code's anchor tag over account and genesis anchor (ADR 0001, amendment "Recovery
-link bound to the code"); it is not printed as a field of its own, because nobody types it: the
-person pastes or scans the link. A link that the code was not made for (another sheet's link, or
-one somebody sent) is refused with `error.recovery.wrongSheet` ("Dieser Link gehört nicht zu
-deinem Code. Nimm den Link oder QR-Code vom selben Blatt wie den Code. Hat dir jemand diesen Link
-geschickt, nutze ihn nicht."), in all twelve languages.
+**The sheet, version 3.** [ADR 4, Design] Print and "Schlüssel speichern" lay out the same document,
+worded by the window in the UI language (`sheet.*`, `RecoverySheetDocument`): the server address and
+the code at the top, the two things the recovery asks for, then the server ID, account ID, the
+account's check value (genesis anchor), the server's check value (pin, only when there is one), the
+link to paste, the date and the device that made it, then four plain sentences (what the code does,
+that it is full access together with the server, that without it and without a device the data is
+gone, and how a recovery goes). The printed sheet carries a QR code of the link, never of the code.
+On screen, the code step keeps the code in front and folds the rest under "Andere Wege". Since version 3 the link also carries the code's anchor tag over account and genesis anchor
+(ADR 0001, amendment "Recovery link bound to the code"); it is not printed as a field of its own,
+because nobody types it: the person opens the file or pastes the link. A link that the code was not
+made for (another sheet's link, or one somebody sent) is refused with `error.recovery.wrongSheet`
+("Die Datei oder der Link passt nicht zu deinem Schlüssel. Nimm beides aus derselben Datei. Hat dir
+jemand die Datei oder den Link geschickt, nutze sie nicht."), in all twelve languages.
 
 ## 5. Adding a device, seen from the existing device
 
@@ -1596,7 +1653,7 @@ The dialog has one decision per screen. [ADR 4 "Re-anchor" step 1, Design]
 
 | Case | Text | Actions |
 | --- | --- | --- |
-| removed by another device | "Dieses Gerät wurde von „{device}“ entfernt. Deine Dateien bleiben hier, werden aber nicht mehr synchronisiert." | "Wieder koppeln" (opens 4.3), "Das war ich nicht" (explains the recovery sheet path) |
+| removed by another device | "Dieses Gerät wurde von „{device}“ entfernt. Deine Dateien bleiben hier, werden aber nicht mehr synchronisiert." | "Wieder koppeln" (opens 4.3), "Das war ich nicht" (explains setting up again with the key) |
 | removed, the remover unknown (the server answers `deviceRemoved` at sign-in) | "Dieses Gerät wurde aus deinem Konto entfernt. Deine Dateien bleiben hier, werden aber nicht mehr synchronisiert." | as above |
 | the server needs a newer app | "Hangar Drive braucht ein Update, um weiter zu synchronisieren." | "Jetzt aktualisieren"; the result shows as a line ("Version {version} ist installiert. …" or "Es gibt noch keine neuere Version. …") |
 | the same, in a build that cannot update itself (no updater key, `About.updates` false or `installUpdate` refused with "updates are off") | "Hangar Drive braucht ein Update, um weiter zu synchronisieren. Installiere die neue Version, dann geht es von selbst weiter." | none: the button is hidden, no error is shown |
@@ -1885,7 +1942,7 @@ Right move between the tabs and wrap around, Home and End jump to the first and 
 |  [pc]     Büro-PC         zuletzt vor 3 Std.  seit 2. Nov.    [...] |
 |  [pc]     Alter Laptop    zuletzt vor 3 Monaten                [...] |
 |                                                               |
-|  Wiederherstellungscode   erstellt am 26. Nov.  [ Neu erzeugen ] |
+|  Dein Schlüssel           erstellt am 26. Nov.  [ Neu erzeugen ] |
 ```
 
 - Rows: name, "Dieses Gerät" or last seen, added date. Row menu: "Umbenennen" (for every device,
@@ -1897,7 +1954,7 @@ Right move between the tabs and wrap around, Home and End jump to the first and 
 - A device not seen for 30 days (the retention window, ADR 0001 amendment "held transfers wired,
   last seen in the app, recovery sheet reminder") gets a muted hint "Lange nicht gesehen. Entferne es, wenn du es
   nicht mehr hast." [Design]
-- The recovery device of the account log is not shown as a device but as the recovery code row.
+- The recovery device of the account log is not shown as a device but as the row "Dein Schlüssel".
   [Design]
 
 ### 10.2 Removing a device
@@ -1924,36 +1981,37 @@ Right move between the tabs and wrap around, Home and End jump to the first and 
   den Ordnern, werden aber nicht mehr synchronisiert. Du kannst das Gerät später wieder koppeln."
   [Design]
 - **Removing the last device** is refused while no other device exists: "Das ist dein einziges
-  Gerät. Ohne Gerät kommst du nur noch mit dem Wiederherstellungscode an deine Dateien." with
+  Gerät. Ohne Gerät kommst du nur noch mit deinem Schlüssel an deine Dateien." with
   "Trotzdem trennen" behind a second confirmation. [Design]
 
-### 10.3 New recovery code
+### 10.3 A new key
 
 - **When.** After a recovery (mandatory, 4.4), and whenever the person thinks the code was seen or
   lost. [ADR 4]
-- **Flow.** The same screen as setup step 2, introduced by: "Der neue Code ersetzt den alten. Der
-  alte funktioniert danach nicht mehr. Wirf das alte Blatt weg." The old recovery device is removed
-  only after the group check succeeds, so closing the dialog midway leaves the old code valid.
-  [Design, Backend]
-- **The native question** after the group check: "Den neuen Wiederherstellungscode übernehmen?"
+- **Flow.** The same screen as setup step 2, introduced by: "Der neue Schlüssel ersetzt den alten.
+  Der alte funktioniert danach nicht mehr. Wirf ihn weg." The old recovery device is removed only
+  after the group check succeeds (answered by itself once the key is saved as a file), so closing
+  the dialog midway leaves the old code valid. The file name carries date and time, so a renewed
+  key never replaces the file of the old one, and a confirmation that failed can be repeated with
+  the same key. [Design, Backend]
+- **The native question** after the group check: "Den neuen Schlüssel übernehmen?"
   with the intro above. An account without a valid code (banner `noRecoveryCode`) has no old code
   to replace, so the question says instead: "Für dein Konto gilt gerade kein
-  Wiederherstellungscode. Mit diesem kommst du wieder an deine Dateien, wenn kein Gerät mehr da
+  Schlüssel. Mit diesem kommst du wieder an deine Dateien, wenn kein Gerät mehr da
   ist." (`confirm::renew_code`, decided from the snapshot).
-- **Reminder of the sheet.** When the engine reports the reminder due (`getRecoveryReminder`:
-  an old sheet from before version 4, or six months since the last reminder or new code, never in
-  the first week of a device), the banner area shows it as the last and calmest banner (info
-  tone, `role="status"`, never "needs you" in the tray). Two buttons, the expected answer first
-  and primary ("Neu drucken" for an old sheet, "Ich habe es noch" for the periodic reminder):
-  "Ich habe es noch" (confirms; the reminder counts from now; feedback "Danke. Bewahre es weiter
-  sicher auf.") and "Neu drucken" (the flow above, with its default intro, since the new code
-  replaces a working one). Texts per reason: old sheet "Neues Wiederherstellungsblatt empfohlen"
-  / "Dein Blatt ist von einer älteren Version von {app}. Ein neues schützt dich besser, weil es
-  auch festhält, zu welchem Server es gehört."; periodic "Liegt dein Wiederherstellungsblatt noch
-  sicher?" / "Ohne Gerät holt nur dieses Blatt deine Dateien zurück. Ist es weg oder hat es
-  jemand gesehen, druck ein neues." The window asks when it starts, after every dialog closes (a
-  new code in Devices ends the reminder too) and once a day, since the app runs in the tray for
-  weeks; a failed read shows nothing. [Design]
+- **Reminder of the sheet.** When the engine reports the reminder due (`getRecoveryReminder`: an old
+  sheet from before version 4, or six months since the last reminder or new code, never in the first
+  week of a device), the banner area shows it as the last and calmest banner (info tone,
+  `role="status"`, never "needs you" in the tray). Two buttons, the expected answer first and
+  primary ("Neu erstellen" for an old sheet, "Ich habe ihn noch" for the periodic reminder): "Ich
+  habe ihn noch" (confirms; the reminder counts from now; feedback "Danke. Bewahre ihn weiter sicher
+  auf.") and "Neu erstellen" (the flow above, with its default intro, since the new code replaces a
+  working one). Texts per reason: old sheet "Neuer Schlüssel empfohlen" / "Dein Schlüssel ist von
+  einer älteren Version von {app}. Ein neuer schützt dich besser, weil er auch festhält, zu welchem
+  Server er gehört."; periodic "Hast du deinen Schlüssel noch?" / "Ohne Gerät holt nur er deine
+  Dateien zurück. Ist er weg oder hat ihn jemand gesehen, erstelle einen neuen." The window asks
+  when it starts, after every dialog closes (a new code in Devices ends the reminder too) and once a
+  day, since the app runs in the tray for weeks; a failed read shows nothing. [Design]
 
 ## 11. Settings
 
@@ -2192,7 +2250,7 @@ is the kind of small mistake that makes an app feel careless. [Design]
 | `welcome.body` | Deine Dateien auf allen deinen Geräten, auf deinem eigenen Server. Nur deine Geräte können sie lesen. | Your files on all your devices, on your own server. Only your devices can read them. |
 | `welcome.invite` | Mit Einladungslink starten | Start with an invite link |
 | `welcome.pair` | Ich nutze {app} schon auf einem anderen Gerät | I already use {app} on another device |
-| `welcome.recover` | Kein Gerät mehr da? Wiederherstellungsblatt nutzen | No device left? Use your recovery sheet |
+| `welcome.recover` | Ich habe nur noch meinen Schlüssel | I only have my key left |
 | `setup.step` | Schritt {step} von {total} | Step {step} of {total} |
 | `setup.back` | Zurück | Back |
 | `setup.next` | Weiter | Continue |
@@ -2203,37 +2261,38 @@ is the kind of small mistake that makes an app feel careless. [Design]
 | `setup.connect.paste` | Einfügen | Paste |
 | `setup.connect.scan` | Mit Kamera scannen | Scan with camera |
 | `setup.connect.checking` | Einladung wird geprüft … | Checking the invite … |
+| `setup.working` | Einen Moment … | One moment … |
 | `setup.connect.ok` | Verbunden mit {host} | Connected to {host} |
 | `setup.connect.pinnedTitle` | Privat eingerichteter Server | A privately set up server |
 | `setup.connect.pinned` | Dieser Server weist sich nicht über eine öffentliche Stelle aus. {app} vertraut ihm, weil der Link festlegt, woran es ihn erkennt. Nimm den Link nur an, wenn er direkt vom Betreiber deines Servers kommt. | This server does not prove who it is through a public authority. {app} trusts it because the link states how to recognize it. Only accept the link if it comes straight from the person who runs your server. |
 | `link.isInvite` | Das ist ein Einladungslink. Damit richtest du ein neues Konto ein. | This is an invite link. It sets up a new account. |
 | `link.isPair` | Das ist ein Kopplungslink von einem deiner Geräte. | This is a pairing link from one of your devices. |
-| `link.isRecover` | Das ist der Link von deinem Wiederherstellungsblatt. | This is the link from your recovery sheet. |
+| `link.isRecover` | Das ist der Link aus deiner Schlüsseldatei. | This is the link from your key file. |
 | `link.toInvite` | Neues Konto einrichten | Set up a new account |
 | `link.toPair` | Stattdessen koppeln | Pair instead |
-| `link.toRecover` | Mit dem Blatt einrichten | Set up with the sheet |
+| `link.toRecover` | Dateien zurückholen | Get your files back |
 | `link.needPair` | Hier gehört ein Kopplungslink hin. | This needs a pairing link. |
 | `link.notNeeded.title` | Dieses Gerät ist schon eingerichtet | This device is already set up |
 | `link.notNeeded.body` | Hier brauchst du den Link nicht. Öffne ihn auf dem Gerät, das du neu einrichten willst. | You do not need this link here. Open it on the device you want to set up. |
 | `setup.deviceName.label` | Name dieses Geräts | Name of this device |
 | `setup.deviceName.help` | So erkennst du es später in der Geräteliste. | This is how you will recognize it in your device list. |
-| `recovery.title` | Dein Wiederherstellungscode | Your recovery code |
-| `recovery.body` | Wenn du alle Geräte verlierst, holt dieser Code deine Dateien zurück. Es gibt keinen anderen Weg, auch nicht über den Betreiber. | If you lose all your devices, this code gets your files back. There is no other way, not even through the operator. |
+| `recovery.title` | Dein Schlüssel | Your key |
+| `recovery.body` | Wenn du alle Geräte verlierst, holt nur dieser Schlüssel deine Dateien zurück. | If you lose all your devices, only this key gets your files back. |
+| `recovery.otherWays` | Andere Wege | Other ways |
 | `recovery.print` | Drucken | Print |
-| `recovery.save` | Als Datei speichern | Save as file |
+| `recovery.save` | Schlüssel speichern | Save key |
+| `recovery.printed` | Ich habe ihn gedruckt | I have printed it |
 | `recovery.saveElsewhere` | Anderen Ort wählen | Choose another place |
 | `recovery.copy` | Kopieren | Copy |
 | `recovery.copied` | Kopiert. Er wird nach 1 Minute aus der Zwischenablage entfernt. | Copied. It will be removed from the clipboard after 1 minute. |
 | `recovery.saved` | Gespeichert: {path} | Saved: {path} |
 | `recovery.keepSafe` | Bewahre ihn auf wie einen Haustürschlüssel: Wer ihn hat, kann deine Dateien lesen. | Keep it like a house key: whoever has it can read your files. |
-| `recovery.confirmSaved` | Ich habe ihn gesichert | I have saved it |
 | `recovery.check.title` | Kurz prüfen | Quick check |
-| `recovery.check.body` | Tippe die {group}. Gruppe deines Codes ab. | Type group {group} of your code. |
+| `recovery.check.body` | Tippe die {group}. Gruppe deines Schlüssels ab. | Type group {group} of your key. |
 | `recovery.check.label` | Gruppe {group} | Group {group} |
 | `recovery.check.confirm` | Bestätigen | Confirm |
-| `recovery.check.wrong` | Das passt nicht. Schau noch mal auf dein Blatt oder in deine Datei. | That does not match. Check your sheet or your file again. |
-| `sheet.more` | Was noch auf dem Blatt steht | What else is on the sheet |
-| `sheet.title` | {app}: Wiederherstellungsblatt | {app}: recovery sheet |
+| `recovery.check.wrong` | Das passt nicht. Schau noch mal auf deinen Schlüssel. | That does not match. Check your key again. |
+| `sheet.title` | {app}: dein Schlüssel | {app}: your key |
 | `sheet.serverId` | Server-Kennung | Server ID |
 | `sheet.accountId` | Konto-Kennung | Account ID |
 | `sheet.anchor` | Prüfwert des Kontos | Account check value |
@@ -2241,12 +2300,12 @@ is the kind of small mistake that makes an app feel careless. [Design]
 | `sheet.link` | Link zum Einfügen | Link to paste |
 | `sheet.date` | Erstellt am | Created on |
 | `sheet.device` | Gerät | Device |
-| `sheet.note.what` | Mit diesem Code holst du deine Dateien zurück, wenn du alle Geräte verloren hast. | This code brings your files back if you lose all your devices. |
-| `sheet.note.access` | Wer den Code hat, kann zusammen mit deinem Server alle deine Dateien lesen. Bewahre das Blatt auf wie einen Haustürschlüssel. | Whoever has the code can read all your files together with your server. Keep this sheet like a house key. |
-| `sheet.note.gone` | Ohne diesen Code und ohne eines deiner Geräte lassen sich deine Dateien nicht mehr öffnen, auch nicht über den Betreiber. | Without this code and without any of your devices, your files can no longer be opened, not even through the operator. |
-| `sheet.note.how` | So geht es: Installiere {app}, wähle „{door}“, füge den Link ein oder scanne den QR-Code und tippe den Code ab. | How it works: install {app}, choose “{door}”, paste the link or scan the QR code, then type the code. |
-| `sheet.fileName` | {app} Wiederherstellungsblatt.txt | {app} recovery sheet.txt |
-| `recovery.check.showAgain` | Code noch mal ansehen | Show the code again |
+| `sheet.note.what` | Mit Adresse und Schlüssel holst du deine Dateien zurück, wenn du alle Geräte verloren hast. | With the address and the key you get your files back if you lose all your devices. |
+| `sheet.note.access` | Wer den Schlüssel hat, kann alle deine Dateien lesen. Bewahre ihn auf wie einen Haustürschlüssel. | Whoever has the key can read all your files. Keep it like a house key. |
+| `sheet.note.gone` | Ohne diesen Schlüssel und ohne eines deiner Geräte lassen sich deine Dateien nicht mehr öffnen, auch nicht über den Betreiber. | Without this key and without any of your devices, your files can no longer be opened, not even through the operator. |
+| `sheet.note.how` | So geht es: Installiere {app}, wähle „{door}“ und gib Adresse und Schlüssel ein. Hast du die Datei noch, öffne sie dort einfach. | How it works: install {app}, choose “{door}” and enter the address and the key. If you still have the file, just open it there. |
+| `sheet.fileName` | {app} Schlüssel.txt | {app} key.txt |
+| `recovery.check.showAgain` | Schlüssel noch mal ansehen | Show the key again |
 | `recovery.groupLabel` | Gruppe {index}: {chars} | Group {index}: {chars} |
 | `folder.setup.title` | Wo sollen deine Dateien liegen? | Where should your files live? |
 | `folder.setup.body` | Alles, was du in diesen Ordner legst, ist auch auf deinen anderen Geräten. Weitere Ordner kannst du später hinzufügen. | Everything you put in this folder is on your other devices too. You can add more folders later. |
@@ -2271,7 +2330,7 @@ is the kind of small mistake that makes an app feel careless. [Design]
 | `name.blank` | Der Name ist leer. Gib einen Namen mit sichtbaren Zeichen ein. | The name is empty. Enter a name with visible characters. |
 | `name.edgeWhitespace` | Der Name darf nicht mit einem Leerzeichen beginnen oder enden. | The name cannot start or end with a space. |
 | `setup.pasteNoLink` | In der Zwischenablage ist kein Link von {app}. | There is no {app} link on the clipboard. |
-| `recovery.codeLabel` | Wiederherstellungscode, 8 Gruppen | Recovery code, 8 groups |
+| `recovery.codeLabel` | Schlüssel, 8 Gruppen | Key, 8 groups |
 | `setup.ready.continue` | Zum Fenster | Go to the window |
 
 ### 13.2 Pairing
@@ -2329,28 +2388,35 @@ is the kind of small mistake that makes an app feel careless. [Design]
 | `pair.new.linkInstead` | Doch lieber den Link einfügen | Paste the link after all |
 | `pair.new.connect` | Koppeln | Pair |
 | `pair.folders.none` | Wähle mindestens einen Ordner. | Choose at least one folder. |
+| `pair.folders.empty` | In deinem Konto gibt es noch keine Ordner. Du kannst später welche hinzufügen. | Your account has no folders yet. You can add some later. |
 | `pair.add.qrLabel` | QR-Code mit dem Kopplungslink | QR code with the pairing link |
 | `pair.add.codeServer` | Serveradresse: {host} | Server address: {host} |
 
-### 13.3 Recovery with the sheet
+### 13.3 Getting the files back with the key
 
 | Key | de | en |
 | --- | --- | --- |
-| `recover.title` | Mit dem Wiederherstellungsblatt einrichten | Set up with your recovery sheet |
-| `recover.body` | Füge den Link von deinem Blatt ein oder scanne den QR-Code darauf. Den Code tippst du ab. | Paste the link from your sheet or scan the QR code on it. Then type the code. |
-| `recover.codeLabel` | Wiederherstellungscode | Recovery code |
+| `recover.title` | Dateien zurückholen | Get your files back |
+| `recover.note` | Deine alten Geräte werden dabei entfernt. Der alte Schlüssel gilt danach nicht mehr, du bekommst einen neuen. | This removes your old devices. The old key stops working then, and you get a new one. |
+| `recover.addressLabel` | Adresse deines Servers | Address of your server |
+| `recover.codeLabel` | Schlüssel | Key |
+| `recover.openFile` | Gespeicherte Datei öffnen | Open saved file |
+| `recover.dropHint` | Oder zieh sie in dieses Fenster. | Or drag it into this window. |
+| `recover.filled` | Adresse und Schlüssel sind eingetragen. | Address and key are filled in. |
+| `recover.filledAddress` | Die Adresse ist eingetragen. Jetzt fehlt nur noch dein Schlüssel. | The address is filled in. Now only your key is missing. |
+| `recover.filledKey` | Der Schlüssel ist eingetragen. Jetzt fehlt nur noch die Adresse. | The key is filled in. Now only the address is missing. |
+| `recover.trust.title` | Stimmt die Adresse? | Is the address right? |
+| `recover.trust.body` | Dein Schlüssel ist älter. {app} kann damit nicht prüfen, ob der Server echt ist. Ist {host} die Adresse deines Servers? | Your key is an older one. With it, {app} cannot check whether the server is the real one. Is {host} the address of your server? |
+| `recover.trust.yes` | Ja, weiter | Yes, continue |
 | `recover.cleanup.title` | Alte Geräte entfernen | Remove old devices |
 | `recover.cleanup.body` | Diese Geräte gehören noch zu deinem Konto. Entferne alle, die du nicht mehr hast oder nicht kennst. | These devices still belong to your account. Remove every one you no longer have or do not know. |
 | `recover.cleanup.device` (also backend) | Gerät, hinzugefügt am {date} | Device, added on {date} |
-| `recover.cleanup.note` | Erst mit „{button}“ kommt dieses Gerät in dein Konto. Dein alter Code gilt danach nicht mehr. Brichst du vorher ab, bleibt alles, wie es war. | This device joins your account only with “{button}”. Your old code stops working then. If you stop before, nothing changes. |
-| `recover.cleanup.confirm` | Wiederherstellen | Recover |
+| `recover.cleanup.note` | Erst mit „{button}“ kommt dieses Gerät in dein Konto. Dein alter Schlüssel gilt danach nicht mehr. Brichst du vorher ab, bleibt alles, wie es war. | This device joins your account only with “{button}”. Your old key stops working then. If you stop before, nothing changes. |
+| `recover.cleanup.confirm` | Dateien zurückholen | Get files back |
 | `recover.cleanup.changed` | Die Geräte deines Kontos haben sich gerade geändert. Prüfe die Liste noch einmal. | The devices of your account just changed. Check the list again. |
 | `recover.ended` | Die Wiederherstellung ist nicht abgeschlossen. Starte sie noch einmal. | The recovery did not finish. Start it again. |
 | `recover.restart` | Von vorn beginnen | Start again |
-| `recover.newCode` | Der alte Code ist jetzt verbraucht. Hier ist dein neuer. | The old code is used up now. Here is your new one. |
-| `recover.linkLabel` | Link vom Blatt | Link from the sheet |
-| `recover.linkOk` | Gefunden: {host} | Found: {host} |
-| `recover.linkAccount` | Konto {account} | Account {account} |
+| `recover.newCode` | Der alte Schlüssel gilt nicht mehr. Hier ist dein neuer. | The old key no longer works. Here is your new one. |
 | `recover.cleanup.remove` | „{device}“ entfernen | Remove “{device}” |
 | `recover.cleanup.ask.one` (backend) | {count} Gerät aus deinem Konto entfernen? | Remove {count} device from your account? |
 | `recover.cleanup.ask.other` (backend) | {count} Geräte aus deinem Konto entfernen? | Remove {count} devices from your account? |
@@ -2486,6 +2552,7 @@ is the kind of small mistake that makes an app feel careless. [Design]
 | `common.close` | Schließen | Close |
 | `common.undo` | Rückgängig | Undo |
 | `common.retry` | Jetzt versuchen | Try now |
+| `common.tryAgain` | Erneut versuchen | Try again |
 | `common.copyReport` | Fehlerbericht kopieren | Copy error report |
 | `common.reportCopied` | Fehlerbericht kopiert. Schick ihn dem Betreiber deines Servers. | Error report copied. Send it to the person who runs your server. |
 | `main.status.attention` | Sieh dir den Hinweis unten an. | Take a look at the notice below. |
@@ -2667,7 +2734,7 @@ is the kind of small mistake that makes an app feel careless. [Design]
 | `removed.body` | Dieses Gerät wurde von „{device}“ entfernt. Deine Dateien bleiben hier, werden aber nicht mehr synchronisiert. | This device was removed by “{device}”. Your files stay here but no longer sync. |
 | `removed.repair` | Wieder koppeln | Pair again |
 | `removed.notMe` | Das war ich nicht | That was not me |
-| `removed.notMeBody` | Dann hat jemand Zugriff auf eines deiner Geräte. Richte {app} mit deinem Wiederherstellungsblatt neu ein und entferne dabei die Geräte, die du nicht kennst. | Then someone has access to one of your devices. Set up {app} again with your recovery sheet and remove the devices you do not recognize. |
+| `removed.notMeBody` | Dann hat jemand Zugriff auf eines deiner Geräte. Richte {app} mit deinem Schlüssel neu ein. Dabei werden alle anderen Geräte aus deinem Konto entfernt. | Then someone has access to one of your devices. Set up {app} again with your key. This removes all other devices from your account. |
 | `update.body` | {app} braucht ein Update, um weiter zu synchronisieren. | {app} needs an update to keep syncing. |
 | `update.now` | Jetzt aktualisieren | Update now |
 | `update.bodyManual` | {app} braucht ein Update, um weiter zu synchronisieren. Installiere die neue Version, dann geht es von selbst weiter. | {app} needs an update to keep syncing. Install the new version and it carries on by itself. |
@@ -2836,24 +2903,28 @@ is the kind of small mistake that makes an app feel careless. [Design]
 | `devices.addedBy` | „{device}“ wurde hinzugefügt. | “{device}” was added. |
 | `devices.disconnect` | Dieses Gerät trennen | Disconnect this device |
 | `devices.disconnect.body` | Deine Dateien bleiben in den Ordnern, werden aber nicht mehr synchronisiert. Du kannst das Gerät später wieder koppeln. | Your files stay in the folders but no longer sync. You can pair this device again later. |
-| `devices.lastOne` | Das ist dein einziges Gerät. Ohne Gerät kommst du nur noch mit dem Wiederherstellungscode an deine Dateien. | This is your only device. Without a device, only your recovery code can get you to your files. |
+| `devices.lastOne` | Das ist dein einziges Gerät. Ohne Gerät kommst du nur noch mit deinem Schlüssel an deine Dateien. | This is your only device. Without a device, only your key can get you to your files. |
 | `devices.lastOne.confirm` | Trotzdem trennen | Disconnect anyway |
-| `devices.recovery` | Wiederherstellungscode | Recovery code |
+| `devices.recovery` | Dein Schlüssel | Your key |
 | `devices.recovery.created` | erstellt am {date} | created on {date} |
 | `devices.recovery.renew` | Neu erzeugen | Create new |
-| `devices.recovery.renewBody` | Der neue Code ersetzt den alten. Der alte funktioniert danach nicht mehr. Wirf das alte Blatt weg. | The new code replaces the old one. The old one stops working. Throw the old sheet away. |
+| `devices.recovery.renewBody` | Der neue Schlüssel ersetzt den alten. Der alte funktioniert danach nicht mehr. Wirf ihn weg. | The new key replaces the old one. The old one stops working. Throw it away. |
 | `devices.rename.title` | „{device}“ umbenennen | Rename “{device}” |
 | `devices.rename.label` | Name | Name |
 | `devices.safety.title` | Sicherheitsnummer von „{device}“ | Safety number of “{device}” |
 | `devices.safety.body` | Auf dem Gerät selbst steht dieselbe Zahlenreihe unter Geräte, Dieses Gerät. | The device itself shows the same numbers under Devices, This device. |
-| `devices.recovery.renewed` | Neuer Code gilt. Der alte funktioniert nicht mehr. | The new code is active. The old one no longer works. |
-| `recoveryReminder.oldSheet.title` | Neues Wiederherstellungsblatt empfohlen | A new recovery sheet is recommended |
-| `recoveryReminder.oldSheet.body` | Dein Blatt ist von einer älteren Version von {app}. Ein neues schützt dich besser, weil es auch festhält, zu welchem Server es gehört. | Your sheet is from an older version of {app}. A new one protects you better because it also records which server it belongs to. |
-| `recoveryReminder.periodic.title` | Liegt dein Wiederherstellungsblatt noch sicher? | Is your recovery sheet still somewhere safe? |
-| `recoveryReminder.periodic.body` | Ohne Gerät holt nur dieses Blatt deine Dateien zurück. Ist es weg oder hat es jemand gesehen, druck ein neues. | Without a device, only this sheet brings your files back. If it is lost or someone has seen it, print a new one. |
-| `recoveryReminder.keep` | Ich habe es noch | I still have it |
-| `recoveryReminder.print` | Neu drucken | Print again |
-| `recoveryReminder.kept` | Danke. Bewahre es weiter sicher auf. | Thanks. Keep it somewhere safe. |
+| `devices.recovery.renewed` | Der neue Schlüssel gilt. Der alte funktioniert nicht mehr. | The new key is active. The old one no longer works. |
+| `renewKey.notSaved.title` | Sichere deinen Schlüssel | Save your key |
+| `renewKey.notSaved.body` | Dein neuer Schlüssel wurde noch nicht gesichert. Erstelle einen neuen und speichere ihn. | Your new key has not been saved yet. Create a new one and save it. |
+| `renewKey.serverChanged.title` | Neuer Schlüssel nötig | New key needed |
+| `renewKey.serverChanged.body` | Dein Server hat sich geändert. Dein bisheriger Schlüssel passt nicht mehr dazu. Erstelle einen neuen. | Your server has changed. Your current key no longer matches it. Create a new one. |
+| `recoveryReminder.oldSheet.title` | Neuer Schlüssel empfohlen | A new key is recommended |
+| `recoveryReminder.oldSheet.body` | Dein Schlüssel ist von einer älteren Version von {app}. Ein neuer schützt dich besser, weil er auch festhält, zu welchem Server er gehört. | Your key is from an older version of {app}. A new one protects you better because it also records which server it belongs to. |
+| `recoveryReminder.periodic.title` | Hast du deinen Schlüssel noch? | Do you still have your key? |
+| `recoveryReminder.periodic.body` | Ohne Gerät holt nur er deine Dateien zurück. Ist er weg oder hat ihn jemand gesehen, erstelle einen neuen. | Without a device, only this key brings your files back. If it is lost or someone has seen it, create a new one. |
+| `recoveryReminder.keep` | Ich habe ihn noch | I still have it |
+| `recoveryReminder.print` | Neu erstellen | Create new one |
+| `recoveryReminder.kept` | Danke. Bewahre ihn weiter sicher auf. | Thanks. Keep it somewhere safe. |
 
 ### 13.10 Settings
 
@@ -2923,24 +2994,30 @@ Each says what happened and what to do; the technical cause goes into the error 
 | Key | de | en |
 | --- | --- | --- |
 | `error.invite.notALink` | Das ist kein Einladungslink. Er beginnt mit https:// und enthält ein #. | That is not an invite link. It starts with https:// and contains a #. |
-| `error.invite.used` | Diese Einladung wurde schon benutzt. Bitte den Betreiber um eine neue. | This invite has already been used. Ask the operator for a new one. |
-| `error.invite.expired` | Diese Einladung ist abgelaufen. Bitte den Betreiber um eine neue. | This invite has expired. Ask the operator for a new one. |
+| `error.invite.used` | Diese Einladung wurde schon benutzt. Bitte den Betreiber um eine neue. Auf deinem eigenen Server steht sie in der Datei invite-link.txt. | This invite has already been used. Ask the operator for a new one. On your own server it is in the file invite-link.txt. |
+| `error.invite.expired` | Diese Einladung ist abgelaufen. Bitte den Betreiber um eine neue. Auf deinem eigenen Server steht sie in der Datei invite-link.txt. | This invite has expired. Ask the operator for a new one. On your own server it is in the file invite-link.txt. |
 | `error.invite.unreachable` | Der Server aus dem Link antwortet nicht. Prüfe deine Internetverbindung oder frag den Betreiber. | The server in the link does not answer. Check your internet connection or ask the operator. |
 | `error.insecure` | Dieser Server ist nicht verschlüsselt erreichbar, und {app} verbindet sich nur über https. Bitte den Betreiber deines Servers, https einzurichten. | This server cannot be reached securely, and {app} only connects over https. Ask the person who runs your server to set up https. |
 | `error.pair.notALink` | Das ist kein Kopplungslink. Kopiere ihn auf dem anderen Gerät unter Geräte und dann Gerät hinzufügen. | That is not a pairing link. Copy it on the other device under Devices, then Add device. |
 | `error.link.damaged` | Der Link ist unvollständig. Kopiere ihn noch einmal ganz. | The link is incomplete. Copy all of it again. |
-| `error.recover.notALink` | Das ist nicht der Link von deinem Blatt. Er beginnt mit hangar-drive://recover#. | That is not the link from your sheet. It starts with hangar-drive://recover#. |
+| `error.recover.notALink` | Das ist nicht der Link aus deiner Schlüsseldatei. Er beginnt mit hangar-drive://recover#. | That is not the link from your key file. It starts with hangar-drive://recover#. |
+| `error.recover.noKey` | In dieser Datei steht kein Schlüssel. Öffne die Datei, die du mit deinem Schlüssel gespeichert hast. | There is no key in this file. Open the file you saved with your key. |
 | `error.pair.expired` | Dieser Code ist abgelaufen oder wurde schon benutzt. Erzeuge auf dem anderen Gerät einen neuen. | This code has expired or was already used. Create a new one on the other device. |
 | `error.pair.typo` | Im Code ist ein Tippfehler. Vergleiche ihn Zeichen für Zeichen. | There is a typo in the code. Compare it character by character. |
 | `error.pair.declined` | Das andere Gerät hat abgelehnt. Starte noch mal, wenn das ein Versehen war. | The other device declined. Start again if that was a mistake. |
 | `error.pair.tooMany` | Zu viele Versuche. Warte ein paar Minuten und versuch es dann noch mal. | Too many attempts. Wait a few minutes, then try again. |
 | `error.server.otherAccount` | Dieser Code gehört zu einem anderen Konto. Nimm einen Code von einem deiner eigenen Geräte. | This code belongs to a different account. Use a code from one of your own devices. |
-| `error.recovery.typo` | Im Code ist ein Tippfehler. Vergleiche ihn Gruppe für Gruppe mit deinem Blatt. | There is a typo in the code. Compare it group by group with your sheet. |
-| `error.recovery.unknown` | Dieser Code gehört zu keinem Konto auf diesem Server. Prüfe die Serveradresse auf deinem Blatt. | This code does not belong to any account on this server. Check the server address on your sheet. |
-| `error.recovery.used` | Dieser Code wurde ersetzt. Nimm das neuere Blatt. | This code was replaced. Use the newer sheet. |
-| `error.recovery.otherApp` | Das ist ein Code für Hangar. Hier gehört der Code für {app} hin. | That is a code for Hangar. This needs the code for {app}. |
-| `error.recovery.savedInSync` | Speichere den Code nicht in einem synchronisierten Ordner, sonst liegt er neben den Dateien, die er öffnet. Wähle einen anderen Ort. | Do not save the code in a synced folder, or it sits next to the files it opens. Choose another place. |
-| `error.recovery.savedInCloud` | Dieser Ordner wird mit einer Cloud synchronisiert. Speichere das Blatt lieber an einem Ort, der nur auf diesem Gerät liegt, zum Beispiel in „Downloads“ oder auf einem USB-Stick. | This folder syncs with a cloud. Better save the sheet somewhere that stays on this device only, for example in “Downloads” or on a USB stick. |
+| `error.recovery.typo` | Im Schlüssel ist ein Tippfehler. Vergleiche ihn Gruppe für Gruppe. | There is a typo in the key. Compare it group by group. |
+| `error.recovery.unknown` | Zu diesem Schlüssel gibt es auf diesem Server kein Konto. Prüfe Adresse und Schlüssel. | There is no account for this key on this server. Check the address and the key. |
+| `error.recovery.badAddress` | Das ist keine Serveradresse. Richtig ist zum Beispiel: drive.example.com | That is not a server address. It looks like this, for example: drive.example.com |
+| `error.recovery.serverTooOld` | Dieser Server muss zuerst aktualisiert werden. Frag den Betreiber, oder öffne deine gespeicherte Datei. | This server has to be updated first. Ask the operator, or open your saved file. |
+| `error.recovery.needsFile` | Bei diesem Server reicht der Schlüssel allein nicht. Öffne die Datei, die du mit deinem Schlüssel gespeichert hast. | For this server the key alone is not enough. Open the file you saved with your key. |
+| `error.recovery.wrongSheet` | Die Datei oder der Link passt nicht zu deinem Schlüssel. Nimm beides aus derselben Datei. Hat dir jemand die Datei oder den Link geschickt, nutze sie nicht. | The file or the link does not match your key. Take both from the same file. If someone sent you the file or the link, do not use it. |
+| `error.recovery.wrongServer` | Dieser Schlüssel passt nicht zu dieser Adresse. Prüfe die Adresse. Ist dein Server umgezogen, frag den Betreiber. | This key does not match this address. Check the address. If your server has moved, ask the operator. |
+| `error.recovery.used` | Dieser Schlüssel wurde durch einen neueren ersetzt. Nimm den neueren. | This key was replaced by a newer one. Use the newer one. |
+| `error.recovery.otherApp` | Das ist ein Schlüssel für Hangar. Hier gehört der Schlüssel für {app} hin. | That is a key for Hangar. This needs the key for {app}. |
+| `error.recovery.savedInSync` | Speichere den Schlüssel nicht in einem synchronisierten Ordner, sonst liegt er neben den Dateien, die er öffnet. Wähle einen anderen Ort. | Do not save the key in a synced folder, or it sits next to the files it opens. Choose another place. |
+| `error.recovery.savedInCloud` | Dieser Ordner wird mit einer Cloud synchronisiert. Speichere den Schlüssel lieber an einem Ort, der nur auf diesem Gerät liegt, zum Beispiel in „Downloads“ oder auf einem USB-Stick. | This folder syncs with a cloud. Better save the key somewhere that stays on this device only, for example in “Downloads” or on a USB stick. |
 | `error.folder.network` | Netzlaufwerke gehen nicht. Wähle einen Ordner auf diesem Computer. | Network drives do not work. Choose a folder on this computer. |
 | `error.folder.root` | Ein ganzes Laufwerk geht nicht. Wähle einen Ordner darauf. | A whole drive does not work. Choose a folder on it. |
 | `error.folder.system` | Dieser Ordner gehört zum System. Wähle einen eigenen Ordner. | This folder belongs to the system. Choose a folder of your own. |
@@ -2953,6 +3030,7 @@ Each says what happened and what to do; the technical cause goes into the error 
 | `error.lockedFile` | Eine Datei ist gerade in einem anderen Programm geöffnet. Schließ sie und versuch es noch mal. | A file is open in another program right now. Close it and try again. |
 | `error.busy` | Gerade beschäftigt. Versuch es gleich noch mal. | Busy right now. Try again in a moment. |
 | `error.unexpected` | Etwas ist schiefgegangen. Deine Dateien sind nicht betroffen. Versuch es noch mal. Klappt es wieder nicht, speichere unter Einstellungen einen Fehlerbericht. | Something went wrong. Your files are not affected. Try again. If it keeps happening, save an error report under Settings. |
+| `error.unexpectedSetup` | Etwas ist schiefgegangen. Versuch es noch mal. | Something went wrong. Try again. |
 | `error.server.unreachable` | Der Server antwortet nicht. Prüfe deine Internetverbindung oder frag den Betreiber. | The server does not answer. Check your internet connection or ask the operator. |
 | `error.rename.empty` | Gib einen Namen ein. | Enter a name. |
 | `error.notReady` | Das kann diese Version von {app} noch nicht. Installiere Updates, sobald sie angeboten werden. | This version of {app} cannot do that yet. Install updates when they are offered. |
@@ -3154,9 +3232,9 @@ overall security review").
   with the folder's name and how many files disappear on every device ("Dabei verschwinden 3
   Dateien, die es damals noch nicht gab." or "Dabei verschwindet keine Datei."), "Zurücksetzen"
   and "Abbrechen". After "Abbrechen" the window shows nothing.
-- **4.4, removing old devices after a recovery (N-2).** "Weiter" on "Alte Geräte entfernen" asks
-  natively as soon as at least one old device is ticked, with their names, "Entfernen" and
-  "Abbrechen". After "Abbrechen" the step stays as it was.
+- **4.4, removing old devices after a recovery (N-2).** The recovery asks natively as soon as
+  at least one old device is to be removed, with their names, "Entfernen" and "Abbrechen". It
+  starts by itself with all of them (4.4); after "Abbrechen" the list to choose from appears.
 - **5, a new device whose name looks like one of yours.** The pairing step says "Es gibt schon
   ein Gerät, das so heißt: „{device}“. Prüfe die Zahlen besonders genau." above the numbers, and
   the native question repeats it. Renaming a device to a name that looks like another one's
@@ -3275,6 +3353,10 @@ did not match; on the new device the focus moves to each new stage.
 
 Changes: "Alte Geräte entfernen" passes by itself when the account has no other device; the new
 code is checked as soon as the group is typed.
+
+Since 2026-12-15 (4.4) [Design, owner]: three screens (address and key, the new key, the folders)
+and the native question. With the saved file: open it, "Dateien zurückholen", the native "yes",
+"Schlüssel speichern", "Fertig", and nothing is typed.
 
 ### Checked in the shell and the engine
 

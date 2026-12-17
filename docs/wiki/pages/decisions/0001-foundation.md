@@ -6,7 +6,7 @@ sources: ["[[sync-prior-art-research]]", "[[threat-model-and-crypto-design]]", "
 status: accepted
 superseded_by:
 created: 2026-11-26
-updated: 2026-12-05
+updated: 2026-12-17
 ---
 
 # ADR 0001: Foundation
@@ -568,7 +568,8 @@ primitives the sister app already uses:
     (base64url of the sheet bytes, version 3: account ID, server ID, the genesis anchor, the
     code's anchor tag over account and anchor, the optional SPKI pin and the server URL; see the
     amendments "App shell and the second engine review" and "Recovery link bound to the code");
-    the link never carries the code, which is always typed. The server ID is learnt before the
+    the link never carries the code, which is always typed. Since 2026-12-15 the server address
+    and the code are enough (the last amendment). The server ID is learnt before the
     code is shown, through the session challenge, which the server answers for any account and
     which writes nothing.
   - **Flow** (conclusion): the new installation signs in as the recovery device at the
@@ -7314,3 +7315,129 @@ after, shows an error instead of the hint, and names no folder (`settings.test.t
   synced folder; the link check guards the editor start only, and a link is read like the file.
 - The quiet period needs a monotonic clock, so a start never trusts the time of a file that is
   newer than two seconds (see above); a file that is older holds as it is.
+
+## Amendment 2026-12-15: recovery with the server address and the code
+
+The owner's decision: whoever lost every device recovers the account with the server address and
+the recovery code alone. Until now a recovery needed the sheet's link as well, and the server
+offered no way to look an account up.
+
+### Why the earlier decision changed
+
+The link carries what a person cannot type: the account ID, the genesis anchor and the tag. People
+keep the code on paper and lose the link, and then had a valid code and no way in. A lookup was
+left out because the link made it unnecessary and because a server's answer proves nothing by
+itself. The second reason stays true, so the code now proves the answer.
+
+### What is decided
+
+- **Find by device ID and signing key.** `POST /api/v1/recovery/find` takes the recovery device's ID
+  and public signing key, both derived from the code alone, and answers server ID, account ID,
+  genesis anchor and the tag, if one is stored. 128 bits that cannot be guessed or derived back to
+  the code; neither the code nor a secret of it is sent. Own limits per address and network, no IDs
+  in logs.
+- **The tag is the version 4 sheet tag**, unchanged. The app rebuilds the sheet from the answer,
+  the address **as the person typed it** and no pin, and checks it with the code. From there the
+  recovery is the one with the link (`EngineCore::recover_with_sheet`).
+- **Code version 2.** New codes carry version byte 2 and promise a tag: without a valid one the
+  recovery stops (`needsFile`). The byte is inside the code's checksum and typed by the person, so
+  a server cannot turn version 2 into version 1 by keeping the tag back. Form, keys and device ID
+  are those of version 1.
+- **Version 1 stays usable.** Nobody can make a tag for a code that only exists on paper, so a
+  missing tag does not stop it: the result says `verified: false` and the window asks the person
+  to check the address. A tag that does not fit counts as a missing one for version 1: it says no
+  more than that, since a dishonest server could simply leave it out, and refusing would only help
+  whoever wants to take the code out of use. For version 2 it stays `wrongSheet`.
+- **Older apps refuse version 2 codes.** An app before 0.3.2 knows only version 1 and answers a
+  version 2 code with `OtherApp`, with the sheet's link as well. The person needs a current app to
+  recover; a version 1 code keeps working in both.
+- **Upload by the loop.** The app keeps the tag (no secret) with the device ID in its state and
+  sends it after the code is in the log, never inside the setup or a renewal: one attempt, after a
+  failure again in 15 minutes, with an older server once a day. `PUT /api/v1/account/recovery-tag`
+  takes it only for a current recovery device of the session's own account, only from the device
+  that issued the log entry listing it, and keeps the first one. The first version took it from
+  any regular device and claimed that a stolen device could not spoil the tag of a code in use.
+  That was wrong: until the right tag had arrived, every paired device could store another one and
+  take the code out of use for good. The issuer made the code and is trusted with it anyway. If it
+  leaves the account before its upload, the tag stays missing until the code is renewed.
+- **Server table `recovery_devices`** (migration 0008), filled with every accepted log entry in
+  its transaction and once at the server's start from the logs it already has. Removed recovery
+  devices stay findable, or a used code would read as unknown.
+- **The same device ID in two accounts.** The ID stands in the account's log, so whoever has read
+  that log can list a copy of it in an account of their own. No append fails for it, but the search
+  asks for the signing key as well, and the log admits a key only with a proof of possession over
+  its own account, which takes the code. A copy therefore has another key and is never the answer
+  to the owner, whichever account is older. Letting the oldest row answer by the ID alone was the
+  first version; for logs read at the first start the order across accounts is not known.
+- **A key nobody saved is named** (`renewKey`, reason `notSaved`). A recovery puts its new code
+  into the log at once, since the old one is used up, and the person saves it afterwards. The app
+  therefore notes account and recovery device (never the code) before the append and deletes the
+  note with the group check. The warning stands from the append on: the setup screen shows no
+  banner, and a window that reloaded or an app that ended in between asks for a new code.
+  An attempt whose answer was lost is read from the log first and its code replaced.
+- **A key bound to another server is named** (`renewKey`, reason `serverChanged`). Tag and link
+  name the address and the pin. A device that takes another one, by a pairing offer or by the
+  server number, notes the newest code as outdated and drops a tag still waiting for the old
+  address. The same address and pin change nothing. Every device changed this way says so.
+- Both notes count only while the log's newest recovery device is the noted one, so a newer code
+  from any device settles them. One warning at most: `noRecoveryCode` first, then `notSaved`,
+  then `serverChanged`. None can be hidden.
+- **An older server** answers an unknown path with the same `not_found` as a server that knows no
+  such device. The health check therefore names the ability (`recovery_find`), and the app reports
+  `serverTooOld`.
+
+### Threat model and remaining risks
+
+- **A malicious server or mirror, version 2:** it can refuse or answer nonsense, not redirect. The
+  tag needs the code's 128 bits and covers account, genesis anchor, server ID and address.
+- **A malicious operator, version 1 without a tag:** can present a forged account that lists the
+  recovery device (see "recovery link bound to the code"). The recovering device would join it,
+  and files put in afterwards would be readable to the operator. The person's check of the address
+  keeps foreign servers out, not the operator of the right one. A renewed code ends the risk.
+- **A compromised device that is still in the account** can store a wrong tag only for a code it
+  made itself, and it knows that code anyway. A version 2 code then answers `wrongSheet`; the link
+  still works.
+- **Whoever guesses nothing learns nothing:** finding needs the device ID and key, which only the
+  code and the account's log contain. Who knows it learns account ID and genesis anchor, no name or
+  file.
+- **Moved and pinned servers:** the tag names the address, so after a move the code alone answers
+  `wrongSheet` until it is renewed. A self-signed server needs the pin, which only the sheet
+  carries: no tag is uploaded for it and the app answers `needsFile`.
+- **Who knows of a move:** a device cannot see for which address another device made a code. One
+  that moves after the code was already renewed elsewhere, with that renewal in its log, asks once
+  too often; one paired only after the move does not ask at all, the moved devices do.
+- A used version 2 code whose tag never reached the server answers `needsFile` instead of `used`.
+
+### Tests
+
+`server/tests/recovery_find.rs` (find, unknown, backfill, a copied ID in an older account, only the
+issuer stores the tag, limit), `crates/hangar-drive-sync/tests/recovery_key.rs` (both code versions,
+wrong tag, other address, errors, a declined recovery that is dropped, a resumed one that keeps its
+server, a key not confirmed, a changed address and pin, upload after a failure and a restart, older
+and pinned server), `tests/http.rs` (unknown against older server, certificate error, one attempt)
+and `the_address_and_the_code_recover_the_account` in `tests/e2e_server.rs` against the real server.
+Vector `recovery.code_v2`, recomputed by `crates/hangar-drive-crypto/test_vectors.py`.
+
+## Amendment 2026-12-17: an invite is always at hand
+
+Section 6 says an account needs an invite the operator makes on the server. On a NAS without a
+terminal that worked for the first account only, from the log, and each restart ended the link.
+The owner's requirement: inviting must be absolutely simple.
+
+- **One standing invite.** While it runs, the server keeps one unused invite in
+  `invite-link.txt` in its data folder (`service/invites.rs`), checks it every minute and replaces
+  it once it is used, has less than seven of its 14 days left, or does not match the public URL.
+  An ageing link stays valid until it expires, because somebody may just have been sent it; one
+  for an old public URL ends at once.
+- **The log** shows the same link while no account exists. With the first account every link that
+  stood in the log ends, also an unused one, because logs are kept and copied.
+- **Threat model.** The file holds the invite in the clear, while the database holds hashes. Who
+  reads it can create an account within the quota and reads no one's files; nothing else in the
+  data folder allows that. The folder is private to the server's user (0700, the file 0600), the
+  documented backup leaves the file out, and an invite expires after at most 14 days.
+- **The `/join` page** shows two steps in the browser's language (the app's 12) and links to the
+  public download. It still loads nothing from elsewhere and its policy is unchanged.
+- **Rejected:** creating invites in the app (needs an operator role the server does not know) and
+  a first account without an invite (whoever reaches a new server first would own it).
+
+Tests: `server/tests/first_invite.rs`.

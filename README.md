@@ -68,15 +68,15 @@ once by hand.
 
 ### Connect to your server
 
-1. **Get an invite link** from the person who runs the server. It creates exactly one account and
-   is valid for 7 days by default.
+1. **Get an invite link** from the person who runs the server. It creates exactly one account.
 2. **Set up your first computer.** Open the link, or start Hangar Drive, choose _Start with an
-   invite link_ and paste it. Keep the recovery sheet somewhere safe and pick the folder to sync.
+   invite link_ and paste it. Save your key somewhere safe and pick the folder to sync.
 3. **Add your other computers.** On the first one, open _File > Devices_ and choose _Add device_. On the new one,
    choose _I already use Hangar Drive on another device_ and paste the pairing link or scan the
    QR code.
 
-Lost every device? On a new computer, choose _No device left? Use your recovery sheet_.
+Lost every device? On a new computer, choose _I only have my key left_, enter your server's address
+and your key, or open the file you saved.
 
 ## Run your own server
 
@@ -105,12 +105,15 @@ curl http://localhost:8080/api/v1/health
    it: [Caddy](docs/self-hosting.md#caddy) (already prepared in `docker-compose.yml`),
    [nginx](docs/self-hosting.md#nginx) or
    [Nginx Proxy Manager](docs/self-hosting.md#nginx-proxy-manager).
-4. **Create the first invite** and open it on your computer
-   ([Connect to your server](#connect-to-your-server)):
+4. **Open the invite link** on your computer ([Connect to your server](#connect-to-your-server)).
+   The server prints it in its log:
 
    ```sh
-   docker compose exec server hangar-drive-server invite
+   docker compose logs server | grep invite
    ```
+
+   For every further person, a fresh link is always in the file `invite-link.txt` in the server's
+   data folder.
 
 Settings go into `.env` next to `docker-compose.yml`. The defaults work: old versions stay 30
 days, and each account may store 100 GiB of current files.
@@ -129,7 +132,7 @@ docker run -d --name hangar-drive --restart unless-stopped \
   --log-driver json-file --log-opt max-size=10m --log-opt max-file=5 \
   ghcr.io/feoren/hangar-drive-server:latest
 
-docker exec hangar-drive hangar-drive-server invite
+docker logs hangar-drive 2>&1 | grep invite
 ```
 
 Each release is also tagged with its version, for example `:0.3.0`. Use that tag to stay on one
@@ -140,8 +143,8 @@ release until you choose to update.
 Unraid, Synology, QNAP and other NAS systems run the server from their container app. Paste
 `docker-compose.yml` into it, which keeps its safety settings, or add a container from the image
 `ghcr.io/feoren/hangar-drive-server` with port `8080` and the data folder at `/data`. Either way,
-set the variable `HANGAR_DRIVE_PUBLIC_URL`. No terminal needed: until the first account exists, the
-server prints an invite link in its log at every start. A data folder from the NAS's file manager
+set the variable `HANGAR_DRIVE_PUBLIC_URL`. No terminal needed: the container's log in the NAS app shows the invite link, and with the data
+folder on a share it is always in the file `invite-link.txt` there. A data folder from the NAS's file manager
 needs the right user; [On a NAS](docs/self-hosting.md#on-a-nas-bind-mount-and-your-own-user)
 explains this in three points.
 
@@ -195,7 +198,8 @@ The [self-hosting guide](docs/self-hosting.md) covers everything else:
   is enough.
 - **Pair new devices** with a link or a QR code from one you already use.
 - **Remove a lost device.** Its keys are rotated, so it cannot read what changes afterwards.
-- **A recovery sheet** brings your account back if every device is gone.
+- **One key to keep.** With your server's address and the key you saved at setup, you get your files
+  back even if every device is gone.
 
 Twelve languages, full keyboard and screen reader support, light and dark themes, and signed
 updates with one click.
@@ -207,7 +211,7 @@ updates with one click.
     <td width="50%" valign="top">
       <picture>
         <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-drive-invite-light.png">
-        <img alt="Step 1 of 3 of the setup, Connect to your server: the invite link https://drive.example.org/join#k7Qm2xR9 pasted into the Invite link field next to a Paste button, the line Connected to drive.example.org with a check mark below it, the field Name of this device filled with Work laptop, and the buttons Back and Continue" src="docs/images/hangar-drive-invite-dark.png">
+        <img alt="Step 1 of 3 of the setup, Connect to your server: the invite link https://drive.example.org/join#k7Qm2xR9 pasted into the Invite link field next to a Paste button, the line Connected to drive.example.org with a check mark below it, and the buttons Back and Continue" src="docs/images/hangar-drive-invite-dark.png">
       </picture>
       <br><sub>The whole setup starts with one invite link from the server's operator.</sub>
     </td>
@@ -223,7 +227,7 @@ updates with one click.
     <td width="50%" valign="top">
       <picture>
         <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-drive-devices-light.png">
-        <img alt="The dialog Your devices with the button Add device: Work laptop marked as This device, Office PC last seen within the past hour, and Old laptop last seen 3 mo. ago with the note Not seen for a long time. Remove it if you no longer have it, and a Remove button; below them the recovery code, created on Oct 28, with the button Create new" src="docs/images/hangar-drive-devices-dark.png">
+        <img alt="The dialog Your devices with the button Add device: Work laptop marked as This device, Office PC last seen within the past hour, and Old laptop last seen 3 mo. ago with the note Not seen for a long time. Remove it if you no longer have it, and a Remove button; below them the row Your key, created on Oct 28, with the button Create new" src="docs/images/hangar-drive-devices-dark.png">
       </picture>
       <br><sub>Your devices at a glance; one that has been gone for months is offered for removal.</sub>
     </td>
@@ -279,13 +283,13 @@ read them.
 
 ### What the server sees
 
-| The server sees                                                             | The server never sees                 |
-| --------------------------------------------------------------------------- | ------------------------------------- |
-| How many objects an account stores, and their sizes rounded up by padding   | File contents                         |
-| When objects are uploaded, replaced and fetched                             | File and folder names, paths          |
-| Which device made a change, and how many devices and folders an account has | Folder structure                      |
-| The IP addresses devices connect from                                       | Keys, the recovery code, device names |
-| The hour each device was last seen                                          |                                       |
+| The server sees                                                             | The server never sees                  |
+| --------------------------------------------------------------------------- | -------------------------------------- |
+| How many objects an account stores, and their sizes rounded up by padding   | File contents                          |
+| When objects are uploaded, replaced and fetched                             | File and folder names, paths           |
+| Which device made a change, and how many devices and folders an account has | Folder structure                       |
+| The IP addresses devices connect from                                       | Your key, all other keys, device names |
+| The hour each device was last seen                                          |                                        |
 
 ### What it does not protect
 
@@ -309,8 +313,9 @@ operator sees the metadata in [What the server sees](#what-the-server-sees) and 
 on their own server.
 
 **What happens if I lose all my devices?**
-Use the recovery sheet on a new computer. Without the sheet and without any device left, nobody
-can decrypt your files, not even the server's operator.
+On a new computer, enter your server's address and the key you saved at setup. Your old devices are
+removed and you get a new key. Without the key and without any device left, nobody can decrypt
+your files, not even the server's operator.
 
 **What if my server breaks?**
 Your devices still hold all current files. [Back up](docs/self-hosting.md#backups-3-2-1) the

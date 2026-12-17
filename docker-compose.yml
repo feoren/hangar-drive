@@ -3,7 +3,7 @@
 #   echo "HANGAR_DRIVE_PUBLIC_URL=https://drive.example.org/" > .env
 #   docker compose up -d
 #   curl http://localhost:8080/api/v1/health
-#   docker compose exec server hangar-drive-server invite
+#   docker compose logs server | grep invite
 #
 # The port is bound to localhost only: devices must reach the server through a reverse proxy
 # with TLS (see docs/self-hosting.md and the commented Caddy service below). Settings come from

@@ -49,8 +49,21 @@ backups, updates and the server key number.
 3. Put a reverse proxy with TLS in front of it ([Caddy](#caddy), [nginx](#nginx) or
    [Nginx Proxy Manager](#nginx-proxy-manager)).
 
-4. Create the first invite (with the address of step 1 in `HANGAR_DRIVE_PUBLIC_URL`; after
-   changing it, restart with `docker compose up -d`):
+4. Take the invite link. The server always keeps one in the file `invite-link.txt` in its data
+   folder, and while no account exists, the same link stands in its log:
+
+   ```sh
+   docker compose logs server | grep invite
+   ```
+
+   Each link creates exactly one account and works for 7 to 14 days. Within a minute after it was
+   used, and before it gets too old, the file holds a new one, so it also serves every further
+   person. A restart changes nothing. The file is readable for the server's user only; whoever
+   can read the data folder or, before the first account, the log can create an account. The
+   file's link carries no pin: with a self-signed certificate, use the command below with `--pin`.
+
+   The command makes a link with a lifetime of your choice (with the address of step 1 in
+   `HANGAR_DRIVE_PUBLIC_URL`; after changing it, restart with `docker compose up -d`):
 
    ```sh
    docker compose exec server hangar-drive-server invite
@@ -58,24 +71,14 @@ backups, updates and the server key number.
    ```
 
    The command prints the whole invite link once. It is valid for 7 days (`--days N`, up to
-   90) and creates exactly one account; the server stores only the invite's hash. Everything
+   90) and creates exactly one account; the database stores only the invite's hash. Everything
    after `#` is the invite: browsers and proxies never send that part to a server, so it ends
    up in no access log. Send the whole link. With a self-signed certificate, add `--pin` (see
    [Invite links](#invite-links)).
 
-   No terminal on the host (a NAS whose container app only shows logs)? While no account exists,
-   the server prints an invite link in its log at every start, after `server ready`:
-   `no account yet: open this invite link ... link=https://drive.example.org/join#...`. Each
-   start replaces the previous one, so take the link from the newest start. Once the first
-   account exists (the log says `account created`), no further link is printed; invites for
-   other people come from the `invite` command. Until then, anyone who can read the server's
-   log can create the account with that link, so keep the log as private as the host. The link
-   needs the default log level (`RUST_LOG` at `info`) and carries no pin: with a self-signed
-   certificate, create the invite with `invite --pin` instead.
-
-5. Open the link on the new device. The page `/join` of your server explains that the link
-   belongs to the Hangar Drive app and offers a button that opens it there; pasting the link
-   into the app ("Start with an invite link") works as well. Further devices of the same
+5. Open the link on the new device. The page `/join` of your server leads through two steps:
+   download the app, then open the invite in it. Pasting the link into the app ("Start with an
+   invite link") works as well. Further devices of the same
    account join by pairing from a device you already have; they need no invite.
 
 ### Invite links
@@ -100,7 +103,7 @@ builds the app link `hangar-drive://join#...` from the fragment in the browser.
 
 The public URL also guards every sign-in: a device signs its session proof for the address it
 connects to, and the server refuses a proof for any other address. A host that copies your
-server's ID into a link or recovery sheet with its own address therefore cannot pass a device's
+server's ID into a link or key file with its own address therefore cannot pass a device's
 sign-in on to your server. That is why the server does not start without
 `HANGAR_DRIVE_PUBLIC_URL`. Keep it the address your devices use: changing it signs every device
 out until it is set back.
@@ -398,8 +401,9 @@ the default `docker-compose.yml`:
   stops at once and its log says whose the folder is and which user it runs as. Do not combine
   `user:` with a named volume: Docker gives a new volume to the image's user, and the server
   could not write to it.
-- **No terminal:** the first invite link appears in the container log
-  ([Install](#install-in-five-steps), step 4), and so does what the server runs with: right after
+- **No terminal:** open `invite-link.txt` in the data folder with the NAS's file manager and copy
+  the link ([Install](#install-in-five-steps), step 4). The first link also stands in the
+  container log, and so does what the server runs with: right after
   `server ready` (public URL, trusted proxies, limits) a line `data` with the number of accounts
   and the free disk space.
 
@@ -620,6 +624,9 @@ A copy holds the whole data folder, not only the objects:
   as the volume and never in a public place.
 - `objects/`: the encrypted objects.
 
+Leave `invite-link.txt` out, as the command below does: whoever reads it can create an account on
+your server, and the server makes a new one by itself.
+
 A consistent copy needs the database and the objects from the same moment. The simplest way is
 a short stop:
 
@@ -628,7 +635,8 @@ docker compose stop server
 docker run --rm --entrypoint sh \
   -v hangar-drive_drive-data:/data:ro -v "$PWD":/backup \
   caddy:2.10.2-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d \
-  -c "umask 077 && tar czf /backup/drive-$(date +%F).tar.gz -C /data . \
+  -c "umask 077 && tar czf /backup/drive-$(date +%F).tar.gz \
+      --exclude ./invite-link.txt -C /data . \
       && chown $(id -u):$(id -g) /backup/drive-$(date +%F).tar.gz"
 docker compose start server
 ```
