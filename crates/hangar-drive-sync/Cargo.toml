@@ -126,7 +126,7 @@ windows-sys = { version = "0.61", features = ["Wdk_Foundation", "Wdk_Storage_Fil
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Globalization", "Win32_System_Com", "Win32_UI_Shell"] }
 # The `implement` macro for the progress sink of `IFileOperation` expands to paths of this crate,
 # so it is named directly. MIT OR Apache-2.0, Microsoft; the version `windows` 0.62 uses.
-windows-core = "0.62"
+windows-core = "0.101"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # NSFileManager trashItemAtURL for files that other devices deleted (security review M2), the
