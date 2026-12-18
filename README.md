@@ -37,8 +37,6 @@ server and the protocol are open source under the MIT license.
   <img alt="The Hangar Drive window with four synced folders: Documents with 1,234 files and 2.4 GB, up to date; Photos with 18,406 files, uploading 117; Projects with 5,912 files, downloading 3; and Music with 4,870 files, up to date. Each folder is one line with its path, its files and size and its status. Above the list sit the total of 4 folders and 128 GB, the search, Add folder and filters by state with their counts. The header shows the version 0.3.1-237 with a beta badge, the upload at 4.1 MB/s and the download at 1.5 MB/s as small graphs of the last minute, and the status Syncing 120 files" src="docs/images/hangar-drive-dark.png">
 </picture>
 
-<p align="center"><a href="docs/media/hangar-drive-launch.mp4">Watch the 75-second tour</a></p>
-
 **Status: beta.** The app ships for Windows 10 and 11 (x64); macOS and Linux are planned. The
 cryptography has been reviewed internally but **not externally** yet. Keep another copy of files
 you cannot afford to lose.
