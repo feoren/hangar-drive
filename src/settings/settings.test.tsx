@@ -273,7 +273,7 @@ function familyRows(): { name: string; line: string; button: string; label: stri
 }
 
 describe("Hangar family (UX 11)", () => {
-  it("introduces Hangar and Hangar Note with Open when installed and Learn more otherwise", async () => {
+  it("introduces Hangar, Hangar Note and Hangar Backup with Open when installed and Learn more otherwise", async () => {
     await renderApp();
     await openMenu("Einstellungen");
     expect(familyRows()).toEqual([
@@ -289,10 +289,16 @@ describe("Hangar family (UX 11)", () => {
         button: "Mehr erfahren",
         label: "Mehr erfahren über Hangar Note",
       },
+      {
+        name: "Hangar Backup",
+        line: "Backups deiner Computer auf deinen eigenen Server.",
+        button: "Mehr erfahren",
+        label: "Mehr erfahren über Hangar Backup",
+      },
     ]);
     // The logos are decoration beside the name, at a small fixed size.
     const logos = all('[role="dialog"] .family-row img');
-    expect(logos).toHaveLength(2);
+    expect(logos).toHaveLength(3);
     for (const logo of logos) {
       expect(logo.getAttribute("alt")).toBe("");
       expect(logo.getAttribute("width")).toBe("28");
@@ -313,11 +319,15 @@ describe("Hangar family (UX 11)", () => {
   it("asks again when the window gets the focus back", async () => {
     const { mock } = await renderApp();
     await openMenu("Einstellungen");
-    expect(familyRows().map((row) => row.button)).toEqual(["Öffnen", "Mehr erfahren"]);
-    mock.controls.family = ["hangar", "hangar-note"];
+    expect(familyRows().map((row) => row.button)).toEqual([
+      "Öffnen",
+      "Mehr erfahren",
+      "Mehr erfahren",
+    ]);
+    mock.controls.family = ["hangar", "hangar-note", "hangar-backup"];
     window.dispatchEvent(new Event("focus"));
     await flush();
-    expect(familyRows().map((row) => row.button)).toEqual(["Öffnen", "Öffnen"]);
+    expect(familyRows().map((row) => row.button)).toEqual(["Öffnen", "Öffnen", "Öffnen"]);
   });
 
   it("says under the row when a sister does not start and then offers its page", async () => {

@@ -626,8 +626,8 @@ export const about = object({
 /** A sister a newer shell knows and this window does not is left out. */
 export const family = knownArray(
   "app",
-  ["hangar", "hangar-note"],
-  object({ app: literal("hangar", "hangar-note"), installed: bool }),
+  ["hangar", "hangar-note", "hangar-backup"],
+  object({ app: literal("hangar", "hangar-note", "hangar-backup"), installed: bool }),
 ) satisfies Decoder<readonly FamilyMember[]>;
 
 /**

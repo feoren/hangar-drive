@@ -1174,7 +1174,7 @@ export interface About {
 }
 
 /** A sister app of the Hangar family, as the window names it to the shell. */
-export type FamilyApp = "hangar" | "hangar-note";
+export type FamilyApp = "hangar" | "hangar-note" | "hangar-backup";
 
 /** Whether a sister is installed for this user; the shell never tells where. */
 export interface FamilyMember {

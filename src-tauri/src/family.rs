@@ -1,5 +1,5 @@
-//! The Hangar family: the sister apps Hangar and Hangar Note, which the settings introduce, and
-//! the `install.json` by which they find Hangar Drive.
+//! The Hangar family: the sister apps Hangar, Hangar Note and Hangar Backup, which the settings
+//! introduce, and the `install.json` by which they find Hangar Drive.
 //!
 //! - Every app of the family writes `install.json` into `dirs::data_local_dir()/<identifier>/` on
 //!   every start: `{"version":1,"exe":"<absolute path>","appVersion":"X.Y.Z-B","contracts":{"drive-local":[1]}}`.
@@ -53,27 +53,33 @@ pub const MAX_INSTALL_BYTES: u64 = 16 * 1024;
 pub const HANGAR_PAGE: &str = "https://hangar.feoren.com/";
 /// Hangar Note's product page on the same site.
 pub const HANGAR_NOTE_PAGE: &str = "https://hangar.feoren.com/products/note";
+/// Hangar Backup's product page on the same site.
+pub const HANGAR_BACKUP_PAGE: &str = "https://hangar.feoren.com/products/backup";
 /// Every address "Learn more" may open, and nothing else.
-pub const PRODUCT_PAGES: [&str; 2] = [HANGAR_PAGE, HANGAR_NOTE_PAGE];
+pub const PRODUCT_PAGES: [&str; 3] = [HANGAR_PAGE, HANGAR_NOTE_PAGE, HANGAR_BACKUP_PAGE];
 
-/// A sister app, as the window names it: `"hangar"` or `"hangar-note"`, nothing else (the words
-/// Hangar Note uses for its sisters).
+/// A sister app, as the window names it: `"hangar"`, `"hangar-note"` or `"hangar-backup"`,
+/// nothing else (the words Hangar Note uses for its sisters, and the backup's repository name).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Sibling {
     Hangar,
     HangarNote,
+    /// Its desktop part is the tray program next to the backup agent. Until that program writes
+    /// an `install.json`, it reads as not installed and the settings offer its product page.
+    HangarBackup,
 }
 
 impl Sibling {
     /// In the order the settings list them.
-    pub const ALL: [Sibling; 2] = [Sibling::Hangar, Sibling::HangarNote];
+    pub const ALL: [Sibling; 3] = [Sibling::Hangar, Sibling::HangarNote, Sibling::HangarBackup];
 
     /// Its identifier in its own tauri.conf.json.
     pub fn identifier(self) -> &'static str {
         match self {
             Self::Hangar => "com.feoren.hangar",
             Self::HangarNote => "com.feoren.hangar-note",
+            Self::HangarBackup => "com.feoren.hangar-backup",
         }
     }
 
@@ -89,6 +95,8 @@ impl Sibling {
             (Self::Hangar, false) => "hangar",
             (Self::HangarNote, true) => "hangar-note.exe",
             (Self::HangarNote, false) => "hangar-note",
+            (Self::HangarBackup, true) => "hangar-backup-tray.exe",
+            (Self::HangarBackup, false) => "hangar-backup-tray",
         }
     }
 
@@ -96,6 +104,7 @@ impl Sibling {
         match self {
             Self::Hangar => HANGAR_PAGE,
             Self::HangarNote => HANGAR_NOTE_PAGE,
+            Self::HangarBackup => HANGAR_BACKUP_PAGE,
         }
     }
 }
@@ -660,12 +669,13 @@ mod tests {
     fn the_window_names_a_sister_by_a_fixed_word_only() {
         assert_eq!(
             serde_json::to_value(Sibling::ALL).unwrap(),
-            json!(["hangar", "hangar-note"])
+            json!(["hangar", "hangar-note", "hangar-backup"])
         );
         for bad in [
             r#""Hangar""#,
             r#""hangarNote""#,
             r#""hangar_note""#,
+            r#""hangarBackup""#,
             r#""hangar-drive""#,
             r#""C:\\x\\hangar.exe""#,
             "1",
@@ -693,6 +703,10 @@ mod tests {
             Sibling::HangarNote.data_dir(Some(&base)),
             Some(base.join("com.feoren.hangar-note"))
         );
+        assert_eq!(
+            Sibling::HangarBackup.data_dir(Some(&base)),
+            Some(base.join("com.feoren.hangar-backup"))
+        );
         assert_eq!(Sibling::Hangar.data_dir(None), None);
     }
 
@@ -714,6 +728,10 @@ mod tests {
         assert_eq!(
             Sibling::HangarNote.product_page(),
             "https://hangar.feoren.com/products/note"
+        );
+        assert_eq!(
+            Sibling::HangarBackup.product_page(),
+            "https://hangar.feoren.com/products/backup"
         );
         for app in Sibling::ALL {
             assert!(PRODUCT_PAGES.contains(&app.product_page()));
@@ -1032,6 +1050,10 @@ mod tests {
                 SiblingView {
                     app: Sibling::HangarNote,
                     installed: true
+                },
+                SiblingView {
+                    app: Sibling::HangarBackup,
+                    installed: false
                 },
             ]
         );

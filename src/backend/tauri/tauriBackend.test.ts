@@ -926,6 +926,7 @@ describe("tauri backend after the security review (L2, M2)", () => {
       get_family: [
         { app: "hangar", installed: true },
         { app: "hangar-note", installed: false },
+        { app: "hangar-backup", installed: false },
         { app: "hangar-later", installed: true },
       ],
       open_sibling: null,
@@ -934,6 +935,7 @@ describe("tauri backend after the security review (L2, M2)", () => {
     await expect(backend.getFamily()).resolves.toEqual([
       { app: "hangar", installed: true },
       { app: "hangar-note", installed: false },
+      { app: "hangar-backup", installed: false },
     ]);
     await backend.openSibling("hangar");
     await backend.openSiblingPage("hangar-note");

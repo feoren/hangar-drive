@@ -2422,7 +2422,7 @@ export class MockBackend implements Backend {
 
   async getFamily(): Promise<readonly FamilyMember[]> {
     await this.call("getFamily");
-    return (["hangar", "hangar-note"] as const).map((app) => ({
+    return (["hangar", "hangar-note", "hangar-backup"] as const).map((app) => ({
       app,
       installed: this.controls.family.includes(app),
     }));

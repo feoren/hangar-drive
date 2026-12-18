@@ -2,7 +2,22 @@
   {
     "version": "0.3.3",
     "date": null,
-    "items": []
+    "items": [
+      {
+        "de": "Die Einstellungen stellen jetzt auch Hangar Backup vor: Backups deiner Computer auf deinen eigenen Server.",
+        "en": "The settings now also introduce Hangar Backup: back up your computers to your own server.",
+        "el": "Οι ρυθμίσεις παρουσιάζουν πλέον και το Hangar Backup: αντίγραφα ασφαλείας των υπολογιστών σου στον δικό σου διακομιστή.",
+        "es": "Los ajustes ahora también presentan Hangar Backup: copias de seguridad de tus ordenadores en tu propio servidor.",
+        "fr": "Les réglages présentent maintenant aussi Hangar Backup : sauvegarde tes ordinateurs sur ton propre serveur.",
+        "it": "Le impostazioni ora presentano anche Hangar Backup: backup dei tuoi computer sul tuo server.",
+        "ja": "設定で Hangar Backup も紹介するようになりました。あなたのコンピューターを自分のサーバーにバックアップします。",
+        "pl": "Ustawienia przedstawiają teraz także Hangar Backup: kopie zapasowe twoich komputerów na twoim własnym serwerze.",
+        "pt": "As configurações agora também apresentam o Hangar Backup: backups dos seus computadores no seu próprio servidor.",
+        "ru": "В настройках теперь есть и Hangar Backup: резервные копии твоих компьютеров на твоём собственном сервере.",
+        "tr": "Ayarlar artık Hangar Backup'ı da tanıtıyor: bilgisayarlarını kendi sunucuna yedekle.",
+        "zh": "设置中现在也介绍了 Hangar Backup：把你的电脑备份到你自己的服务器上。"
+      }
+    ]
   },
   {
     "version": "0.3.2",

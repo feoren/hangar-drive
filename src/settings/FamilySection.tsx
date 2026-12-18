@@ -1,5 +1,5 @@
-// The Hangar family in the settings (UX 11): Hangar and Hangar Note, each a row with its logo, its
-// name, one line on what it is for and one button. "Open" starts the app when it is installed,
+// The Hangar family in the settings (UX 11): Hangar, Hangar Note and Hangar Backup, each a row
+// with its logo, its name, one line on what it is for and one button. "Open" starts the app when it is installed,
 // "Learn more" opens its product page in the browser otherwise; both through the shell, which
 // knows the program and the page, so the window only ever names an app. Whether an app is
 // installed is asked anew when the settings open and whenever the window gets the focus back, so
@@ -8,6 +8,7 @@
 
 import { useEffect, useId } from "react";
 
+import hangarBackupLogo from "../assets/family/hangar-backup.svg";
 import hangarLogo from "../assets/family/hangar.svg";
 import hangarNoteLogo from "../assets/family/hangar-note.svg";
 import type { FamilyApp, FamilyMember } from "../backend/types";
@@ -33,6 +34,12 @@ export const SISTERS: readonly Sister[] = [
     name: "family.hangarNote",
     line: "family.hangarNote.line",
     logo: hangarNoteLogo,
+  },
+  {
+    app: "hangar-backup",
+    name: "family.hangarBackup",
+    line: "family.hangarBackup.line",
+    logo: hangarBackupLogo,
   },
 ];
 
