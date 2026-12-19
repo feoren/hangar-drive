@@ -921,6 +921,102 @@ mod rounds {
         assert_deleted_and_changed(&d0, &d1);
     }
 
+    /// Device 1 publishes `docs/deep` with two files; device 0 then joins with directories of the
+    /// same names, one of those files in the same version and `FILES` more, and uploads until an
+    /// intermediate commit took up a part of them. `lost`: the commit's reply is lost, and with
+    /// `restart` the process ends right after. `edit` then changes the disk of device 0 before
+    /// the upload goes on to its end.
+    fn edit_after_a_joined_stage(lost: bool, restart: bool, edit: impl Fn(&MemFs)) -> (Dev, Dev) {
+        let clock = SharedClock::at(1_795_651_200_000);
+        let (server, mut d0, mut d1) = setup(&clock);
+        for d in [&d0, &d1] {
+            d.fs.user_mkdir(&path("docs"));
+            d.fs.user_mkdir(&path("docs/deep"));
+            d.fs.user_write(&path("docs/deep/same.txt"), b"the same on both");
+        }
+        d1.fs.user_write(&path("docs/deep/theirs.txt"), b"theirs");
+        round(&mut d1, &clock, &whole());
+        for i in 0..FILES {
+            let body = format!("{i:04}").repeat(250);
+            d0.fs
+                .user_write(&path(&format!("docs/deep/f{i:02}.txt")), body.as_bytes());
+        }
+        server.borrow_mut().put_cost = Some(clock.cost(100, Duration::ZERO));
+        server.borrow_mut().lose_next_commit_reply = lost;
+        let before = server.borrow().folder_sequence(&FOLDER);
+        rounds_until_stage(&mut d0, &clock, &server, before + 1);
+        if restart {
+            d0.folder = FolderSync::load(&d0.account, FOLDER, &d0.store)
+                .unwrap()
+                .unwrap();
+        }
+        edit(&d0.fs);
+        finish(&mut d0, &mut d1, &clock);
+        round(&mut d0, &clock, &whole());
+        (d0, d1)
+    }
+
+    const JOINED_STAGES: [(bool, bool); 4] =
+        [(false, false), (false, true), (true, false), (true, true)];
+
+    // A folder joined with directories the server has under the same names: what an intermediate
+    // commit took up below them is in sync like everything else, so a file deleted or changed
+    // before the final commit neither comes back nor becomes a conflict copy of itself.
+    #[test]
+    fn files_below_a_joined_directory_changed_after_a_stage_make_no_conflict_copy() {
+        for (lost, restart) in JOINED_STAGES {
+            let (d0, d1) = edit_after_a_joined_stage(lost, restart, |fs| {
+                assert!(fs.user_delete(&path("docs/deep/f00.txt")));
+                assert!(fs.user_write(&path("docs/deep/f01.txt"), b"changed again"));
+                assert!(fs.user_write(&path("docs/deep/same.txt"), b"changed as well"));
+            });
+            let mut want: Vec<String> = (1..FILES)
+                .map(|i| format!("docs/deep/f{i:02}.txt"))
+                .collect();
+            want.push("docs/deep/same.txt".to_owned());
+            want.push("docs/deep/theirs.txt".to_owned());
+            assert_eq!(names(&d0.fs), want, "lost {lost}, restart {restart}");
+            let held = files(&d0.fs);
+            for (name, body) in [
+                ("docs/deep/f01.txt", &b"changed again"[..]),
+                ("docs/deep/same.txt", b"changed as well"),
+            ] {
+                assert!(held.contains(&(name.to_owned(), body.to_vec())), "{name}");
+            }
+            assert_eq!(held, files(&d1.fs));
+        }
+    }
+
+    // A joined directory moved away or deleted after an intermediate commit: every file is there
+    // once, and what the other device had there before the join is not deleted with it: its file
+    // this device never held, and the one both had, whose time this device has not taken yet.
+    #[test]
+    fn a_joined_directory_moved_or_deleted_after_a_stage_loses_nothing_of_the_other_device() {
+        for (lost, restart) in JOINED_STAGES {
+            let (d0, d1) = edit_after_a_joined_stage(lost, restart, |fs| {
+                assert!(fs.user_rename(&path("docs/deep"), &path("moved")));
+            });
+            let held = names(&d0.fs);
+            assert_eq!(
+                held.len(),
+                FILES + 2,
+                "lost {lost}, restart {restart}: {held:?}"
+            );
+            assert!(held.iter().any(|n| n.ends_with("theirs.txt")));
+            assert_eq!(files(&d0.fs), files(&d1.fs));
+
+            let (d0, d1) = edit_after_a_joined_stage(lost, restart, |fs| {
+                assert!(fs.user_delete(&path("docs")));
+            });
+            assert_eq!(
+                names(&d0.fs),
+                ["docs/deep/same.txt", "docs/deep/theirs.txt"],
+                "lost {lost}, restart {restart}"
+            );
+            assert_eq!(files(&d0.fs), files(&d1.fs));
+        }
+    }
+
     // Files only an intermediate commit brought to the server count for the mass delete guard:
     // deleting a hundred of them asks first, and the server keeps them until the answer.
     #[test]

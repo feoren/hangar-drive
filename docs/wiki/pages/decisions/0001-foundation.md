@@ -4064,8 +4064,13 @@ rounds cost a pull, a scan and several saves per folder every 5 s. Changes (`fol
   changed in between met the device's own upload as another device's change: it came back, or
   became a conflict copy of itself. The stage's items are stored in `InFlightRec::staged` before
   the commit goes out, and the pull takes them over when the reply was lost, also when the
-  connection's own retry was answered with `head_moved`. Known limit: files below a directory
-  that joins one of the same name on the server still wait for the final commit.
+  connection's own retry was answered with `head_moved`. *Amended 2026-12-18:* files below a
+  directory that joins one of the same name on the server are taken in as well: the stage takes
+  over the rekeys its items need (`staged_rekeys`), and a file both sides had before the join
+  enters with the time this disk holds. Known limits: such a file, deleted on this device before
+  the final commit, comes back when the two sides differed in its time; and files below a
+  directory whose name differs from the server's only in case or normalization still wait for
+  the final commit.
 - **F: idle folders are skipped.** With `FolderSettings::pull_on_demand` (set by the engine) a
   round pulls only when the change feed reported a head other than this device's frontier
   (`FolderSync::note_remote_head`, also a lower one, so an older state is noticed), at start,

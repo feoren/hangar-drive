@@ -516,7 +516,8 @@ pub struct InFlightRec {
     /// The head commits sent for this publish (a retry without the side commit or with a full
     /// delta signs another one).
     pub commits: Vec<CommitId>,
-    /// The plan's rekeys.
+    /// The plan's rekeys; of an intermediate commit only those its items need
+    /// ([`staged_rekeys`]).
     pub rekeys: Vec<RekeyRec>,
     /// What an intermediate commit brings in sync ([`FolderSync::staged_items`]). An index of
     /// an older version loads it empty.
@@ -7698,7 +7699,7 @@ impl FolderSync {
             };
             let before = self.view.frontier().map(|f| f.commit);
             if let Some(stage) = stage_ready(&self.remote, &p.merged, encoded, limit / 2, &ready) {
-                self.publish_stage(cx, crypto, &stage, &p.disk)?;
+                self.publish_stage(cx, crypto, &stage, p)?;
                 self.last_stage_ms = Some(cx.clock.now_ms());
                 // The disk held the head before fully, and the stage adds whole files from the
                 // disk: the disk holds the stage as well, so the final commit needs no side
@@ -7857,22 +7858,25 @@ impl FolderSync {
         cx: &mut Ctx<'_>,
         crypto: &FolderCrypto,
         tree: &Tree,
-        disk: &Tree,
+        p: &Plan,
     ) -> Result<(), PublishFailure> {
         let encoded = codec::encode(tree, crypto, cx.store, cx.entropy)?;
         let parent = self.reachable_of(self.meta.remote_root, crypto, cx)?;
         let frontier = self.view.frontier().copied();
-        let staged = self.staged_items(tree);
+        let staged = self.staged_items(tree, &p.disk);
+        let rekeys = staged_rekeys(rekey_recs(p), &staged, tree);
         if !staged.is_empty() {
             self.begin_in_flight(InFlightRec {
                 base_sequence: frontier.map_or(0, |f| f.sequence),
                 commits: Vec::new(),
-                rekeys: Vec::new(),
+                rekeys: rekeys.clone(),
                 staged: staged.clone(),
             });
         }
-        let sent = self.commit_encoded(cx, crypto, tree, &encoded, &parent, frontier, None, disk);
+        let sent =
+            self.commit_encoded(cx, crypto, tree, &encoded, &parent, frontier, None, &p.disk);
         let root = self.end_in_flight(sent)?;
+        self.take_rekeys(&rekeys);
         self.take_staged(cx.clock.now_ms(), &staged);
         self.set_remote(tree.clone());
         self.meta.remote_root = Some(root);
@@ -7880,23 +7884,27 @@ impl FolderSync {
         Ok(())
     }
 
-    /// What the intermediate commit of `stage` brings in sync: the files this disk holds in the
-    /// same version at the same place and the synced tree does not, each after the directories
+    /// What the intermediate commit of `stage` brings in sync: the files `disk` holds with the
+    /// same content at the same place and the synced tree does not, each after the directories
     /// above it that the synced tree lacks.
     ///
-    /// Anything else stays out until the final commit: an item the disk knows under another ID
-    /// (a join, a conflict copy), name or directory is not in sync yet.
-    fn staged_items(&self, stage: &Tree) -> Vec<StagedRec> {
+    /// `disk` is the plan's: the local tree under the merged IDs, so files below a directory
+    /// that joins one of the same name on the server count as well. Their rekeys are taken over
+    /// with them ([`staged_rekeys`]).
+    ///
+    /// Anything else stays out until the final commit: an item the disk has under another name
+    /// or in another directory (a conflict copy) is not in sync yet.
+    fn staged_items(&self, stage: &Tree, disk: &Tree) -> Vec<StagedRec> {
         let mut items = Vec::new();
         let mut taken = BTreeSet::new();
         for (id, node) in stage.iter() {
-            let Some(version) = node.kind.file() else {
+            let (Some(version), Some(here)) =
+                (node.kind.file(), disk.get(id).and_then(|n| n.kind.file()))
+            else {
                 continue;
             };
             let synced = self.synced.get(id);
-            if synced.and_then(|n| n.kind.file()) == Some(version)
-                || self.local.get(id).and_then(|n| n.kind.file()) != Some(version)
-            {
+            if synced.and_then(|n| n.kind.file()) == Some(here) || !version.same_content(here) {
                 continue;
             }
             let mut chain = Vec::new();
@@ -7912,7 +7920,7 @@ impl FolderSync {
                     {
                         break true;
                     }
-                    match (stage.get(&at), self.local.get(&at)) {
+                    match (stage.get(&at), disk.get(&at)) {
                         (Some(node), Some(here)) if node.location() == here.location() => {
                             chain.push((at, node));
                             at = node.parent;
@@ -7926,9 +7934,15 @@ impl FolderSync {
             }
             for (item, node) in chain.into_iter().rev() {
                 taken.insert(item);
+                let mut node = node.clone();
+                if item == *id {
+                    // The time this disk holds: a file of the same content that was on both
+                    // sides before a join still has to take the server's.
+                    node.kind = NodeKind::File(*here);
+                }
                 items.push(StagedRec {
                     item,
-                    node: NodeRec::from(node),
+                    node: NodeRec::from(&node),
                 });
             }
         }
@@ -8019,7 +8033,7 @@ impl FolderSync {
             let Some(stage) = stage_tree(&self.remote, &p.merged, encoded, limit / 2) else {
                 return Err(SyncError::Invalid("too many changes for one commit").into());
             };
-            self.publish_stage(cx, crypto, &stage, &p.disk)?;
+            self.publish_stage(cx, crypto, &stage, p)?;
             *encoded = codec::encode(&p.merged, crypto, cx.store, cx.entropy)?;
             parent = self.reachable_of(self.meta.remote_root, crypto, cx)?;
         }
@@ -10170,6 +10184,28 @@ fn rekey_recs(p: &Plan) -> Vec<RekeyRec> {
             merged: p.merged.contains(&r.to),
             disk: p.disk.get(&r.to).map(NodeRec::from),
         })
+        .collect()
+}
+
+/// Those of a plan's `rekeys` an intermediate commit of `stage` takes over with its `staged`
+/// items: their own and those of the directories above them. The synced tree names both by the
+/// merged IDs from then on; a local tree that still had the old ones would read as a delete of
+/// the one and a new item of the same name.
+fn staged_rekeys(rekeys: Vec<RekeyRec>, staged: &[StagedRec], stage: &Tree) -> Vec<RekeyRec> {
+    if rekeys.is_empty() {
+        return rekeys;
+    }
+    let mut named = BTreeSet::new();
+    for rec in staged {
+        let mut at = rec.item;
+        while at != ROOT && named.insert(at) {
+            let Some(node) = stage.get(&at) else { break };
+            at = node.parent;
+        }
+    }
+    rekeys
+        .into_iter()
+        .filter(|r| named.contains(&r.to))
         .collect()
 }
 

@@ -30,6 +30,20 @@
         "ru": "Файлы, которые другое устройство перемещает из исключённой папки, больше не теряются, если их загрузка прерывается, например из-за заполненного диска. Сбой посреди загрузки тоже больше не помечает файл удалённым по ошибке.",
         "tr": "Başka bir cihazın hariç tutulan bir klasörden dışarı taşıdığı dosyalar, indirmeleri örneğin dolu bir disk yüzünden yarıda kalırsa artık kaybolmaz. İndirme sırasındaki bir çökme de artık bir dosyayı yanlışlıkla silinmiş saymaz.",
         "zh": "其他设备从已排除的文件夹中移出的文件，在下载因磁盘已满等原因中断时不再丢失。下载途中发生崩溃，也不会再误将文件视为已删除。"
+      },
+      {
+        "de": "Verbindest du einen Ordner mit einem, der schon auf dem Server liegt, kannst du während des Hochladens weiterarbeiten: Bereits hochgeladene Dateien, die du danach änderst oder löschst, werden nicht mehr zu Konfliktkopien und kommen nicht mehr zurück.",
+        "en": "When you connect a folder to one that is already on the server, you can keep working during the upload: files already uploaded that you then change or delete no longer turn into conflict copies or come back.",
+        "el": "Όταν συνδέεις έναν φάκελο με έναν που υπάρχει ήδη στον διακομιστή, μπορείς να συνεχίσεις να δουλεύεις κατά τη μεταφόρτωση: τα αρχεία που έχουν ήδη μεταφορτωθεί και τα αλλάζεις ή τα διαγράφεις μετά δεν γίνονται πια αντίγραφα διένεξης ούτε επιστρέφουν.",
+        "es": "Si conectas una carpeta con otra que ya está en el servidor, puedes seguir trabajando durante la subida: los archivos ya subidos que después cambies o elimines ya no se convierten en copias en conflicto ni vuelven a aparecer.",
+        "fr": "Quand tu relies un dossier à un dossier déjà présent sur le serveur, tu peux continuer à travailler pendant l’envoi : les fichiers déjà envoyés que tu modifies ou supprimes ensuite ne deviennent plus des copies en conflit et ne reviennent plus.",
+        "it": "Quando colleghi una cartella a una già presente sul server, puoi continuare a lavorare durante il caricamento: i file già caricati che poi modifichi o elimini non diventano più copie in conflitto e non ricompaiono.",
+        "ja": "サーバーにすでにあるフォルダーとつなぐとき、アップロード中も作業を続けられます。アップロード済みのファイルをその後に変更または削除しても、競合コピーになったり、戻ってきたりすることはなくなりました。",
+        "pl": "Gdy łączysz folder z takim, który już jest na serwerze, możesz pracować dalej podczas wysyłania: już wysłane pliki, które potem zmienisz lub usuniesz, nie stają się już kopiami konfliktu i nie wracają.",
+        "pt": "Ao conectar uma pasta a outra que já está no servidor, você pode continuar trabalhando durante o envio: os arquivos já enviados que você altera ou exclui depois não viram mais cópias em conflito nem voltam.",
+        "ru": "Когда ты связываешь папку с той, что уже есть на сервере, можно продолжать работать во время отправки: уже отправленные файлы, которые ты потом меняешь или удаляешь, больше не превращаются в копии конфликта и не возвращаются.",
+        "tr": "Bir klasörü sunucuda zaten bulunan bir klasöre bağladığında yükleme sürerken çalışmaya devam edebilirsin: yüklenmiş olup sonradan değiştirdiğin veya sildiğin dosyalar artık çakışma kopyasına dönüşmez ve geri gelmez.",
+        "zh": "将文件夹与服务器上已有的文件夹连接时，你可以在上传期间继续工作：已上传的文件在之后被更改或删除时，不再变成冲突副本，也不会重新出现。"
       }
     ]
   },
