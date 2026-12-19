@@ -196,6 +196,35 @@ pub fn with_ignored_of(local: &Tree, base: &Tree, rule: &Excluded) -> Tree {
     out
 }
 
+/// The items of `base` that were ignored there, that this disk does not hold, and that `target`
+/// places where this device syncs: another device moved them out of an excluded directory. Each
+/// with everything of `base` below it that this disk does not hold either.
+///
+/// This device is about to get them as new files, so they leave the base before the apply. The
+/// base follows each directory as it comes down, and an entry of it whose directory is here
+/// already while its own file still waits (a full disk, a cut download, a crash) is ignored no
+/// more: its absence would read as a delete by the person and go out to every device.
+pub fn leaving_ignored(
+    base: &Tree,
+    target: &Tree,
+    local: &Tree,
+    rule: &Excluded,
+) -> BTreeSet<ItemId> {
+    let mut out = BTreeSet::new();
+    let ignored_base = ignored_items(base, rule);
+    if ignored_base.is_empty() {
+        return out;
+    }
+    let ignored_target = ignored_items(target, rule);
+    for id in &ignored_base {
+        if target.contains(id) && !ignored_target.contains(id) && !out.contains(id) {
+            out.extend(base.subtree(id));
+        }
+    }
+    out.retain(|id| !local.contains(id));
+    out
+}
+
 /// `target` with its own ignored entries replaced by those of `current` (the server's tree),
 /// for a tree a person's action publishes (a restore, an undo): an old version of `.git` never
 /// comes back through the history, and the one on the server is never dropped by it.

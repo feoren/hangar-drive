@@ -1053,8 +1053,10 @@ impl World {
             // A file the excluder's person changed while another device moved it into the
             // excluded directory stays at its place there as a copy, and the moved one may
             // carry the change as well: kept twice rather than lost, as for `.git` (ADR 0001).
+            // The directory is named as this device places it: its person may have moved the
+            // project since the excluder last heard of it (seed 458).
             let excluded = self.excluded_paths();
-            snap.retain(|k, _| !excluded.covers(k));
+            snap.retain(|k, _| !excluded.covers(k) && !generated(k));
         }
         let mut seen = std::collections::BTreeMap::new();
         for (path, c) in snap.iter().filter_map(|(k, v)| v.as_ref().map(|v| (k, v))) {
@@ -2489,4 +2491,96 @@ fn a_file_id_given_again_belongs_to_the_item_on_disk() {
         Some(original),
         "moved, not new"
     );
+}
+
+/// Device 1 adds `d/x.txt` or edits `d/y.txt`; device 0 dies right before the file lands, with
+/// its row in the index already. Returns the world after the restart, before the next scan.
+fn crash_before_a_file_lands(name: &str) -> World {
+    quiet_crashes();
+    let mut w = World::new(1040, 2);
+    assert!(w.devices[0].fs.user_mkdir(&p(&["d"])));
+    w.write(0, &["d", "y.txt"], "y base");
+    w.write(0, &["keep.txt"], "keep");
+    w.sync(0);
+    w.sync(1);
+    w.write(1, &["d", name], "from 1");
+    w.sync(1);
+    w.devices[0]
+        .fs
+        .set_call_hook(Some(Box::new(|_: &MemFs, call: FsCall| {
+            if call == FsCall::Write {
+                std::panic::panic_any(SimCrash("disk"));
+            }
+        })));
+    w.catch = true;
+    let before = w.log.len();
+    w.sync(0);
+    w.catch = false;
+    assert!(w.log[before..].iter().any(|l| l.contains("crashed")));
+    assert_ne!(
+        w.devices[0].fs.read_all(&p(&["d", name])).as_deref(),
+        Some(&b"from 1"[..]),
+        "the file did not land"
+    );
+    w
+}
+
+/// Runs `act` on device 0's disk right before the `at_list`-th listing of its next round.
+fn act_during_the_scan(w: &mut World, at_list: u64, act: fn(&MemFs)) {
+    let mut lists = 0u64;
+    w.devices[0]
+        .fs
+        .set_call_hook(Some(Box::new(move |fs: &MemFs, call: FsCall| {
+            if call == FsCall::List {
+                lists += 1;
+                if lists == at_list {
+                    act(fs);
+                }
+            }
+        })));
+    w.sync(0);
+    w.devices[0].fs.set_call_hook(None);
+}
+
+/// The person deletes the directory while the scan after the crash reads the folder: the scan
+/// keeps what the index knew below it, but a file that never landed is not among it. Its
+/// absence was taken for the person's delete, and it was lost on every device (fault simulation
+/// with an excluded directory, seed 383).
+#[test]
+fn a_file_that_never_landed_is_not_deleted_with_its_directory() {
+    for at_list in 1..6 {
+        let mut w = crash_before_a_file_lands("x.txt");
+        w.required.remove(&b"y base"[..]);
+        act_during_the_scan(&mut w, at_list, |fs| {
+            assert!(fs.user_delete(&p(&["d"])));
+        });
+        if w.devices[0].fs.snapshot().contains_key(&p(&["d"])) {
+            // The round listed fewer directories, or the file came in after the delete.
+            w.devices[0].fs.user_delete(&p(&["d", "y.txt"]));
+        }
+        w.quiesce();
+        w.check();
+    }
+}
+
+/// The same for a new version of a file the disk holds: with the directory unreadable in the
+/// scan after the crash, the old version on the disk must not go out as an edit and take the
+/// other device's change back.
+#[test]
+fn a_version_that_never_landed_is_not_taken_back_by_the_old_one() {
+    for at_list in 1..6 {
+        let mut w = crash_before_a_file_lands("y.txt");
+        act_during_the_scan(&mut w, at_list, |fs| {
+            assert!(fs.user_rename(&p(&["d"]), &p(&["away"])));
+        });
+        w.devices[0].fs.user_rename(&p(&["away"]), &p(&["d"]));
+        w.quiesce();
+        w.check();
+        w.check_no_duplicates();
+        assert_eq!(
+            w.devices[0].fs.read_all(&p(&["d", "y.txt"])).as_deref(),
+            Some(&b"from 1"[..]),
+            "list {at_list}"
+        );
+    }
 }

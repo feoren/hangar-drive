@@ -5988,6 +5988,7 @@ impl FolderSync {
             .map(|(item, _)| *item)
             .chain(self.meta.suspicious.keys().copied())
             .collect();
+        let unlanded = self.unlanded(&unreadable);
         let (job, built) = if self.on_thread(cx, items.len().max(self.local.len())) {
             let request = BuildRequest {
                 local: self.local.clone(),
@@ -5998,6 +5999,7 @@ impl FolderSync {
                 versions,
                 hashed_ids,
                 unreadable,
+                unlanded,
                 ahead: true,
                 held_back,
             };
@@ -6020,6 +6022,7 @@ impl FolderSync {
                 versions,
                 hashed_ids,
                 unreadable,
+                unlanded,
                 ahead: false,
                 held_back,
             });
@@ -6039,6 +6042,27 @@ impl FolderSync {
             contents,
             waiting,
         })
+    }
+
+    /// The files of the local tree whose only evidence is a row stored ahead of a write
+    /// ([`FsDisk::store_landing`]): the index has them as the server does, and the synced tree
+    /// does not. After a crash the disk may hold an older version or nothing. A scan that reads
+    /// their directory finds out; only for one it cannot read (`unreadable`) is the set needed.
+    /// A file in it by mistake costs nothing: the server holds that very version, and a write
+    /// over what the disk really has is refused until the next scan has seen it.
+    fn unlanded(&self, unreadable: &[Vec<String>]) -> BTreeSet<ItemId> {
+        if unreadable.is_empty() {
+            return BTreeSet::new();
+        }
+        self.local
+            .iter()
+            .filter(|(id, node)| {
+                !node.is_dir()
+                    && self.remote.get(id).is_some_and(|r| r.kind == node.kind)
+                    && self.synced.get(id).is_none_or(|s| s.kind != node.kind)
+            })
+            .map(|(id, _)| *id)
+            .collect()
     }
 
     /// Goes on with the end of a scan ([`Ending`]): waits for the new tree's thread in slices,
@@ -8492,6 +8516,16 @@ impl FolderSync {
             }
         } else {
             self.order_failing.clear();
+        }
+        // Stored before the first directory of them lands: a crash in the apply must not leave
+        // the index with the directory at its new place and the files still in the base.
+        let coming = crate::ignored::leaving_ignored(&self.synced, &p.merged, &self.local, &rule);
+        if !coming.is_empty() {
+            for id in &coming {
+                self.synced.remove(id);
+                self.meta.deleted_seen.remove(id);
+            }
+            self.save(cx.store)?;
         }
         let reader = cx.account.folder_reader(&self.folder)?;
         let before = p.disk.clone();

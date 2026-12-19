@@ -43,6 +43,10 @@ pub struct BuildRequest<'a> {
     pub hashed_ids: BTreeMap<ItemId, u128>,
     /// Directories that could not be read: what the old tree knew below them stays.
     pub unreadable: Vec<Vec<String>>,
+    /// Files of the old tree that may never have landed on the disk: their row went to the
+    /// index right before the write, and a crash came in between. Below an unreadable directory
+    /// they count as the merge base has them, or not at all.
+    pub unlanded: BTreeSet<ItemId>,
     /// Whether to name the new items that may be stored ahead ([`Built::ahead`]).
     pub ahead: bool,
     /// Items never stored ahead: the files that look encrypted, whose verdict the folder's
@@ -78,6 +82,7 @@ pub fn build(request: BuildRequest<'_>) -> Built {
         versions,
         hashed_ids,
         unreadable,
+        unlanded,
         ahead,
         held_back,
     } = request;
@@ -141,7 +146,15 @@ pub fn build(request: BuildRequest<'_>) -> Built {
                     if id == dir_id || present.contains(&id) {
                         continue;
                     }
-                    if local.contains(&id) {
+                    if let Some(node) = local.get(&id) {
+                        if unlanded.contains(&id) {
+                            let Some(base) = synced.get(&id).filter(|b| !b.is_dir()) else {
+                                continue;
+                            };
+                            let mut node = node.clone();
+                            node.kind = base.kind;
+                            changed.push((id, node));
+                        }
                         present.insert(id);
                         if let Some(f) = old_ids.get(&id) {
                             file_ids.insert(id, *f);
@@ -301,6 +314,7 @@ mod tests {
             versions,
             hashed_ids: BTreeMap::new(),
             unreadable: Vec::new(),
+            unlanded: BTreeSet::new(),
             ahead: true,
             held_back: BTreeSet::new(),
         });
@@ -342,6 +356,7 @@ mod tests {
             versions,
             hashed_ids: BTreeMap::new(),
             unreadable: Vec::new(),
+            unlanded: BTreeSet::new(),
             ahead: true,
             held_back: [id(5)].into_iter().collect(),
         });

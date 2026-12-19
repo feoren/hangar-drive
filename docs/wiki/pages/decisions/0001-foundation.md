@@ -5219,6 +5219,25 @@ meet than the question named (`preview_still_holds`).
   with the size and the time of this disk's file before the reset could still have that finding
   taken as kept. The window is the first round of a new index only.
 
+### Amended 2026-12-18: an absence that is no delete
+
+The fault simulation with an excluded directory found two ways in which a file this disk never
+held read as deleted by its person, and the delete went out to every device:
+
+- **Moved out of the excluded directory by another device** (seed 377). The synced tree still
+  named the files, ignored at their old place. Once their directory had come down at the new
+  place, they were ignored no more, and any wait before their own download (a full disk, several
+  rounds, a crash) made them a local delete. They now leave the synced tree, stored, before the
+  apply (`ignored::leaving_ignored`) and come down as new files.
+- **A crash between a file's index row and its landing** (seed 383). The row is stored ahead of
+  the write. When the next scan could not read the directory, it kept the row as if the file
+  were there. Below an unreadable directory such rows now count as the synced tree has them, or
+  not at all (`FolderSync::unlanded`, `BuildRequest::unlanded`).
+
+Tests: `a_package_moved_out_of_an_excluded_directory_is_never_deleted_while_it_comes_down`,
+`a_file_that_never_landed_is_not_deleted_with_its_directory` and
+`a_version_that_never_landed_is_not_taken_back_by_the_old_one`.
+
 ## Amendment 2026-11-30: suspicious local changes
 
 **Context.** The board asked for ransomware protection: detect many changes that suddenly look

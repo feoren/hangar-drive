@@ -948,3 +948,35 @@ fn the_rule_survives_a_restart_from_the_index() {
     assert!(!w.on_server(&["web", "node_modules"]));
     assert!(w.folder(0).in_sync());
 }
+
+/// Another device moves a package out of a directory this device excludes: it comes down here
+/// as new. While its files cannot be written yet (a full disk, a download over several rounds),
+/// the directory is here already, and the files this device never held outside the exclusion
+/// must not read as deleted by its person (fault simulation with an excluded directory, seed
+/// 377: the delete went out and the files were lost on every other device).
+#[test]
+fn a_package_moved_out_of_an_excluded_directory_is_never_deleted_while_it_comes_down() {
+    let mut w = synced_modules(40);
+    w.answer_all(true);
+    w.settle();
+    assert!(w
+        .fs(1)
+        .user_rename(&p(&["web", "node_modules", "left-pad"]), &p(&["lib"])));
+    w.sync(1, true);
+    w.fs(0).set_free_bytes(Some(0));
+    w.settle();
+    assert!(w.fs(0).snapshot().contains_key(&p(&["lib"])));
+    assert!(w.on_server(&["lib", "index.js"]), "the delete went out");
+    w.fs(0).set_free_bytes(Some(1 << 40));
+    // Past the longest wait after a full disk.
+    w.clock.advance(2 * 60 * 60 * 1000);
+    w.settle();
+    for i in 0..2 {
+        assert_eq!(
+            w.fs(i).read_all(&p(&["lib", "index.js"])).as_deref(),
+            Some(&b"module.exports = 1;"[..]),
+            "device {i}"
+        );
+        assert!(w.folder(i).in_sync());
+    }
+}

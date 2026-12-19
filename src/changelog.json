@@ -16,6 +16,20 @@
         "ru": "В настройках теперь есть и Hangar Backup: резервные копии твоих компьютеров на твоём собственном сервере.",
         "tr": "Ayarlar artık Hangar Backup'ı da tanıtıyor: bilgisayarlarını kendi sunucuna yedekle.",
         "zh": "设置中现在也介绍了 Hangar Backup：把你的电脑备份到你自己的服务器上。"
+      },
+      {
+        "de": "Dateien, die ein anderes Gerät aus einem ausgenommenen Ordner heraus verschiebt, gehen nicht mehr verloren, wenn ihr Download unterbrochen wird, etwa durch eine volle Festplatte. Auch nach einem Absturz mitten im Download wird keine Datei mehr fälschlich als gelöscht gemeldet.",
+        "en": "Files another device moves out of an excluded folder are no longer lost when their download is interrupted, for example by a full disk. A crash in the middle of a download no longer reports a file as deleted by mistake either.",
+        "el": "Τα αρχεία που μια άλλη συσκευή μετακινεί έξω από εξαιρεμένο φάκελο δεν χάνονται πια όταν διακόπτεται η λήψη τους, για παράδειγμα επειδή γέμισε ο δίσκος. Ούτε ένα σφάλμα τερματισμού στη μέση μιας λήψης δηλώνει πια κατά λάθος ένα αρχείο ως διαγραμμένο.",
+        "es": "Los archivos que otro dispositivo saca de una carpeta excluida ya no se pierden si se interrumpe su descarga, por ejemplo porque el disco está lleno. Un cierre inesperado en plena descarga tampoco marca ya por error un archivo como eliminado.",
+        "fr": "Les fichiers qu’un autre appareil sort d’un dossier exclu ne sont plus perdus si leur téléchargement est interrompu, par exemple parce que le disque est plein. Un plantage en plein téléchargement ne signale plus non plus un fichier comme supprimé par erreur.",
+        "it": "I file che un altro dispositivo sposta fuori da una cartella esclusa non vanno più persi se il download si interrompe, ad esempio perché il disco è pieno. Nemmeno un arresto anomalo durante un download segnala più per errore un file come eliminato.",
+        "ja": "別のデバイスが除外フォルダーの外へ移動したファイルが、ディスクの空き不足などでダウンロードが中断しても失われなくなりました。ダウンロード中にクラッシュしても、ファイルが誤って削除扱いになることはありません。",
+        "pl": "Pliki, które inne urządzenie przenosi z wykluczonego folderu, nie giną już, gdy ich pobieranie zostanie przerwane, na przykład przez pełny dysk. Również awaria w trakcie pobierania nie zgłasza już omyłkowo pliku jako usuniętego.",
+        "pt": "Os arquivos que outro dispositivo move para fora de uma pasta excluída não se perdem mais quando o download é interrompido, por exemplo por causa de um disco cheio. Uma falha no meio de um download também não marca mais um arquivo como excluído por engano.",
+        "ru": "Файлы, которые другое устройство перемещает из исключённой папки, больше не теряются, если их загрузка прерывается, например из-за заполненного диска. Сбой посреди загрузки тоже больше не помечает файл удалённым по ошибке.",
+        "tr": "Başka bir cihazın hariç tutulan bir klasörden dışarı taşıdığı dosyalar, indirmeleri örneğin dolu bir disk yüzünden yarıda kalırsa artık kaybolmaz. İndirme sırasındaki bir çökme de artık bir dosyayı yanlışlıkla silinmiş saymaz.",
+        "zh": "其他设备从已排除的文件夹中移出的文件，在下载因磁盘已满等原因中断时不再丢失。下载途中发生崩溃，也不会再误将文件视为已删除。"
       }
     ]
   },
