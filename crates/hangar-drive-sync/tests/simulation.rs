@@ -16,6 +16,8 @@
 //!
 //! `cargo test` runs a fixed set of seeds. More seeds: `HANGAR_DRIVE_SIM_SEEDS=5000 cargo test
 //! --release --test simulation`; one seed: `HANGAR_DRIVE_SIM_SEED=1234`.
+//! `HANGAR_DRIVE_SIM_STAGES=1` publishes an intermediate commit after every object in every run;
+//! `seeded_simulation_with_an_intermediate_commit_after_every_object` does so for fixed seeds.
 //!
 //! The fault run (`seeded_simulation_with_crashes_and_edits_during_rounds`) adds what the plain
 //! run never does: a person changes the disk in the middle of a round (between the scan, the
@@ -1116,11 +1118,27 @@ impl World {
     }
 }
 
-fn run(seed: u64) {
+/// Whether the environment asks for an intermediate commit after every object.
+fn stages() -> bool {
+    std::env::var("HANGAR_DRIVE_SIM_STAGES").is_ok()
+}
+
+/// The world of a seeded run, with an intermediate commit after every object on request.
+fn seeded_world(seed: u64, devices: usize, stages: bool) -> World {
+    let mut world = World::new(seed, devices);
+    if stages {
+        world.settings.stage_objects = 1;
+        world.settings.stage_bytes = 1;
+        world.settings.stage_interval_ms = 0;
+    }
+    world
+}
+
+fn run(seed: u64, stages: bool) {
     let mut rng = SeededRandom::new(seed ^ 0x5eed);
     let devices = 2 + rng.below(2) as usize;
     let steps = 40 + rng.below(80) as usize;
-    let mut world = World::new(seed, devices);
+    let mut world = seeded_world(seed, devices, stages);
     world.random_phase(steps);
     world.quiesce();
     world.check();
@@ -1130,11 +1148,11 @@ fn run(seed: u64) {
     world.check();
 }
 
-fn run_with_faults(seed: u64) {
+fn run_with_faults(seed: u64, stages: bool) {
     let mut rng = SeededRandom::new(seed ^ 0xfa17);
     let devices = 2 + rng.below(2) as usize;
     let steps = 40 + rng.below(80) as usize;
-    let mut world = World::new(seed, devices);
+    let mut world = seeded_world(seed, devices, stages);
     world.faults = true;
     world.random_phase(steps);
     world.quiesce_with_faults();
@@ -1144,11 +1162,11 @@ fn run_with_faults(seed: u64) {
     world.check();
 }
 
-fn run_with_excluded(seed: u64, faults: bool) {
+fn run_with_excluded(seed: u64, faults: bool, stages: bool) {
     let mut rng = SeededRandom::new(seed ^ 0xe8c1);
     let devices = 2 + rng.below(2) as usize;
     let steps = 40 + rng.below(80) as usize;
-    let mut world = World::new(seed, devices);
+    let mut world = seeded_world(seed, devices, stages);
     world.with_excluded_directory();
     world.faults = faults;
     for burst in [steps, steps / 2] {
@@ -1178,28 +1196,41 @@ fn seeds() -> Vec<u64> {
 #[test]
 fn seeded_simulation_converges_without_data_loss() {
     for seed in seeds() {
-        run(seed);
+        run(seed, stages());
     }
 }
 
 #[test]
 fn seeded_simulation_with_crashes_and_edits_during_rounds() {
     for seed in seeds() {
-        run_with_faults(seed);
+        run_with_faults(seed, stages());
     }
 }
 
 #[test]
 fn seeded_simulation_with_an_excluded_directory() {
     for seed in seeds() {
-        run_with_excluded(seed, false);
+        run_with_excluded(seed, false, stages());
     }
 }
 
 #[test]
 fn seeded_simulation_with_an_excluded_directory_and_faults() {
     for seed in seeds() {
-        run_with_excluded(seed, true);
+        run_with_excluded(seed, true, stages());
+    }
+}
+
+/// The default settings never publish an intermediate commit in these small worlds. The seeds
+/// found a change below a renamed directory that was missed (462) and conflict copies made twice
+/// (3771, 3892).
+#[test]
+fn seeded_simulation_with_an_intermediate_commit_after_every_object() {
+    for seed in [462, 3771, 3892] {
+        run(seed, true);
+        run_with_faults(seed, true);
+        run_with_excluded(seed, false, true);
+        run_with_excluded(seed, true, true);
     }
 }
 

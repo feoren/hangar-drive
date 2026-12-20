@@ -4067,10 +4067,15 @@ rounds cost a pull, a scan and several saves per folder every 5 s. Changes (`fol
   connection's own retry was answered with `head_moved`. *Amended 2026-12-18:* files below a
   directory that joins one of the same name on the server are taken in as well: the stage takes
   over the rekeys its items need (`staged_rekeys`), and a file both sides had before the join
-  enters with the time this disk holds. Known limits: such a file, deleted on this device before
-  the final commit, comes back when the two sides differed in its time; and files below a
-  directory whose name differs from the server's only in case or normalization still wait for
-  the final commit.
+  enters with the time this disk holds. Known limit: such a file, deleted on this device before
+  the final commit, comes back when the two sides differed in its time. *Amended 2026-12-20:*
+  the stage takes in conflict copies and entries below a directory whose name differs from the
+  server's only in case as well, at the place the disk has them, so their move to the server's
+  place is the only change left. Before, every plan after the stage made each copy the server
+  already had a second time (5 conflicts gave 10 copies). The synced tree may then give one name
+  to two items; it is a base per item, not a folder tree. Known limit: a conflict copy deleted or
+  renamed on this device between the stage and the final commit comes back under its conflict
+  name.
 - **Directories the apply moved are listed again (2026-12-20).** A change the person makes below
   a directory right before the round renames it is reported under the old path, which leads
   nowhere by the next scan. The file stayed on this device and the folder said it was in sync

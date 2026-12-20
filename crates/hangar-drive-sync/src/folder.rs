@@ -7863,8 +7863,8 @@ impl FolderSync {
         let encoded = codec::encode(tree, crypto, cx.store, cx.entropy)?;
         let parent = self.reachable_of(self.meta.remote_root, crypto, cx)?;
         let frontier = self.view.frontier().copied();
-        let staged = self.staged_items(tree, &p.disk);
-        let rekeys = staged_rekeys(rekey_recs(p), &staged, tree);
+        let staged = self.staged_items(tree, p);
+        let rekeys = staged_rekeys(rekey_recs(p), &staged, &p.disk);
         if !staged.is_empty() {
             self.begin_in_flight(InFlightRec {
                 base_sequence: frontier.map_or(0, |f| f.sequence),
@@ -7884,17 +7884,21 @@ impl FolderSync {
         Ok(())
     }
 
-    /// What the intermediate commit of `stage` brings in sync: the files `disk` holds with the
-    /// same content at the same place and the synced tree does not, each after the directories
-    /// above it that the synced tree lacks.
+    /// What the intermediate commit of `stage` brings in sync: the files the plan's disk holds
+    /// with the same content and the synced tree does not, each after the directories above it
+    /// that the synced tree lacks.
     ///
-    /// `disk` is the plan's: the local tree under the merged IDs, so files below a directory
-    /// that joins one of the same name on the server count as well. Their rekeys are taken over
-    /// with them ([`staged_rekeys`]).
+    /// The plan's disk is the local tree under the merged IDs, so files below a directory that
+    /// joins one of the same name on the server count as well, and so do conflict copies. Their
+    /// rekeys are taken over with them ([`staged_rekeys`]); without them the next plan made
+    /// every copy the server already had a second time.
     ///
-    /// Anything else stays out until the final commit: an item the disk has under another name
-    /// or in another directory (a conflict copy) is not in sync yet.
-    fn staged_items(&self, stage: &Tree, disk: &Tree) -> Vec<StagedRec> {
+    /// An item counts at the place the disk has it, also when the stage has it under another
+    /// name (a conflict copy): its move there is then the only change left to apply. The
+    /// synced tree may give that place to another item as well, which the person moved away: it
+    /// is a base per item, not a folder tree.
+    fn staged_items(&self, stage: &Tree, p: &Plan) -> Vec<StagedRec> {
+        let disk = &p.disk;
         let mut items = Vec::new();
         let mut taken = BTreeSet::new();
         for (id, node) in stage.iter() {
@@ -7921,9 +7925,9 @@ impl FolderSync {
                         break true;
                     }
                     match (stage.get(&at), disk.get(&at)) {
-                        (Some(node), Some(here)) if node.location() == here.location() => {
-                            chain.push((at, node));
-                            at = node.parent;
+                        (Some(node), Some(here)) if node.is_dir() == here.is_dir() => {
+                            chain.push((at, here));
+                            at = here.parent;
                         }
                         _ => break false,
                     }
@@ -10209,11 +10213,11 @@ fn rekey_recs(p: &Plan) -> Vec<RekeyRec> {
         .collect()
 }
 
-/// Those of a plan's `rekeys` an intermediate commit of `stage` takes over with its `staged`
-/// items: their own and those of the directories above them. The synced tree names both by the
-/// merged IDs from then on; a local tree that still had the old ones would read as a delete of
-/// the one and a new item of the same name.
-fn staged_rekeys(rekeys: Vec<RekeyRec>, staged: &[StagedRec], stage: &Tree) -> Vec<RekeyRec> {
+/// Those of a plan's `rekeys` an intermediate commit takes over with its `staged` items: their
+/// own and those of the directories above them on the plan's `disk`. The synced tree names both
+/// by the merged IDs from then on; a local tree that still had the old ones would read as a
+/// delete of the one and a new item of the same name.
+fn staged_rekeys(rekeys: Vec<RekeyRec>, staged: &[StagedRec], disk: &Tree) -> Vec<RekeyRec> {
     if rekeys.is_empty() {
         return rekeys;
     }
@@ -10221,7 +10225,7 @@ fn staged_rekeys(rekeys: Vec<RekeyRec>, staged: &[StagedRec], stage: &Tree) -> V
     for rec in staged {
         let mut at = rec.item;
         while at != ROOT && named.insert(at) {
-            let Some(node) = stage.get(&at) else { break };
+            let Some(node) = disk.get(&at) else { break };
             at = node.parent;
         }
     }

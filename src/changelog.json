@@ -46,6 +46,20 @@
         "zh": "将文件夹与服务器上已有的文件夹连接时，你可以在上传期间继续工作：已上传的文件在之后被更改或删除时，不再变成冲突副本，也不会重新出现。"
       },
       {
+        "de": "Ändern zwei Geräte dieselben Dateien, während ein großes Hochladen läuft, entsteht jede Konfliktkopie nur noch einmal statt doppelt.",
+        "en": "When two devices change the same files during a large upload, each conflict copy is now created only once instead of twice.",
+        "el": "Όταν δύο συσκευές αλλάζουν τα ίδια αρχεία κατά τη διάρκεια μιας μεγάλης μεταφόρτωσης, κάθε αντίγραφο διένεξης δημιουργείται πλέον μόνο μία φορά και όχι δύο.",
+        "es": "Si dos dispositivos cambian los mismos archivos durante una subida grande, cada copia en conflicto se crea ahora una sola vez y no dos.",
+        "fr": "Quand deux appareils modifient les mêmes fichiers pendant un envoi volumineux, chaque copie en conflit n’est plus créée qu’une seule fois au lieu de deux.",
+        "it": "Quando due dispositivi modificano gli stessi file durante un caricamento di grandi dimensioni, ogni copia in conflitto viene ora creata una sola volta invece di due.",
+        "ja": "大きなアップロード中に 2 台のデバイスが同じファイルを変更しても、競合コピーが二重に作られず、1 つだけになりました。",
+        "pl": "Gdy dwa urządzenia zmieniają te same pliki podczas dużego wysyłania, każda kopia konfliktu powstaje teraz tylko raz, a nie dwa razy.",
+        "pt": "Quando dois dispositivos alteram os mesmos arquivos durante um envio grande, cada cópia em conflito agora é criada só uma vez, e não duas.",
+        "ru": "Если два устройства меняют одни и те же файлы во время большой отправки, каждая копия конфликта теперь создаётся только один раз, а не дважды.",
+        "tr": "Büyük bir yükleme sırasında iki cihaz aynı dosyaları değiştirdiğinde her çakışma kopyası artık iki kez değil, yalnızca bir kez oluşur.",
+        "zh": "在大型上传期间，如果两台设备更改了相同的文件，每个冲突副本现在只会创建一次，不再重复。"
+      },
+      {
         "de": "Legst du eine Datei in einen Ordner, den ein anderes Gerät gerade umbenannt hat, wird sie jetzt sofort synchronisiert statt erst nach bis zu einer Stunde.",
         "en": "When you put a file into a folder that another device has just renamed, it now syncs right away instead of up to an hour later.",
         "el": "Όταν βάζεις ένα αρχείο σε φάκελο που μόλις μετονόμασε μια άλλη συσκευή, συγχρονίζεται πλέον αμέσως και όχι έως και μία ώρα αργότερα.",

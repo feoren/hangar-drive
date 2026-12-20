@@ -1017,6 +1017,119 @@ mod rounds {
         }
     }
 
+    // The conflict copy sits on the disk at a name the synced tree still gives to another item,
+    // which the person renamed away.
+    #[test]
+    fn a_conflict_copy_at_a_name_another_item_gave_up_is_not_made_twice() {
+        let clock = SharedClock::at(1_795_651_200_000);
+        let (server, mut d0, mut d1) = setup(&clock);
+        write_files(&d0.fs);
+        d0.fs.user_write(&path("a.txt"), b"base a");
+        d0.fs.user_write(&path("b.txt"), b"base b");
+        finish(&mut d0, &mut d1, &clock);
+        round(&mut d0, &clock, &whole());
+        d1.fs.user_write(&path("a.txt"), b"theirs");
+        round(&mut d1, &clock, &whole());
+        assert!(d0.fs.user_rename(&path("b.txt"), &path("c.txt")));
+        assert!(d0.fs.user_rename(&path("a.txt"), &path("b.txt")));
+        assert!(d0.fs.user_write(&path("b.txt"), b"mine"));
+        for i in 0..FILES {
+            let body = format!("{:04}", i + 5_000).repeat(250);
+            d0.fs
+                .user_write(&path(&format!("f{i:02}.txt")), body.as_bytes());
+        }
+        server.borrow_mut().put_cost = Some(clock.cost(100, Duration::ZERO));
+        let before = server.borrow().folder_sequence(&FOLDER);
+        rounds_until_stage(&mut d0, &clock, &server, before + 2);
+        d0.fs.user_write(&path("other.txt"), b"any other change");
+        finish(&mut d0, &mut d1, &clock);
+        round(&mut d0, &clock, &whole());
+        let held = files(&d0.fs);
+        let mine = held.iter().filter(|(_, body)| body == b"mine").count();
+        assert_eq!(mine, 1, "{:?}", names(&d0.fs));
+        assert_eq!(held, files(&d1.fs));
+    }
+
+    // Files below a directory that joins one whose name differs only in case make none either.
+    #[test]
+    fn files_below_a_directory_joined_in_another_case_make_no_conflict_copy() {
+        let clock = SharedClock::at(1_795_651_200_000);
+        let (server, mut d0, mut d1) = setup(&clock);
+        d1.fs.user_mkdir(&path("Docs"));
+        d1.fs.user_write(&path("Docs/theirs.txt"), b"theirs");
+        round(&mut d1, &clock, &whole());
+        d0.fs.user_mkdir(&path("docs"));
+        for i in 0..FILES {
+            let body = format!("{i:04}").repeat(250);
+            d0.fs
+                .user_write(&path(&format!("docs/f{i:02}.txt")), body.as_bytes());
+        }
+        server.borrow_mut().put_cost = Some(clock.cost(100, Duration::ZERO));
+        let before = server.borrow().folder_sequence(&FOLDER);
+        rounds_until_stage(&mut d0, &clock, &server, before + 1);
+        assert!(d0.fs.user_delete(&path("docs/f00.txt")));
+        assert!(d0.fs.user_write(&path("docs/f01.txt"), b"changed again"));
+        finish(&mut d0, &mut d1, &clock);
+        round(&mut d0, &clock, &whole());
+        let held = files(&d0.fs);
+        assert_eq!(held.len(), FILES, "{:?}", names(&d0.fs));
+        assert!(held.iter().any(|(_, body)| body == b"changed again"));
+        assert!(!names(&d0.fs).iter().any(|n| n.ends_with("f00.txt")));
+        assert_eq!(held, files(&d1.fs));
+    }
+
+    // Both devices changed the same files, and intermediate commits take up the conflict copies:
+    // a change of any file before the final commit makes the device plan again, and the copies
+    // the server already has must not be made a second time.
+    #[test]
+    fn conflict_copies_of_an_intermediate_commit_are_not_made_twice() {
+        const BOTH: usize = 5;
+        for (lost, restart) in JOINED_STAGES {
+            let clock = SharedClock::at(1_795_651_200_000);
+            let (server, mut d0, mut d1) = setup(&clock);
+            write_files(&d0.fs);
+            finish(&mut d0, &mut d1, &clock);
+            for i in 0..BOTH {
+                d1.fs.user_write(
+                    &path(&format!("f{i:02}.txt")),
+                    format!("theirs {i}").as_bytes(),
+                );
+            }
+            round(&mut d1, &clock, &whole());
+            for i in 0..FILES {
+                let body = format!("{:04}", i + 5_000).repeat(250);
+                d0.fs
+                    .user_write(&path(&format!("f{i:02}.txt")), body.as_bytes());
+            }
+            server.borrow_mut().put_cost = Some(clock.cost(100, Duration::ZERO));
+            server.borrow_mut().lose_next_commit_reply = lost;
+            let before = server.borrow().folder_sequence(&FOLDER);
+            rounds_until_stage(&mut d0, &clock, &server, before + 2);
+            if restart {
+                d0.folder = FolderSync::load(&d0.account, FOLDER, &d0.store)
+                    .unwrap()
+                    .unwrap();
+            }
+            d0.fs.user_write(&path("other.txt"), b"any other change");
+            d0.fs.user_write(&path("f00.txt"), b"changed again");
+            finish(&mut d0, &mut d1, &clock);
+            round(&mut d0, &clock, &whole());
+            let held = files(&d0.fs);
+            assert_eq!(
+                held.len(),
+                FILES + BOTH + 1,
+                "lost {lost}, restart {restart}: {:?}",
+                names(&d0.fs)
+            );
+            for i in 0..BOTH {
+                let theirs = (format!("f{i:02}.txt"), format!("theirs {i}").into_bytes());
+                assert!(held.contains(&theirs), "lost {lost}, restart {restart}");
+            }
+            assert!(held.iter().any(|(_, body)| body == b"changed again"));
+            assert_eq!(held, files(&d1.fs));
+        }
+    }
+
     // Files only an intermediate commit brought to the server count for the mass delete guard:
     // deleting a hundred of them asks first, and the server keeps them until the answer.
     #[test]
