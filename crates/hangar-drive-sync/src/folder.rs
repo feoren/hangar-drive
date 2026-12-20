@@ -8795,6 +8795,7 @@ impl FolderSync {
                 self.local.insert(*id, node.clone());
             }
         }
+        self.reread_moved(&before);
         // Synced items the target dropped are gone from the base as well.
         let dropped: Vec<ItemId> = self
             .synced
@@ -8866,6 +8867,27 @@ impl FolderSync {
             .collect();
         self.note_generated_arrivals(&arrived);
         Ok(())
+    }
+
+    /// The next scan lists every directory the apply moved, with all below it; `before` is the
+    /// disk as the plan knew it. A change the person made below one right before the move was
+    /// reported under its old path, which leads nowhere by now: the scan did not find it, and
+    /// the folder said it was in sync until the hourly full scan (fault simulation with an
+    /// excluded directory, seed 1101).
+    fn reread_moved(&mut self, before: &Tree) {
+        let moved = self.local.iter().filter(|(id, node)| {
+            node.is_dir()
+                && before
+                    .get(id)
+                    .is_some_and(|old| old.location() != node.location())
+        });
+        let below: BTreeSet<ItemId> = moved.flat_map(|(id, _)| self.local.subtree(id)).collect();
+        let paths: BTreeSet<Vec<String>> = below
+            .iter()
+            .filter(|id| self.local.get(id).is_some_and(Node::is_dir))
+            .filter_map(|id| self.local.path(id))
+            .collect();
+        self.note_changes(paths);
     }
 
     /// Notes the generated directories among `dirs`, directories the apply just created, from

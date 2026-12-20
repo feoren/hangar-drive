@@ -44,6 +44,20 @@
         "ru": "Когда ты связываешь папку с той, что уже есть на сервере, можно продолжать работать во время отправки: уже отправленные файлы, которые ты потом меняешь или удаляешь, больше не превращаются в копии конфликта и не возвращаются.",
         "tr": "Bir klasörü sunucuda zaten bulunan bir klasöre bağladığında yükleme sürerken çalışmaya devam edebilirsin: yüklenmiş olup sonradan değiştirdiğin veya sildiğin dosyalar artık çakışma kopyasına dönüşmez ve geri gelmez.",
         "zh": "将文件夹与服务器上已有的文件夹连接时，你可以在上传期间继续工作：已上传的文件在之后被更改或删除时，不再变成冲突副本，也不会重新出现。"
+      },
+      {
+        "de": "Legst du eine Datei in einen Ordner, den ein anderes Gerät gerade umbenannt hat, wird sie jetzt sofort synchronisiert statt erst nach bis zu einer Stunde.",
+        "en": "When you put a file into a folder that another device has just renamed, it now syncs right away instead of up to an hour later.",
+        "el": "Όταν βάζεις ένα αρχείο σε φάκελο που μόλις μετονόμασε μια άλλη συσκευή, συγχρονίζεται πλέον αμέσως και όχι έως και μία ώρα αργότερα.",
+        "es": "Si pones un archivo en una carpeta que otro dispositivo acaba de renombrar, ahora se sincroniza enseguida; antes podía tardar hasta una hora.",
+        "fr": "Quand tu places un fichier dans un dossier qu’un autre appareil vient de renommer, il est maintenant synchronisé tout de suite ; avant, cela pouvait prendre jusqu’à une heure.",
+        "it": "Quando metti un file in una cartella che un altro dispositivo ha appena rinominato, ora viene sincronizzato subito; prima poteva volerci fino a un’ora.",
+        "ja": "別のデバイスが名前を変更したばかりのフォルダーにファイルを入れると、最大 1 時間待たずにすぐ同期されるようになりました。",
+        "pl": "Gdy umieścisz plik w folderze, którego nazwę właśnie zmieniło inne urządzenie, synchronizuje się on teraz od razu, a nie nawet godzinę później.",
+        "pt": "Quando você coloca um arquivo em uma pasta que outro dispositivo acabou de renomear, ele agora é sincronizado na hora; antes podia levar até uma hora.",
+        "ru": "Если положить файл в папку, которую только что переименовало другое устройство, он теперь синхронизируется сразу, а не с задержкой до часа.",
+        "tr": "Başka bir cihazın az önce yeniden adlandırdığı bir klasöre dosya koyduğunda dosya artık bir saate varan gecikmeyle değil, hemen eşitlenir.",
+        "zh": "将文件放入另一台设备刚刚重命名的文件夹时，现在会立即同步，而不是最多等待一小时。"
       }
     ]
   },

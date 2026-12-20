@@ -2584,3 +2584,52 @@ fn a_version_that_never_landed_is_not_taken_back_by_the_old_one() {
         );
     }
 }
+
+/// The person works in a directory right before the round renames it, as another device did: the
+/// watcher names the old path, which leads nowhere by the next scan. The new file never left
+/// this device while the folder said it was in sync, until the hourly full scan (fault
+/// simulation with an excluded directory, seed 1101).
+#[test]
+fn a_change_below_a_directory_the_round_then_renames_is_found_by_the_next_scan() {
+    let mut w = World::new(1050, 2);
+    for dir in [&["d"][..], &["d", "sub"]] {
+        assert!(w.devices[0].fs.user_mkdir(&p(dir)));
+    }
+    w.write(0, &["d", "sub", "old.txt"], "old");
+    w.sync(0);
+    w.sync(1);
+    // Its next scan learns the file IDs of the directories that came in, so the rename is a move.
+    w.sync(1);
+    assert!(w.devices[1].fs.user_rename(&p(&["d"]), &p(&["e"])));
+    w.sync(1);
+    let new = b"new on 0".to_vec();
+    let edited = b"edited on 0".to_vec();
+    w.written.extend([new.clone(), edited.clone()]);
+    let mut armed = true;
+    let (a, b) = (new.clone(), edited.clone());
+    w.devices[0]
+        .fs
+        .set_call_hook(Some(Box::new(move |fs: &MemFs, call: FsCall| {
+            if armed && call == FsCall::Rename {
+                armed = false;
+                assert!(fs.user_write(&p(&["d", "sub", "new.txt"]), &a));
+                assert!(fs.user_write(&p(&["d", "sub", "old.txt"]), &b));
+            }
+        })));
+    w.sync(0);
+    w.devices[0].fs.set_call_hook(None);
+    // The very next rounds, not the simulation's now and then full scan.
+    w.sync(0);
+    w.sync(1);
+    for d in &w.devices {
+        for (name, body) in [("new.txt", &new), ("old.txt", &edited)] {
+            assert_eq!(
+                d.fs.read_all(&p(&["e", "sub", name])).as_ref(),
+                Some(body),
+                "{}: {:?}",
+                d.name,
+                d.fs.snapshot()
+            );
+        }
+    }
+}

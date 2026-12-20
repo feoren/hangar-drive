@@ -407,3 +407,6 @@ pages/decisions/0001-foundation.md: new amendment "an invite is always at hand" 
 
 ## [2026-12-18] update | An absence that is no delete, and joined directories in intermediate commits
 pages/decisions/0001-foundation.md: the amendment on generated directories names two ways in which files this disk never held went out as deleted (seeds 377 and 383 of the fault simulation) and their fixes. Finding C: an intermediate commit now takes in files below a directory that joins one of the same name on the server; the known limit there is narrower.
+
+## [2026-12-20] update | Changes below a renamed directory
+pages/decisions/0001-foundation.md, finding C: after an apply that moved a directory the next scan lists it again (seeds 1101 and 462).

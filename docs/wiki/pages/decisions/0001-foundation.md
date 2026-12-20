@@ -4071,6 +4071,12 @@ rounds cost a pull, a scan and several saves per folder every 5 s. Changes (`fol
   the final commit, comes back when the two sides differed in its time; and files below a
   directory whose name differs from the server's only in case or normalization still wait for
   the final commit.
+- **Directories the apply moved are listed again (2026-12-20).** A change the person makes below
+  a directory right before the round renames it is reported under the old path, which leads
+  nowhere by the next scan. The file stayed on this device and the folder said it was in sync
+  until the hourly full scan (fault simulation with an excluded directory, seed 1101; with an
+  intermediate commit per object, seed 462). The next scan now lists every moved directory with
+  all below it (`FolderSync::reread_moved`), whatever the watcher reports.
 - **F: idle folders are skipped.** With `FolderSettings::pull_on_demand` (set by the engine) a
   round pulls only when the change feed reported a head other than this device's frontier
   (`FolderSync::note_remote_head`, also a lower one, so an older state is noticed), at start,
