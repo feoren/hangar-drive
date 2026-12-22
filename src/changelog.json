@@ -1,7 +1,7 @@
 [
   {
     "version": "0.3.3",
-    "date": null,
+    "date": "2026-12-22",
     "items": [
       {
         "de": "Einmalig von Hand aktualisieren: Hangar Drive hat einen neuen Schlüssel für Updates. Version 0.3.2 und älter können dieses Update nicht selbst installieren. Lade 0.3.3 einmal von GitHub herunter und installiere es über die alte Version. Deine Ordner und Einstellungen bleiben, danach laufen Updates wieder wie gewohnt.",
