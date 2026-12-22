@@ -536,6 +536,83 @@ fn packages_made_again_in_a_renamed_project_keep_their_answer() {
     assert!(w.folder(0).exclusions().open.is_empty(), "asked again");
 }
 
+/// The same with nothing but the watcher's reports: the scan that finds the project at its new
+/// path takes the packages in as well. Before, it held them for an answer that was given
+/// already, reported the folder in sync, and only the next full scan brought them up.
+#[test]
+fn packages_made_again_in_a_renamed_project_go_up_without_a_full_scan() {
+    for answered in [true, false] {
+        let mut w = synced_modules(if answered { 25 } else { 26 });
+        if answered {
+            assert_eq!(w.answer_all(false), 1);
+        }
+        w.settle();
+        assert!(w.fs(0).user_rename(&p(&["web"]), &p(&["app"])));
+        assert!(w.fs(0).user_delete(&p(&["app", "node_modules"])));
+        write_modules(w.fs(0), "app");
+        w.watch();
+        assert_modules_at(&w, "app");
+        assert!(w.on_server(&["app", "node_modules", "left-pad", "package.json"]));
+        let open = &w.folder(0).exclusions().open;
+        assert_eq!(open.len(), usize::from(!answered), "{open:?}");
+        assert!(open.iter().all(|f| !f.held));
+    }
+}
+
+/// Packages the person keeps that never went up before the rename keep their answer as well.
+#[test]
+fn packages_kept_but_not_synced_yet_go_up_after_a_rename_without_a_full_scan() {
+    let mut w = World::new(28);
+    write_project(w.fs(0), "web");
+    w.settle();
+    assert_eq!(w.answer_all(false), 1);
+    assert!(w.fs(0).user_rename(&p(&["web"]), &p(&["app"])));
+    assert!(w.fs(0).user_delete(&p(&["app", "node_modules"])));
+    write_modules(w.fs(0), "app");
+    w.watch();
+    assert_modules_at(&w, "app");
+    assert!(w.folder(0).exclusions().open.is_empty(), "asked again");
+}
+
+/// A file an editor replaced on saving (a new file under the old name) in a directory renamed
+/// before the next scan is still the same file: no conflict copy of it on any device. A new
+/// directory under the old name with a file of the same name takes nothing from it.
+#[test]
+fn a_file_replaced_in_a_renamed_directory_is_no_conflict() {
+    for again in [false, true] {
+        let mut w = World::new(27);
+        assert!(w.fs(0).user_mkdir(&p(&["web"])));
+        assert!(w.fs(0).user_mkdir(&p(&["web", "src"])));
+        assert!(w.fs(0).user_write(&p(&["web", "src", "a.js"]), b"one"));
+        w.settle();
+        let item = w.folder(0).local().lookup(&p(&["web", "src", "a.js"]));
+        assert!(w.fs(0).user_rename(&p(&["web"]), &p(&["work"])));
+        assert!(w.fs(0).user_delete(&p(&["work", "src", "a.js"])));
+        assert!(w.fs(0).user_write(&p(&["work", "src", "a.js"]), b"two"));
+        let mut paths = vec!["work", "work/src", "work/src/a.js"];
+        if again {
+            assert!(w.fs(0).user_mkdir(&p(&["web"])));
+            assert!(w.fs(0).user_mkdir(&p(&["web", "src"])));
+            assert!(w.fs(0).user_write(&p(&["web", "src", "a.js"]), b"new"));
+            paths.splice(0..0, ["web", "web/src", "web/src/a.js"]);
+        }
+        w.watch();
+        for i in 0..2 {
+            assert_eq!(paths_on(&w, i), paths, "device {i}");
+            assert_eq!(
+                w.fs(i).read_all(&p(&["work", "src", "a.js"])).as_deref(),
+                Some(&b"two"[..])
+            );
+            assert!(w.folder(i).in_sync());
+        }
+        assert_eq!(
+            w.folder(0).local().lookup(&p(&["work", "src", "a.js"])),
+            item,
+            "it keeps its history"
+        );
+    }
+}
+
 /// A cache tag another device put into a synced directory is still not proposed after the
 /// directory was renamed here.
 #[test]

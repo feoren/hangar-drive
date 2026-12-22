@@ -250,14 +250,10 @@ pub fn identify(request: IdentifyRequest<'_>) -> Identified {
     let mut claimed: BTreeSet<ItemId> = BTreeSet::new();
     let mut by_path: BTreeMap<Vec<String>, ItemId> = BTreeMap::new();
     let mut items: Vec<(ItemId, Vec<String>, Stat)> = Vec::with_capacity(found.len());
-    // Per found entry: the item it moved from, the item at its path, the item of its ID.
-    type Candidates = (Option<ItemId>, Option<ItemId>, Option<ItemId>);
-    let mut candidates: Vec<Candidates> = Vec::with_capacity(found.len());
+    // Per found entry: the item it moved from, the item of its ID.
+    let mut by_ids: Vec<(Option<ItemId>, Option<ItemId>)> = Vec::with_capacity(found.len());
     for (path, stat) in &found {
         let is_dir = stat.kind == EntryType::Directory;
-        let at_path = local_index
-            .lookup_exact(path)
-            .filter(|id| local.get(id).is_some_and(|n| n.is_dir() == is_dir));
         let same_kind = |id: &ItemId| match (local.get(id), lost_node(id)) {
             (Some(n), _) => n.is_dir() == is_dir,
             (None, Some(n)) => match n.kind.file() {
@@ -279,7 +275,7 @@ pub fn identify(request: IdentifyRequest<'_>) -> Identified {
             let old = local.path(x).unwrap_or_default();
             old != *path && found_ids.get(old.as_slice()).copied().flatten() != stat.file_id
         });
-        candidates.push((moved, at_path, by_id));
+        by_ids.push((moved, by_id));
     }
     // Moves claim their items first, before any entry takes one by its path: a file renamed
     // with a new file written under its old name (how many editors keep a backup) is the item
@@ -288,20 +284,55 @@ pub fn identify(request: IdentifyRequest<'_>) -> Identified {
     // item: against the rule above, and together with a lost reply the next merge held the
     // moved content twice (fault simulation, seed 79).
     let mut chosen: Vec<Option<ItemId>> = Vec::with_capacity(found.len());
-    for (moved, _, _) in &candidates {
+    for (moved, _) in &by_ids {
         let take = moved.filter(|id| claimed.insert(*id));
         chosen.push(take);
     }
+    // The item at an entry's path, as the item of the directory above it has it: below a
+    // directory that moved, the local tree still knows the entries at their old path. One made
+    // again under its name there (packages installed anew, a file an editor replaced on saving)
+    // has another file ID and was a new item before, next to the old one whose delete waits, so
+    // it became a conflict copy. `relocated` are those directories by their new path; a
+    // directory comes before what it holds.
+    let mut relocated: BTreeMap<&[String], ItemId> = BTreeMap::new();
+    // Per found entry: the item at its path, whether that is below a moved directory, the item
+    // of its ID.
+    type Candidates = (Option<ItemId>, bool, Option<ItemId>);
+    let mut candidates: Vec<Candidates> = Vec::with_capacity(found.len());
+    for ((path, stat), (pick, (_, by_id))) in found.iter().zip(chosen.iter().zip(&by_ids)) {
+        let is_dir = stat.kind == EntryType::Directory;
+        let same_kind = |id: &ItemId| local.get(id).is_some_and(|n| n.is_dir() == is_dir);
+        let below_moved = path
+            .split_last()
+            .and_then(|(name, parent)| local_index.child(relocated.get(parent)?, name))
+            .filter(same_kind)
+            .filter(|id| !claimed.contains(id));
+        if is_dir {
+            if let Some(item) = pick.or(below_moved) {
+                relocated.insert(path, item);
+            }
+        }
+        let at_path = below_moved.or_else(|| local_index.lookup_exact(path).filter(same_kind));
+        candidates.push((at_path, below_moved.is_some(), *by_id));
+    }
+    drop(relocated);
     // Then an entry that its path and its file ID both name: the path lookup falls back to the
     // comparison key, so on a disk that tells case or normalization apart a new name (`é.txt`
     // in NFD next to the synced one in NFC) took the synced item when it came first in the
     // walk, and the synced file became a new item (fault simulation, seed 1098).
-    for (pick, (_, at_path, by_id)) in chosen.iter_mut().zip(&candidates) {
+    for (pick, (at_path, _, by_id)) in chosen.iter_mut().zip(&candidates) {
         if pick.is_none() && at_path.is_some() && at_path == by_id {
             *pick = at_path.filter(|id| claimed.insert(*id));
         }
     }
-    for ((path, stat), (pick, (_, at_path, by_id))) in
+    // Then what lies below a moved directory, before an entry at the old path takes the item: a
+    // new project under the old name holds the same names.
+    for (pick, (at_path, below_moved, _)) in chosen.iter_mut().zip(&candidates) {
+        if pick.is_none() && *below_moved {
+            *pick = at_path.filter(|id| claimed.insert(*id));
+        }
+    }
+    for ((path, stat), (pick, (at_path, _, by_id))) in
         found.iter().zip(chosen.into_iter().zip(&candidates))
     {
         let item = match pick.or_else(|| {

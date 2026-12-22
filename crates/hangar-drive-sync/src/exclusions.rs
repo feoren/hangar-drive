@@ -407,6 +407,12 @@ impl Exclusions {
             || self.open.iter().any(|f| f.place == *place)
     }
 
+    /// Whether the directory at `place` syncs although it is generated: the person keeps it, or
+    /// it synced before it was found and its question is still open.
+    pub fn keeps_syncing(&self, place: &Place) -> bool {
+        self.kept.contains(place) || self.open.iter().any(|f| !f.held && f.place == *place)
+    }
+
     /// Notes a finding of the scan; returns whether it is new.
     pub fn note(&mut self, place: Place, kind: GeneratedKind, held: bool) -> bool {
         if self.known(&place) || self.open.len() >= MAX_OPEN {

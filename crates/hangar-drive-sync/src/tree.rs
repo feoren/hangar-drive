@@ -668,12 +668,15 @@ impl<'a> NameIndex<'a> {
     pub fn lookup_exact(&self, path: &[String]) -> Option<ItemId> {
         let mut at = ROOT;
         for name in path {
-            at = match self.child_exact(&at, name) {
-                Some(id) => id,
-                None => self.child_by_key(&at, &counted_key(name))?,
-            };
+            at = self.child(&at, name)?;
         }
         (at != ROOT).then_some(at)
+    }
+
+    /// The child of `parent` named exactly `name`, else the one with its comparison key.
+    pub fn child(&self, parent: &ItemId, name: &str) -> Option<ItemId> {
+        self.child_exact(parent, name)
+            .or_else(|| self.child_by_key(parent, &counted_key(name)))
     }
 
     /// [`Tree::lookup`] through the index.

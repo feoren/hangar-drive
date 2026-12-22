@@ -2519,6 +2519,8 @@ struct Detection<'a, 'i> {
     /// finding needs them.
     file_ids: &'a BTreeMap<ItemId, u128>,
     dirs_by_id: std::cell::OnceCell<BTreeMap<u128, ItemId>>,
+    /// The answers given so far.
+    exclusions: &'a Exclusions,
 }
 
 impl Detection<'_, '_> {
@@ -2637,11 +2639,30 @@ impl Detection<'_, '_> {
                 }
             }
         }
-        Some((kind, !synced_here))
+        Some((kind, !synced_here && !self.keeps_syncing(name, parent)))
+    }
+
+    /// Whether the directory `name` in `parent` syncs by an answer, or until one, although the
+    /// synced tree does not know it: made again after `parent` was renamed. Held, it left the
+    /// scan with no question to release it, and stayed out until the next full scan while the
+    /// folder reported in sync.
+    fn keeps_syncing(&self, name: &str, parent: &[String]) -> bool {
+        let parent = if parent.is_empty() {
+            Some(ROOT)
+        } else {
+            self.item_at(parent)
+        };
+        parent.is_some_and(|parent| {
+            self.exclusions.keeps_syncing(&Place {
+                parent,
+                name: name.to_owned(),
+            })
+        })
     }
 
     /// The item of the directory at `dir` on the disk, as the identification will find it
-    /// ([`crate::identify`]): by its file ID, else by its path.
+    /// ([`crate::identify`]): by its file ID, else by its name in the item of the directory
+    /// above it, else by its path.
     fn item_at(&self, dir: &[String]) -> Option<ItemId> {
         let by_id = self.dirs_by_id.get_or_init(|| {
             let is_dir = |tree: &Tree, id: &ItemId| tree.get(id).is_some_and(Node::is_dir);
@@ -2659,6 +2680,10 @@ impl Detection<'_, '_> {
         let stat = self.fs.stat(dir).ok().flatten();
         stat.and_then(|s| s.file_id)
             .and_then(|f| by_id.get(&f).copied())
+            .or_else(|| {
+                let (name, parent) = dir.split_last().filter(|(_, p)| !p.is_empty())?;
+                self.local_index.child(&self.item_at(parent)?, name)
+            })
             .or_else(|| self.local_index.lookup_exact(dir))
     }
 }
@@ -5487,6 +5512,7 @@ impl FolderSync {
             fresh: self.meta.fresh_index,
             file_ids: &self.file_ids,
             dirs_by_id: std::cell::OnceCell::new(),
+            exclusions: &self.meta.exclusions,
         };
         // The limits of a folder (follow-up check N-4), checked while walking, so a folder far
         // beyond them is not read to its end: more items than a device decodes, or an item

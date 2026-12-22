@@ -2,7 +2,36 @@
   {
     "version": "0.3.4",
     "date": null,
-    "items": []
+    "items": [
+      {
+        "de": "Benennst du einen Ordner um und speicherst gleich danach eine Datei darin, entsteht keine unnötige Konfliktkopie mehr.",
+        "en": "Renaming a folder and saving a file in it right afterwards no longer creates a needless conflict copy.",
+        "el": "Αν μετονομάσεις έναν φάκελο και αμέσως μετά αποθηκεύσεις ένα αρχείο μέσα του, δεν δημιουργείται πια περιττό αντίγραφο διένεξης.",
+        "es": "Si cambias el nombre de una carpeta y justo después guardas un archivo en ella, ya no se crea una copia de conflicto innecesaria.",
+        "fr": "Si tu renommes un dossier puis enregistres aussitôt un fichier dedans, aucune copie de conflit inutile n’est plus créée.",
+        "it": "Se rinomini una cartella e subito dopo salvi un file al suo interno, non viene più creata una copia di conflitto inutile.",
+        "ja": "フォルダーの名前を変えた直後にその中のファイルを保存しても、不要な競合コピーが作られなくなりました。",
+        "pl": "Gdy zmienisz nazwę folderu i zaraz potem zapiszesz w nim plik, nie powstaje już niepotrzebna kopia konfliktu.",
+        "pt": "Renomear uma pasta e salvar um arquivo nela logo em seguida não cria mais uma cópia de conflito desnecessária.",
+        "ru": "Если переименовать папку и сразу после этого сохранить в ней файл, лишняя конфликтная копия больше не создаётся.",
+        "tr": "Bir klasörü yeniden adlandırıp hemen ardından içindeki bir dosyayı kaydettiğinde artık gereksiz çakışma kopyası oluşmuyor.",
+        "zh": "重命名文件夹后立即保存其中的文件，不再产生多余的冲突副本。"
+      },
+      {
+        "de": "Installierst du Pakete in einem gerade umbenannten Projekt neu, werden sie sofort synchronisiert. Bisher konnte das bis zu einer Stunde dauern, obwohl der Ordner schon „synchron“ meldete.",
+        "en": "Packages you reinstall in a project you just renamed now sync right away. Before, this could take up to an hour although the folder already said it was in sync.",
+        "el": "Τα πακέτα που εγκαθιστάς ξανά σε ένα έργο που μόλις μετονόμασες συγχρονίζονται πλέον αμέσως. Πριν, αυτό μπορούσε να πάρει έως και μία ώρα, παρόλο που ο φάκελος εμφανιζόταν ήδη ως συγχρονισμένος.",
+        "es": "Los paquetes que vuelves a instalar en un proyecto recién renombrado se sincronizan ahora al momento. Antes podía tardar hasta una hora, aunque la carpeta ya aparecía como sincronizada.",
+        "fr": "Les paquets que tu réinstalles dans un projet que tu viens de renommer sont maintenant synchronisés aussitôt. Avant, cela pouvait prendre jusqu’à une heure alors que le dossier s’affichait déjà comme synchronisé.",
+        "it": "I pacchetti che reinstalli in un progetto appena rinominato ora vengono sincronizzati subito. Prima poteva volerci fino a un’ora, anche se la cartella risultava già sincronizzata.",
+        "ja": "名前を変えたばかりのプロジェクトに入れ直したパッケージが、すぐに同期されるようになりました。これまでは、フォルダーが同期済みと表示されていても最大 1 時間かかることがありました。",
+        "pl": "Pakiety zainstalowane ponownie w projekcie, którego nazwę właśnie zmieniono, synchronizują się teraz od razu. Wcześniej mogło to trwać nawet godzinę, choć folder był już oznaczony jako zsynchronizowany.",
+        "pt": "Os pacotes que você reinstala em um projeto recém-renomeado agora são sincronizados na hora. Antes, isso podia levar até uma hora, embora a pasta já aparecesse como sincronizada.",
+        "ru": "Пакеты, заново установленные в только что переименованном проекте, теперь синхронизируются сразу. Раньше это могло занять до часа, хотя папка уже показывалась как синхронизированная.",
+        "tr": "Az önce yeniden adlandırdığın bir projede yeniden kurduğun paketler artık hemen eşitleniyor. Önceden klasör eşitlenmiş görünse de bu bir saate kadar sürebiliyordu.",
+        "zh": "在刚重命名的项目中重新安装的软件包现在会立即同步。以前即使文件夹已显示为已同步，也可能需要长达一小时。"
+      }
+    ]
   },
   {
     "version": "0.3.3",
