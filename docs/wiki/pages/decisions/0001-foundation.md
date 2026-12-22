@@ -5254,6 +5254,30 @@ Tests: `a_package_moved_out_of_an_excluded_directory_is_never_deleted_while_it_c
 `a_file_that_never_landed_is_not_deleted_with_its_directory` and
 `a_version_that_never_landed_is_not_taken_back_by_the_old_one`.
 
+### Amended 2026-12-22: a directory that moved
+
+One more way to lose files, found by the fault simulation:
+
+- **A project renamed or moved on this device** (seed 2377). A `node_modules` the folder syncs
+  was looked up in the synced tree by its new path only, counted as new and was left out of the
+  scan until an answer. The answer was given already (or the question open without a hold), so no
+  rule covered it, and its absence went out as a delete to every device. The scan now knows a
+  directory by its item, through its file ID (`Detection::item_at`); one moved into another
+  project on its own keeps syncing too, and the question comes for its new place. A directory
+  made anew while its project is renamed still waits for the next full scan, and the folder
+  reports "in sync" until then although those packages are missing on the server. A signal file
+  from another device stays known as such even when the move happened while a scan read the
+  directory and the local tree lost it: the synced tree then tells (`signal_from_sync`).
+  Limits: without file IDs a renamed project is still a delete at the old place and a question
+  at the new one; on a Unix file system without birth times a new `node_modules` can inherit the
+  ID of a deleted directory and then syncs without a question, which loses nothing.
+
+Tests: `renaming_a_project_whose_packages_sync_deletes_nothing`,
+`moving_synced_packages_to_another_project_deletes_nothing`,
+`packages_made_again_in_a_renamed_project_keep_their_answer`,
+`a_signal_from_another_device_is_not_proposed_after_a_rename` and
+`a_signal_from_another_device_is_not_proposed_after_a_move_during_the_scan`.
+
 ## Amendment 2026-11-30: suspicious local changes
 
 **Context.** The board asked for ransomware protection: detect many changes that suddenly look

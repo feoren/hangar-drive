@@ -7,7 +7,8 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use hangar_drive_crypto::devicelog::LogDevice;
 use hangar_drive_crypto::identity::DeviceIdentity;
@@ -18,7 +19,7 @@ use hangar_drive_sync::chunker::DynEntropy;
 use hangar_drive_sync::exclusions::{count_files, CountStep, GeneratedKind};
 use hangar_drive_sync::folder::{Ctx, FolderSettings, FolderSync};
 use hangar_drive_sync::memory::{
-    ManualClock, MemFs, MemKeychain, MemServer, MemStore, SeededRandom, ServerState,
+    FsCall, ManualClock, MemFs, MemKeychain, MemServer, MemStore, SeededRandom, ServerState,
 };
 use hangar_drive_sync::ports::{Clock, FileSystem};
 use hangar_drive_sync::tree::Tree;
@@ -195,6 +196,15 @@ impl World {
             self.clock.advance(60_000);
             self.sync(0, round % 2 == 0);
             self.sync(1, round % 2 == 1);
+        }
+    }
+
+    /// Rounds on both devices with only what the watcher saw, past the delete delay.
+    fn watch(&mut self) {
+        for _ in 0..4 {
+            self.sync(0, false);
+            self.sync(1, false);
+            self.clock.advance(60_000);
         }
     }
 
@@ -453,6 +463,150 @@ fn an_exclusion_follows_its_project_through_renames_here_and_elsewhere() {
     assert!(w.folder(0).exclusions().open.is_empty());
     assert!(w.folder(0).in_sync());
     assert!(w.folder(1).in_sync());
+}
+
+/// The packages device 0 synced below another path are on both disks and the server at `to`.
+fn assert_modules_at(w: &World, to: &str) {
+    let file = [to, "node_modules", "left-pad", "index.js"];
+    assert!(w.on_server(&file), "deleted on the server");
+    for i in 0..2 {
+        assert!(w.fs(i).read_all(&p(&file)).is_some(), "gone on device {i}");
+        assert!(w.folder(i).in_sync());
+    }
+}
+
+/// Renaming a project says nothing about its packages: the scan found them at a path the synced
+/// tree did not know, left them out as new, and their absence went out as a delete (fault
+/// simulation with an excluded directory, seed 2377).
+#[test]
+fn renaming_a_project_whose_packages_sync_deletes_nothing() {
+    // Kept by an answer.
+    let mut w = synced_modules(20);
+    assert_eq!(w.answer_all(false), 1);
+    w.settle();
+    assert!(w.fs(0).user_rename(&p(&["web"]), &p(&["app"])));
+    w.watch();
+    assert_modules_at(&w, "app");
+    assert!(w.folder(0).exclusions().open.is_empty(), "asked again");
+
+    // The question is still open.
+    let mut w = synced_modules(21);
+    assert!(w.fs(0).user_rename(&p(&["web"]), &p(&["app"])));
+    w.watch();
+    assert_modules_at(&w, "app");
+    let open = &w.folder(0).exclusions().open;
+    assert_eq!(open.len(), 1, "one question: {open:?}");
+    assert!(!open[0].held);
+}
+
+/// Packages moved into another project on their own stay synced as well; the question comes for
+/// their new place.
+#[test]
+fn moving_synced_packages_to_another_project_deletes_nothing() {
+    let mut w = synced_modules(22);
+    assert_eq!(w.answer_all(false), 1);
+    assert!(w.fs(0).user_mkdir(&p(&["app"])));
+    assert!(w
+        .fs(0)
+        .user_write(&p(&["app", "package.json"]), b"{\"name\":\"app\"}"));
+    w.settle();
+    assert!(w
+        .fs(0)
+        .user_rename(&p(&["web", "node_modules"]), &p(&["app", "node_modules"])));
+    w.settle();
+    assert_modules_at(&w, "app");
+    let open = &w.folder(0).exclusions().open;
+    assert_eq!(open.len(), 1, "one question: {open:?}");
+    assert!(!open[0].held);
+}
+
+/// Packages installed anew while their project was renamed keep the answer given for them,
+/// and come in under their own name, not as a conflict copy next to the old ones.
+#[test]
+fn packages_made_again_in_a_renamed_project_keep_their_answer() {
+    let mut w = synced_modules(23);
+    assert_eq!(w.answer_all(false), 1);
+    w.settle();
+    assert!(w.fs(0).user_rename(&p(&["web"]), &p(&["app"])));
+    assert!(w.fs(0).user_delete(&p(&["app", "node_modules"])));
+    write_modules(w.fs(0), "app");
+    w.settle();
+    assert_modules_at(&w, "app");
+    assert!(w.on_server(&["app", "node_modules", "left-pad", "package.json"]));
+    assert!(w.folder(0).exclusions().open.is_empty(), "asked again");
+}
+
+/// A cache tag another device put into a synced directory is still not proposed after the
+/// directory was renamed here.
+#[test]
+fn a_signal_from_another_device_is_not_proposed_after_a_rename() {
+    let mut w = World::new(24);
+    assert!(w.fs(0).user_mkdir(&p(&["work"])));
+    assert!(w.fs(0).user_write(&p(&["work", "a.txt"]), b"real work"));
+    w.settle();
+    assert!(w.fs(1).user_write(&p(&["work", "CACHEDIR.TAG"]), TAG));
+    w.settle();
+    assert!(w.folder(0).exclusions().open.is_empty());
+    assert!(w.fs(0).user_rename(&p(&["work"]), &p(&["papers"])));
+    w.settle();
+    assert!(w.folder(0).exclusions().open.is_empty());
+    for i in 0..2 {
+        assert!(w.fs(i).read_all(&p(&["papers", "a.txt"])).is_some());
+    }
+    assert!(w.on_server(&["papers", "a.txt"]));
+}
+
+/// Device 1 puts a `CACHEDIR.TAG` into a directory both sync, and device 0 moves it right before
+/// the `at_list`-th listing of a scan, which may then see it at neither place. Returns whether
+/// the move happened (the scan lists fewer directories otherwise).
+fn move_a_tagged_directory_during_the_scan(at_list: usize) -> bool {
+    let mut w = World::new(25);
+    for dir in [&["a"][..], &["a", "work"], &["z"]] {
+        assert!(w.fs(0).user_mkdir(&p(dir)));
+    }
+    assert!(w
+        .fs(0)
+        .user_write(&p(&["a", "work", "a.txt"]), b"real work"));
+    w.settle();
+    assert!(w.fs(1).user_write(&p(&["a", "work", "CACHEDIR.TAG"]), TAG));
+    w.settle();
+    let moved = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&moved);
+    let mut lists = 0;
+    w.fs(0)
+        .set_call_hook(Some(Box::new(move |fs: &MemFs, call: FsCall| {
+            if call == FsCall::List {
+                lists += 1;
+                if lists == at_list {
+                    assert!(fs.user_rename(&p(&["a", "work"]), &p(&["z", "papers"])));
+                    flag.store(true, Ordering::SeqCst);
+                }
+            }
+        })));
+    w.sync(0, true);
+    w.fs(0).set_call_hook(None);
+    if !moved.load(Ordering::SeqCst) {
+        return false;
+    }
+    for _ in 0..2 {
+        w.sync(0, true);
+        let open = &w.folder(0).exclusions().open;
+        assert!(open.is_empty(), "listing {at_list}: {open:?}");
+    }
+    w.settle();
+    assert!(w.folder(0).exclusions().open.is_empty());
+    for i in 0..2 {
+        assert!(w.fs(i).read_all(&p(&["z", "papers", "a.txt"])).is_some());
+    }
+    true
+}
+
+#[test]
+fn a_signal_from_another_device_is_not_proposed_after_a_move_during_the_scan() {
+    let moves = (1..12)
+        .take_while(|at| move_a_tagged_directory_during_the_scan(*at))
+        .count();
+    assert!(moves >= 4, "the scan lists every directory: {moves}");
 }
 
 #[test]

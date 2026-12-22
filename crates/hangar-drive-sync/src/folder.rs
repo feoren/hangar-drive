@@ -2426,8 +2426,10 @@ struct Detection<'a, 'i> {
     /// The index is new ([`FolderMeta::fresh_index`]): the server's tree stands in for the
     /// synced one.
     fresh: bool,
-    /// Directories whose listing in this scan holds a `package.json`.
-    package_dirs: &'a BTreeSet<Vec<String>>,
+    /// The file IDs of the items, and the directories among them by file ID, built once when a
+    /// finding needs them.
+    file_ids: &'a BTreeMap<ItemId, u128>,
+    dirs_by_id: std::cell::OnceCell<BTreeMap<u128, ItemId>>,
 }
 
 impl Detection<'_, '_> {
@@ -2440,10 +2442,19 @@ impl Detection<'_, '_> {
     /// that came from another device could make a real working directory look generated, and
     /// a hostile device must not get it left out here by one click. A `node_modules` next to a
     /// `package.json` counts either way: nobody keeps real work under that name.
+    ///
+    /// A directory is known by its item, not only by its path: one that moved, on its own or
+    /// with a directory above it, still syncs. Taken for new it was left out of the scan, and
+    /// since the answer for it was given already nothing held it: its absence went out as a
+    /// delete, so renaming a project deleted its packages on every device (fault simulation
+    /// with an excluded directory, seed 2377).
+    ///
+    /// `package_dirs` are the directories whose listing in this scan holds a `package.json`.
     fn finding(
         &self,
         dir: &[String],
         children: &[(&str, bool)],
+        package_dirs: &BTreeSet<Vec<String>>,
     ) -> Option<(crate::exclusions::GeneratedKind, bool)> {
         use crate::exclusions::{
             detect, is_cachedir_tag, python_env, GeneratedKind, Listing, CACHEDIR_SIGNATURE,
@@ -2452,7 +2463,7 @@ impl Detection<'_, '_> {
         let (name, parent) = dir.split_last()?;
         let mut manifest = parent.to_vec();
         manifest.push(PACKAGE_JSON.to_owned());
-        let parent_has_package_json = self.package_dirs.contains(parent)
+        let parent_has_package_json = package_dirs.contains(parent)
             || self
                 .local_index
                 .lookup_exact(&manifest)
@@ -2491,7 +2502,9 @@ impl Detection<'_, '_> {
                 .and_then(|id| tree.get(&id))
                 .is_some_and(Node::is_dir)
         };
+        let item = self.item_at(dir);
         let synced_here = dir_in(self.synced, synced_index, dir)
+            || item.is_some_and(|id| self.synced.get(&id).is_some_and(Node::is_dir))
             || (self.fresh && dir_in(self.remote, remote_index, dir));
         if synced_here {
             let signal = match kind {
@@ -2502,15 +2515,32 @@ impl Detection<'_, '_> {
             if let Some(signal) = signal {
                 let mut path = dir.to_vec();
                 path.push(signal.to_owned());
-                let server = self
+                // A directory moved while the last scan read it was seen at neither place: the
+                // local tree lost it, and the synced tree still tells what came from there.
+                let came_from = self
                     .fresh
-                    .then(|| (self.remote, remote_index.lookup_exact(&path)));
+                    .then(|| (self.remote, remote_index.lookup_exact(&path)))
+                    .or_else(|| {
+                        let lost = item.filter(|id| !self.local.contains(id))?;
+                        let mut files = self.synced.children(&lost);
+                        let file = files
+                            .find(|c| self.synced.get(c).is_some_and(|n| n.name == signal))
+                            .copied();
+                        Some((self.synced, file))
+                    });
                 let disk = self.fs.stat(&path).ok().flatten();
+                // The index still has the file of a moved directory at its old path.
+                let known = self.local_index.lookup_exact(&path).or_else(|| {
+                    let mut files = self.local.children(&item?);
+                    files
+                        .find(|c| self.local.get(c).is_some_and(|n| n.name == signal))
+                        .copied()
+                });
                 if signal_from_sync(
                     self.local,
-                    self.local_index.lookup_exact(&path),
+                    known,
                     self.synced,
-                    server,
+                    came_from,
                     disk,
                     self.fs.mtime_tolerance_ms(),
                 ) {
@@ -2520,20 +2550,43 @@ impl Detection<'_, '_> {
         }
         Some((kind, !synced_here))
     }
+
+    /// The item of the directory at `dir` on the disk, as the identification will find it
+    /// ([`crate::identify`]): by its file ID, else by its path.
+    fn item_at(&self, dir: &[String]) -> Option<ItemId> {
+        let by_id = self.dirs_by_id.get_or_init(|| {
+            let is_dir = |tree: &Tree, id: &ItemId| tree.get(id).is_some_and(Node::is_dir);
+            // The items of the local tree last, so they win an ID a lost one holds as well.
+            let lost = self
+                .file_ids
+                .iter()
+                .filter(|(id, _)| !self.local.contains(id) && is_dir(self.synced, id));
+            let held = self
+                .file_ids
+                .iter()
+                .filter(|(id, _)| is_dir(self.local, id));
+            lost.chain(held).map(|(id, f)| (*f, *id)).collect()
+        });
+        let stat = self.fs.stat(dir).ok().flatten();
+        stat.and_then(|s| s.file_id)
+            .and_then(|f| by_id.get(&f).copied())
+            .or_else(|| self.local_index.lookup_exact(dir))
+    }
 }
 
 /// Whether a signal file (`CACHEDIR.TAG`, `pyvenv.cfg`) came through the sync rather than being
-/// this disk's own work: the local tree holds it as the synced tree has it. With the server's tree
-/// (`server`, only for an index made anew) also when the local tree holds it as the server has it,
-/// or does not know it while the server holds a file at its path with the size and the time of
-/// the file on this disk (`disk`, compared with the file system's `tolerance`); a file of another
-/// size or time is this disk's own (security re-check M-new-2). A file new or changed here is
-/// own work.
+/// this disk's own work: the local tree holds it as the synced tree has it. With a tree that tells
+/// what came from the server and the file's item there (`came_from`: the server's tree for an
+/// index made anew, the synced tree for a directory the local tree lost) also when the local tree
+/// holds it as that tree has it, or does not know it while that tree's file has the size and the
+/// time of the file on this disk (`disk`, compared with the file system's `tolerance`); a file of
+/// another size or time is this disk's own (security re-check M-new-2). A file new or changed
+/// here is own work.
 fn signal_from_sync(
     local: &Tree,
     local_item: Option<ItemId>,
     synced: &Tree,
-    server: Option<(&Tree, Option<ItemId>)>,
+    came_from: Option<(&Tree, Option<ItemId>)>,
     disk: Option<Stat>,
     tolerance: i64,
 ) -> bool {
@@ -2550,13 +2603,13 @@ fn signal_from_sync(
             let here = node.kind.file().map(|v| (v.content, v.size));
             here.is_some()
                 && (content(synced) == here
-                    || server.is_some_and(|(remote, _)| content(remote) == here))
+                    || came_from.is_some_and(|(tree, _)| content(tree) == here))
         }
         None => {
-            let Some((remote, Some(item))) = server else {
+            let Some((tree, Some(item))) = came_from else {
                 return false;
             };
-            let (Some(version), Some(stat)) = (remote.get(&item).and_then(|n| n.kind.file()), disk)
+            let (Some(version), Some(stat)) = (tree.get(&item).and_then(|n| n.kind.file()), disk)
             else {
                 return false;
             };
@@ -5255,6 +5308,18 @@ impl FolderSync {
         let rule = self.excluded();
         let excluded_paths = rule.paths_in(&self.local);
         let synced_index = std::cell::OnceCell::new();
+        let detection = Detection {
+            fs: cx.fs,
+            local: &self.local,
+            local_index: &local_index,
+            synced: &self.synced,
+            synced_index: &synced_index,
+            remote: &self.remote,
+            remote_index: &remote_index,
+            fresh: self.meta.fresh_index,
+            file_ids: &self.file_ids,
+            dirs_by_id: std::cell::OnceCell::new(),
+        };
         // The limits of a folder (follow-up check N-4), checked while walking, so a folder far
         // beyond them is not read to its end: more items than a device decodes, or an item
         // deeper than it decodes.
@@ -5356,18 +5421,7 @@ impl FolderSync {
                             .filter_map(|c| self.local.get(c))
                             .map(|n| (n.name.as_str(), n.is_dir()))
                             .collect();
-                        let finding = Detection {
-                            fs: cx.fs,
-                            local: &self.local,
-                            local_index: &local_index,
-                            synced: &self.synced,
-                            synced_index: &synced_index,
-                            remote: &self.remote,
-                            remote_index: &remote_index,
-                            fresh: self.meta.fresh_index,
-                            package_dirs: &w.package_dirs,
-                        }
-                        .finding(&dir, &children);
+                        let finding = detection.finding(&dir, &children, &w.package_dirs);
                         if let Some((kind, held)) = finding {
                             w.generated.push((dir.clone(), kind, held));
                             w.quiet_paths.push(dir.clone());
@@ -5475,18 +5529,7 @@ impl FolderSync {
                             }
                         })
                         .collect();
-                    let finding = Detection {
-                        fs: cx.fs,
-                        local: &self.local,
-                        local_index: &local_index,
-                        synced: &self.synced,
-                        synced_index: &synced_index,
-                        remote: &self.remote,
-                        remote_index: &remote_index,
-                        fresh: self.meta.fresh_index,
-                        package_dirs: &w.package_dirs,
-                    }
-                    .finding(&dir, &children);
+                    let finding = detection.finding(&dir, &children, &w.package_dirs);
                     if let Some((kind, held)) = finding {
                         w.generated.push((dir.clone(), kind, held));
                         w.quiet_paths.push(dir.clone());

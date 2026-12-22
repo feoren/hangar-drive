@@ -72,6 +72,20 @@
         "ru": "Если положить файл в папку, которую только что переименовало другое устройство, он теперь синхронизируется сразу, а не с задержкой до часа.",
         "tr": "Başka bir cihazın az önce yeniden adlandırdığı bir klasöre dosya koyduğunda dosya artık bir saate varan gecikmeyle değil, hemen eşitlenir.",
         "zh": "将文件放入另一台设备刚刚重命名的文件夹时，现在会立即同步，而不是最多等待一小时。"
+      },
+      {
+        "de": "Benennst du ein Projekt um oder verschiebst du es, bleiben sein node_modules und andere erzeugte Ordner, die du synchronisierst, auf allen Geräten erhalten. Bisher konnten sie dabei überall gelöscht werden.",
+        "en": "When you rename or move a project, its node_modules and other generated folders you sync now stay on all devices. Before, this could delete them everywhere.",
+        "el": "Όταν μετονομάζεις ή μετακινείς ένα έργο, το node_modules του και άλλοι παραγόμενοι φάκελοι που συγχρονίζεις παραμένουν πλέον σε όλες τις συσκευές. Μέχρι τώρα μπορούσαν να διαγραφούν παντού.",
+        "es": "Si cambias el nombre de un proyecto o lo mueves, su node_modules y otras carpetas generadas que sincronizas se conservan ahora en todos los dispositivos. Antes podían eliminarse en todas partes.",
+        "fr": "Quand tu renommes ou déplaces un projet, son node_modules et les autres dossiers générés que tu synchronises restent maintenant sur tous les appareils. Avant, ils pouvaient être supprimés partout.",
+        "it": "Quando rinomini o sposti un progetto, il suo node_modules e le altre cartelle generate che sincronizzi ora restano su tutti i dispositivi. Prima potevano essere eliminati ovunque.",
+        "ja": "プロジェクトの名前を変更したり移動したりしても、同期している node_modules などの生成フォルダーがすべてのデバイスに残るようになりました。これまでは、すべてのデバイスから削除されることがありました。",
+        "pl": "Gdy zmienisz nazwę projektu lub go przeniesiesz, jego node_modules i inne wygenerowane foldery, które synchronizujesz, pozostają teraz na wszystkich urządzeniach. Wcześniej mogły zostać wszędzie usunięte.",
+        "pt": "Quando você renomeia ou move um projeto, o node_modules dele e outras pastas geradas que você sincroniza agora permanecem em todos os dispositivos. Antes, elas podiam ser excluídas em todos eles.",
+        "ru": "Если переименовать или переместить проект, его node_modules и другие созданные программами папки, которые ты синхронизируешь, теперь остаются на всех устройствах. Раньше они могли удалиться везде.",
+        "tr": "Bir projeyi yeniden adlandırdığında veya taşıdığında, eşitlediğin node_modules ve diğer oluşturulmuş klasörler artık tüm cihazlarda kalır. Önceden her yerde silinebiliyorlardı.",
+        "zh": "重命名或移动项目时，你同步的 node_modules 和其他自动生成的文件夹现在会保留在所有设备上。以前它们可能会在所有设备上被删除。"
       }
     ]
   },

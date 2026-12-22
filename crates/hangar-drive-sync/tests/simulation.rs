@@ -1222,11 +1222,11 @@ fn seeded_simulation_with_an_excluded_directory_and_faults() {
 }
 
 /// The default settings never publish an intermediate commit in these small worlds. The seeds
-/// found a change below a renamed directory that was missed (462) and conflict copies made twice
-/// (3771, 3892).
+/// found a change below a renamed directory that was missed (462), conflict copies made twice
+/// (3771, 3892), and files lost with a renamed project (2377).
 #[test]
 fn seeded_simulation_with_an_intermediate_commit_after_every_object() {
-    for seed in [462, 3771, 3892] {
+    for seed in [462, 2377, 3771, 3892] {
         run(seed, true);
         run_with_faults(seed, true);
         run_with_excluded(seed, false, true);
