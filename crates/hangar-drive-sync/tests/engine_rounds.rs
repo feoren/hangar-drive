@@ -880,6 +880,39 @@ mod rounds {
         assert!(d0.folder.meta().in_flight.is_empty());
     }
 
+    // The same for a device that joins with files the folder already has: every try carries the
+    // new IDs of all of them, and the older tries share one record (security review
+    // 2026-12-22, second pass, M1).
+    #[test]
+    fn changed_tries_of_a_join_do_not_pile_up_its_rekeys() {
+        let clock = SharedClock::at(1_795_651_200_000);
+        let (server, mut d0, mut d1) = setup(&clock);
+        for i in 0..40 {
+            for d in [&d0, &d1] {
+                assert!(d
+                    .fs
+                    .user_write(&path(&format!("f{i}.txt")), format!("same {i}").as_bytes()));
+            }
+        }
+        round(&mut d0, &clock, &whole());
+        server.borrow_mut().refuse_commits = Some(ErrorCode::Internal);
+        let mut most = 0;
+        for i in 0..30 {
+            assert!(d1
+                .fs
+                .user_write(&path("edit.txt"), format!("v{i}").as_bytes()));
+            let _ = try_round(&mut d1, &clock, &whole());
+            clock.advance(600_000);
+            let flying = &d1.folder.meta().in_flight;
+            most = most.max(flying.iter().map(|r| r.rekeys.len()).sum());
+        }
+        assert!(most >= 40, "the join has rekeys: {most}");
+        assert!(most <= 9 * 40, "{most} rekeys");
+        server.borrow_mut().refuse_commits = None;
+        finish(&mut d1, &mut d0, &clock);
+        assert!(d1.folder.meta().in_flight.is_empty());
+    }
+
     // Tries that failed unclearly, then one that landed with its reply lost: the pull still
     // finds the commit in the record the tries share.
     #[test]

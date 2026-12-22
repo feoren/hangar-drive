@@ -546,6 +546,49 @@ pub struct StagedRec {
     pub node: NodeRec,
 }
 
+/// Puts `rec` last in `flying`, or an earlier try of the same publish in its place, and returns
+/// how many commits that one has already. A try keeps at most `most` items it brings in sync.
+fn add_in_flight(flying: &mut Vec<InFlightRec>, mut rec: InFlightRec, most: usize) -> usize {
+    // Before the search: a try kept without its items is found again only like this.
+    if rec.staged.len() > most {
+        rec.staged = Vec::new();
+    }
+    let same = |a: &InFlightRec, b: &InFlightRec| {
+        a.base_sequence == b.base_sequence && a.rekeys == b.rekeys && a.staged == b.staged
+    };
+    if let Some(at) = flying.iter().position(|r| same(r, &rec)) {
+        rec = flying.remove(at);
+    }
+    // Every edit between two tries makes another record: the oldest ones give up what they
+    // bring in sync, never their rekeys. Should one of them have landed after all, a file
+    // changed since then is at worst kept twice.
+    let (mut records, mut items) = (1, rec.staged.len());
+    for older in flying.iter_mut().rev() {
+        records += 1;
+        items += older.staged.len();
+        if records > MAX_STAGED_RECORDS || items > MAX_STAGED_ITEMS {
+            older.staged = Vec::new();
+        }
+    }
+    // Those often differ in nothing but their commits then: they share one record, or the rekeys
+    // of a large join were stored once per try (security review 2026-12-22, second pass, M1).
+    let mut kept: Vec<InFlightRec> = Vec::with_capacity(flying.len() + 1);
+    for older in flying.drain(..) {
+        if older.rekeys.is_empty() && older.staged.is_empty() {
+            continue;
+        }
+        match kept.iter_mut().find(|r| same(r, &older)) {
+            Some(r) => r.commits.extend(older.commits),
+            None => kept.push(older),
+        }
+    }
+    // The last one is being sent and stays even when empty: its commits go into it.
+    let sent = rec.commits.len();
+    kept.push(rec);
+    *flying = kept;
+    sent
+}
+
 /// The folder's stored metadata.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct FolderMeta {
@@ -8353,35 +8396,8 @@ impl FolderSync {
     /// publish that may have landed goes on in its own record, so a server that keeps failing
     /// does not pile up copies.
     fn begin_in_flight(&mut self, rec: InFlightRec) {
-        let same = self.meta.in_flight.iter().position(|r| {
-            r.base_sequence == rec.base_sequence && r.rekeys == rec.rekeys && r.staged == rec.staged
-        });
-        let rec = match same {
-            Some(at) => self.meta.in_flight.remove(at),
-            None => rec,
-        };
-        self.sending_in_flight = Some(rec.commits.len());
-        self.meta.in_flight.push(rec);
-        // Every edit between two tries makes another record: the oldest ones give up what they
-        // bring in sync, never their rekeys. Should one of them have landed after all, a file
-        // changed since then is at worst kept twice.
-        let (mut records, mut items) = (0, 0);
-        for rec in self.meta.in_flight.iter_mut().rev() {
-            records += 1;
-            items += rec.staged.len();
-            if rec.staged.len() > MAX_STAGED_LAST
-                || (records > 1 && (records > MAX_STAGED_RECORDS || items > MAX_STAGED_ITEMS))
-            {
-                rec.staged = Vec::new();
-            }
-        }
-        // The last one is being sent and stays even when empty: its commits go into it.
-        if let Some(last) = self.meta.in_flight.pop() {
-            self.meta
-                .in_flight
-                .retain(|r| !(r.rekeys.is_empty() && r.staged.is_empty()));
-            self.meta.in_flight.push(last);
-        }
+        let sent = add_in_flight(&mut self.meta.in_flight, rec, MAX_STAGED_LAST);
+        self.sending_in_flight = Some(sent);
     }
 
     /// Ends the sending of the last [`InFlightRec`], if this publish has one. A commit that
@@ -11712,5 +11728,42 @@ mod tests {
         assert!(meta.incoming_devices.is_empty() && meta.recent_incoming.is_empty());
         assert!(meta.long_deletes.is_empty() && meta.file_minimums.is_empty());
         assert!(meta.fresh_files.is_empty());
+    }
+
+    /// A try over the limit gives its items up before it is looked for, so the same try again is
+    /// one record with all its commits, not one per try.
+    #[test]
+    fn a_try_over_the_limit_stays_one_record() {
+        let id = |n: u8| ItemId::from_bytes([n; 16]);
+        let staged = (0..4)
+            .map(|n| StagedRec {
+                item: id(n),
+                node: NodeRec {
+                    parent: id(9),
+                    name: format!("f{n}"),
+                    file: None,
+                    conflict_of: None,
+                },
+            })
+            .collect::<Vec<_>>();
+        let rekeys = vec![RekeyRec {
+            from: id(1),
+            to: id(2),
+            merged: true,
+            disk: None,
+        }];
+        let mut flying = Vec::new();
+        for n in 0..5 {
+            let rec = InFlightRec {
+                base_sequence: 3,
+                commits: Vec::new(),
+                rekeys: rekeys.clone(),
+                staged: staged.clone(),
+            };
+            assert_eq!(add_in_flight(&mut flying, rec, 3), usize::from(n));
+            assert_eq!(flying.len(), 1);
+            flying[0].commits.push(CommitId::from_bytes([n; 32]));
+        }
+        assert!(flying[0].staged.is_empty());
     }
 }
