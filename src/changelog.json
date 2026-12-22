@@ -26,7 +26,7 @@
         "it": "I file che un altro dispositivo sposta fuori da una cartella esclusa non vanno più persi se il download si interrompe, ad esempio perché il disco è pieno. Nemmeno un arresto anomalo durante un download segnala più per errore un file come eliminato.",
         "ja": "別のデバイスが除外フォルダーの外へ移動したファイルが、ディスクの空き不足などでダウンロードが中断しても失われなくなりました。ダウンロード中にクラッシュしても、ファイルが誤って削除扱いになることはありません。",
         "pl": "Pliki, które inne urządzenie przenosi z wykluczonego folderu, nie giną już, gdy ich pobieranie zostanie przerwane, na przykład przez pełny dysk. Również awaria w trakcie pobierania nie zgłasza już omyłkowo pliku jako usuniętego.",
-        "pt": "Os arquivos que outro dispositivo move para fora de uma pasta excluída não se perdem mais quando o download é interrompido, por exemplo por causa de um disco cheio. Uma falha no meio de um download também não marca mais um arquivo como excluído por engano.",
+        "pt": "Os arquivos que outro dispositivo move para fora de uma pasta deixada de fora neste dispositivo não se perdem mais quando o download é interrompido, por exemplo por causa de um disco cheio. Uma falha no meio de um download também não marca mais um arquivo como excluído por engano.",
         "ru": "Файлы, которые другое устройство перемещает из исключённой папки, больше не теряются, если их загрузка прерывается, например из-за заполненного диска. Сбой посреди загрузки тоже больше не помечает файл удалённым по ошибке.",
         "tr": "Başka bir cihazın hariç tutulan bir klasörden dışarı taşıdığı dosyalar, indirmeleri örneğin dolu bir disk yüzünden yarıda kalırsa artık kaybolmaz. İndirme sırasındaki bir çökme de artık bir dosyayı yanlışlıkla silinmiş saymaz.",
         "zh": "其他设备从已排除的文件夹中移出的文件，在下载因磁盘已满等原因中断时不再丢失。下载途中发生崩溃，也不会再误将文件视为已删除。"
@@ -100,6 +100,34 @@
         "ru": "Если изменить файл сразу после сбоя, во время которого приходила новая версия с другого устройства, теперь сохраняются обе версии.",
         "tr": "Başka bir cihazdan yeni bir sürüm gelirken yaşanan bir çökmenin hemen ardından dosyayı değiştirdiğinde artık her iki sürüm de korunur.",
         "zh": "如果在接收其他设备的新版本时发生崩溃，而你随后立即更改了该文件，现在两个版本都会保留。"
+      },
+      {
+        "de": "Löscht ein anderes Gerät ein Projekt, dessen node_modules du hier ausgenommen hast, blockiert der übrig gebliebene Ordner keine neue Datei und keinen neuen Ordner mit demselben Namen mehr. Verschiebst du ihn, bleiben die Pakete weiterhin ausgenommen.",
+        "en": "When another device deletes a project whose node_modules you excluded here, the folder left behind no longer blocks a new file or folder with the same name. If you move it, its packages stay excluded.",
+        "el": "Όταν μια άλλη συσκευή διαγράφει ένα έργο του οποίου το node_modules έχεις εξαιρέσει εδώ, ο φάκελος που απομένει δεν εμποδίζει πια ένα νέο αρχείο ή έναν νέο φάκελο με το ίδιο όνομα. Αν τον μετακινήσεις, τα πακέτα του παραμένουν εξαιρεμένα.",
+        "es": "Cuando otro dispositivo elimina un proyecto cuyo node_modules has excluido aquí, la carpeta que queda ya no bloquea un archivo o una carpeta nuevos con el mismo nombre. Si la mueves, sus paquetes siguen excluidos.",
+        "fr": "Quand un autre appareil supprime un projet dont tu as exclu le node_modules ici, le dossier restant ne bloque plus un nouveau fichier ou dossier du même nom. Si tu le déplaces, ses paquets restent exclus.",
+        "it": "Quando un altro dispositivo elimina un progetto di cui qui hai escluso node_modules, la cartella rimasta non blocca più un nuovo file o una nuova cartella con lo stesso nome. Se la sposti, i suoi pacchetti restano esclusi.",
+        "ja": "このデバイスで node_modules を除外しているプロジェクトを別のデバイスが削除したとき、残ったフォルダーが同じ名前の新しいファイルやフォルダーを妨げなくなりました。そのフォルダーを移動しても、中のパッケージは除外されたままです。",
+        "pl": "Gdy inne urządzenie usunie projekt, którego node_modules jest tutaj wykluczony, pozostały folder nie blokuje już nowego pliku ani folderu o tej samej nazwie. Jeśli go przeniesiesz, jego pakiety pozostaną wykluczone.",
+        "pt": "Quando outro dispositivo exclui um projeto cujo node_modules você deixou de fora aqui, a pasta que sobra não bloqueia mais um novo arquivo ou uma nova pasta com o mesmo nome. Se você a mover, os pacotes continuam de fora.",
+        "ru": "Если другое устройство удаляет проект, node_modules которого здесь исключён, оставшаяся папка больше не мешает новому файлу или папке с тем же именем. Если её переместить, её пакеты останутся исключёнными.",
+        "tr": "Başka bir cihaz, node_modules klasörünü burada hariç tuttuğun bir projeyi silerse geride kalan klasör artık aynı adlı yeni bir dosyayı veya klasörü engellemez. Onu taşırsan paketleri hariç kalmaya devam eder.",
+        "zh": "当其他设备删除一个你在此处排除了 node_modules 的项目时，留下的文件夹不再阻挡同名的新文件或新文件夹。移动该文件夹后，其中的包仍保持排除。"
+      },
+      {
+        "de": "Verschiebst du eine Datei in einen Ordner, den ein anderes Gerät gerade löscht, bleibt sie nur noch einmal erhalten statt doppelt. Auch wenn die Verbindung am Ende eines Hochladens abreißt, entstehen keine doppelten Dateien mehr, und Gelöschtes kommt nicht zurück.",
+        "en": "When you move a file into a folder that another device is deleting, it is now kept once instead of twice. A connection that drops at the end of an upload no longer creates duplicate files or brings deleted ones back either.",
+        "el": "Όταν μετακινείς ένα αρχείο σε φάκελο που διαγράφει μια άλλη συσκευή, διατηρείται πια μία φορά αντί για δύο. Ούτε μια σύνδεση που διακόπτεται στο τέλος μιας μεταφόρτωσης δημιουργεί πια διπλά αρχεία ή επαναφέρει διαγραμμένα.",
+        "es": "Si mueves un archivo a una carpeta que otro dispositivo está eliminando, ahora se conserva una sola vez en lugar de dos. Si la conexión se corta al final de una subida, tampoco se crean ya archivos duplicados ni vuelven los eliminados.",
+        "fr": "Quand tu déplaces un fichier dans un dossier qu’un autre appareil est en train de supprimer, il n’est plus conservé qu’une fois au lieu de deux. Une connexion coupée à la fin d’un envoi ne crée plus non plus de doublons et ne fait plus revenir de fichiers supprimés.",
+        "it": "Se sposti un file in una cartella che un altro dispositivo sta eliminando, ora viene conservato una sola volta invece di due. Anche se la connessione cade alla fine di un caricamento, non si creano più file doppi e quelli eliminati non ricompaiono.",
+        "ja": "別のデバイスが削除しているフォルダーにファイルを移動しても、二重にならず 1 つだけ残るようになりました。アップロードの最後に接続が切れても、ファイルが重複したり、削除したものが戻ってきたりすることはありません。",
+        "pl": "Gdy przenosisz plik do folderu, który inne urządzenie właśnie usuwa, zostaje on zachowany raz zamiast dwa razy. Również zerwane połączenie na końcu wysyłania nie tworzy już podwójnych plików ani nie przywraca usuniętych.",
+        "pt": "Quando você move um arquivo para uma pasta que outro dispositivo está excluindo, ele agora é mantido uma vez em vez de duas. Uma conexão que cai no fim de um envio também não cria mais arquivos duplicados nem traz de volta os excluídos.",
+        "ru": "Если переместить файл в папку, которую другое устройство как раз удаляет, он теперь сохраняется один раз, а не дважды. Обрыв связи в конце отправки тоже больше не создаёт дубликатов и не возвращает удалённые файлы.",
+        "tr": "Bir dosyayı başka bir cihazın silmekte olduğu bir klasöre taşırsan artık iki kez değil, bir kez saklanır. Yüklemenin sonunda bağlantı koparsa da artık çift dosya oluşmaz ve silinenler geri gelmez.",
+        "zh": "将文件移动到其他设备正在删除的文件夹时，现在只保留一份，而不是两份。上传结束时连接中断，也不会再产生重复文件或让已删除的文件重新出现。"
       }
     ]
   },
