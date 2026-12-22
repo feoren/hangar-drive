@@ -4,6 +4,20 @@
     "date": null,
     "items": [
       {
+        "de": "Einmalig von Hand aktualisieren: Hangar Drive hat einen neuen Schlüssel für Updates. Version 0.3.2 und älter können dieses Update nicht selbst installieren. Lade 0.3.3 einmal von GitHub herunter und installiere es über die alte Version. Deine Ordner und Einstellungen bleiben, danach laufen Updates wieder wie gewohnt.",
+        "en": "Update by hand once: Hangar Drive has a new key for updates. Version 0.3.2 and older cannot install this update themselves. Download 0.3.3 from GitHub once and install it over the old version. Your folders and settings stay, and later updates work as usual again.",
+        "el": "Ενημέρωσε μία φορά με το χέρι: το Hangar Drive έχει νέο κλειδί για τις ενημερώσεις. Η έκδοση 0.3.2 και οι παλαιότερες δεν μπορούν να εγκαταστήσουν μόνες τους αυτή την ενημέρωση. Κατέβασε μία φορά την 0.3.3 από το GitHub και εγκατάστησέ την πάνω από την παλιά. Οι φάκελοι και οι ρυθμίσεις σου μένουν, και οι επόμενες ενημερώσεις λειτουργούν ξανά κανονικά.",
+        "es": "Actualiza una vez a mano: Hangar Drive tiene una nueva clave para las actualizaciones. La versión 0.3.2 y las anteriores no pueden instalar esta actualización por sí mismas. Descarga una vez la 0.3.3 desde GitHub e instálala sobre la versión anterior. Tus carpetas y ajustes se conservan, y las próximas actualizaciones volverán a funcionar como siempre.",
+        "fr": "Mets à jour une fois à la main : Hangar Drive a une nouvelle clé pour les mises à jour. La version 0.3.2 et les précédentes ne peuvent pas installer cette mise à jour elles-mêmes. Télécharge une fois la 0.3.3 depuis GitHub et installe-la par-dessus l’ancienne version. Tes dossiers et réglages sont conservés, et les prochaines mises à jour fonctionneront de nouveau comme d’habitude.",
+        "it": "Aggiorna una volta a mano: Hangar Drive ha una nuova chiave per gli aggiornamenti. La versione 0.3.2 e le precedenti non possono installare da sole questo aggiornamento. Scarica una volta la 0.3.3 da GitHub e installala sopra la vecchia versione. Le tue cartelle e impostazioni restano, e i prossimi aggiornamenti funzioneranno di nuovo come sempre.",
+        "ja": "一度だけ手動で更新してください。Hangar Drive の更新用の鍵が新しくなりました。バージョン 0.3.2 以前は、この更新を自分でインストールできません。GitHub から 0.3.3 を一度ダウンロードし、古いバージョンに上書きインストールしてください。フォルダーと設定はそのまま残り、以後の更新はこれまでどおり行えます。",
+        "pl": "Zaktualizuj raz ręcznie: Hangar Drive ma nowy klucz do aktualizacji. Wersja 0.3.2 i starsze nie mogą same zainstalować tej aktualizacji. Pobierz raz wersję 0.3.3 z GitHuba i zainstaluj ją na starej. Twoje foldery i ustawienia zostają, a kolejne aktualizacje znów działają jak zwykle.",
+        "pt": "Atualize uma vez manualmente: o Hangar Drive tem uma nova chave para atualizações. A versão 0.3.2 e as anteriores não conseguem instalar esta atualização sozinhas. Baixe a 0.3.3 do GitHub uma vez e instale por cima da versão antiga. Suas pastas e configurações continuam, e as próximas atualizações voltam a funcionar como sempre.",
+        "ru": "Обнови один раз вручную: у Hangar Drive новый ключ для обновлений. Версия 0.3.2 и более старые не могут сами установить это обновление. Один раз скачай 0.3.3 с GitHub и установи поверх старой версии. Твои папки и настройки сохранятся, а следующие обновления снова будут работать как обычно.",
+        "tr": "Bir kez elle güncelle: Hangar Drive'ın güncellemeler için yeni bir anahtarı var. 0.3.2 ve daha eski sürümler bu güncellemeyi kendileri yükleyemez. 0.3.3'ü bir kez GitHub'dan indir ve eski sürümün üzerine kur. Klasörlerin ve ayarların kalır, sonraki güncellemeler yine her zamanki gibi çalışır.",
+        "zh": "请手动更新一次：Hangar Drive 启用了新的更新密钥。0.3.2 及更早版本无法自行安装此更新。请从 GitHub 下载一次 0.3.3，并覆盖安装旧版本。你的文件夹和设置都会保留，之后的更新会恢复正常。"
+      },
+      {
         "de": "Die Einstellungen stellen jetzt auch Hangar Backup vor: Backups deiner Computer auf deinen eigenen Server.",
         "en": "The settings now also introduce Hangar Backup: back up your computers to your own server.",
         "el": "Οι ρυθμίσεις παρουσιάζουν πλέον και το Hangar Backup: αντίγραφα ασφαλείας των υπολογιστών σου στον δικό σου διακομιστή.",

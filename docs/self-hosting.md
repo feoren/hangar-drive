@@ -701,7 +701,9 @@ syncing. So update such a device by hand before you set the minimum. From 0.3.0 
 shows that it needs an update and asks the server again only once an hour, at once when it
 starts again (after its update, for example), and at once when the person chooses "Try now" on
 that message. If you lower the minimum again, such an app goes on syncing within the hour, at
-once after "Try now" or after a restart.
+once after "Try now" or after a restart. Apps up to 0.3.2 cannot install 0.3.3 or newer from
+within the app, because the key that signs updates changed: before you set the minimum to 0.3.3 or
+higher, install the new version on those devices by hand.
 
 The version is no access control: any program can name any version. It only keeps honest old
 apps away. The log shows a line `operator warning: refused an app below

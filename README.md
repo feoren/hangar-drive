@@ -61,8 +61,9 @@ person runs for everyone who uses it.
    know the app. Choose _More info_, then _Run anyway_.
 
 The app checks for updates by itself and installs one only after you agree and only if its
-signature is valid. Version 0.2.0 and older cannot update themselves: install the latest version
-once by hand.
+signature is valid. Version 0.3.2 and older cannot install newer versions themselves, because the
+key that signs updates changed with 0.3.3: download the latest version once and install it over the
+old one. Your folders and settings stay.
 
 ### Connect to your server
 

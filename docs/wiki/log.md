@@ -416,3 +416,6 @@ pages/decisions/0001-foundation.md: the amendment on generated directories names
 
 ## [2026-12-22] update | What a deleted project leaves behind, and commits with a lost reply
 pages/decisions/0001-foundation.md: new amendment on the directory around excluded packages that holds a name after another device deleted its project, the exclusion that follows its directory, a file moved into a directory that leaves, and commits whose reply was lost (seeds 1538, 2135, 2156, 3106, 3680, 3693, 4317, 4424 of the fault simulation), with the known limits.
+
+## [2026-12-22] update | A new updater key with 0.3.3
+pages/decisions/0002-version-scheme.md: new amendment on the replaced updater key; apps up to 0.3.2 trust only the old one and need 0.3.3 installed by hand once.

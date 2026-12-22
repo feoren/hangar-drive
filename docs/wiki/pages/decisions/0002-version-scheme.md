@@ -6,7 +6,7 @@ superseded_by:
 tags: [release, version, updater, windows]
 sources: ["[[version-number-wikipedia]]", "[[tauri-version-handling-code-reading]]", "[[tauri-nsis-uninstall-code-reading]]"]
 created: 2026-11-26
-updated: 2026-11-29
+updated: 2026-12-22
 ---
 
 # ADR 0002: Version scheme
@@ -91,8 +91,8 @@ minisign signature verifies against the public key in `src-tauri/tauri.conf.json
 key and an endpoint the plugin is not registered and the command `install_update` answers
 "updates are off" (`src-tauri/src/updater.rs`). Since 2026-11-29 the public key (key id
 `8DB3D376289EFC71`, replaced the same day: the first key had lain in a synced folder) is in
-`plugins.updater.pubkey`, so builds from then on offer updates; the private key is not in the
-repository.
+`plugins.updater.pubkey`, so builds from then on offer updates; 0.3.3 replaced it with a new key
+(amendment 2026-12-22 below). The private key is not in the repository.
 
 **Making the key (owner, once, on the release machine):**
 
@@ -187,7 +187,15 @@ so SmartScreen and the person can tell them from a copy:
   <RFC 3161 timestamp URL> /td sha256 ...` (or the HSM vendor's tool), so the bundler signs the
   `.exe` and the installer; the timestamp keeps the signature valid after the certificate expires.
 
-Neither key nor certificate exists yet; both are the owner's step before the first public release.
+The certificate does not exist yet; it is the owner's step.
+
+## New updater key with 0.3.3 (amendment 2026-12-22)
+
+The previous updater key can no longer be used for signing, so 0.3.3 ships with a new key (id
+`A606D96E351987A8`, before `8DB3D376289EFC71`). Apps up to 0.3.2 trust only the old key and refuse
+every update signed with the new one: they need 0.3.3 installed by hand once, over the old version.
+A bridge release, signed with the old key and carrying the new one, was not possible without the old
+key. The README, the changelog and the release notes say so.
 
 ## Release checklist: manual checks (amendment 2026-11-26)
 
