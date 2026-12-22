@@ -80,8 +80,12 @@ and your key, or open the file you saved.
 ## Run your own server
 
 The server is one Docker image, `ghcr.io/feoren/hangar-drive-server`, for amd64 and arm64. You
-need a Linux host or a NAS with Docker (Docker Compose 2.24 or newer), and a domain name that
-points to it.
+need a domain name that points to it, and one of these:
+
+- a Linux host with Docker: [Docker Compose](#quick-start-with-docker-compose) (2.24 or newer) or
+  [docker run](#or-with-docker-run);
+- Unraid: a ready [template](#on-unraid) for _Docker › Add Container_;
+- Synology, QNAP or another NAS: its [container app](#on-a-nas).
 
 ### Quick start with Docker Compose
 
@@ -137,9 +141,36 @@ docker logs hangar-drive 2>&1 | grep invite
 Each release is also tagged with its version, for example `:0.3.3`. Use that tag to stay on one
 release until you choose to update.
 
+### On Unraid
+
+You need a reverse proxy for HTTPS, such as Nginx Proxy Manager or SWAG from the _Apps_ tab.
+
+1. Open the Unraid terminal and paste these lines. They create the data folder and fetch the
+   template:
+
+   ```sh
+   mkdir -p /mnt/user/appdata/hangar-drive-server
+   chown 99:100 /mnt/user/appdata/hangar-drive-server
+   wget -nv -O /boot/config/plugins/dockerMan/templates-user/my-hangar-drive-server.xml \
+     https://raw.githubusercontent.com/feoren/hangar-drive/main/unraid/hangar-drive-server.xml
+   ```
+
+2. Go to _Docker › Add Container_, choose **hangar-drive-server** under _Template_, enter your
+   **Public address** (for example `https://drive.example.org/`) and click _Apply_.
+3. In your reverse proxy, forward the domain to `http://<your Unraid IP>:8080` with a
+   certificate (use your own port if you changed it). Large uploads need the settings under
+   [Reverse proxy](docs/self-hosting.md#reverse-proxy). Never open port 8080 on your router: it is
+   plain HTTP.
+4. Click the container's icon, choose _Logs_ and open the invite link it shows on your computer
+   ([Connect to your server](#connect-to-your-server)).
+
+The data folder holds all synced files with their versions. If they do not fit on the drive of
+`appdata`, use a folder on another share in step 1 and under **Data**. The template is not listed
+in Community Applications yet.
+
 ### On a NAS
 
-Unraid, Synology, QNAP and other NAS systems run the server from their container app. Paste
+Synology, QNAP and other NAS systems run the server from their container app. Paste
 `docker-compose.yml` into it, which keeps its safety settings, or add a container from the image
 `ghcr.io/feoren/hangar-drive-server` with port `8080` and the data folder at `/data`. Either way,
 set the variable `HANGAR_DRIVE_PUBLIC_URL`. No terminal needed: the container's log in the NAS app shows the invite link, and with the data

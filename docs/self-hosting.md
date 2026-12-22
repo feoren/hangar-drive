@@ -10,7 +10,7 @@ backups, updates and the server key number.
 ## Requirements
 
 - A Linux host (x86-64 or ARM64) with Docker and Docker Compose 2.24 or newer, or a NAS with a
-  container app ([On a NAS](#on-a-nas-bind-mount-and-your-own-user)).
+  container app ([On Unraid](#on-unraid), [On a NAS](#on-a-nas-bind-mount-and-your-own-user)).
 - A domain name pointing to the host, for TLS with a public certificate (recommended), or a
   self-signed certificate that devices pin when they pair.
 - Disk space: see [Disk sizing](#disk-sizing). Retention keeps old versions, so plan for more
@@ -386,6 +386,35 @@ flushes of the file and its directory stay one per upload. An SSD does that in a
 milliseconds; a spinning disk needs about 10 to 20 ms per flush, so there a single upload takes
 30 ms or more, and uploads in parallel help only partly. Writes to the database take turns in
 the order they arrive, so no upload waits longer than the ones before it.
+
+### On Unraid
+
+The template `unraid/hangar-drive-server.xml` fills in _Docker › Add Container_; the steps are in
+the [README](../README.md#on-unraid). It runs the image as `99:100` (Unraid's `nobody:users`) with
+the safety settings of `docker-compose.yml`. The data folder must belong to `99:100` before the
+first start.
+
+One difference: the port is open in your network as plain HTTP, so your reverse proxy can reach it.
+Never forward it on your router; devices use only the public address.
+
+- **More settings:** add a variable from [Configuration](#configuration) with _Add another Path,
+  Port, Variable, Label or Device_. Leave `HANGAR_DRIVE_PORT` and `HANGAR_DRIVE_DATA_DIR` out: the
+  template relies on their defaults.
+- **Trusted proxy:** leave it empty for the first request through your proxy, then enter the exact
+  address the `operator warning` in the log names ([Nginx Proxy Manager](#nginx-proxy-manager),
+  variant B, says what that trusts).
+- **Admin commands:** in the Unraid terminal, for example
+  `docker exec hangar-drive-server hangar-drive-server status`. The image has no shell, so
+  _Console_ in the container's menu does not work. For `gc` and the purges, stop the container first and
+  run them in a one-off container:
+
+  ```sh
+  docker run --rm -it --user 99:100 -v /mnt/user/appdata/hangar-drive-server:/data \
+    ghcr.io/feoren/hangar-drive-server:latest gc
+  ```
+
+- **Updates:** the template follows the tag `latest`, so Unraid offers a new release under
+  _Check for Updates_. Back up first ([Updates](#updates)).
 
 ### On a NAS (bind mount and your own user)
 

@@ -1,0 +1,28 @@
+<?xml version="1.0"?>
+<!-- Unraid template (Docker > Add Container). Install steps: README.md, "On Unraid".
+     tools/test_unraid_template.py checks it against docker-compose.yml. -->
+<Container version="2">
+  <Name>hangar-drive-server</Name>
+  <Repository>ghcr.io/feoren/hangar-drive-server:latest</Repository>
+  <Registry>https://github.com/feoren/hangar-drive/pkgs/container/hangar-drive-server</Registry>
+  <Network>bridge</Network>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/feoren/hangar-drive/issues</Support>
+  <Project>https://github.com/feoren/hangar-drive</Project>
+  <Overview>The server of Hangar Drive, the desktop app that keeps your folders the same on all your computers. It stores your files and their earlier versions, end-to-end encrypted: the devices encrypt, the server holds no keys. Needs a domain with HTTPS through your reverse proxy (for example Nginx Proxy Manager or SWAG). The link for your first account is in the container's log. Full guide: https://github.com/feoren/hangar-drive#on-unraid</Overview>
+  <Category>Backup: Cloud: Productivity:</Category>
+  <WebUI/>
+  <TemplateURL>https://raw.githubusercontent.com/feoren/hangar-drive/main/unraid/hangar-drive-server.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/feoren/hangar-drive/main/src-tauri/icons/128x128.png</Icon>
+  <ExtraParams>--user 99:100 --read-only --cap-drop ALL --security-opt no-new-privileges:true --memory 1g --pids-limit 256 --stop-timeout 20 --log-driver json-file --log-opt max-size=10m --log-opt max-file=5</ExtraParams>
+  <PostArgs/>
+  <Requires>Before the first start, run once in the Unraid terminal: mkdir -p /mnt/user/appdata/hangar-drive-server &amp;&amp; chown 99:100 /mnt/user/appdata/hangar-drive-server
+A domain pointing to your reverse proxy, which forwards it to this container with HTTPS.</Requires>
+  <Config Name="Port" Target="8080" Default="8080" Mode="tcp" Description="Port for your reverse proxy, plain HTTP. Change it if 8080 is already taken on your Unraid server. Keep it inside your network and never open it to the internet." Type="Port" Display="always" Required="true" Mask="false">8080</Config>
+  <Config Name="Data" Target="/data" Default="/mnt/user/appdata/hangar-drive-server" Mode="rw" Description="Database, server key and all synced files with their versions, so plan for more space than your files take. Must belong to 99:100 (see Requires). Back up this folder." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/hangar-drive-server</Config>
+  <Config Name="Public address" Target="HANGAR_DRIVE_PUBLIC_URL" Default="" Mode="" Description="The address your devices use, with https://, for example https://drive.example.org/. Every sign-in is bound to it; the server does not start without it." Type="Variable" Display="always" Required="true" Mask="false"/>
+  <Config Name="Space per account" Target="HANGAR_DRIVE_QUOTA" Default="100GiB" Mode="" Description="How much each account may store in current files, for example 500GiB or 2TiB. Old versions do not count." Type="Variable" Display="always" Required="false" Mask="false">100GiB</Config>
+  <Config Name="Keep versions (days)" Target="HANGAR_DRIVE_RETENTION_DAYS" Default="30" Mode="" Description="How many days a replaced or deleted file can still be restored." Type="Variable" Display="always" Required="false" Mask="false">30</Config>
+  <Config Name="Trusted proxy" Target="HANGAR_DRIVE_TRUSTED_PROXIES" Default="" Mode="" Description="The exact address your reverse proxy connects from. Leave it empty at first: after a request through the proxy, the container's log names the address in a line with &quot;operator warning&quot;. Without it, all devices share one rate limit." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Free space to keep" Target="HANGAR_DRIVE_DISK_RESERVE" Default="1GiB" Mode="" Description="Below this much free disk space, the server refuses uploads." Type="Variable" Display="advanced" Required="false" Mask="false">1GiB</Config>
+</Container>
