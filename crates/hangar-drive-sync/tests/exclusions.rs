@@ -613,6 +613,39 @@ fn a_file_replaced_in_a_renamed_directory_is_no_conflict() {
     }
 }
 
+/// A file replaced by one of the same size and time that no scan could read yet is read later:
+/// its new file ID counts as known only with its content. Known before, the file counted as
+/// unchanged for good, the folder reported in sync, and the next version from another device
+/// went over it (security review 2026-12-22, M1).
+#[test]
+fn a_replaced_file_that_could_not_be_read_is_read_later() {
+    for renamed in [false, true] {
+        let mut w = World::new(28);
+        assert!(w.fs(0).user_mkdir(&p(&["web"])));
+        assert!(w.fs(0).user_write(&p(&["web", "a.js"]), b"v 1.2.3"));
+        w.settle();
+        let mut path = p(&["web", "a.js"]);
+        if renamed {
+            assert!(w.fs(0).user_rename(&p(&["web"]), &p(&["work"])));
+            path = p(&["work", "a.js"]);
+        }
+        w.fs(0).replace_keeping_time(&path, b"v 1.2.4");
+        w.fs(0).set_locked(&path, true);
+        w.sync(0, true);
+        w.sync(0, true);
+        w.fs(0).set_locked(&path, false);
+        w.settle();
+        for i in 0..2 {
+            assert_eq!(
+                w.fs(i).read_all(&path).as_deref(),
+                Some(&b"v 1.2.4"[..]),
+                "device {i}, renamed: {renamed}"
+            );
+            assert_eq!(paths_on(&w, i).len(), 2, "no copy");
+        }
+    }
+}
+
 /// A cache tag another device put into a synced directory is still not proposed after the
 /// directory was renamed here.
 #[test]

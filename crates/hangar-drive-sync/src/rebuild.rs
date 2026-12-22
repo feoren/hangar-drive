@@ -133,7 +133,13 @@ pub fn build(request: BuildRequest<'_>) -> Built {
                 },
             ));
         }
-        if let Some(f) = hashed_ids.get(item).copied().or(stat.file_id) {
+        // The new ID of a replaced file counts as known only once its content was read. Noted
+        // while the read waited (a locked file, a scan cut short), it made a file of the same
+        // size and time pass as unchanged for good.
+        let unread = (stat.kind == EntryType::File && stat.file_id.is_some())
+            .then(|| old_ids.get(item).copied())
+            .flatten();
+        if let Some(f) = hashed_ids.get(item).copied().or(unread).or(stat.file_id) {
             file_ids.insert(*item, f);
         }
     }

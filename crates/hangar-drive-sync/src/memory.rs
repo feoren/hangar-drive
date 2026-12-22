@@ -429,6 +429,20 @@ impl MemFs {
         }
     }
 
+    /// Puts a new file with a file ID of its own in the place of one, with the size and the time
+    /// of the old one (unpacked or copied with its times), for tests.
+    pub fn replace_keeping_time(&self, path: &[String], data: &[u8]) {
+        let key = self.key(path);
+        let mut s = self.lock();
+        s.next_id += 1;
+        let id = s.next_id;
+        if let Some(entry) = s.entries.get_mut(&key) {
+            assert_eq!(entry.data.len(), data.len(), "the size stays");
+            entry.data = data.to_vec();
+            entry.file_id = id;
+        }
+    }
+
     /// Cuts a part file to `len` bytes, keeping its file ID, for tests.
     pub fn truncate_partial(&self, name: &str, len: usize) {
         if let Some((data, _)) = self.lock().partials.get_mut(name) {

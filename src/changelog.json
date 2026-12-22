@@ -30,6 +30,20 @@
         "ru": "Пакеты, заново установленные в только что переименованном проекте, теперь синхронизируются сразу. Раньше это могло занять до часа, хотя папка уже показывалась как синхронизированная.",
         "tr": "Az önce yeniden adlandırdığın bir projede yeniden kurduğun paketler artık hemen eşitleniyor. Önceden klasör eşitlenmiş görünse de bu bir saate kadar sürebiliyordu.",
         "zh": "在刚重命名的项目中重新安装的软件包现在会立即同步。以前即使文件夹已显示为已同步，也可能需要长达一小时。"
+      },
+      {
+        "de": "Eine ersetzte Datei, die beim Abgleich gerade gesperrt war, wird jetzt immer nachgeholt. Hatte sie dieselbe Größe und Uhrzeit wie die alte, konnte sie bisher übersehen werden.",
+        "en": "A replaced file that was locked during a sync is now always picked up later. If it had the same size and time as the old one, it could be missed before.",
+        "el": "Ένα αρχείο που αντικαταστάθηκε και ήταν κλειδωμένο κατά τον συγχρονισμό συγχρονίζεται πλέον πάντα αργότερα. Αν είχε το ίδιο μέγεθος και την ίδια ώρα με το παλιό, μπορούσε πριν να παραλειφθεί.",
+        "es": "Un archivo reemplazado que estaba bloqueado durante la sincronización ahora siempre se sincroniza después. Antes podía pasarse por alto si tenía el mismo tamaño y la misma hora que el anterior.",
+        "fr": "Un fichier remplacé qui était verrouillé pendant la synchronisation est maintenant toujours repris ensuite. Avant, il pouvait être oublié s’il avait la même taille et la même heure que l’ancien.",
+        "it": "Un file sostituito che era bloccato durante la sincronizzazione ora viene sempre recuperato in seguito. Prima poteva essere ignorato se aveva la stessa dimensione e la stessa ora di quello vecchio.",
+        "ja": "同期中にロックされていた置き換え後のファイルが、あとで必ず同期されるようになりました。これまでは、サイズと時刻が古いファイルと同じ場合に見落とされることがありました。",
+        "pl": "Podmieniony plik, który był zablokowany podczas synchronizacji, jest teraz zawsze synchronizowany później. Wcześniej mógł zostać pominięty, jeśli miał ten sam rozmiar i czas co stary.",
+        "pt": "Um arquivo substituído que estava bloqueado durante a sincronização agora sempre é sincronizado depois. Antes, ele podia passar despercebido se tivesse o mesmo tamanho e horário do antigo.",
+        "ru": "Заменённый файл, который был заблокирован во время синхронизации, теперь всегда синхронизируется позже. Раньше его можно было пропустить, если размер и время совпадали со старым файлом.",
+        "tr": "Eşitleme sırasında kilitli olan değiştirilmiş bir dosya artık her zaman sonradan eşitleniyor. Önceden, boyutu ve saati eskisiyle aynıysa gözden kaçabiliyordu.",
+        "zh": "同步时被锁定的已替换文件，现在之后一定会补充同步。以前如果它的大小和时间与旧文件相同，可能会被漏掉。"
       }
     ]
   },
