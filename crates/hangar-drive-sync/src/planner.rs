@@ -270,7 +270,11 @@ pub fn held_ancestors(disk: &Tree, merged: &Tree, held: &BTreeSet<ItemId>) -> BT
 /// A copy whose name another entry took meanwhile gets a free conflict name, as the merge
 /// gives a colliding loser; the disk follows by a rename. A change held back for looking
 /// encrypted (`held`) is no local work to keep: a copy of it would publish exactly what the
-/// hold keeps back. Returns the rekeys from the old to the new IDs and the conflict copies.
+/// hold keeps back. An item the server has elsewhere, outside every ignored directory, and that
+/// this disk moved into a directory that leaves is no copy either: its move holds, into the
+/// directory's copy, under its own ID. With a new ID the file came back at the server's place
+/// next to itself (fault simulation with an excluded directory, seed 1538). Returns the rekeys
+/// from the old to the new IDs and the conflict copies.
 #[allow(clippy::too_many_arguments)]
 fn keep_local_work(
     merged: &mut Tree,
@@ -303,8 +307,26 @@ fn keep_local_work(
     if kept.is_empty() {
         return (Vec::new(), Vec::new());
     }
-    let new_ids: BTreeMap<ItemId, ItemId> =
-        kept.iter().map(|id| (*id, ids.new_item_id())).collect();
+    let on_server_ignored = ignored_items(remote, rule);
+    let moved_in: BTreeSet<ItemId> = kept
+        .iter()
+        .filter(|id| {
+            remote.contains(id)
+                && !on_server_ignored.contains(id)
+                && match (merged.get(id), disk.get(id)) {
+                    (Some(want), Some(have)) => {
+                        want.parent == have.parent && kept.contains(&want.parent)
+                    }
+                    _ => false,
+                }
+        })
+        .copied()
+        .collect();
+    let new_ids: BTreeMap<ItemId, ItemId> = kept
+        .iter()
+        .filter(|id| !moved_in.contains(id))
+        .map(|id| (*id, ids.new_item_id()))
+        .collect();
     let remap = |mut node: Node| {
         if let Some(parent) = new_ids.get(&node.parent) {
             node.parent = *parent;
@@ -318,6 +340,11 @@ fn keep_local_work(
             None => {
                 merged.remove(old);
             }
+        }
+    }
+    for id in &moved_in {
+        if let Some(node) = merged.get(id).cloned() {
+            merged.insert(*id, remap(node));
         }
     }
     let label = conflict_label(labels.words, labels.device, labels.date);
@@ -512,9 +539,10 @@ pub fn plan(input: PlanInput<'_>, labels: &MergeLabels<'_>, ids: &mut dyn ItemId
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ignored::without_ignored;
     use crate::names::LabelWords;
     use crate::tree::tests::{file, id};
-    use crate::tree::Node;
+    use crate::tree::{Node, NodeKind};
 
     struct Ids(u8);
 
@@ -886,13 +914,57 @@ mod tests {
         assert!(p.merged.contains(&id(3)));
     }
 
-    /// Fault simulation with an excluded directory, seed 447: a file this device moved into a
-    /// directory another device moves into an excluded one goes back to the server's place,
-    /// where this disk has given its name to a new file meanwhile. The server's version keeps
-    /// the name and the new file becomes the copy; before, the target held the name twice and
-    /// did not encode.
+    /// This disk moved a file the server has elsewhere into a directory another device moved
+    /// into an excluded one: the copy of the directory holds the file itself, not a second one
+    /// next to the server's (fault simulation with an excluded directory, seed 1538).
     #[test]
-    fn an_old_id_back_at_its_place_takes_its_name_from_a_newer_entry() {
+    fn a_file_moved_into_a_directory_that_leaves_is_kept_once() {
+        use crate::exclusions::Place;
+        let rule = Excluded::of([&Place {
+            parent: id(1),
+            name: "node_modules".into(),
+        }]);
+        let mut synced = Tree::new();
+        synced.insert(id(1), Node::dir(ROOT, "web"));
+        synced.insert(id(2), Node::dir(id(1), "node_modules"));
+        synced.insert(id(3), Node::dir(id(1), "lib"));
+        synced.insert(id(4), Node::file(id(3), "old.txt", file(4)));
+        synced.insert(id(5), Node::file(ROOT, "x.txt", file(5)));
+        let mut remote = synced.clone();
+        remote.insert(id(3), Node::dir(id(2), "lib"));
+        let mut local = without_ignored(&synced, &rule);
+        local.insert(id(5), Node::file(id(3), "y.txt", file(5)));
+        let words = LabelWords::default();
+        let none = BTreeSet::new();
+        let p = plan(
+            PlanInput {
+                remote: &remote,
+                synced: &synced,
+                local: &local,
+                restore: &none,
+                delayed: &none,
+                suspended: &none,
+                excluded: &rule,
+            },
+            &labels(&words),
+            &mut Ids(0),
+        );
+        let holds: Vec<String> = p
+            .merged
+            .iter()
+            .filter(|(_, n)| n.kind == NodeKind::File(file(5)))
+            .filter_map(|(id, _)| p.merged.path_string(id))
+            .collect();
+        assert_eq!(holds, vec!["web/lib/y.txt".to_owned()]);
+        assert!(p.merged.contains(&id(5)), "the file keeps its item");
+        assert_eq!(p.disk.get(&id(5)), p.merged.get(&id(5)));
+    }
+
+    /// Fault simulation with an excluded directory, seed 447: a file this device moved into a
+    /// directory another device moves into an excluded one, while a new file took its old name.
+    /// Before, the target held the name twice and did not encode.
+    #[test]
+    fn a_file_moved_into_a_directory_that_leaves_never_meets_the_one_that_took_its_name() {
         use crate::exclusions::Place;
         let mut synced = Tree::new();
         synced.insert(id(1), Node::dir(ROOT, "p"));
@@ -926,16 +998,10 @@ mod tests {
             &mut Ids(0),
         );
         assert_eq!(p.merged.check(), Ok(()));
-        assert_eq!(p.merged.get(&id(2)).map(|n| n.name.as_str()), Some("a.txt"));
-        let renamed = p
-            .merged
-            .get(&id(5))
-            .map(|n| n.name.clone())
-            .unwrap_or_default();
-        assert_ne!(renamed, "a.txt");
-        assert!(p
-            .copies
-            .iter()
-            .any(|c| c.original == id(2) && c.copy == id(5)));
+        // The moved file stays in the copy of `p` under its own ID, so nothing meets the new
+        // `a.txt` at the root.
+        assert_eq!(p.merged.path_string(&id(2)).as_deref(), Some("p/a.txt"));
+        assert_eq!(p.merged.path_string(&id(5)).as_deref(), Some("a.txt"));
+        assert!(p.copies.is_empty(), "{:?}", p.copies);
     }
 }
