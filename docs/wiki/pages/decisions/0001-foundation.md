@@ -5263,9 +5263,7 @@ Two more ways to lose files, both found by the fault simulation:
   scan until an answer. The answer was given already (or the question open without a hold), so no
   rule covered it, and its absence went out as a delete to every device. The scan now knows a
   directory by its item, through its file ID (`Detection::item_at`); one moved into another
-  project on its own keeps syncing too, and the question comes for its new place. A directory
-  made anew while its project is renamed still waits for the next full scan, and the folder
-  reports "in sync" until then although those packages are missing on the server. A signal file
+  project on its own keeps syncing too, and the question comes for its new place. A signal file
   from another device stays known as such even when the move happened while a scan read the
   directory and the local tree lost it: the synced tree then tells (`signal_from_sync`).
   Limits: without file IDs a renamed project is still a delete at the old place and a question
@@ -5312,21 +5310,60 @@ contents kept twice:
 Seed 4424 was the test's check: a content kept twice by design that the person then moved on.
 
 Limits: an excluded directory that the person renames itself (`node_modules` to `packages`)
-syncs like any other. A left-over directory that was out of the folder for longer counts as new
-when it comes back. Without file IDs, and at the first start after the update when a directory
-above was renamed while the app was closed, the exclusion does not follow. A power loss between
-storing the exclusions and the rename was not examined.
+syncs like any other. A left-over directory taken out of the folder is still excluded when it
+comes back to its old place within 30 days (`DANGLING_MS`). At another place it counts as new once
+a full scan has dropped its file ID, and without file IDs so does one that moves: its packages go
+up from there, without a question if no project is around them; nothing is deleted. An exclusion
+stored by an older version follows a directory above that was renamed while the app was closed.
+
+A power loss between storing the exclusions and the rename loses nothing: the index runs with
+`synchronous = NORMAL`, so the save can be missing while the disk has the rename. The scan then
+finds the directory at its new name by its file ID, as if the person had moved it. Without file
+IDs its packages go up under the new name.
 
 Tests: `a_file_takes_the_name_a_left_over_directory_holds`,
 `a_name_that_is_free_again_is_no_reason_to_give_a_file_up`,
 `a_left_over_directory_a_path_rule_covers_never_makes_way`,
 `a_left_over_directory_in_use_makes_the_file_wait`,
 `a_crash_while_a_left_over_directory_makes_way_uploads_nothing`,
+`a_power_loss_while_a_left_over_directory_makes_way_uploads_nothing`,
+`the_limits_of_a_left_over_directory_that_moves_lose_nothing`,
 `a_left_over_directory_the_person_moves_stays_out`,
 `a_left_over_directory_moved_during_a_full_scan_stays_out`,
 `a_new_directory_with_the_id_of_a_deleted_left_over_one_syncs`,
 `a_file_moved_into_a_directory_that_leaves_is_kept_once` and
 `a_commit_with_a_lost_reply_is_still_this_devices_own`.
+
+### Amended 2026-12-22: made again below a renamed directory
+
+- **The item at a path.** A scan looked an entry up by its path in the local tree, which knows
+  the entries of a directory renamed since the last scan only at their old path. A file or
+  directory made again there under its old name has another file ID, so it became a new item next
+  to the old one, whose delete waits, and got a conflict name on every device. That hit packages
+  installed anew and every file an editor replaces on saving. The scan now looks the name up in
+  the item of the directory above (`identify`, `Detection::item_at`). Moves by file ID still come
+  first, and an entry below the moved directory comes before one at the old path.
+- **An answer given before the packages went up** holds for the directory made again as well
+  (`Exclusions::keeps_syncing`). It was held for a question nobody asked, stayed out until the
+  next full scan, and the folder reported "in sync".
+- **Conflict copies keep their ID over all tries of a publish** (`KnownIds`,
+  `FolderSync::known_ids`). While the server failed at every commit, each try gave them new IDs
+  and stored another record: 1,200 rekeys after 30 tries with 40 files. A changed file still
+  makes another record per edit.
+- **A replaced file no scan could read yet** (security review, M1). Its new file ID was noted
+  while the read waited: a locked file, a scan cut short. With the size and time of the old file
+  it then counted as unchanged for good, and the folder reported "in sync". The ID now counts as
+  known only once the content was read (`rebuild::build`).
+
+Limits: without file IDs a rename is a delete and a new directory, as before. A project renamed
+before its kept packages first went up, with a new project at once under the old name, lends that
+one its answer: the new packages go up while their question is still open.
+
+Tests: `packages_made_again_in_a_renamed_project_go_up_without_a_full_scan`,
+`packages_kept_but_not_synced_yet_go_up_after_a_rename_without_a_full_scan`,
+`a_file_replaced_in_a_renamed_directory_is_no_conflict`,
+`a_replaced_file_that_could_not_be_read_is_read_later` and
+`failed_tries_of_a_merge_do_not_pile_up_its_conflict_copies`.
 
 ## Amendment 2026-11-30: suspicious local changes
 

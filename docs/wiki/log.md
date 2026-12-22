@@ -419,3 +419,6 @@ pages/decisions/0001-foundation.md: new amendment on the directory around exclud
 
 ## [2026-12-22] update | A new updater key with 0.3.3
 pages/decisions/0002-version-scheme.md: new amendment on the replaced updater key; apps up to 0.3.2 trust only the old one and need 0.3.3 installed by hand once.
+
+## [2026-12-22] update | Made again below a renamed directory, and tries of a failing server
+pages/decisions/0001-foundation.md: new amendment on entries made again below a directory renamed since the last scan, answers given before the packages went up, and conflict copies that keep their ID over all tries of a publish, and replaced files no scan could read yet; a power loss while a left-over directory makes way was examined and loses nothing.

@@ -271,6 +271,18 @@ struct MemFsState {
     partials: BTreeMap<String, (Vec<u8>, u128)>,
     /// The file ID the next new file or directory gets ([`MemFs::reuse_file_id`]).
     reuse: Option<u128>,
+    /// Whether no entry tells its file ID ([`MemFs::hide_file_ids`]).
+    no_file_ids: bool,
+}
+
+impl MemFsState {
+    fn stat_of(&self, e: &MemEntry) -> Stat {
+        let mut stat = MemFs::stat_of(e);
+        if self.no_file_ids {
+            stat.file_id = None;
+        }
+        stat
+    }
 }
 
 /// An engine call on a [`MemFs`], as a call hook sees it ([`MemFs::set_call_hook`]).
@@ -454,6 +466,11 @@ impl MemFs {
     /// without birth times gives a freed inode to the next new entry (ADR 0001, section 7), for tests.
     pub fn reuse_file_id(&self, id: u128) {
         self.lock().reuse = Some(id);
+    }
+
+    /// Tells no file IDs from now on, as a file system without stable ones, for tests.
+    pub fn hide_file_ids(&self) {
+        self.lock().no_file_ids = true;
     }
 
     /// An empty root. `case_insensitive` behaves like NTFS and APFS by default.
@@ -833,7 +850,7 @@ impl MemFs {
             file_id,
             executable,
         };
-        let stat = Self::stat_of(&entry);
+        let stat = s.stat_of(&entry);
         let written = entry.data.len() as u64;
         if let Some(old) = s.entries.insert(key, entry) {
             s.free = s.free.map(|f| f.saturating_add(old.data.len() as u64));
@@ -940,7 +957,7 @@ impl crate::ports::OpenFile for MemOpen<'_> {
     fn stat(&self) -> Result<Stat, FsError> {
         self.fs.call(FsCall::Stat);
         let s = self.fs.lock();
-        Ok(MemFs::stat_of(&self.current(&s)))
+        Ok(s.stat_of(&self.current(&s)))
     }
 
     fn change_stamp(&self) -> Option<u64> {
@@ -974,7 +991,7 @@ impl FileSystem for MemFs {
     fn stat(&self, path: &[String]) -> Result<Option<Stat>, FsError> {
         self.call(FsCall::Stat);
         let s = self.lock();
-        Ok(s.entries.get(&self.key(path)).map(Self::stat_of))
+        Ok(s.entries.get(&self.key(path)).map(|e| s.stat_of(e)))
     }
 
     fn list(&self, path: &[String]) -> Result<Vec<ListEntry>, FsError> {
@@ -993,7 +1010,7 @@ impl FileSystem for MemFs {
             .map(|(_, e)| ListEntry {
                 name: Some(e.name.clone()),
                 display: e.name.clone(),
-                stat: Self::stat_of(e),
+                stat: s.stat_of(e),
             })
             .collect())
     }
@@ -1256,7 +1273,7 @@ struct MemFolderRows {
     meta: Vec<u8>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct MemStoreInner {
     folders: BTreeMap<FolderId, MemFolderRows>,
     chunks: BTreeMap<(FolderId, ContentKey), ChunkList>,
@@ -1290,6 +1307,22 @@ impl MemStore {
     /// An empty index.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A copy of the index as it is now that later writes do not reach, for tests of a power loss,
+    /// after which the last transactions may be missing.
+    pub fn snapshot(&self) -> Self {
+        Self(
+            Rc::new(RefCell::new(self.0.borrow().clone())),
+            Rc::default(),
+        )
+    }
+
+    /// Changes the stored metadata of `folder`, to what an older version wrote, for tests.
+    pub fn edit_meta(&self, folder: &FolderId, edit: impl FnOnce(&mut Vec<u8>)) {
+        if let Some(rows) = self.0.borrow_mut().folders.get_mut(folder) {
+            edit(&mut rows.meta);
+        }
     }
 
     /// Forgets every note that a commit named a content, as an index written before those

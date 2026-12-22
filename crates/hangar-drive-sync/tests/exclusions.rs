@@ -1496,6 +1496,156 @@ fn a_crash_while_a_left_over_directory_makes_way_uploads_nothing() {
     }
 }
 
+/// The power fails right after a left-over directory made way: the disk has the rename, the index
+/// lost the save before it. The directory's file ID still tells the scan what it is, so nothing
+/// goes up and nothing is lost.
+#[test]
+fn a_power_loss_while_a_left_over_directory_makes_way_uploads_nothing() {
+    for full in [false, true] {
+        let mut w = World::new(49);
+        write_project(w.fs(0), "web");
+        w.settle();
+        w.answer_all(true);
+        w.settle();
+        assert!(w.fs(1).user_delete(&p(&["web"])));
+        w.settle();
+        assert!(w.fs(1).user_write(&p(&["web"]), b"a file now"));
+        w.sync(1, true);
+        let renamed = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&renamed);
+        w.fs(0)
+            .set_call_hook(Some(Box::new(move |_: &MemFs, call: FsCall| {
+                if call == FsCall::Rename {
+                    flag.store(true, Ordering::SeqCst);
+                }
+            })));
+        // The index before each write; the last one before the rename is what the power loss
+        // leaves.
+        let left = Rc::new(RefCell::new(None));
+        let (slot, store) = (Rc::clone(&left), w.devices[0].store.clone());
+        w.devices[0].store.set_write_hook(Some(Box::new(move || {
+            assert!(!renamed.load(Ordering::SeqCst), "simulated power loss");
+            *slot.borrow_mut() = Some(store.snapshot());
+        })));
+        let round = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| w.sync(0, true)));
+        assert!(round.is_err(), "the power loss happened");
+        w.fs(0).set_call_hook(None);
+        let d = &mut w.devices[0];
+        d.store.set_write_hook(None);
+        d.store = left.borrow_mut().take().expect("a save before the rename");
+        d.folder = FolderSync::load(&d.account, FOLDER, &d.store)
+            .expect("load")
+            .expect("stored");
+        let last = d.folder.exclusions().excluded[0].path.clone();
+        assert_eq!(last, p(&["web", "node_modules"]), "the save is missing");
+        w.sync(0, full);
+        w.settle();
+        assert_eq!(paths_on(&w, 1), vec!["web"], "full scan first: {full}");
+        assert_eq!(
+            w.fs(0).read_all(&p(&["web"])).as_deref(),
+            Some(&b"a file now"[..])
+        );
+        assert!(paths_on(&w, 0)
+            .iter()
+            .any(|path| path.ends_with("node_modules/left-pad/index.js")));
+        assert_eq!(w.folder(0).exclusions().excluded.len(), 1);
+    }
+}
+
+/// The limits of the exclusion that follows its directory. With an index of an older version it
+/// still does, and one that comes back to its old place is still excluded. Without file IDs, or
+/// back at another place after a full scan dropped its ID, the packages go up from there as new
+/// content (no project around them, so no question); no device loses anything.
+#[test]
+fn the_limits_of_a_left_over_directory_that_moves_lose_nothing() {
+    for how in [
+        "no file IDs",
+        "an older index",
+        "back elsewhere",
+        "back home",
+    ] {
+        for full in [false, true] {
+            let mut w = World::new(50);
+            if how == "no file IDs" {
+                w.fs(0).hide_file_ids();
+            }
+            assert!(w.fs(0).user_mkdir(&p(&["proj"])));
+            assert!(w.fs(0).user_write(&p(&["proj", "keep.txt"]), b"keep"));
+            assert!(w.fs(0).user_mkdir(&p(&["proj", "web"])));
+            assert!(w
+                .fs(0)
+                .user_write(&p(&["proj", "web", "package.json"]), b"{}"));
+            assert!(w.fs(0).user_mkdir(&p(&["proj", "web", "node_modules"])));
+            assert!(w
+                .fs(0)
+                .user_write(&p(&["proj", "web", "node_modules", "i.js"]), b"module"));
+            w.settle();
+            assert_eq!(w.answer_all(true), 1);
+            w.settle();
+            assert!(w.fs(1).user_delete(&p(&["proj", "web"])));
+            w.settle();
+            match how {
+                "no file IDs" => {
+                    assert!(w
+                        .fs(0)
+                        .user_rename(&p(&["proj", "web"]), &p(&["proj", "web2"])));
+                }
+                "an older index" => {
+                    let d = &mut w.devices[0];
+                    d.store.edit_meta(&FOLDER, |meta| {
+                        let mut json: serde_json::Value =
+                            serde_json::from_slice(meta).expect("metadata");
+                        for e in json["exclusions"]["excluded"].as_array_mut().expect("list") {
+                            let e = e.as_object_mut().expect("exclusion");
+                            assert!(e.remove("above").is_some() && e.remove("dir_id").is_some());
+                        }
+                        *meta = serde_json::to_vec(&json).expect("metadata");
+                    });
+                    assert!(d.fs.user_rename(&p(&["proj"]), &p(&["app"])));
+                    d.folder = FolderSync::load(&d.account, FOLDER, &d.store)
+                        .expect("load")
+                        .expect("folder");
+                }
+                _ => {
+                    // The same directory, so with its file ID.
+                    let id = w.folder(0).exclusions().excluded[0].dir_id.expect("its ID");
+                    assert!(w.fs(0).user_delete(&p(&["proj", "web"])));
+                    w.settle();
+                    let name = if how == "back home" { "web" } else { "web2" };
+                    assert!(w.fs(0).user_mkdir(&p(&["proj", name])));
+                    w.fs(0).reuse_file_id(id);
+                    assert!(w.fs(0).user_mkdir(&p(&["proj", name, "node_modules"])));
+                    let file = p(&["proj", name, "node_modules", "i.js"]);
+                    assert!(w.fs(0).user_write(&file, b"module"));
+                }
+            }
+            w.sync(0, full);
+            w.settle();
+            let case = format!("{how}, full scan first: {full}");
+            let here = paths_on(&w, 0);
+            assert!(
+                here.iter().any(|path| path.ends_with("node_modules/i.js")),
+                "{case}: {here:?}"
+            );
+            let there = paths_on(&w, 1);
+            match how {
+                "an older index" => assert_eq!(there, vec!["app", "app/keep.txt"], "{case}"),
+                "back home" => assert!(
+                    !there.iter().any(|path| path.contains("node_modules"))
+                        && there.contains(&"proj/keep.txt".to_owned()),
+                    "{case}: {there:?}"
+                ),
+                _ => {
+                    assert_eq!(there, here, "{case}");
+                    assert!(there.contains(&"proj/keep.txt".to_owned()), "{case}");
+                }
+            }
+            assert!(w.folder(0).exclusions().open.is_empty(), "{case}");
+            assert!(w.folder(0).in_sync(), "{case}");
+        }
+    }
+}
+
 /// The person renames or moves what another device's delete of a project left around its
 /// excluded directory, or what made way for a file: it stays out wherever it goes, and one
 /// exclusion follows it (review 2026-12-22, B1: the packages went up from the new path).
