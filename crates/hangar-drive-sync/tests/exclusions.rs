@@ -1134,3 +1134,451 @@ fn a_package_moved_out_of_an_excluded_directory_is_never_deleted_while_it_comes_
         assert!(w.folder(i).in_sync());
     }
 }
+
+/// Device 1 deletes the project, which leaves `web/` with only its excluded directory on
+/// device 0, and then gives the name to a file.
+fn a_file_takes_the_name_of_a_left_over_directory(seed: u64, name: &str) {
+    let mut w = World::new(seed);
+    write_project(w.fs(0), "web");
+    w.settle();
+    w.answer_all(true);
+    w.settle();
+    assert!(w.fs(1).user_delete(&p(&["web"])));
+    w.settle();
+    assert!(w.fs(1).user_write(&p(&[name]), b"a file now"));
+    w.settle();
+    w.settle();
+    assert_eq!(
+        w.fs(0).read_all(&p(&[name])).as_deref(),
+        Some(&b"a file now"[..])
+    );
+    assert!(w.folder(0).in_sync() && w.folder(1).in_sync());
+    assert!(w.folder(0).cannot_sync().is_empty());
+    let on = |i: usize| w.fs(i).snapshot().into_keys().collect::<Vec<_>>();
+    assert!(
+        on(0)
+            .iter()
+            .any(|path| path.ends_with(&p(&["node_modules", "left-pad", "index.js"]))),
+        "the packages stay: {:?}",
+        on(0)
+    );
+    assert_eq!(on(1), vec![p(&[name])], "nothing of the packages goes up");
+}
+
+#[test]
+fn a_file_takes_the_name_a_left_over_directory_holds() {
+    a_file_takes_the_name_of_a_left_over_directory(41, "web");
+}
+
+#[test]
+fn a_file_takes_the_name_a_left_over_directory_holds_in_another_case() {
+    a_file_takes_the_name_of_a_left_over_directory(42, "WEB");
+}
+
+/// The person writes a file under the name of one that comes in, and moves it on before the
+/// engine has looked what holds the name (fault simulation with an excluded directory, seed
+/// 3106: the incoming file was marked "cannot sync" for good with nothing at its place).
+#[test]
+fn a_name_that_is_free_again_is_no_reason_to_give_a_file_up() {
+    let mut w = World::new(43);
+    assert!(w.fs(1).user_write(&p(&["b.txt"]), b"from device 1"));
+    w.sync(1, true);
+    let mut step = 0;
+    w.fs(0)
+        .set_call_hook(Some(Box::new(move |fs: &MemFs, call: FsCall| {
+            if step == 0 && call == FsCall::Write {
+                assert!(fs.user_write(&p(&["b.txt"]), b"from device 0"));
+                step = 1;
+            } else if step == 1 && call == FsCall::List {
+                assert!(fs.user_rename(&p(&["b.txt"]), &p(&["c.txt"])));
+                step = 2;
+            }
+        })));
+    w.sync(0, true);
+    w.fs(0).set_call_hook(None);
+    assert!(w.fs(0).read_all(&p(&["c.txt"])).is_some(), "the hook ran");
+    w.settle();
+    for i in 0..2 {
+        assert_eq!(
+            w.fs(i).read_all(&p(&["b.txt"])).as_deref(),
+            Some(&b"from device 1"[..]),
+            "device {i}"
+        );
+        assert!(w.fs(i).read_all(&p(&["c.txt"])).is_some(), "device {i}");
+        assert!(w.folder(i).cannot_sync().is_empty());
+    }
+}
+
+fn paths_on(w: &World, i: usize) -> Vec<String> {
+    let snap = w.fs(i).snapshot();
+    snap.into_keys().map(|path| path.join("/")).collect()
+}
+
+/// A directory further up than the project another device deleted gets another name, here or
+/// there: what was left of the project moves along and stays out (security review 2026-12-22,
+/// H2: its packages went up from their new path).
+#[test]
+fn a_left_over_directory_stays_out_when_one_above_it_is_renamed() {
+    for renamed_on in [0, 1] {
+        let mut w = World::new(44);
+        assert!(w.fs(0).user_mkdir(&p(&["proj"])));
+        assert!(w.fs(0).user_write(&p(&["proj", "keep.txt"]), b"keep"));
+        assert!(w.fs(0).user_mkdir(&p(&["proj", "web"])));
+        assert!(w
+            .fs(0)
+            .user_write(&p(&["proj", "web", "package.json"]), b"{}"));
+        assert!(w.fs(0).user_mkdir(&p(&["proj", "web", "node_modules"])));
+        assert!(w
+            .fs(0)
+            .user_write(&p(&["proj", "web", "node_modules", "i.js"]), b"module"));
+        w.settle();
+        assert_eq!(w.answer_all(true), 1);
+        w.settle();
+        assert!(w.fs(1).user_delete(&p(&["proj", "web"])));
+        w.settle();
+        for (from, to) in [("proj", "app"), ("app", "app 2")] {
+            assert!(w.fs(renamed_on).user_rename(&p(&[from]), &p(&[to])));
+            w.settle();
+            let packages = format!("{to}/web/node_modules/i.js");
+            assert!(paths_on(&w, 0).contains(&packages), "{:?}", paths_on(&w, 0));
+            assert_eq!(
+                paths_on(&w, 1),
+                vec![to.to_owned(), format!("{to}/keep.txt")],
+                "renamed on device {renamed_on}"
+            );
+            assert!(w.folder(0).in_sync());
+        }
+    }
+}
+
+/// What a rule of the ignore file bound to its path keeps home never moves to a path the rule
+/// does not reach, not even for a moment: the file that wants the name is marked instead
+/// (security review 2026-12-22, H1: a crash between the rename and the way back uploaded it).
+#[test]
+fn a_left_over_directory_a_path_rule_covers_never_makes_way() {
+    for delete in [true, false] {
+        a_path_rule_keeps_a_left_over_directory(delete);
+    }
+}
+
+fn a_path_rule_keeps_a_left_over_directory(delete: bool) {
+    let mut w = World::new(45);
+    assert!(w.fs(0).user_write(&p(&[".hangarignore"]), b"/web/build/\n"));
+    w.settle();
+    assert!(w.fs(0).user_mkdir(&p(&["web"])));
+    assert!(w.fs(0).user_write(&p(&["web", "a.txt"]), b"a"));
+    assert!(w.fs(0).user_mkdir(&p(&["web", "build"])));
+    assert!(w
+        .fs(0)
+        .user_write(&p(&["web", "build", "out.bin"]), b"output"));
+    w.settle();
+    assert!(w.fs(1).user_delete(&p(&["web"])));
+    w.settle();
+    let renames = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let counted = Arc::clone(&renames);
+    w.fs(0)
+        .set_call_hook(Some(Box::new(move |_: &MemFs, call: FsCall| {
+            if call == FsCall::Rename {
+                counted.fetch_add(1, Ordering::Relaxed);
+            }
+        })));
+    assert!(w.fs(1).user_write(&p(&["web"]), b"a file now"));
+    w.settle();
+    w.fs(0).set_call_hook(None);
+    assert_eq!(renames.load(Ordering::Relaxed), 0);
+    assert!(w.fs(0).read_all(&p(&["web", "build", "out.bin"])).is_some());
+    assert_eq!(w.folder(0).cannot_sync().len(), 1, "the person learns why");
+    assert_eq!(paths_on(&w, 1), vec![".hangarignore", "web"]);
+    // Once the person deletes the directory, or widens the rule, the file arrives.
+    if delete {
+        assert!(w.fs(0).user_delete(&p(&["web"])));
+    } else {
+        assert!(w.fs(0).user_write(&p(&[".hangarignore"]), b"build/\n"));
+    }
+    w.settle();
+    w.settle();
+    assert_eq!(
+        w.fs(0).read_all(&p(&["web"])).as_deref(),
+        Some(&b"a file now"[..])
+    );
+    assert!(w.folder(0).cannot_sync().is_empty());
+    assert_eq!(paths_on(&w, 1), vec![".hangarignore", "web"]);
+}
+
+/// The project comes back in another spelling again and again: one exclusion stays one, and
+/// "sync again" ends it (security review 2026-12-22, M1: each change of the case added more).
+#[test]
+fn an_exclusion_stays_one_when_its_project_changes_its_case() {
+    let mut w = World::new(46);
+    write_project(w.fs(0), "web");
+    w.settle();
+    w.answer_all(true);
+    w.settle();
+    for (old, new) in [("web", "WEB"), ("WEB", "web"), ("web", "WEB")] {
+        assert!(w.fs(1).user_delete(&p(&[old])));
+        w.settle();
+        assert!(w.fs(1).user_mkdir(&p(&[new])));
+        assert!(w.fs(1).user_write(&p(&[new, "b.txt"]), b"b"));
+        w.settle();
+        assert_eq!(w.folder(0).exclusions().excluded.len(), 1, "{old} -> {new}");
+        assert_eq!(
+            paths_on(&w, 1),
+            vec![new.to_owned(), format!("{new}/b.txt")]
+        );
+    }
+    let key = w.folder(0).exclusions().excluded[0].place.key();
+    let d = &mut w.devices[0];
+    assert!(d.folder.include_excluded(&key, &mut d.store).unwrap());
+    w.settle();
+    assert!(w.on_server(&["WEB", "node_modules", "left-pad", "index.js"]));
+}
+
+/// The process ends in the middle of making way, before or after the rename: the packages stay
+/// home, the file arrives, and one exclusion is left.
+#[test]
+fn a_crash_while_a_left_over_directory_makes_way_uploads_nothing() {
+    for after in [false, true] {
+        let mut w = World::new(47);
+        write_project(w.fs(0), "web");
+        w.settle();
+        w.answer_all(true);
+        w.settle();
+        assert!(w.fs(1).user_delete(&p(&["web"])));
+        w.settle();
+        assert!(w.fs(1).user_write(&p(&["web"]), b"a file now"));
+        w.sync(1, true);
+        let renamed = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&renamed);
+        w.fs(0)
+            .set_call_hook(Some(Box::new(move |_: &MemFs, call: FsCall| {
+                if call == FsCall::Rename {
+                    flag.store(true, Ordering::SeqCst);
+                    assert!(after, "simulated crash before the rename");
+                }
+            })));
+        if after {
+            let flag = Arc::clone(&renamed);
+            w.devices[0].store.set_write_hook(Some(Box::new(move || {
+                assert!(
+                    !flag.load(Ordering::SeqCst),
+                    "simulated crash after the rename"
+                );
+            })));
+        }
+        let round = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| w.sync(0, true)));
+        assert!(round.is_err(), "the crash happened");
+        w.fs(0).set_call_hook(None);
+        let d = &mut w.devices[0];
+        d.store.set_write_hook(None);
+        d.folder = FolderSync::load(&d.account, FOLDER, &d.store)
+            .expect("load")
+            .expect("folder");
+        w.settle();
+        w.settle();
+        assert_eq!(paths_on(&w, 1), vec!["web"], "after the rename: {after}");
+        assert_eq!(
+            w.fs(0).read_all(&p(&["web"])).as_deref(),
+            Some(&b"a file now"[..])
+        );
+        assert!(paths_on(&w, 0)
+            .iter()
+            .any(|path| path.ends_with("node_modules/left-pad/index.js")));
+    }
+}
+
+/// The person renames or moves what another device's delete of a project left around its
+/// excluded directory, or what made way for a file: it stays out wherever it goes, and one
+/// exclusion follows it (review 2026-12-22, B1: the packages went up from the new path).
+#[test]
+fn a_left_over_directory_the_person_moves_stays_out() {
+    for how in [
+        "renamed",
+        "moved",
+        "made way",
+        "moved alone",
+        "with a new file",
+    ] {
+        for full in [false, true] {
+            for restart in [false, true] {
+                left_over_moved(how, full, restart);
+            }
+        }
+    }
+}
+
+fn left_over_moved(how: &str, full: bool, restart: bool) {
+    let case = format!("{how}, full scan {full}, restart {restart}");
+    let mut w = World::new(48);
+    write_project(w.fs(0), "web");
+    assert!(w.fs(0).user_mkdir(&p(&["other"])));
+    assert!(w.fs(0).user_write(&p(&["other", "k.txt"]), b"k"));
+    w.settle();
+    w.answer_all(true);
+    w.settle();
+    assert!(w.fs(1).user_delete(&p(&["web"])));
+    w.settle();
+    let mut from = p(&["web"]);
+    if how == "made way" {
+        assert!(w.fs(1).user_write(&p(&["web"]), b"a file now"));
+        w.settle();
+        from = w
+            .fs(0)
+            .snapshot()
+            .into_keys()
+            .find(|k| k[0].starts_with("web ("))
+            .map(|k| vec![k[0].clone()])
+            .expect("it made way");
+    }
+    let to = match how {
+        "moved" => p(&["other", "web"]),
+        "moved alone" => {
+            from.push("node_modules".into());
+            p(&["other", "node_modules"])
+        }
+        _ => p(&["web2"]),
+    };
+    let before = paths_on(&w, 1);
+    assert!(w.fs(0).user_rename(&from, &to), "{case}");
+    let mut added = Vec::new();
+    if how == "with a new file" {
+        assert!(w.fs(0).user_write(&p(&["web2", "new.txt"]), b"new"));
+        added = vec!["web2".to_owned(), "web2/new.txt".to_owned()];
+    }
+    if how == "moved alone" {
+        // The directory around it is empty now, and an empty directory syncs.
+        added = vec!["web".to_owned()];
+    }
+    if restart {
+        let d = &mut w.devices[0];
+        d.folder = FolderSync::load(&d.account, FOLDER, &d.store)
+            .expect("load")
+            .expect("folder");
+    }
+    w.sync(0, full);
+    w.settle();
+    w.settle();
+    let mut expected = before;
+    expected.extend(added);
+    expected.sort();
+    let mut now = paths_on(&w, 1);
+    now.sort();
+    assert_eq!(now, expected, "{case}");
+    let inside = if how == "moved alone" {
+        ""
+    } else {
+        "/node_modules"
+    };
+    let packages = format!("{}{inside}/left-pad/index.js", to.join("/"));
+    assert!(paths_on(&w, 0).contains(&packages), "{case}");
+    assert_eq!(w.folder(0).exclusions().excluded.len(), 1, "{case}");
+    assert!(w.folder(0).in_sync(), "{case}");
+}
+
+/// A program holds a file in the directory that should make way: the incoming file waits
+/// instead of being downloaded again in every round, and arrives once the file is free.
+#[test]
+fn a_left_over_directory_in_use_makes_the_file_wait() {
+    let mut w = World::new(49);
+    write_project(w.fs(0), "web");
+    w.settle();
+    w.answer_all(true);
+    w.settle();
+    assert!(w.fs(1).user_delete(&p(&["web"])));
+    w.settle();
+    let held = p(&["web", "node_modules", "left-pad", "index.js"]);
+    w.fs(0).set_locked(&held, true);
+    let content = vec![7u8; 3_000_000];
+    assert!(w.fs(1).user_write(&p(&["web"]), &content));
+    w.sync(1, true);
+    let gets = |w: &World| w._server.borrow().object_gets.values().sum::<u64>();
+    w.sync(0, true);
+    let before = gets(&w);
+    for _ in 0..8 {
+        w.clock.advance(100);
+        w.sync(0, true);
+    }
+    assert_eq!(gets(&w), before, "no download while it waits");
+    assert!(!w.folder(0).in_sync());
+    w.fs(0).set_locked(&held, false);
+    for _ in 0..4 {
+        w.clock.advance(3_600_000);
+        w.settle();
+    }
+    assert_eq!(w.fs(0).read_all(&p(&["web"])), Some(content));
+    assert_eq!(paths_on(&w, 1), vec!["web"]);
+}
+
+/// The person deletes what was left over, and the file system gives its ID to a directory of
+/// their own with the same name: that one syncs.
+#[test]
+fn a_new_directory_with_the_id_of_a_deleted_left_over_one_syncs() {
+    let mut w = World::new(50);
+    write_project(w.fs(0), "web");
+    assert!(w.fs(0).user_mkdir(&p(&["other"])));
+    w.settle();
+    w.answer_all(true);
+    w.settle();
+    assert!(w.fs(1).user_delete(&p(&["web"])));
+    w.settle();
+    let id = w.folder(0).exclusions().excluded[0].dir_id.expect("its ID");
+    assert!(w.fs(0).user_delete(&p(&["web"])));
+    w.settle();
+    w.fs(0).reuse_file_id(id);
+    assert!(w.fs(0).user_mkdir(&p(&["other", "node_modules"])));
+    assert!(w
+        .fs(0)
+        .user_write(&p(&["other", "node_modules", "mine.txt"]), b"mine"));
+    w.settle();
+    assert!(w.on_server(&["other", "node_modules", "mine.txt"]));
+}
+
+/// The person moves what was left over while a full scan reads the folder, which may then find it
+/// at neither place: the next scan still knows it.
+#[test]
+fn a_left_over_directory_moved_during_a_full_scan_stays_out() {
+    let mut fired = 0;
+    for at in 0..12 {
+        let mut w = World::new(51);
+        write_project(w.fs(0), "web");
+        assert!(w.fs(0).user_mkdir(&p(&["other"])));
+        assert!(w.fs(0).user_write(&p(&["other", "k.txt"]), b"k"));
+        w.settle();
+        w.answer_all(true);
+        w.settle();
+        assert!(w.fs(1).user_delete(&p(&["web"])));
+        w.settle();
+        let before = paths_on(&w, 1);
+        let moved = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&moved);
+        let mut calls = 0;
+        w.fs(0)
+            .set_call_hook(Some(Box::new(move |fs: &MemFs, call: FsCall| {
+                if matches!(call, FsCall::List | FsCall::Stat) {
+                    if calls == at {
+                        assert!(fs.user_rename(&p(&["web"]), &p(&["other", "web"])));
+                        flag.store(true, Ordering::SeqCst);
+                    }
+                    calls += 1;
+                }
+            })));
+        w.sync(0, true);
+        w.fs(0).set_call_hook(None);
+        if !moved.load(Ordering::SeqCst) {
+            break;
+        }
+        fired += 1;
+        // The watcher's reports are lost: only full scans follow.
+        w.fs(0).take_events();
+        for _ in 0..4 {
+            w.clock.advance(60_000);
+            w.sync(0, true);
+            w.sync(1, true);
+        }
+        // The directory around the packages may come along, moved while it was looked into.
+        let mut now = paths_on(&w, 1);
+        now.retain(|path| path != "other/web");
+        assert_eq!(now, before, "moved at call {at}");
+        assert!(w.folder(0).in_sync(), "moved at call {at}");
+    }
+    assert!(fired > 2, "only {fired} moves");
+}

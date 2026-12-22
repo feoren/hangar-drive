@@ -5284,6 +5284,50 @@ Tests: `renaming_a_project_whose_packages_sync_deletes_nothing`,
 `a_signal_from_another_device_is_not_proposed_after_a_move_during_the_scan` and
 `a_version_that_never_landed_is_not_edited_away`.
 
+### Amended 2026-12-22: what a deleted project leaves behind
+
+The fault simulation with an excluded directory also found folders that never settled and
+contents kept twice:
+
+- **A left-over directory holds a name** (seeds 2135, 3106, 3680, 4317). When another device
+  deletes a project, this one keeps the directory around its excluded `node_modules`. That
+  directory is on no tree, so no merge ever renamed it, and an item that takes its name failed in
+  every round. It now gets a conflict name on this device (`FolderSync::make_way`): the
+  exclusions below it are stored for the new place before the rename and for the old one until
+  after it, so a crash in between uploads nothing. If a rule of the ignore file covers the
+  content, the directory stays and the item is marked "cannot sync". If a program holds a file in
+  it, the item waits as for a locked file. An item marked only because its name was taken is
+  tried again once the name is free (`FolderSync::retry_freed_names`).
+- **The exclusion follows its directory.** An exclusion was found by its project only; with the
+  project gone, a move of the left-over directory or of one above it would have uploaded the
+  packages. It now also keeps the items above it (`Exclusion::above`) and the file ID of the
+  directory itself (`Exclusion::dir_id`). The ID is dropped once a full scan misses a directory
+  that was missing before, because a file system may give it to a new directory.
+- **A file moved into a directory that leaves** (seed 1538) keeps its item, so the merge no
+  longer keeps it a second time.
+- **A commit whose reply was lost** (seeds 2156 and 3693). Only intermediate commits recorded
+  what they bring in sync; now every commit does (`InFlightRec`, with limits on the number of
+  records and items). The next merge no longer takes this device's own upload for news.
+
+Seed 4424 was the test's check: a content kept twice by design that the person then moved on.
+
+Limits: an excluded directory that the person renames itself (`node_modules` to `packages`)
+syncs like any other. A left-over directory that was out of the folder for longer counts as new
+when it comes back. Without file IDs, and at the first start after the update when a directory
+above was renamed while the app was closed, the exclusion does not follow. A power loss between
+storing the exclusions and the rename was not examined.
+
+Tests: `a_file_takes_the_name_a_left_over_directory_holds`,
+`a_name_that_is_free_again_is_no_reason_to_give_a_file_up`,
+`a_left_over_directory_a_path_rule_covers_never_makes_way`,
+`a_left_over_directory_in_use_makes_the_file_wait`,
+`a_crash_while_a_left_over_directory_makes_way_uploads_nothing`,
+`a_left_over_directory_the_person_moves_stays_out`,
+`a_left_over_directory_moved_during_a_full_scan_stays_out`,
+`a_new_directory_with_the_id_of_a_deleted_left_over_one_syncs`,
+`a_file_moved_into_a_directory_that_leaves_is_kept_once` and
+`a_commit_with_a_lost_reply_is_still_this_devices_own`.
+
 ## Amendment 2026-11-30: suspicious local changes
 
 **Context.** The board asked for ransomware protection: detect many changes that suddenly look

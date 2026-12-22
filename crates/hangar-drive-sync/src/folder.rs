@@ -50,7 +50,7 @@ use crate::chunker::{hash_many, ChunkError, HashJob, PartialHash};
 use crate::codec::{self, CodecError, Encoded, FolderCrypto};
 use crate::download::{FetchLane, Fetched, DOWNLOAD_WORKERS, FETCH_WINDOW_BYTES};
 use crate::error::SyncError;
-use crate::exclusions::{CountStep, Excluded, ExcludedPaths, Exclusions, Place};
+use crate::exclusions::{CountStep, Excluded, ExcludedPaths, Exclusions, LeftOver, Place};
 use crate::identify::{identify, landed_version, Identified, IdentifyRequest};
 use crate::ignored::{
     carry_ignored, ignored_items, leaving_for_ignored, remove_ignored, same_without_ignored,
@@ -58,7 +58,9 @@ use crate::ignored::{
 };
 use crate::interrupt::Interrupt;
 use crate::merge::{ConflictCopy, ItemIds, MergeLabels};
-use crate::names::{date_label, LabelWords};
+use crate::names::{
+    case_keys, conflict_label, date_label, first_free_within, LabelWords, NameLimit,
+};
 use crate::plan_job::{Job, JobLane, JobState, PlanJob, PlanOutcome, PlanRequest};
 use crate::planner::{hold_deletes, plan, Plan, PlanInput, MASS_DELETE_THRESHOLD};
 use crate::ports::{
@@ -1066,6 +1068,10 @@ pub struct FolderSync {
     /// ([`crate::planner::Plan::profile_held`]): they keep the folder from no "in sync". Not
     /// stored; every plan finds them again.
     profile_held: BTreeSet<ItemId>,
+    /// Whether the running scan's walk listed every directory.
+    walked_all: bool,
+    /// What the running scan's walk found moved ([`WalkState::moved_along`]), until its end.
+    moved_along: Vec<(Place, Vec<String>)>,
     /// `k_local` of the content MACs ([`crate::content_mac`]), taken from the keychain at the
     /// first round of a notes folder. Only notes folders hold one. Not stored.
     mac_key: Option<crate::content_mac::MacKey>,
@@ -1617,6 +1623,9 @@ struct WalkState {
     held_dirs: BTreeSet<Vec<String>>,
     held_parents: BTreeMap<Vec<String>, Vec<Place>>,
     vanished: Vec<Place>,
+    /// Left over excluded directories this scan found at a new path, where they are now
+    /// ([`Excluded::left_over_in`]).
+    moved_along: Vec<(Place, Vec<String>)>,
 }
 
 /// The hashing of a scan so far ([`FolderSync::hash_and_build`]): the identified items, the
@@ -1893,6 +1902,9 @@ struct FsDisk<'a> {
     locks: crate::scope_lock::ScopeLocks<'a>,
     /// The order of each scope kept when an operation fails ([`crate::scope_lock::OrderGate`]).
     gate: crate::scope_lock::OrderGate,
+    /// Where a directory held the name an item was to get ([`FsDisk::taken`]), for
+    /// [`FolderSync::make_way`].
+    in_the_way: Vec<Vec<String>>,
     /// `k_local` in a notes folder: each file written from a plaintext in hand gets its content
     /// MAC ([`Self::macs`]). `None` elsewhere, so other folders pay nothing.
     mac_key: Option<&'a crate::content_mac::MacKey>,
@@ -1913,6 +1925,20 @@ fn exists_is_newcomer(entries: &[crate::ports::ListEntry], name: &str, at_root: 
     })
 }
 
+/// The name of the directory among `entries` that holds `name` or a name colliding with it.
+fn directory_at<'e>(entries: &'e [crate::ports::ListEntry], name: &str) -> Option<&'e str> {
+    let keys = case_keys(name);
+    let dirs = || {
+        entries
+            .iter()
+            .filter(|e| e.stat.kind == EntryType::Directory)
+            .filter_map(|e| e.name.as_deref())
+    };
+    dirs()
+        .find(|n| *n == name)
+        .or_else(|| dirs().find(|n| case_keys(n).collides(&keys)))
+}
+
 impl FsDisk<'_> {
     /// What an [`ActionError::Exists`] at `path` means. The working tree said the name was
     /// free, so either the file system takes it for another name it holds (by case or an 8.3
@@ -1923,7 +1949,12 @@ impl FsDisk<'_> {
     /// never reached this device while the folder said it was in sync (fault simulation, seed
     /// 38). An entry that is never synced (a link, a system file, an ignored or a non UTF-8
     /// name) keeps the name taken for good and stays `Exists`.
-    fn taken(&self, path: &[String], error: ActionError) -> ActionError {
+    ///
+    /// A name nothing holds any more is a change as well: the person moved the newcomer on
+    /// before it was looked at here (fault simulation with an excluded directory, seed 3106).
+    /// An 8.3 alias still answers the `stat`. A directory at the name is noted: the scan leaves
+    /// out one that holds only ignored entries, so it may have to make way.
+    fn taken(&mut self, path: &[String], error: ActionError) -> ActionError {
         if error != ActionError::Exists {
             return error;
         }
@@ -1934,6 +1965,11 @@ impl FsDisk<'_> {
             return error;
         };
         if exists_is_newcomer(&entries, name, parent.is_empty()) {
+            if directory_at(&entries, name).is_some() {
+                self.in_the_way.push(path.to_vec());
+            }
+            ActionError::Changed
+        } else if matches!(self.fs.stat(path), Ok(None)) {
             ActionError::Changed
         } else {
             error
@@ -2682,6 +2718,56 @@ fn generated_on_disk(
 /// more covers a file it went past and comes back to.
 const MAX_PARTIAL_DOWNLOADS: usize = 2;
 
+/// What can be done about a directory that holds the name of an incoming item
+/// ([`FolderSync::way_at`]).
+enum Way {
+    /// It is not one the scan leaves out, or none is there: the next scan and merge settle it.
+    NotOurs,
+    /// It moves from the first path to the second.
+    Moves(Vec<String>, Vec<String>),
+    /// A rule of the ignore file reaches it only where it is.
+    Blocked,
+}
+
+/// Finds the excluded directories of `left` below the new directory `path`, as long as that holds
+/// nothing but directories and ignored entries: what was left around one of them, renamed or
+/// moved by the person. Anything else is walked as usual, which meets them there.
+fn left_over_below(
+    fs: &dyn FileSystem,
+    path: &[String],
+    left: &[LeftOver],
+    depth: usize,
+    found: &mut Vec<(Place, Vec<String>)>,
+) {
+    if depth > ONLY_IGNORED_DEPTH {
+        return;
+    }
+    let Ok(entries) = fs.list(path) else {
+        return;
+    };
+    let mut dirs = Vec::new();
+    for entry in entries {
+        let Some(name) = entry.name else {
+            return;
+        };
+        if is_ignored(&name, path.is_empty()) {
+            continue;
+        }
+        if entry.stat.kind != EntryType::Directory {
+            return;
+        }
+        let mut child = path.to_vec();
+        child.push(name.clone());
+        dirs.push((name, child, entry.stat.file_id));
+    }
+    for (name, child, file_id) in dirs {
+        match left.iter().find(|l| l.is(&name, file_id)) {
+            Some(l) => found.push((l.place.clone(), child)),
+            None => left_over_below(fs, &child, left, depth + 1, found),
+        }
+    }
+}
+
 /// How deep [`holds_only_ignored`] looks; a deeper directory counts as holding something else.
 const ONLY_IGNORED_DEPTH: usize = 32;
 
@@ -2691,7 +2777,24 @@ const ONLY_IGNORED_DEPTH: usize = 32;
 /// changes anything. An empty directory, a file or link the scan would see, or a directory it
 /// cannot read holds something else.
 fn holds_only_ignored(fs: &dyn FileSystem, path: &[String], excluded: &ExcludedPaths) -> bool {
-    fn walk(fs: &dyn FileSystem, path: &[String], depth: usize, excluded: &ExcludedPaths) -> bool {
+    holds_only_ignored_as(fs, path, path, excluded)
+}
+
+/// [`holds_only_ignored`] for a directory about to be renamed: every entry has to be left out at
+/// its place below `path` and at the one below `to` as well.
+fn holds_only_ignored_as(
+    fs: &dyn FileSystem,
+    path: &[String],
+    to: &[String],
+    excluded: &ExcludedPaths,
+) -> bool {
+    fn walk(
+        fs: &dyn FileSystem,
+        path: &[String],
+        to: &[String],
+        depth: usize,
+        excluded: &ExcludedPaths,
+    ) -> bool {
         if depth > ONLY_IGNORED_DEPTH {
             return false;
         }
@@ -2706,18 +2809,20 @@ fn holds_only_ignored(fs: &dyn FileSystem, path: &[String], excluded: &ExcludedP
                 if is_ignored(&name, path.is_empty()) {
                     return true;
                 }
+                let is_dir = entry.stat.kind == EntryType::Directory;
+                let mut there = to.to_vec();
+                there.push(name.clone());
                 let mut child = path.to_vec();
                 child.push(name);
-                if excluded.covers_entry(&child, entry.stat.kind == EntryType::Directory) {
+                if excluded.covers_entry(&child, is_dir)
+                    && (child == there || excluded.covers_entry(&there, is_dir))
+                {
                     return true;
                 }
-                if entry.stat.kind != EntryType::Directory {
-                    return false;
-                }
-                walk(fs, &child, depth + 1, excluded)
+                is_dir && walk(fs, &child, &there, depth + 1, excluded)
             })
     }
-    walk(fs, path, 0, excluded)
+    walk(fs, path, to, 0, excluded)
 }
 
 impl FsDisk<'_> {
@@ -3114,6 +3219,8 @@ impl FolderSync {
             ignore: ignore::IgnoreState::default(),
             profile: account.folder_profile(&folder),
             profile_held: BTreeSet::new(),
+            walked_all: false,
+            moved_along: Vec::new(),
             mac_key: None,
             pending_macs: BTreeMap::new(),
             mac_fill_due: None,
@@ -3226,6 +3333,8 @@ impl FolderSync {
             ignore,
             profile,
             profile_held: BTreeSet::new(),
+            walked_all: false,
+            moved_along: Vec::new(),
             mac_key: None,
             pending_macs: BTreeMap::new(),
             mac_fill_due: None,
@@ -5293,6 +5402,7 @@ impl FolderSync {
             held_dirs: BTreeSet::new(),
             held_parents,
             vanished: Vec::new(),
+            moved_along: Vec::new(),
         }
     }
 
@@ -5316,7 +5426,12 @@ impl FolderSync {
         // knows it; one whose directory above was renamed in this very scan is caught after
         // the items are identified (step 2).
         let rule = self.excluded();
-        let excluded_paths = rule.paths_in(&self.local);
+        let mut excluded_paths = rule.paths_in(&self.local);
+        for (_, path) in &w.moved_along {
+            excluded_paths.push(path.clone());
+        }
+        let left_over = rule.left_over_in(&self.local);
+        let mut dir_of_id: Option<BTreeMap<u128, ItemId>> = None;
         let synced_index = std::cell::OnceCell::new();
         let detection = Detection {
             fs: cx.fs,
@@ -5363,6 +5478,45 @@ impl FolderSync {
                     if excluded_paths.covers_entry(&path, entry.stat.kind == EntryType::Directory) {
                         continue;
                     }
+                    if let (false, EntryType::Directory, Some(file_id)) =
+                        (left_over.is_empty(), entry.stat.kind, entry.stat.file_id)
+                    {
+                        let was = dir_of_id
+                            .get_or_insert_with(|| {
+                                self.file_ids
+                                    .iter()
+                                    .filter(|(id, _)| self.local.get(id).is_some_and(Node::is_dir))
+                                    .map(|(id, f)| (*f, *id))
+                                    .collect()
+                            })
+                            .get(&file_id)
+                            .and_then(|id| self.local.path(id))
+                            .filter(|was| *was != path);
+                        let mut found: Vec<(Place, Vec<String>)> = Vec::new();
+                        if let Some(was) = &was {
+                            for left in &left_over {
+                                if let Some(rest) = left.path.strip_prefix(&was[..]) {
+                                    let now = path.iter().chain(rest).cloned().collect();
+                                    found.push((left.place.clone(), now));
+                                }
+                            }
+                        }
+                        let itself = path
+                            .last()
+                            .and_then(|name| left_over.iter().find(|l| l.is(name, Some(file_id))));
+                        if let Some(left) = itself {
+                            found.push((left.place.clone(), path.clone()));
+                        } else if local_index.lookup_exact(&path).is_none() {
+                            left_over_below(cx.fs, &path, &left_over, 0, &mut found);
+                        }
+                        for (place, now) in found {
+                            excluded_paths.push(now.clone());
+                            w.moved_along.push((place, now));
+                        }
+                        if itself.is_some() {
+                            continue;
+                        }
+                    }
                     match entry.stat.kind {
                         EntryType::File => w.found.push((path, entry.stat)),
                         // A directory this device does not know and the server's tree does
@@ -5384,10 +5538,16 @@ impl FolderSync {
                                         })
                                         .contains(&f)
                                 })
-                                && remote_index
+                                && !remote_index
                                     .get_or_init(|| NameIndex::new(&self.remote))
                                     .lookup_exact(&path)
-                                    .is_none()
+                                    .is_some_and(|id| {
+                                        // A file at its place is no reason to take it in: the
+                                        // merge gave it another name on every device then, and
+                                        // its excluded directory went up (`make_way`).
+                                        self.profile != FolderProfile::Plain
+                                            || self.remote.get(&id).is_some_and(Node::is_dir)
+                                    })
                                 && holds_only_ignored(cx.fs, &path, &excluded_paths) => {}
                         EntryType::Directory => {
                             w.found.push((path.clone(), entry.stat));
@@ -5576,8 +5736,12 @@ impl FolderSync {
             generated,
             held_dirs,
             vanished,
+            moved_along,
+            relist,
             ..
         } = w;
+        self.walked_all = relist.is_none();
+        self.moved_along = moved_along;
         let (max_items, max_depth) = (cx.settings.max_tree_items, cx.settings.max_tree_depth);
         if found.len() > max_items || found.last().is_some_and(|(p, _)| p.len() > max_depth) {
             return Ok(None);
@@ -6273,6 +6437,9 @@ impl FolderSync {
         let (local, synced, remote) = (&self.local, &self.synced, &self.remote);
         let known = |id: &ItemId| local.contains(id) || synced.contains(id) || remote.contains(id);
         self.meta.exclusions.prune(known);
+        for (place, path) in std::mem::take(&mut self.moved_along) {
+            self.meta.exclusions.moved_to(&place, &path);
+        }
         let fs = cx.fs;
         self.meta.exclusions.refresh_paths(
             local,
@@ -6291,6 +6458,14 @@ impl FolderSync {
             },
             cx.clock.now_ms(),
         );
+        let (full, now) = (self.walked_all, cx.clock.now_ms());
+        self.meta.exclusions.note_dir_ids(full, now, |path| {
+            fs.stat(path)
+                .ok()
+                .flatten()
+                .filter(|s| s.kind == EntryType::Directory)
+                .and_then(|s| s.file_id)
+        });
         self.note_local_deletes(cx.clock.now_ms());
         self.local_known = true;
         Ok(())
@@ -8491,6 +8666,7 @@ impl FolderSync {
                 );
             }
         }
+        self.retry_freed_names(cx, &p.merged);
         // An item this device now carries for an excluded directory is no "cannot sync".
         let carried = crate::exclusions::excluded_items(&p.merged, &rule);
         self.meta.cannot_sync.retain(|id, _| !carried.contains(id));
@@ -8746,12 +8922,14 @@ impl FolderSync {
             landing_stored: false,
             locks: crate::scope_lock::ScopeLocks::new(cx.fs, cx.clock, rule.profile()),
             gate,
+            in_the_way: Vec::new(),
             mac_key: self.mac_key.as_ref(),
             macs: Vec::new(),
         };
         let result = apply(&target, &mut work, &mut self.synced, &skip, &mut disk);
         let cut = disk.cut;
         let macs = std::mem::take(&mut disk.macs);
+        let in_the_way = std::mem::take(&mut disk.in_the_way);
         // Released before anything else happens; what the run found decides whether a scope
         // counts as locked.
         disk.locks.release();
@@ -8955,7 +9133,147 @@ impl FolderSync {
             .map(|c| c.item)
             .collect();
         self.note_generated_arrivals(&arrived);
+        for path in in_the_way {
+            if let Some(item) = target.lookup_exact(&path) {
+                let wants_dir = target.get(&item).is_some_and(Node::is_dir);
+                self.make_way(cx, &path, item, wants_dir)?;
+            }
+        }
         Ok(())
+    }
+
+    /// Clears the name `path` of a directory that is on no tree and holds only what this device
+    /// never syncs: what another device's delete of a project left here around its excluded
+    /// `node_modules`, or a repository without a file. The scan leaves such a directory out, so
+    /// no merge ever gave it another name, and the item that takes the name failed in every
+    /// round (fault simulation with an excluded directory, seed 2135). It gets a conflict name
+    /// on this device only, and the next round brings the item. Where a directory is to come
+    /// (`wants_dir`), it takes that one's spelling instead, and the scan joins the two.
+    ///
+    /// The exclusions below it are stored for the new place before the rename and for the old
+    /// one until after it: a crash in between must not leave the directory uncovered, or the
+    /// next scan would upload it. A rule of the ignore file bound to the old place does not
+    /// reach the new one: the directory then stays, and the item that wants the name is marked
+    /// "cannot sync" (security review 2026-12-22, H1).
+    fn make_way(
+        &mut self,
+        cx: &mut Ctx<'_>,
+        path: &[String],
+        item: ItemId,
+        wants_dir: bool,
+    ) -> Result<(), SyncError> {
+        let (from, to) = match self.way_at(cx, path, wants_dir) {
+            Way::Moves(from, to) => (from, to),
+            Way::Blocked => {
+                self.meta
+                    .cannot_sync
+                    .insert(item, ActionError::Exists.to_string());
+                return self.save(cx.store);
+            }
+            Way::NotOurs => return Ok(()),
+        };
+        self.meta.exclusions.follow(&from, &to);
+        self.save(cx.store)?;
+        let moved = cx.fs.rename(&from, &to).is_ok();
+        self.meta
+            .exclusions
+            .drop_below(if moved { &from } else { &to });
+        if !moved {
+            // A program holds a file in it: without a wait the item was downloaded again in
+            // every round.
+            let entry = self.meta.backoff.entry(item).or_insert((0, 0));
+            entry.0 = entry.0.saturating_add(1);
+            if let Some(wait) = backoff_wait(&ActionError::Locked, entry.0) {
+                entry.1 = cx.clock.now_ms() + wait;
+            }
+        }
+        self.save(cx.store)
+    }
+
+    /// What [`Self::make_way`] can do about the directory at `path`; it changes nothing.
+    fn way_at(&self, cx: &Ctx<'_>, path: &[String], wants_dir: bool) -> Way {
+        // Every rename in a notes folder takes a scope's lock, and nothing is excluded there.
+        if self.profile != FolderProfile::Plain {
+            return Way::NotOurs;
+        }
+        let Some((name, parent)) = path.split_last() else {
+            return Way::NotOurs;
+        };
+        let Ok(entries) = cx.fs.list(parent) else {
+            return Way::NotOurs;
+        };
+        let Some(held) = directory_at(&entries, name) else {
+            return Way::NotOurs;
+        };
+        let at = |name: &str| {
+            let mut path = parent.to_vec();
+            path.push(name.to_owned());
+            path
+        };
+        let from = at(held);
+        // One the index knows was moved here by the person: the scan sees that move.
+        let known = entries
+            .iter()
+            .find(|e| e.name.as_deref() == Some(held))
+            .and_then(|e| e.stat.file_id)
+            .is_some_and(|f| self.file_ids.values().any(|v| *v == f));
+        let covered =
+            |exclusions: &Exclusions| self.excluded_with(exclusions).paths_in(&self.local);
+        if known || !holds_only_ignored(cx.fs, &from, &covered(&self.meta.exclusions)) {
+            return Way::NotOurs;
+        }
+        let to = if wants_dir {
+            at(name)
+        } else {
+            let label = conflict_label(
+                &cx.settings.words,
+                cx.account.device_name(),
+                &date_label(cx.clock.now_ms(), cx.settings.tz_offset_minutes),
+            );
+            let taken = |candidate: &str| {
+                let keys = case_keys(candidate);
+                entries
+                    .iter()
+                    .filter_map(|e| e.name.as_deref())
+                    .any(|n| case_keys(n).collides(&keys))
+            };
+            at(&first_free_within(held, &label, NameLimit::WINDOWS, &taken))
+        };
+        if from == to {
+            return Way::NotOurs;
+        }
+        let mut both = self.meta.exclusions.clone();
+        both.follow(&from, &to);
+        if holds_only_ignored_as(cx.fs, &from, &to, &covered(&both)) {
+            Way::Moves(from, to)
+        } else {
+            Way::Blocked
+        }
+    }
+
+    /// Tries the items again whose name was taken ("cannot sync") once nothing holds it any
+    /// more or what holds it can make way by now: the person deleted the directory, or changed
+    /// the ignore file. Before, such an item never arrived while the folder said it was in sync
+    /// (review 2026-12-22, B2).
+    fn retry_freed_names(&mut self, cx: &Ctx<'_>, target: &Tree) {
+        let taken = ActionError::Exists.to_string();
+        let freed: Vec<ItemId> = self
+            .meta
+            .cannot_sync
+            .iter()
+            .filter(|(_, reason)| **reason == taken)
+            .filter(|(id, _)| {
+                target.path(id).is_some_and(|path| {
+                    let is_dir = target.get(id).is_some_and(Node::is_dir);
+                    matches!(cx.fs.stat(&path), Ok(None))
+                        || matches!(self.way_at(cx, &path, is_dir), Way::Moves(..))
+                })
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        for id in freed {
+            self.meta.cannot_sync.remove(&id);
+        }
     }
 
     /// The next scan lists every directory the apply moved, with all below it; `before` is the
@@ -9797,8 +10115,11 @@ impl FolderSync {
     /// What this device leaves out now ([`crate::exclusions`]): every exclusion, every finding
     /// held for its answer, and what the folder's ignore file matches ([`crate::ignore_file`]).
     pub fn excluded(&self) -> Excluded {
-        self.meta
-            .exclusions
+        self.excluded_with(&self.meta.exclusions)
+    }
+
+    fn excluded_with(&self, exclusions: &Exclusions) -> Excluded {
+        exclusions
             .rule()
             .with_file(self.ignore.rules())
             .with_profile(self.profile)

@@ -345,6 +345,17 @@ pub struct Exclusion {
     /// A scan that finds a generated directory at that path again binds the place to it.
     #[serde(default)]
     pub path: Vec<String>,
+    /// The items of the directories in `path` the last scan knew, outermost first. While no tree
+    /// holds the directory right above, the innermost one still known leads to the place: a
+    /// directory further up renamed here or on another device takes what was left below it along,
+    /// and the excluded directory went up from its new path (security review 2026-12-22, H2).
+    #[serde(default)]
+    pub above: Vec<ItemId>,
+    /// The file ID of the directory itself. What was left around it is on no tree, so nothing
+    /// else tells where it went when the person renames or moves that: the packages went up
+    /// from the new path (review 2026-12-22, B1).
+    #[serde(default)]
+    pub dir_id: Option<u128>,
     /// Since when no tree holds the directory above it ([`DANGLING_MS`]).
     #[serde(default)]
     pub dangling_since: Option<i64>,
@@ -378,7 +389,11 @@ impl Exclusions {
                 e.place.parent,
                 e.place.name.clone(),
                 case_keys(&e.place.name),
-                Some(e.path.clone()),
+                Some(LastPlace {
+                    path: e.path.clone(),
+                    above: e.above.clone(),
+                    dir_id: e.dir_id,
+                }),
             ));
         }
         rule
@@ -447,6 +462,8 @@ impl Exclusions {
                     kind: f.kind,
                     since_ms: now_ms,
                     path: Vec::new(),
+                    above: Vec::new(),
+                    dir_id: None,
                     dangling_since: None,
                     notice: false,
                 });
@@ -508,6 +525,8 @@ impl Exclusions {
     pub fn include(&mut self, key: &str) -> Option<Exclusion> {
         let at = self.excluded.iter().position(|e| e.place.is(key))?;
         let gone = self.excluded.remove(at);
+        // A crash in the middle of a rename leaves the place a second time ([`Self::follow`]).
+        self.excluded.retain(|e| e.place != gone.place);
         self.keep(gone.place.clone());
         Some(gone)
     }
@@ -519,7 +538,12 @@ impl Exclusions {
                 place.parent = to;
             }
         };
-        self.excluded.iter_mut().for_each(|e| fix(&mut e.place));
+        for e in &mut self.excluded {
+            fix(&mut e.place);
+            for id in e.above.iter_mut().filter(|id| *id == from) {
+                *id = to;
+            }
+        }
         self.open.iter_mut().for_each(|f| fix(&mut f.place));
         self.kept = std::mem::take(&mut self.kept)
             .into_iter()
@@ -542,10 +566,12 @@ impl Exclusions {
 
     /// After a scan: every exclusion whose parent `tree` holds takes its path from there. One
     /// whose parent no tree holds any more binds to the directory `dir_at` finds at its last
-    /// path (the project made again at the same place), but only while `generated` still finds
-    /// a generated directory of its kind there: a real directory made at that place later is
-    /// never left out by an old rule. One that stays unbound without a generated directory at
-    /// its last path goes after [`DANGLING_MS`].
+    /// path (the project made again at the same place), but only while the directory itself
+    /// is there or `generated` still finds one of its kind. While the directory is there, its
+    /// last path keeps it out of the scan and the apply anyway; a place left unbound had the
+    /// plan take what another device moved into it for this disk's business, which the apply
+    /// then refused for good (fault simulation with an excluded directory, seed 3680). One that
+    /// stays unbound without a generated directory at its last path goes after [`DANGLING_MS`].
     pub fn refresh_paths(
         &mut self,
         tree: &Tree,
@@ -556,9 +582,13 @@ impl Exclusions {
         now_ms: i64,
     ) {
         for e in &mut self.excluded {
+            if e.place.path_in(tree).is_none() {
+                e.path = last_path_in(tree, &e.path, &e.above);
+            }
             let unbound = e.place.parent != ROOT && !known(&e.place.parent);
             let signal = || !e.path.is_empty() && generated(&e.path, e.kind);
-            if unbound && signal() {
+            let still_there = !e.path.is_empty() && dir_exists(&e.path);
+            if unbound && (still_there || signal()) {
                 if let Some(id) = e.path.split_last().and_then(|(_, parent)| dir_at(parent)) {
                     e.place.parent = id;
                 }
@@ -569,7 +599,6 @@ impl Exclusions {
             // `package.json`) stays covered for good: dropping the rule after the time would
             // have the next full scan upload all of it as new content (security re-check
             // M-new-1).
-            let still_there = !e.path.is_empty() && dir_exists(&e.path);
             if bound || still_there || signal() {
                 e.dangling_since = None;
             } else if e.dangling_since.is_none() {
@@ -578,10 +607,94 @@ impl Exclusions {
             if let Some(path) = e.place.path_in(tree) {
                 e.path = path;
             }
+            e.above = (1..e.path.len())
+                .map_while(|len| dir_at(&e.path[..len]))
+                .collect();
         }
+        // Two of one place are left by a crash in the middle of a rename.
+        let mut seen: Vec<(Place, Vec<String>)> = Vec::new();
+        self.excluded.retain(|e| {
+            let twin = seen
+                .iter()
+                .any(|(place, path)| *place == e.place && same_path(path, &e.path));
+            if !twin {
+                seen.push((e.place.clone(), e.path.clone()));
+            }
+            !twin
+        });
         self.excluded.retain(|e| {
             e.dangling_since
                 .is_none_or(|since| now_ms.saturating_sub(since) < DANGLING_MS)
+        });
+    }
+
+    /// The scan found the left over directory of `place` at `path`.
+    pub(crate) fn moved_to(&mut self, place: &Place, path: &[String]) {
+        for e in self.excluded.iter_mut().filter(|e| e.place == *place) {
+            e.path = path.to_vec();
+            e.above.clear();
+        }
+    }
+
+    /// After [`Self::refresh_paths`]: notes the file ID of every excluded directory that is on the
+    /// disk. One that a `full` scan did not find, and that was missing before it already, is
+    /// gone, and so is its ID: a file system may give it to a new directory of the person's own,
+    /// which must never be left out unasked. The first scan that misses it may have read the
+    /// folder while the person moved it.
+    pub(crate) fn note_dir_ids(
+        &mut self,
+        full: bool,
+        now_ms: i64,
+        dir_id: impl Fn(&[String]) -> Option<u128>,
+    ) {
+        for e in self.excluded.iter_mut().filter(|e| !e.path.is_empty()) {
+            if let Some(id) = dir_id(&e.path) {
+                e.dir_id = Some(id);
+            } else if full && e.dangling_since.is_some_and(|since| since < now_ms) {
+                e.dir_id = None;
+            }
+        }
+    }
+
+    /// Every exclusion whose last path lies below `from` counts at the same place below `to` as
+    /// well, for a directory about to be renamed; [`Self::drop_below`] ends one of the two. A new
+    /// spelling of the same name needs no second one: the paths are compared without their case.
+    pub(crate) fn follow(&mut self, from: &[String], to: &[String]) {
+        if same_path(from, to) {
+            for e in &mut self.excluded {
+                if lies_below(&e.path, from) {
+                    e.path[..to.len()].clone_from_slice(to);
+                }
+            }
+            return;
+        }
+        let mut also = Vec::new();
+        for e in &self.excluded {
+            if !lies_below(&e.path, from) {
+                continue;
+            }
+            let mut there = e.clone();
+            there.path = to.iter().chain(&e.path[from.len()..]).cloned().collect();
+            if !self
+                .excluded
+                .iter()
+                .any(|o| o.place == there.place && same_path(&o.path, &there.path))
+            {
+                also.push(there);
+            }
+        }
+        self.excluded.extend(also);
+    }
+
+    /// Drops the exclusions whose last path lies below `path` and that have a twin elsewhere
+    /// ([`Self::follow`]).
+    pub(crate) fn drop_below(&mut self, path: &[String]) {
+        let all = self.excluded.clone();
+        self.excluded.retain(|e| {
+            !lies_below(&e.path, path)
+                || !all
+                    .iter()
+                    .any(|o| o.place == e.place && !lies_below(&o.path, path))
         });
     }
 
@@ -591,13 +704,76 @@ impl Exclusions {
     }
 }
 
+/// Whether two paths are the same place, their names compared as [`ExcludedPaths`] does.
+fn same_path(a: &[String], b: &[String]) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .zip(b)
+            .all(|(a, b)| a == b || case_keys(a).collides(&case_keys(b)))
+}
+
+/// Where `path` leads in `tree` now: from the innermost of the directories `above` it that `tree`
+/// still holds, or as it is when it holds none.
+fn last_path_in(tree: &Tree, path: &[String], above: &[ItemId]) -> Vec<String> {
+    for (at, id) in above.iter().enumerate().rev() {
+        let Some(rest) = path.get(at + 1..) else {
+            continue;
+        };
+        if tree.get(id).is_some_and(|n| n.is_dir()) {
+            if let Some(mut now) = tree.path(id) {
+                now.extend_from_slice(rest);
+                return now;
+            }
+        }
+    }
+    path.to_vec()
+}
+
+/// The last known place of an exclusion ([`Exclusion::path`], [`Exclusion::above`]).
+#[derive(Debug, Clone, Hash)]
+struct LastPlace {
+    path: Vec<String>,
+    above: Vec<ItemId>,
+    dir_id: Option<u128>,
+}
+
+/// An excluded directory whose directory above is on no tree ([`Excluded::left_over_in`]).
+#[derive(Debug, Clone)]
+pub struct LeftOver {
+    /// The exclusion's place.
+    pub place: Place,
+    /// Where it was last.
+    pub path: Vec<String>,
+    /// Its file ID ([`Exclusion::dir_id`]).
+    pub dir_id: Option<u128>,
+}
+
+impl LeftOver {
+    /// Whether the directory `name` with the file ID `file_id` is this one. The name counts as
+    /// well: some file systems give the ID of a deleted directory to a new one.
+    pub fn is(&self, name: &str, file_id: Option<u128>) -> bool {
+        self.dir_id.is_some()
+            && self.dir_id == file_id
+            && case_keys(&self.place.name).collides(&case_keys(name))
+    }
+}
+
+/// Whether `path` lies below the directory `dir`, its names compared as [`ExcludedPaths`] does.
+fn lies_below(path: &[String], dir: &[String]) -> bool {
+    path.len() > dir.len()
+        && dir
+            .iter()
+            .zip(path)
+            .all(|(a, b)| case_keys(a).collides(&case_keys(b)))
+}
+
 /// The places a folder leaves out right now, ready for the per node checks of the trees and
 /// the planner (`crate::ignored`).
 #[derive(Debug, Clone, Default)]
 pub struct Excluded {
     /// Parent, name, its case keys and, for an exclusion, its last known path
     /// ([`Exclusion::path`]).
-    places: Vec<(ItemId, String, CaseKeys, Option<Vec<String>>)>,
+    places: Vec<(ItemId, String, CaseKeys, Option<LastPlace>)>,
     /// The rules of the folder's ignore file ([`crate::ignore_file`]), matched by path.
     file: Option<Arc<IgnoreRules>>,
     /// The folder's profile ([`crate::profiled`]): what is off its list is ignored as well.
@@ -711,12 +887,34 @@ impl Excluded {
                 Some(path) => out.push(path),
                 None => {
                     if let Some(last) = last {
-                        out.push(last.clone());
+                        out.push(last_path_in(tree, &last.path, &last.above));
                     }
                 }
             }
         }
         out
+    }
+
+    /// The exclusions whose directory above `tree` does not hold: a scan that finds one of them,
+    /// or a directory further up, at a new path has to follow ([`Exclusion::above`],
+    /// [`Exclusion::dir_id`]).
+    pub fn left_over_in(&self, tree: &Tree) -> Vec<LeftOver> {
+        self.places
+            .iter()
+            .filter(|(parent, ..)| *parent != ROOT && !tree.contains(parent))
+            .filter_map(|(parent, name, _, last)| {
+                let last = last.as_ref()?;
+                Some(LeftOver {
+                    place: Place {
+                        parent: *parent,
+                        name: name.clone(),
+                    },
+                    path: last_path_in(tree, &last.path, &last.above),
+                    dir_id: last.dir_id,
+                })
+            })
+            .filter(|left| !left.path.is_empty())
+            .collect()
     }
 }
 
@@ -976,6 +1174,8 @@ mod tests {
                         kind: GeneratedKind::NodeModules,
                         since_ms: 0,
                         path: p(&["web", name]),
+                        above: Vec::new(),
+                        dir_id: Some(u128::MAX - 7),
                         dangling_since: None,
                         notice: false,
                     })
@@ -1415,6 +1615,74 @@ mod tests {
         assert!(ex.rule().matches(&id(40), "node_modules"));
     }
 
+    /// The project came back under a new item without its `package.json`, and the directory is
+    /// still on the disk: the plan must leave it out as the scan does.
+    #[test]
+    fn a_left_over_directory_binds_to_its_project_made_again_without_a_signal() {
+        let mut ex = Exclusions::default();
+        ex.note(
+            place(id(1), "node_modules"),
+            GeneratedKind::NodeModules,
+            false,
+        );
+        ex.answer(&[place(id(1), "node_modules").key()], true, 1)
+            .unwrap();
+        let tree = project();
+        let no = |_: &[String], _: GeneratedKind| false;
+        let there = |_: &[String]| true;
+        ex.refresh_paths(&tree, |i| tree.contains(i), |_| None, no, there, 1);
+        let mut again = Tree::new();
+        again.insert(id(40), Node::dir(ROOT, "web"));
+        ex.refresh_paths(
+            &again,
+            |i| again.contains(i),
+            |path| again.lookup(path),
+            no,
+            there,
+            2,
+        );
+        assert!(ex.rule().matches(&id(40), "node_modules"));
+    }
+
+    #[test]
+    fn an_exclusion_covers_both_places_while_its_directory_is_renamed() {
+        let mut ex = Exclusions::default();
+        ex.note(
+            place(id(1), "node_modules"),
+            GeneratedKind::NodeModules,
+            false,
+        );
+        ex.answer(&[place(id(1), "node_modules").key()], true, 1)
+            .unwrap();
+        ex.excluded[0].path = p(&["web", "node_modules"]);
+        let covers = |ex: &Exclusions, dir: &str| {
+            ex.rule()
+                .paths_in(&Tree::new())
+                .covers(&p(&[dir, "node_modules", "x"]))
+        };
+        // A new spelling alone makes no second one.
+        ex.follow(&p(&["web"]), &p(&["WEB"]));
+        assert_eq!(ex.excluded.len(), 1);
+        assert_eq!(ex.excluded[0].path, p(&["WEB", "node_modules"]));
+        // Twice, as after a crash between the two steps.
+        for _ in 0..2 {
+            ex.follow(&p(&["WEB"]), &p(&["web 2"]));
+            assert_eq!(ex.excluded.len(), 2);
+            assert!(covers(&ex, "web") && covers(&ex, "web 2"));
+        }
+        let mut renamed = ex.clone();
+        renamed.drop_below(&p(&["web"]));
+        assert_eq!(renamed.excluded.len(), 1);
+        assert!(!covers(&renamed, "web") && covers(&renamed, "web 2"));
+        // The rename failed: only the old place is left.
+        ex.drop_below(&p(&["web 2"]));
+        assert_eq!(ex.excluded.len(), 1);
+        assert!(covers(&ex, "web") && !covers(&ex, "web 2"));
+        // Without a twin the person's rule stays.
+        ex.drop_below(&p(&["web"]));
+        assert_eq!(ex.excluded.len(), 1);
+    }
+
     #[test]
     fn a_full_list_leaves_the_finding_open_and_never_takes_it_as_kept() {
         let mut ex = Exclusions::default();
@@ -1424,6 +1692,8 @@ mod tests {
                 kind: GeneratedKind::CacheTag,
                 since_ms: 0,
                 path: Vec::new(),
+                above: Vec::new(),
+                dir_id: Some(u128::MAX - 7),
                 dangling_since: None,
                 notice: false,
             });
@@ -1493,6 +1763,8 @@ mod tests {
                     kind: GeneratedKind::NodeModules,
                     since_ms: 5,
                     path: p(&["web", "node_modules"]),
+                    above: Vec::new(),
+                    dir_id: Some(u128::MAX - 7),
                     dangling_since: None,
                     notice: false,
                 }],

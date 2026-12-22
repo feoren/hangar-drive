@@ -89,6 +89,9 @@ struct World {
     /// What the excluded directory on the excluder may hold: what was there when it was
     /// excluded, and what its own person wrote there.
     own_generated: BTreeSet<Vec<u8>>,
+    /// Contents a device held twice with one of them in a generated directory: kept twice by
+    /// design ([`World::check_no_duplicates_on`]), wherever the person moves either one later.
+    kept_twice: RefCell<BTreeSet<Vec<u8>>>,
 }
 
 /// Whether a path lies on or below a `node_modules`: the mid-round changes of the excluder's
@@ -285,6 +288,7 @@ impl World {
             catch: false,
             excluder: None,
             own_generated: BTreeSet::new(),
+            kept_twice: RefCell::default(),
         };
         world.setup();
         world
@@ -1058,8 +1062,26 @@ impl World {
             // The directory is named as this device places it: its person may have moved the
             // project since the excluder last heard of it (seed 458).
             let excluded = self.excluded_paths();
+            let (inside, outside): (Vec<_>, Vec<_>) = snap
+                .iter()
+                .filter_map(|(k, v)| v.as_ref().map(|v| (k, v)))
+                .partition(|(k, _)| excluded.covers(k) || generated(k));
+            let outside: BTreeSet<&Vec<u8>> = outside.into_iter().map(|(_, v)| v).collect();
+            // Once kept twice, the content stays so when the person moves the generated
+            // directory to another name (seed 4424).
+            self.kept_twice.borrow_mut().extend(
+                inside
+                    .into_iter()
+                    .map(|(_, v)| v)
+                    .filter(|v| outside.contains(v))
+                    .cloned(),
+            );
             snap.retain(|k, _| !excluded.covers(k) && !generated(k));
         }
+        let kept_twice = self.kept_twice.borrow();
+        // Twice, never a third time.
+        let mut spare = kept_twice.clone();
+        snap.retain(|_, v| !v.as_ref().is_some_and(|c| spare.remove(c)));
         let mut seen = std::collections::BTreeMap::new();
         for (path, c) in snap.iter().filter_map(|(k, v)| v.as_ref().map(|v| (k, v))) {
             if let Some(first) = seen.insert(c, path) {
@@ -1223,14 +1245,26 @@ fn seeded_simulation_with_an_excluded_directory_and_faults() {
 
 /// The default settings never publish an intermediate commit in these small worlds. The seeds
 /// found a change below a renamed directory that was missed (462), conflict copies made twice
-/// (3771, 3892), and files lost with a renamed project (2377) and after a crash (3522).
+/// (3771, 3892), files lost with a renamed project (2377) and after a crash (3522), a file that
+/// never got the name a left-over directory held (2135) or the person held for a moment (3106),
+/// and a file moved into a directory that left for an excluded one, kept twice (1538).
 #[test]
 fn seeded_simulation_with_an_intermediate_commit_after_every_object() {
-    for seed in [462, 2377, 3522, 3771, 3892] {
+    for seed in [462, 1538, 2135, 2377, 3106, 3522, 3771, 3892] {
         run(seed, true);
         run_with_faults(seed, true);
         run_with_excluded(seed, false, true);
         run_with_excluded(seed, true, true);
+    }
+}
+
+/// Seeds beyond the range every run covers. They found files brought back next to themselves
+/// after a commit with a lost reply (2156, 3693), an excluded place that lost its project
+/// (3680), and a copy kept twice by design that the person moved on (4424).
+#[test]
+fn seeded_simulation_with_an_excluded_directory_and_faults_on_found_seeds() {
+    for seed in [2156, 3680, 3693, 4424] {
+        run_with_excluded(seed, true, false);
     }
 }
 

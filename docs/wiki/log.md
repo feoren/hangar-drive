@@ -413,3 +413,6 @@ pages/decisions/0001-foundation.md, finding C: an intermediate commit takes over
 
 ## [2026-12-22] update | A renamed project keeps its packages, and an edit right after a crash
 pages/decisions/0001-foundation.md: the amendment on generated directories names two more ways to lose files (seeds 2377 and 3522 of the fault simulation) and their fixes: the scan knows a generated directory by its item instead of its path, and a file it cannot read after a crash counts as the synced tree has it.
+
+## [2026-12-22] update | What a deleted project leaves behind, and commits with a lost reply
+pages/decisions/0001-foundation.md: new amendment on the directory around excluded packages that holds a name after another device deleted its project, the exclusion that follows its directory, a file moved into a directory that leaves, and commits whose reply was lost (seeds 1538, 2135, 2156, 3106, 3680, 3693, 4317, 4424 of the fault simulation), with the known limits.

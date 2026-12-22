@@ -269,7 +269,7 @@ struct MemFsState {
     /// The part files of downloads in parts ([`FileSystem::partial_write`]) with their file
     /// IDs, by name.
     partials: BTreeMap<String, (Vec<u8>, u128)>,
-    /// The file ID the next new file gets ([`MemFs::reuse_file_id`]).
+    /// The file ID the next new file or directory gets ([`MemFs::reuse_file_id`]).
     reuse: Option<u128>,
 }
 
@@ -436,8 +436,8 @@ impl MemFs {
         }
     }
 
-    /// Gives the next new file the file ID `id` again, as a Linux file system without birth
-    /// times gives a freed inode to the next new file (ADR 0001, section 7), for tests.
+    /// Gives the next new file or directory the file ID `id` again, as a Linux file system
+    /// without birth times gives a freed inode to the next new entry (ADR 0001, section 7), for tests.
     pub fn reuse_file_id(&self, id: u128) {
         self.lock().reuse = Some(id);
     }
@@ -753,9 +753,15 @@ impl MemFs {
         if s.entries.contains_key(&key) {
             return Err(FsError::Exists);
         }
-        s.next_id += 1;
+        let file_id = match s.reuse.take() {
+            Some(id) => id,
+            None => {
+                s.next_id += 1;
+                s.next_id
+            }
+        };
         s.tick += 1;
-        let (file_id, tick) = (s.next_id, s.tick);
+        let tick = s.tick;
         s.entries.insert(
             key,
             MemEntry {
