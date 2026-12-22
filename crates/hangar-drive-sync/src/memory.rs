@@ -970,6 +970,9 @@ impl FileSystem for MemFs {
         if !path.is_empty() && !s.entries.get(&key).is_some_and(|e| e.dir) {
             return Err(FsError::NotFound);
         }
+        if s.locked.contains(&key) {
+            return Err(FsError::Locked);
+        }
         Ok(s.entries
             .iter()
             .filter(|(k, _)| k.len() == key.len() + 1 && k.starts_with(&key))

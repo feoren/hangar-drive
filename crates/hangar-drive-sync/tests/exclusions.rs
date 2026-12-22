@@ -1532,6 +1532,37 @@ fn a_new_directory_with_the_id_of_a_deleted_left_over_one_syncs() {
     assert!(w.on_server(&["other", "node_modules", "mine.txt"]));
 }
 
+/// The packages of a left-over directory are moved to where no scan can look for a while: a scan
+/// that could not list everything is no proof that they are gone, so they stay out.
+#[test]
+fn packages_moved_into_an_unreadable_directory_stay_out() {
+    let mut w = World::new(52);
+    write_project(w.fs(0), "web");
+    assert!(w.fs(0).user_mkdir(&p(&["other"])));
+    assert!(w.fs(0).user_write(&p(&["other", "k.txt"]), b"k"));
+    w.settle();
+    w.answer_all(true);
+    w.settle();
+    assert!(w.fs(1).user_delete(&p(&["web"])));
+    w.settle();
+    assert!(w
+        .fs(0)
+        .user_rename(&p(&["web", "node_modules"]), &p(&["other", "node_modules"])));
+    w.fs(0).set_locked(&p(&["other"]), true);
+    for _ in 0..4 {
+        w.clock.advance(60_000);
+        w.sync(0, true);
+    }
+    w.fs(0).set_locked(&p(&["other"]), false);
+    w.settle();
+    let there = paths_on(&w, 1);
+    assert!(
+        !there.iter().any(|path| path.contains("node_modules")),
+        "{there:?}"
+    );
+    assert!(there.iter().any(|path| path == "other/k.txt"), "{there:?}");
+}
+
 /// The person moves what was left over while a full scan reads the folder, which may then find it
 /// at neither place: the next scan still knows it.
 #[test]

@@ -1111,7 +1111,7 @@ pub struct FolderSync {
     /// ([`crate::planner::Plan::profile_held`]): they keep the folder from no "in sync". Not
     /// stored; every plan finds them again.
     profile_held: BTreeSet<ItemId>,
-    /// Whether the running scan's walk listed every directory.
+    /// Whether the running scan's walk was to list every directory and could.
     walked_all: bool,
     /// What the running scan's walk found moved ([`WalkState::moved_along`]), until its end.
     moved_along: Vec<(Place, Vec<String>)>,
@@ -5783,7 +5783,7 @@ impl FolderSync {
             relist,
             ..
         } = w;
-        self.walked_all = relist.is_none();
+        self.walked_all = relist.is_none() && unreadable.is_empty();
         self.moved_along = moved_along;
         let (max_items, max_depth) = (cx.settings.max_tree_items, cx.settings.max_tree_depth);
         if found.len() > max_items || found.last().is_some_and(|(p, _)| p.len() > max_depth) {
