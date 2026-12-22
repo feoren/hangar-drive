@@ -86,6 +86,20 @@
         "ru": "Если переименовать или переместить проект, его node_modules и другие созданные программами папки, которые ты синхронизируешь, теперь остаются на всех устройствах. Раньше они могли удалиться везде.",
         "tr": "Bir projeyi yeniden adlandırdığında veya taşıdığında, eşitlediğin node_modules ve diğer oluşturulmuş klasörler artık tüm cihazlarda kalır. Önceden her yerde silinebiliyorlardı.",
         "zh": "重命名或移动项目时，你同步的 node_modules 和其他自动生成的文件夹现在会保留在所有设备上。以前它们可能会在所有设备上被删除。"
+      },
+      {
+        "de": "Stürzt die App ab, während eine neue Version einer Datei von einem anderen Gerät ankommt, und änderst du die Datei gleich danach, bleiben jetzt beide Versionen erhalten.",
+        "en": "If the app crashes while a new version of a file is coming in from another device and you change the file right after, both versions are now kept.",
+        "el": "Αν η εφαρμογή κλείσει απότομα ενώ έρχεται νέα έκδοση ενός αρχείου από άλλη συσκευή και αλλάξεις το αρχείο αμέσως μετά, διατηρούνται πλέον και οι δύο εκδόσεις.",
+        "es": "Si la app se cierra de forma inesperada mientras llega una versión nueva de un archivo desde otro dispositivo y cambias el archivo justo después, ahora se conservan las dos versiones.",
+        "fr": "Si l’application plante pendant qu’une nouvelle version d’un fichier arrive d’un autre appareil et que tu modifies le fichier juste après, les deux versions sont maintenant conservées.",
+        "it": "Se l’app si arresta in modo anomalo mentre arriva una nuova versione di un file da un altro dispositivo e modifichi il file subito dopo, ora vengono conservate entrambe le versioni.",
+        "ja": "別のデバイスから新しいバージョンを受信している途中でクラッシュし、その直後にファイルを変更しても、両方のバージョンが残るようになりました。",
+        "pl": "Jeśli aplikacja ulegnie awarii, gdy z innego urządzenia nadchodzi nowa wersja pliku, a Ty zmienisz plik tuż po tym, zachowane zostają teraz obie wersje.",
+        "pt": "Se o app travar enquanto uma nova versão de um arquivo chega de outro dispositivo e você alterar o arquivo logo depois, agora as duas versões são mantidas.",
+        "ru": "Если изменить файл сразу после сбоя, во время которого приходила новая версия с другого устройства, теперь сохраняются обе версии.",
+        "tr": "Başka bir cihazdan yeni bir sürüm gelirken yaşanan bir çökmenin hemen ardından dosyayı değiştirdiğinde artık her iki sürüm de korunur.",
+        "zh": "如果在接收其他设备的新版本时发生崩溃，而你随后立即更改了该文件，现在两个版本都会保留。"
       }
     ]
   },

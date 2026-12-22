@@ -51,7 +51,7 @@ use crate::codec::{self, CodecError, Encoded, FolderCrypto};
 use crate::download::{FetchLane, Fetched, DOWNLOAD_WORKERS, FETCH_WINDOW_BYTES};
 use crate::error::SyncError;
 use crate::exclusions::{CountStep, Excluded, ExcludedPaths, Exclusions, Place};
-use crate::identify::{identify, Identified, IdentifyRequest};
+use crate::identify::{identify, landed_version, Identified, IdentifyRequest};
 use crate::ignored::{
     carry_ignored, ignored_items, leaving_for_ignored, remove_ignored, same_without_ignored,
     synced_by_older_versions, with_ignored_of, without_ignored, without_items,
@@ -6004,8 +6004,9 @@ impl FolderSync {
             }
             // Left for the next scan: the known version stays meanwhile, and an unchanged file
             // that waits for a new hash stays marked for it.
-            if let Some(v) = prev {
-                versions.insert(*item, *v);
+            if let Some(v) = prev.and_then(|v| landed_version(item, v, &self.synced, &self.remote))
+            {
+                versions.insert(*item, v);
                 recheck.insert(jobs[index].path.clone());
                 if rehash_contents.contains(&v.content) {
                     rehash.insert(v.content);
@@ -6101,9 +6102,9 @@ impl FolderSync {
         self.local
             .iter()
             .filter(|(id, node)| {
-                !node.is_dir()
-                    && self.remote.get(id).is_some_and(|r| r.kind == node.kind)
-                    && self.synced.get(id).is_none_or(|s| s.kind != node.kind)
+                node.kind
+                    .file()
+                    .is_some_and(|v| landed_version(id, *v, &self.synced, &self.remote) != Some(*v))
             })
             .map(|(id, _)| *id)
             .collect()
@@ -6320,7 +6321,9 @@ impl FolderSync {
                     && hashed.stat.file_id.is_some()
                     && stat.file_id != hashed.stat.file_id =>
             {
-                if let Some(v) = prev {
+                if let Some(v) =
+                    prev.and_then(|v| landed_version(&item, v, &self.synced, &self.remote))
+                {
                     h.versions.insert(item, v);
                 }
                 h.recheck.insert(h.jobs[index].path.clone());
@@ -6403,8 +6406,15 @@ impl FolderSync {
             Err(_) => {
                 // Locked or changed while reading: keep the known version for now. The failure
                 // counts once the scan ends, so a scan dropped and run again counts it once.
-                if let Some(v) = prev {
-                    h.versions.insert(item, v);
+                if let Some(prev) = prev {
+                    let known = landed_version(&item, prev, &self.synced, &self.remote);
+                    if let Some(v) = known {
+                        h.versions.insert(item, v);
+                    }
+                    // What the disk really holds is still to be found out.
+                    if known != Some(prev) {
+                        h.recheck.insert(h.jobs[index].path.clone());
+                    }
                 }
                 h.failed.push(item);
             }

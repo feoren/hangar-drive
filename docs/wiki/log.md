@@ -410,3 +410,6 @@ pages/decisions/0001-foundation.md: the amendment on generated directories names
 
 ## [2026-12-20] update | Conflict copies in intermediate commits, and changes below a renamed directory
 pages/decisions/0001-foundation.md, finding C: an intermediate commit takes over the new IDs of the conflict copies it holds, so the next plan no longer makes them a second time; after an apply that moved a directory the next scan lists it again (seeds 1101 and 462). `HANGAR_DRIVE_SIM_STAGES=1` runs the fault simulation with an intermediate commit after every object.
+
+## [2026-12-22] update | A renamed project keeps its packages, and an edit right after a crash
+pages/decisions/0001-foundation.md: the amendment on generated directories names two more ways to lose files (seeds 2377 and 3522 of the fault simulation) and their fixes: the scan knows a generated directory by its item instead of its path, and a file it cannot read after a crash counts as the synced tree has it.

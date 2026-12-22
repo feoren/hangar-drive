@@ -5254,9 +5254,9 @@ Tests: `a_package_moved_out_of_an_excluded_directory_is_never_deleted_while_it_c
 `a_file_that_never_landed_is_not_deleted_with_its_directory` and
 `a_version_that_never_landed_is_not_taken_back_by_the_old_one`.
 
-### Amended 2026-12-22: a directory that moved
+### Amended 2026-12-22: a directory that moved, and a file that could not be read
 
-One more way to lose files, found by the fault simulation:
+Two more ways to lose files, both found by the fault simulation:
 
 - **A project renamed or moved on this device** (seed 2377). A `node_modules` the folder syncs
   was looked up in the synced tree by its new path only, counted as new and was left out of the
@@ -5271,12 +5271,18 @@ One more way to lose files, found by the fault simulation:
   Limits: without file IDs a renamed project is still a delete at the old place and a question
   at the new one; on a Unix file system without birth times a new `node_modules` can inherit the
   ID of a deleted directory and then syncs without a question, which loses nothing.
+- **An edit in the scan after a crash** (seed 3522). A file that changed while the scan hashed it,
+  or was locked, kept the version of its row. After a crash that row can name a version that
+  never landed (see seed 383 above): it then counted as synced, and the edit went out over the
+  other device's version without a conflict copy. Such a file now counts as the synced tree has
+  it until a scan has read it (`identify::landed_version`, also used by `FolderSync::unlanded`).
 
 Tests: `renaming_a_project_whose_packages_sync_deletes_nothing`,
 `moving_synced_packages_to_another_project_deletes_nothing`,
 `packages_made_again_in_a_renamed_project_keep_their_answer`,
-`a_signal_from_another_device_is_not_proposed_after_a_rename` and
-`a_signal_from_another_device_is_not_proposed_after_a_move_during_the_scan`.
+`a_signal_from_another_device_is_not_proposed_after_a_rename`,
+`a_signal_from_another_device_is_not_proposed_after_a_move_during_the_scan` and
+`a_version_that_never_landed_is_not_edited_away`.
 
 ## Amendment 2026-11-30: suspicious local changes
 

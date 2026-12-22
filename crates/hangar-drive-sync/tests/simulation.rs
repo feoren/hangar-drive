@@ -1223,10 +1223,10 @@ fn seeded_simulation_with_an_excluded_directory_and_faults() {
 
 /// The default settings never publish an intermediate commit in these small worlds. The seeds
 /// found a change below a renamed directory that was missed (462), conflict copies made twice
-/// (3771, 3892), and files lost with a renamed project (2377).
+/// (3771, 3892), and files lost with a renamed project (2377) and after a crash (3522).
 #[test]
 fn seeded_simulation_with_an_intermediate_commit_after_every_object() {
-    for seed in [462, 2377, 3771, 3892] {
+    for seed in [462, 2377, 3522, 3771, 3892] {
         run(seed, true);
         run_with_faults(seed, true);
         run_with_excluded(seed, false, true);
@@ -2613,6 +2613,50 @@ fn a_version_that_never_landed_is_not_taken_back_by_the_old_one() {
             Some(&b"from 1"[..]),
             "list {at_list}"
         );
+    }
+}
+
+/// The same with the file itself edited while the scan after the crash hashes it: the scan kept
+/// the version of the row, which never landed, so the person's edit counted as one of the other
+/// device's version and went out over it without a conflict copy (fault simulation with an
+/// excluded directory, seed 3522).
+#[test]
+fn a_version_that_never_landed_is_not_edited_away() {
+    // Every place in the scan: before it reads the file, while it does and after it.
+    for at_call in 1..12 {
+        let mut w = crash_before_a_file_lands("y.txt");
+        let edit = b"edited on 0 meanwhile".to_vec();
+        w.written.insert(edit.clone());
+        w.required.insert(edit.clone());
+        let mut calls = 0;
+        let replaced = Arc::new(Mutex::new(None));
+        let old = Arc::clone(&replaced);
+        w.devices[0]
+            .fs
+            .set_call_hook(Some(Box::new(move |fs: &MemFs, call: FsCall| {
+                if matches!(call, FsCall::Read | FsCall::Stat) {
+                    calls += 1;
+                    if calls == at_call {
+                        *old.lock().unwrap() = fs.read_all(&p(&["d", "y.txt"]));
+                        assert!(fs.user_write(&p(&["d", "y.txt"]), &edit));
+                    }
+                }
+            })));
+        w.sync(0);
+        w.devices[0].fs.set_call_hook(None);
+        match replaced.lock().unwrap().as_deref() {
+            // The version had landed: an ordinary edit of it.
+            Some(b"from 1") => {
+                w.required.remove(&b"from 1"[..]);
+            }
+            Some(_) => {}
+            // The round made fewer calls.
+            None => break,
+        }
+        w.quiesce();
+        // Both versions are there: the other device's and the edit.
+        w.check();
+        w.check_no_duplicates();
     }
 }
 

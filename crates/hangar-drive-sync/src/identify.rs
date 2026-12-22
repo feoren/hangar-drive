@@ -166,6 +166,29 @@ impl ScanIds {
     }
 }
 
+/// What the disk surely held of `item`, whose row in the index says `version`, for a scan that
+/// cannot read the file now. A row the server has as well and the synced tree does not may have
+/// been stored right before a write that never landed (a crash in between): then it is the
+/// version of the synced tree, or `None` where that has none. Kept as it was, the row counted as
+/// synced, and whatever the disk really held went out over the other device's version without a
+/// conflict copy (fault simulation with an excluded directory, seed 3522). A mistake costs
+/// at most a spare conflict copy: a write over what the disk really has is refused until a scan
+/// has read it.
+pub fn landed_version(
+    item: &ItemId,
+    version: FileVersion,
+    synced: &Tree,
+    remote: &Tree,
+) -> Option<FileVersion> {
+    let of = |tree: &Tree| tree.get(item).and_then(|n| n.kind.file()).copied();
+    let base = of(synced);
+    if of(remote) == Some(version) {
+        base
+    } else {
+        Some(version)
+    }
+}
+
 /// Identifies the entries of `request` ([`IdentifyRequest`]).
 pub fn identify(request: IdentifyRequest<'_>) -> Identified {
     let IdentifyRequest {
@@ -401,7 +424,7 @@ pub fn identify(request: IdentifyRequest<'_>) -> Identified {
         }
         if let Some(reason) = TransferGate::holds(hold, stat.size) {
             if may_wait && !partial_hashes.contains_key(path) {
-                if let Some(v) = prev {
+                if let Some(v) = prev.and_then(|v| landed_version(item, v, synced, remote)) {
                     versions.insert(*item, v);
                     recheck.insert(path.clone());
                 } else {
