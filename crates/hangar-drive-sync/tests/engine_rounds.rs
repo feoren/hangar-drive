@@ -783,6 +783,34 @@ mod rounds {
         }
     }
 
+    // The same for the commit of the whole folder, which most publishes are: a file deleted after
+    // it came back, and one changed after it became a conflict copy (fault simulation with an
+    // excluded directory, seeds 2156 and 3693: a file moved during the scan came down again next
+    // to itself).
+    #[test]
+    fn a_commit_with_a_lost_reply_is_still_this_devices_own() {
+        for (repeated, restart) in [(false, false), (false, true), (true, false)] {
+            let clock = SharedClock::at(1_795_651_200_000);
+            let (server, mut d0, mut d1) = setup(&clock);
+            write_files(&d0.fs);
+            server.borrow_mut().lose_next_commit_reply = !repeated;
+            server.borrow_mut().repeat_next_commit = repeated;
+            // A repeated commit is settled in its own round.
+            round(&mut d0, &clock, &whole());
+            assert_eq!(server.borrow().folder_sequence(&FOLDER), 1);
+            assert_eq!(d0.folder.in_sync(), repeated);
+            if restart {
+                d0.folder = FolderSync::load(&d0.account, FOLDER, &d0.store)
+                    .unwrap()
+                    .unwrap();
+            }
+            delete_and_change(&d0.fs);
+            finish(&mut d0, &mut d1, &clock);
+            assert_deleted_and_changed(&d0, &d1);
+            assert!(d0.folder.meta().in_flight.is_empty());
+        }
+    }
+
     /// Rounds of `d0` while the server refuses every commit with `code`; a round may fail.
     fn refused_rounds(
         d0: &mut Dev,
@@ -821,6 +849,35 @@ mod rounds {
             assert_eq!(files(&d0.fs).len(), FILES);
             assert_eq!(files(&d0.fs), files(&d1.fs));
         }
+    }
+
+    // A server that keeps failing unclearly while the person goes on working: the tries before
+    // the last few give up what they would bring in sync, so the stored state stays small, and
+    // a commit that landed with its reply lost is still this device's own (security review
+    // 2026-12-22, M2).
+    #[test]
+    fn changed_tries_do_not_pile_up_what_they_bring_in_sync() {
+        let clock = SharedClock::at(1_795_651_200_000);
+        let (server, mut d0, mut d1) = setup(&clock);
+        write_files(&d0.fs);
+        server.borrow_mut().refuse_commits = Some(ErrorCode::Internal);
+        for i in 0..30 {
+            assert!(d0
+                .fs
+                .user_write(&path("edit.txt"), format!("v{i}").as_bytes()));
+            let _ = try_round(&mut d0, &clock, &whole());
+            clock.advance(600_000);
+            assert!(d0.folder.meta().in_flight.len() <= 8);
+        }
+        assert_eq!(d0.folder.meta().in_flight.len(), 8);
+        assert!(d0.fs.user_delete(&path("edit.txt")));
+        server.borrow_mut().refuse_commits = None;
+        server.borrow_mut().lose_next_commit_reply = true;
+        round(&mut d0, &clock, &whole());
+        delete_and_change(&d0.fs);
+        finish(&mut d0, &mut d1, &clock);
+        assert_deleted_and_changed(&d0, &d1);
+        assert!(d0.folder.meta().in_flight.is_empty());
     }
 
     // Tries that failed unclearly, then one that landed with its reply lost: the pull still

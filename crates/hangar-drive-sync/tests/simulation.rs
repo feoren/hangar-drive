@@ -2200,23 +2200,19 @@ fn a_rename_with_a_new_file_under_the_old_name_is_a_move_and_an_add() {
     }
 }
 
-/// A device's first commits lose their replies, so its synced tree is still empty when its
-/// merge makes a conflict copy. The apply of that merge dies at its `n`-th write to the disk
-/// (after the rename of the local version to the copy's name, before its metadata, say), and the
-/// person then edits and deletes the copy. The index the device restarts from is valid, nothing
-/// comes back twice and the server's version lands under its name (found by the fault run, seed
-/// 575). Returns whether the crash happened.
+/// A device that never synced meets another device's version of its file, so its synced tree is
+/// still empty when its merge makes a conflict copy. The apply of that merge dies at its `n`-th
+/// write to the disk (after the rename of the local version to the copy's name, before its
+/// metadata, say), and the person then edits and deletes the copy. The index the device restarts
+/// from is valid, nothing comes back twice and the server's version lands under its name (found
+/// by the fault run, seed 575). Returns whether the crash happened.
 fn crash_in_an_unsynced_merge(n: u64) -> bool {
     quiet_crashes();
     let mut w = World::new(1021, 2);
     w.write(0, &["other.txt"], "other");
+    w.write(0, &["a.txt"], "a first");
     w.sync(0);
-    w.server.borrow_mut().lose_next_commit_reply = true;
-    w.write(1, &["a.txt"], "a first");
-    w.sync(1);
     w.write(1, &["a.txt"], "a second");
-    w.server.borrow_mut().lose_next_commit_reply = true;
-    w.sync(1);
     let mut writes = 0u64;
     w.devices[1]
         .fs

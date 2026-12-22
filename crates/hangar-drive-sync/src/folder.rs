@@ -496,14 +496,24 @@ pub struct RekeyRec {
     pub disk: Option<NodeRec>,
 }
 
+/// How many tries of a publish keep what they bring in sync ([`InFlightRec::staged`]).
+const MAX_STAGED_RECORDS: usize = 8;
+/// How many items the tries before the last one keep together with it.
+const MAX_STAGED_ITEMS: usize = 20_000;
+/// The most items the last try keeps, about 32 MB of metadata: only a join of a huge folder the
+/// server already has brings more in sync at once. A lost reply is then taken for another
+/// device's commit, which brings a file deleted meanwhile back but loses nothing.
+const MAX_STAGED_LAST: usize = 100_000;
+
 /// A publish whose plan rekeyed local items, sent but not yet known to have landed: the reply
 /// can be lost after the server took the commit, or the process can die before it stores the
 /// answer. The rekeys are what the device must take over once its own commit is the folder's
 /// history; without them, the next merge takes the local version as a change once more and
 /// makes a second conflict copy of the same content (fault simulation, seed 4).
 ///
-/// An intermediate commit is recorded the same way, with the items it brings in sync: without
-/// them, the next merge takes the device's own upload for another device's change.
+/// Every commit is recorded with the items it brings in sync as well: without them, the next
+/// merge takes the device's own upload for another device's change, so a file deleted meanwhile
+/// came back and one changed meanwhile became a conflict copy of itself.
 ///
 /// The record is stored before the first commit call goes out. A pull settles it: one of
 /// `commits` among the pulled commits takes the rekeys over; any other commit at the sequence
@@ -519,7 +529,7 @@ pub struct InFlightRec {
     /// The plan's rekeys; of an intermediate commit only those its items need
     /// ([`staged_rekeys`]).
     pub rekeys: Vec<RekeyRec>,
-    /// What an intermediate commit brings in sync ([`FolderSync::staged_items`]). An index of
+    /// What the commit brings in sync ([`FolderSync::staged_items`]). An index of
     /// an older version loads it empty.
     #[serde(default)]
     pub staged: Vec<StagedRec>,
@@ -530,7 +540,7 @@ pub struct InFlightRec {
 pub struct StagedRec {
     /// The item ID.
     pub item: ItemId,
-    /// The item as the intermediate commit holds it.
+    /// The item as the commit holds it.
     pub node: NodeRec,
 }
 
@@ -7937,9 +7947,9 @@ impl FolderSync {
         Ok(())
     }
 
-    /// What the intermediate commit of `stage` brings in sync: the files the plan's disk holds
-    /// with the same content and the synced tree does not, each after the directories above it
-    /// that the synced tree lacks.
+    /// What the commit of `stage` (an intermediate tree or the whole one) brings in sync: the
+    /// files the plan's disk holds with the same content and the synced tree does not, each
+    /// after the directories above it that the synced tree lacks.
     ///
     /// The plan's disk is the local tree under the merged IDs, so files below a directory that
     /// joins one of the same name on the server count as well, and so do conflict copies. Their
@@ -8006,11 +8016,11 @@ impl FolderSync {
         items
     }
 
-    /// Takes what an intermediate commit brought in sync ([`Self::staged_items`]) into the
-    /// synced tree, once the commit landed. The final commit can be hours away or never come,
-    /// when the person changes the folder first. Without this the next merge took the device's
-    /// own upload for news from another device: a file deleted meanwhile came back, and one
-    /// changed meanwhile became a conflict copy of itself.
+    /// Takes what a commit brought in sync ([`Self::staged_items`]) into the synced tree, once
+    /// the commit landed. After an intermediate commit, the final one can be hours away or
+    /// never come, when the person changes the folder first. Without this the next merge took
+    /// the device's own upload for news from another device: a file deleted meanwhile came back,
+    /// and one changed meanwhile became a conflict copy of itself.
     fn take_staged(&mut self, now: i64, staged: &[StagedRec]) {
         let baseline = self.meta.sync_base.is_some();
         let mut arriving = Vec::new();
@@ -8136,12 +8146,13 @@ impl FolderSync {
             }
         }
         let rekeys = rekey_recs(p);
-        if !rekeys.is_empty() {
+        let staged = self.staged_items(&p.merged, p);
+        if !rekeys.is_empty() || !staged.is_empty() {
             self.begin_in_flight(InFlightRec {
                 base_sequence: frontier.map_or(0, |f| f.sequence),
                 commits: Vec::new(),
                 rekeys: rekeys.clone(),
-                staged: Vec::new(),
+                staged: staged.clone(),
             });
         }
         let sent = self.commit_encoded(
@@ -8158,6 +8169,7 @@ impl FolderSync {
         self.set_remote(p.merged.clone());
         self.meta.remote_root = Some(root);
         self.take_rekeys(&rekeys);
+        self.take_staged(cx.clock.now_ms(), &staged);
         self.save(cx.store)?;
         Ok(())
     }
@@ -8175,6 +8187,26 @@ impl FolderSync {
         };
         self.sending_in_flight = Some(rec.commits.len());
         self.meta.in_flight.push(rec);
+        // Every edit between two tries makes another record: the oldest ones give up what they
+        // bring in sync, never their rekeys. Should one of them have landed after all, a file
+        // changed since then is at worst kept twice.
+        let (mut records, mut items) = (0, 0);
+        for rec in self.meta.in_flight.iter_mut().rev() {
+            records += 1;
+            items += rec.staged.len();
+            if rec.staged.len() > MAX_STAGED_LAST
+                || (records > 1 && (records > MAX_STAGED_RECORDS || items > MAX_STAGED_ITEMS))
+            {
+                rec.staged = Vec::new();
+            }
+        }
+        // The last one is being sent and stays even when empty: its commits go into it.
+        if let Some(last) = self.meta.in_flight.pop() {
+            self.meta
+                .in_flight
+                .retain(|r| !(r.rekeys.is_empty() && r.staged.is_empty()));
+            self.meta.in_flight.push(last);
+        }
     }
 
     /// Ends the sending of the last [`InFlightRec`], if this publish has one. A commit that
