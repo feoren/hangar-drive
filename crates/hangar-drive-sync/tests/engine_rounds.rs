@@ -913,6 +913,45 @@ mod rounds {
         assert!(d1.folder.meta().in_flight.is_empty());
     }
 
+    // Two devices changed the same files differently, and the server fails at every commit: the
+    // conflict copies keep their IDs over all tries, so these share one record. The try that
+    // lands with its reply lost is still this device's own.
+    #[test]
+    fn failed_tries_of_a_merge_do_not_pile_up_its_conflict_copies() {
+        const BOTH: usize = 40;
+        for settings in [whole(), staged()] {
+            let clock = SharedClock::at(1_795_651_200_000);
+            let (server, mut d0, mut d1) = setup(&clock);
+            let write = |fs: &MemFs, body: &str| {
+                for i in 0..BOTH {
+                    let body = format!("{body} {i}");
+                    assert!(fs.user_write(&path(&format!("f{i:02}.txt")), body.as_bytes()));
+                }
+            };
+            write(&d0.fs, "base");
+            finish(&mut d0, &mut d1, &clock);
+            write(&d1.fs, "from the other device");
+            round(&mut d1, &clock, &whole());
+            write(&d0.fs, "from this device");
+            server.borrow_mut().refuse_commits = Some(ErrorCode::Internal);
+            let mut most = 0;
+            for _ in 0..30 {
+                let _ = try_round(&mut d0, &clock, &settings);
+                clock.advance(600_000);
+                let flying = &d0.folder.meta().in_flight;
+                most = most.max(flying.iter().map(|r| r.rekeys.len()).sum());
+            }
+            assert_eq!(most, BOTH);
+            server.borrow_mut().refuse_commits = None;
+            server.borrow_mut().lose_next_commit_reply = true;
+            finish(&mut d0, &mut d1, &clock);
+            assert!(d0.folder.meta().in_flight.is_empty());
+            let held = files(&d0.fs);
+            assert_eq!(held.len(), 2 * BOTH, "{:?}", names(&d0.fs));
+            assert_eq!(held, files(&d1.fs));
+        }
+    }
+
     // Tries that failed unclearly, then one that landed with its reply lost: the pull still
     // finds the commit in the record the tries share.
     #[test]

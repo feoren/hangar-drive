@@ -57,7 +57,7 @@ use crate::ignored::{
     synced_by_older_versions, with_ignored_of, without_ignored, without_items,
 };
 use crate::interrupt::Interrupt;
-use crate::merge::{ConflictCopy, ItemIds, MergeLabels};
+use crate::merge::{ConflictCopy, ItemIds, KnownIds, MergeLabels};
 use crate::names::{
     case_keys, conflict_label, date_label, first_free_within, LabelWords, NameLimit,
 };
@@ -4895,6 +4895,27 @@ impl FolderSync {
         (restore, suspended, delayed)
     }
 
+    /// The new IDs the tries of a publish on this server head gave local items, by the local
+    /// item: a plan made again gives them out again. With new ones for every try, a server that
+    /// keeps failing had this device store a record with all conflict copies per try
+    /// ([`InFlightRec`]). An ID a tree holds by now is no new one, such as that of a server item
+    /// a local one joins.
+    fn known_ids(&self) -> BTreeMap<ItemId, ItemId> {
+        let head = self.view.frontier().map_or(0, |f| f.sequence);
+        self.meta
+            .in_flight
+            .iter()
+            .filter(|rec| rec.base_sequence == head)
+            .flat_map(|rec| &rec.rekeys)
+            .filter(|r| {
+                [&self.remote, &self.synced, &self.local]
+                    .iter()
+                    .all(|tree| !tree.contains(&r.to))
+            })
+            .map(|r| (r.from, r.to))
+            .collect()
+    }
+
     fn plan_round(
         &mut self,
         cx: &mut Ctx<'_>,
@@ -4922,7 +4943,7 @@ impl FolderSync {
                 suspended: &suspended,
             },
             &labels,
-            &mut ids,
+            &mut KnownIds::new(&mut ids, self.known_ids()),
         );
         ids.check()?;
         let files = self.files_before(now);
@@ -4942,7 +4963,7 @@ impl FolderSync {
                     suspended: &suspended,
                 },
                 &labels,
-                &mut ids,
+                &mut KnownIds::new(&mut ids, self.known_ids()),
             );
             ids.check()?;
         }
@@ -5107,6 +5128,7 @@ impl FolderSync {
             device: cx.account.device_name().to_owned(),
             date: date_label(now, cx.settings.tz_offset_minutes),
             seed,
+            known_ids: self.known_ids(),
             max_items: cx.settings.max_tree_items,
             max_depth: cx.settings.max_tree_depth,
         };

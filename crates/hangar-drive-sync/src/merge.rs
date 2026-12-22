@@ -60,6 +60,41 @@ use crate::tree::{ContentKey, Node, NodeKind, Tree, ROOT};
 pub trait ItemIds {
     /// A new item ID, never [`ROOT`].
     fn new_item_id(&mut self) -> ItemId;
+
+    /// The new ID of the local item `of`, which becomes an item of its own (a conflict copy, a
+    /// change of kind): a new one, unless an earlier try gave it one ([`KnownIds`]).
+    fn new_id_of(&mut self, of: &ItemId) -> ItemId {
+        let _ = of;
+        self.new_item_id()
+    }
+}
+
+/// [`ItemIds`] that give a local item the ID an earlier try of the same publish gave it, each at
+/// most once, so no two items of a plan ever share one.
+pub struct KnownIds<'a> {
+    ids: &'a mut dyn ItemIds,
+    known: BTreeMap<ItemId, ItemId>,
+}
+
+impl<'a> KnownIds<'a> {
+    /// New IDs from `ids`, those of `known` by the local item. No tree of the merge may hold one
+    /// of `known`'s new IDs.
+    pub fn new(ids: &'a mut dyn ItemIds, known: BTreeMap<ItemId, ItemId>) -> Self {
+        Self { ids, known }
+    }
+}
+
+impl ItemIds for KnownIds<'_> {
+    fn new_item_id(&mut self) -> ItemId {
+        self.ids.new_item_id()
+    }
+
+    fn new_id_of(&mut self, of: &ItemId) -> ItemId {
+        match self.known.remove(of) {
+            Some(id) => id,
+            None => self.ids.new_item_id(),
+        }
+    }
 }
 
 /// Labels for conflict copies.
@@ -295,7 +330,7 @@ impl Merger<'_> {
             .map(|(id, _)| *id)
             .collect();
         for id in mismatched {
-            let fresh = ids.new_item_id();
+            let fresh = ids.new_id_of(&id);
             self.local.rekey(&id, fresh);
             self.record_rekey(id, fresh);
         }
@@ -407,7 +442,7 @@ impl Merger<'_> {
                 self.dropped_index_versions.push((id, lv.content));
             }
             if conflict && !index {
-                let fresh = ids.new_item_id();
+                let fresh = ids.new_id_of(&id);
                 let mut copy_node = Node::file(node.parent, node.name.clone(), *lv);
                 copy_node.conflict_of = Some(node.conflict_of.unwrap_or(id));
                 self.m.insert(fresh, copy_node);

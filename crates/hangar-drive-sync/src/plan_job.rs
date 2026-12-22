@@ -18,7 +18,7 @@
 //! request, and a plan run on the thread equals [`run`] on the engine thread with the same
 //! request.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -27,7 +27,7 @@ use hangar_drive_protocol::ids::ItemId;
 use sha2::{Digest, Sha256};
 
 use crate::exclusions::Excluded;
-use crate::merge::{ItemIds, MergeLabels};
+use crate::merge::{ItemIds, KnownIds, MergeLabels};
 use crate::names::LabelWords;
 use crate::planner::{plan, Plan, PlanInput};
 use crate::tree::{Tree, ROOT};
@@ -95,6 +95,8 @@ pub struct PlanRequest {
     pub date: String,
     /// The seed of the new item IDs ([`SeededIds`]).
     pub seed: [u8; 32],
+    /// The IDs an earlier try of the same publish gave local items ([`KnownIds`]).
+    pub known_ids: BTreeMap<ItemId, ItemId>,
     /// The most items and the deepest item a folder may hold, for [`PlanOutcome::within`].
     pub max_items: usize,
     /// See [`Self::max_items`].
@@ -128,7 +130,7 @@ pub fn run(request: &PlanRequest) -> PlanOutcome {
             suspended: &request.suspended,
         },
         &labels,
-        &mut SeededIds::new(request.seed),
+        &mut KnownIds::new(&mut SeededIds::new(request.seed), request.known_ids.clone()),
     );
     let within = plan.merged.within(request.max_items, request.max_depth);
     PlanOutcome { plan, within }
@@ -397,6 +399,7 @@ mod tests {
             device: "Laptop".to_owned(),
             date: "2026-12-03".to_owned(),
             seed: [seed; 32],
+            known_ids: BTreeMap::new(),
             max_items: 1 << 20,
             max_depth: 512,
         }
@@ -455,6 +458,11 @@ mod tests {
         let other = run(&request(8)).plan;
         assert_ne!(other.copies, here.plan.copies);
         assert_eq!(other.copies.len(), here.plan.copies.len());
+        // With the IDs of the first plan known, it is the first plan again.
+        let mut again = request(8);
+        again.known_ids = here.plan.rekeys.iter().map(|r| (r.from, r.to)).collect();
+        assert!(!again.known_ids.is_empty());
+        same(&run(&again).plan, &here.plan);
     }
 
     #[test]

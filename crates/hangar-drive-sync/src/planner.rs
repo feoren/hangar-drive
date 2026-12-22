@@ -325,7 +325,7 @@ fn keep_local_work(
     let new_ids: BTreeMap<ItemId, ItemId> = kept
         .iter()
         .filter(|id| !moved_in.contains(id))
-        .map(|id| (*id, ids.new_item_id()))
+        .map(|id| (*id, ids.new_id_of(id)))
         .collect();
     let remap = |mut node: Node| {
         if let Some(parent) = new_ids.get(&node.parent) {
