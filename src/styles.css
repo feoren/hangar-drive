@@ -641,12 +641,13 @@ code.command {
 }
 
 /* Laid out like Hangar's brand: the logo spans two lines, the name in bold above the version in
-   small muted text with the "beta" badge. Sizes are Hangar's, so both apps read the same. */
+   small muted text with the "beta" badge. Sizes are Hangar's, so both apps read the same;
+   only the row gap is wider, or the "g" of the name touches the badge. */
 .brand {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  gap: 1px 7px;
+  gap: 3px 7px;
   min-width: 0;
   overflow: hidden;
   font-size: 15px;
