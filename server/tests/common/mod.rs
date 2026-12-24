@@ -75,6 +75,10 @@ pub struct Options {
     pub hooks: hangar_drive_server::app::Hooks,
     /// `HANGAR_DRIVE_UPLOADS_PER_MINUTE`, if set.
     pub uploads_per_minute: Option<u32>,
+    /// The store's intake log (`Deps::intake`).
+    pub intake: hangar_drive_server::store::IntakeOptions,
+    /// Start on the data folder as an earlier server left it instead of on an empty one.
+    pub keep_data: bool,
     /// Changes the parsed configuration last, for values its parser refuses (the upload
     /// benchmark lifts the upload rate out of the way).
     pub configure: Option<fn(&mut Config)>,
@@ -95,6 +99,8 @@ impl Default for Options {
             store_layer: None,
             hooks: Default::default(),
             uploads_per_minute: None,
+            intake: Default::default(),
+            keep_data: false,
             configure: None,
         }
     }
@@ -115,7 +121,11 @@ impl TestServer {
     }
 
     pub async fn with(name: &str, options: Options) -> Self {
-        let dir = data_dir(name);
+        let dir = if options.keep_data {
+            data_dir_of(name)
+        } else {
+            data_dir(name)
+        };
         let mut vars: Vec<(&str, String)> =
             vec![("HANGAR_DRIVE_DATA_DIR", dir.display().to_string())];
         if !options.trusted.is_empty() {
@@ -155,6 +165,7 @@ impl TestServer {
             gc_job: false,
             store_layer: options.store_layer,
             hooks: options.hooks,
+            intake: options.intake,
         };
         let mut server: Server = hangar_drive_server::build(&config, deps).await.unwrap();
         if let Some(timeout) = options.header_timeout {

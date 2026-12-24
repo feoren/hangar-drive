@@ -120,14 +120,34 @@ async fn open(
     .map_err(|e: StartError| anyhow!("{e}"))
 }
 
+/// Connections waiting to be accepted, as `TcpListener::bind` sets it.
+const BACKLOG: u32 = 1024;
+
+/// The bound socket, not yet listening; with the options of `TcpListener::bind`.
+fn bind(addr: SocketAddr) -> std::io::Result<tokio::net::TcpSocket> {
+    let socket = if addr.is_ipv4() {
+        tokio::net::TcpSocket::new_v4()?
+    } else {
+        tokio::net::TcpSocket::new_v6()?
+    };
+    // A restart right after a stop must not fail on connections in TIME_WAIT. On Windows the
+    // option would let two servers share the port instead.
+    #[cfg(not(windows))]
+    socket.set_reuseaddr(true)?;
+    socket.bind(addr)?;
+    Ok(socket)
+}
+
 async fn serve(config: Config) -> Result<()> {
     let addr = config.bind_addr();
+    // Bound first, so a taken port ends the start before the intake log is touched; listening
+    // only once the server is built, so nobody connects while the log is still written again.
+    let listening = || format!("listening on {addr}");
+    let socket = bind(addr).with_context(listening)?;
     let server = hangar_drive_server::build(&config, Deps::default())
         .await
         .map_err(|e| anyhow!("{e}"))?;
-    let listener = tokio::net::TcpListener::bind(addr)
-        .await
-        .with_context(|| format!("listening on {addr}"))?;
+    let listener = socket.listen(BACKLOG).with_context(listening)?;
     let l = config.limits;
     let free = server.app.disk.available();
     tracing::info!(

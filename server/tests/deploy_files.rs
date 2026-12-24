@@ -170,10 +170,10 @@ fn compose_rotates_its_logs_and_names_the_upload_rate() {
     assert!(active.iter().any(|l| l.trim() == "max-file: \"5\""));
     assert!(active.iter().any(|l| l
         .trim()
-        .starts_with("HANGAR_DRIVE_UPLOADS_PER_MINUTE: ${HANGAR_DRIVE_UPLOADS_PER_MINUTE:-1200}")));
-    assert!(repo_file(".env.example").contains("HANGAR_DRIVE_UPLOADS_PER_MINUTE"));
+        .starts_with("HANGAR_DRIVE_UPLOADS_PER_MINUTE: ${HANGAR_DRIVE_UPLOADS_PER_MINUTE:-3000}")));
+    assert!(repo_file(".env.example").contains("# HANGAR_DRIVE_UPLOADS_PER_MINUTE=3000"));
     assert!(repo_file("docs/self-hosting.md")
-        .contains("| `HANGAR_DRIVE_UPLOADS_PER_MINUTE` | `1200` |"));
+        .contains("| `HANGAR_DRIVE_UPLOADS_PER_MINUTE` | `3000` |"));
 }
 
 #[test]

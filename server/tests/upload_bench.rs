@@ -12,6 +12,11 @@
 //! - `HANGAR_DRIVE_BENCH_OBJECTS`: objects per width (default 4000).
 //! - `HANGAR_DRIVE_BENCH_OBJECT_BYTES`: plaintext bytes per object (default 4096).
 //! - `HANGAR_DRIVE_BENCH_WIDTHS`: uploads in flight to compare (default `1,4,8,16`).
+//! - `HANGAR_DRIVE_BENCH_WAIT_S`: seconds between the installs and settling them
+//!   (`settling_and_replaying_the_intake_log`, default 45).
+//!
+//! A run longer than a minute also prints the rate of each half minute: once the background
+//! work flushes the files of the intake log, it shares the disk with the uploads.
 
 mod common;
 
@@ -19,9 +24,10 @@ use std::time::{Duration, Instant};
 
 use common::*;
 use hangar_drive_protocol::api::object_path;
-use hangar_drive_protocol::ids::{FolderId, ObjectId};
+use hangar_drive_protocol::ids::{AccountId, FolderId, ObjectId};
 use hangar_drive_protocol::object::ObjectType;
 use hangar_drive_server::config::{Concurrency, Config, Limits};
+use hangar_drive_server::store::{FsStore, IntakeOptions, ObjectKey, ObjectStore};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
@@ -160,7 +166,7 @@ async fn run(width: usize, objects: usize, bytes: usize) {
             for (path, body) in items {
                 let t = Instant::now();
                 assert_eq!(conn.put(&path, &body).await, 201);
-                took.push(t.elapsed());
+                took.push((t.elapsed(), started.elapsed()));
             }
             took
         }));
@@ -170,6 +176,20 @@ async fn run(width: usize, objects: usize, bytes: usize) {
         took.extend(task.await.unwrap());
     }
     let total = started.elapsed();
+    if total > Duration::from_secs(60) {
+        let mut halves = vec![0u32; total.as_secs() as usize / 30 + 1];
+        for (_, at) in &took {
+            halves[at.as_secs() as usize / 30] += 1;
+        }
+        // The last one is not a whole half minute.
+        halves.pop();
+        let rates: Vec<String> = halves.iter().map(|n| (n / 30).to_string()).collect();
+        eprintln!(
+            "bench: width {width:>2}: objects/s per half minute: {}",
+            rates.join(" ")
+        );
+    }
+    let mut took: Vec<Duration> = took.into_iter().map(|(took, _)| took).collect();
     took.sort();
     let stored: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM objects")
         .fetch_one(&server.app.db)
@@ -200,4 +220,80 @@ async fn uploads_per_second() {
     for width in widths() {
         run(width, objects, bytes).await;
     }
+}
+
+/// How long the background work needs to flush what the intake log protects, and how long a
+/// start needs to write it again. The store alone, without HTTP and database.
+#[test]
+#[ignore = "measurement: run with --release --ignored --nocapture"]
+fn settling_and_replaying_the_intake_log() {
+    let objects = env_usize("HANGAR_DRIVE_BENCH_OBJECTS", 4000);
+    let bytes = env_usize("HANGAR_DRIVE_BENCH_OBJECT_BYTES", 4096);
+    let wait = env_usize("HANGAR_DRIVE_BENCH_WAIT_S", 45);
+    let dir = data_dir("bench-settle");
+    let intake = dir.join("intake");
+    let options = IntakeOptions {
+        segment_records: usize::MAX,
+        rotate_after: Duration::ZERO,
+        settle_after: Duration::ZERO,
+        max_records: usize::MAX,
+        job: false,
+        ..IntakeOptions::default()
+    };
+    let open = |sizes| {
+        let mut store = FsStore::open(dir.join("objects"), dir.join("staging")).unwrap();
+        let left = FsStore::left_over(&intake).unwrap();
+        store
+            .start_intake(&intake, left, &sizes, &[], options.clone())
+            .unwrap();
+        store
+    };
+    let store = open(Default::default());
+    let (account, folder) = (
+        AccountId::from_bytes(random()),
+        FolderId::from_bytes(random()),
+    );
+    let keys: Vec<ObjectKey> = (0..objects)
+        .map(|_| ObjectKey {
+            account,
+            folder,
+            id: ObjectId::from_bytes(random()),
+        })
+        .collect();
+    let body = blob(ObjectType::Chunk, bytes);
+    let started = Instant::now();
+    std::thread::scope(|scope| {
+        for part in keys.chunks(objects.div_ceil(32)) {
+            let (store, body) = (&store, &body);
+            scope.spawn(move || {
+                for key in part {
+                    let staged = store.staging_path().unwrap();
+                    std::fs::write(&staged, body).unwrap();
+                    store.install(&staged, key).unwrap();
+                }
+            });
+        }
+    });
+    eprintln!(
+        "bench: {objects} objects installed by 32 threads in {:.1} s",
+        started.elapsed().as_secs_f64()
+    );
+    drop(store);
+    let sizes = keys.iter().map(|k| (*k, body.len() as u64)).collect();
+    let started = Instant::now();
+    let store = open(sizes);
+    eprintln!(
+        "bench: a start wrote {objects} objects again in {:.2} s",
+        started.elapsed().as_secs_f64()
+    );
+    std::thread::sleep(Duration::from_secs(wait as u64));
+    let started = Instant::now();
+    store.maintain(&std::sync::atomic::AtomicBool::new(false));
+    assert_eq!(store.intake_segments(), 1);
+    let took = started.elapsed().as_secs_f64();
+    eprintln!(
+        "bench: settled {objects} objects {wait} s later in {took:.1} s, {:.0} objects/s",
+        objects as f64 / took
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

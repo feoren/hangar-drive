@@ -38,7 +38,8 @@ use crate::folder_keys::FolderKeyRing;
 const LABEL_OBJECT_KEY: &[u8] = b"hangar-drive/v1/object-key";
 const LABEL_OBJECT_ID: &[u8] = b"hangar-drive/v1/object-id";
 const LABEL_OBJECT: &[u8] = b"hangar-drive/v1/object";
-const OBJECT_VERSION: u8 = 1;
+/// First byte of every blob: the version of its format.
+pub const OBJECT_VERSION: u8 = 1;
 /// Bytes of the random nonce one seal draws from its entropy source (XChaCha20-Poly1305).
 pub const NONCE_LEN: usize = 24;
 const TAG_LEN: usize = 16;

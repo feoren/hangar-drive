@@ -41,7 +41,7 @@
 //! The reference intervals (`refs`) make every tree a range query, so the step needs no walk
 //! over directory nodes, which the server cannot read anyway.
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use hangar_drive_protocol::api::{FeedChange, Notice};
 use hangar_drive_protocol::ids::{AccountId, CommitId, FolderId, ObjectId};
@@ -54,7 +54,7 @@ use crate::service::notices::{
     self, WARN_ACCOUNT_BUDGET, WARN_DISK, WARN_MIN_COUNT, WARN_PIN_CAP, WARN_QUOTA, WARN_RETAINED,
 };
 use crate::service::usage::{self, BUDGET_WINDOW_MS};
-use crate::store::ObjectKey;
+use crate::store::{FsStore, ObjectKey};
 
 /// An upload without a commit is kept at least this long after it arrived, and longer only
 /// while its device makes progress ([`IDLE_MS`]), up to `Limits::pending_max_ms` (module docs).
@@ -711,6 +711,78 @@ pub async fn sweep_orphan_files(app: &App) -> ApiResult<u64> {
         tracing::info!(removed, "removed object files without a database row");
     }
     Ok(removed)
+}
+
+/// How long a damaged part of the intake log is kept for the operator. It may hold encrypted
+/// content of objects deleted since, so it must not stay for ever.
+const DAMAGED_KEEP: Duration = Duration::from_secs(30 * 86_400);
+const DAMAGED_INTERVAL: Duration = Duration::from_secs(86_400);
+
+/// Runs [`clear_damaged`] at the start and once a day. Only in the serving process, which alone
+/// writes to the intake log.
+pub async fn run_damaged_job(
+    db: crate::db::Db,
+    store: FsStore,
+    mut shutdown: tokio::sync::watch::Receiver<bool>,
+) {
+    let mut ticker = tokio::time::interval(DAMAGED_INTERVAL);
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        let stopped = tokio::select! {
+            _ = ticker.tick() => false,
+            stop = shutdown.wait_for(|stop| *stop) => { let _ = stop; true }
+        };
+        if stopped {
+            return;
+        }
+        if let Err(error) = clear_damaged(&db, &store, SystemTime::now()).await {
+            tracing::error!(
+                ?error,
+                "looking for old damaged parts of the intake log failed"
+            );
+        }
+    }
+}
+
+/// Deletes the damaged parts of the intake log older than [`DAMAGED_KEEP`] at `now`, except one
+/// that may hold the only copy of an object: a row it names has no whole file, or part of it
+/// cannot be read, so nobody can say what it names. For those the log has a hint. Returns how
+/// many went.
+pub async fn clear_damaged(db: &crate::db::Db, store: &FsStore, now: SystemTime) -> ApiResult<u64> {
+    let Some(before) = now.checked_sub(DAMAGED_KEEP) else {
+        return Ok(0);
+    };
+    let read = store.clone();
+    let old = blocking(move || read.old_damaged(before)).await?;
+    let mut gone = 0;
+    for part in old {
+        let sizes = crate::service::objects::stored_sizes(db, &part.keys).await?;
+        let store = store.clone();
+        gone += blocking(move || {
+            let needed = sizes.iter().any(|(key, size)| !store.is_whole(key, *size));
+            if needed || part.unreadable {
+                tracing::warn!(
+                    file = %part.path.display(),
+                    object_missing = needed,
+                    "operator warning: an old damaged part of the intake log is kept, since it may \
+                     hold the only copy of an object; delete it by hand once it is not needed"
+                );
+                return Ok(0);
+            }
+            std::fs::remove_file(&part.path)?;
+            tracing::info!(file = %part.path.display(), "deleted an old damaged part of the intake log");
+            Ok(1)
+        })
+        .await?;
+    }
+    Ok(gone)
+}
+
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> std::io::Result<T> + Send + 'static,
+) -> ApiResult<T> {
+    let done = tokio::task::spawn_blocking(work).await;
+    Ok(done.map_err(std::io::Error::other)??)
 }
 
 /// Whether the file sweep is due at `now_ms`: [`FIRST_SWEEP_DELAY_MS`] after the job started,

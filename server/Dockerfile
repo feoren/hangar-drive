@@ -124,8 +124,10 @@ USER nonroot:nonroot
 # What `docker stop` sends: the server stops accepting, ends the event streams, lets requests in
 # flight finish within HANGAR_DRIVE_SHUTDOWN_GRACE_SECS and exits with 0.
 STOPSIGNAL SIGTERM
-# No shell or curl in the image: the binary checks its own health endpoint.
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+# No shell or curl in the image: the binary checks its own health endpoint. The long start period
+# covers a slow disk after a power failure: the server first writes the objects of its intake log
+# again and only then answers. A start without that is reported healthy by its first check.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5m --retries=3 \
   CMD ["/usr/local/bin/hangar-drive-server", "healthcheck"]
 ENTRYPOINT ["/usr/local/bin/hangar-drive-server"]
 CMD ["serve"]

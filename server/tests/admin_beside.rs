@@ -15,6 +15,15 @@ async fn an_admin_command_leaves_uploads_in_flight_alone() {
     let staged = server.app.store.staging_path().unwrap();
     std::fs::write(&staged, b"half an upload").unwrap();
     let dir = data_dir_of(name);
+    let log = || -> Vec<(std::path::PathBuf, Vec<u8>)> {
+        std::fs::read_dir(dir.join("intake"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .map(|p| (p.clone(), std::fs::read(p).unwrap()))
+            .collect()
+    };
+    let before = log();
+    assert_eq!(before.len(), 1, "the serving process writes one segment");
     let config = Config::from_lookup(|key| match key {
         "HANGAR_DRIVE_DATA_DIR" => Some(dir.clone().into_os_string()),
         "HANGAR_DRIVE_PUBLIC_URL" => Some(TEST_URL.into()),
@@ -31,6 +40,7 @@ async fn an_admin_command_leaves_uploads_in_flight_alone() {
     .await
     .unwrap();
     assert!(staged.exists(), "the upload's file is still there");
+    assert_eq!(log(), before, "the intake log is the server's alone");
     admin.db.close().await;
     server.stop().await.unwrap();
 

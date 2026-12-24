@@ -2,9 +2,9 @@
 title: Overview
 type: overview
 tags: []
-sources: ["[[llm-wiki-pattern]]", "[[sync-prior-art-research]]", "[[threat-model-and-crypto-design]]", "[[version-number-wikipedia]]", "[[tauri-version-handling-code-reading]]", "[[tauri-nsis-uninstall-code-reading]]", "[[transfer-responsiveness-measurement]]", "[[sync-throughput-measurement]]", "[[sync-throughput-follow-up-measurement]]", "[[upload-group-commit-measurement]]", "[[shell-verb-appliesto-docs]]", "[[cfapi-explorer-research]]"]
+sources: ["[[llm-wiki-pattern]]", "[[sync-prior-art-research]]", "[[threat-model-and-crypto-design]]", "[[version-number-wikipedia]]", "[[tauri-version-handling-code-reading]]", "[[tauri-nsis-uninstall-code-reading]]", "[[transfer-responsiveness-measurement]]", "[[sync-throughput-measurement]]", "[[sync-throughput-follow-up-measurement]]", "[[upload-group-commit-measurement]]", "[[intake-log-measurement]]", "[[shell-verb-appliesto-docs]]", "[[cfapi-explorer-research]]"]
 created: 2026-11-25
-updated: 2026-12-03
+updated: 2026-12-24
 ---
 
 # Overview
@@ -36,7 +36,10 @@ that only the operator sets, and an account quota that counts only live data.
   Since then the server commits the rows of uploads that arrive together in one transaction
   (1.4 to 1.5 times the uploads a second at 8 and 16 at once on Windows, a quarter more at 16
   on WSL2, a single upload unchanged): amendment "uploads committed together", measured in
-  [[upload-group-commit-measurement]].
+  [[upload-group-commit-measurement]]. Small uploads also share the flush of a log: on a disk
+  with 40 ms per flush, 4 uploads at once store 31 objects a second instead of 11 on ext4 and 16
+  instead of 9 on btrfs: amendment "small uploads share a log", measured in
+  [[intake-log-measurement]].
 - Explorer integration on Windows: step 0 is built, classic per-user context menu verbs ("Show
   in Hangar Drive", "Earlier versions") limited to the synced folders by `AppliesTo`, with
   the arguments Explorer passes treated as untrusted ([[windows-explorer-integration]],

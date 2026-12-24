@@ -44,9 +44,10 @@ services:
       # (up to 80 MiB each), so this and mem_limit below go together.
       HANGAR_DRIVE_HEAVY_REQUESTS: ${HANGAR_DRIVE_HEAVY_REQUESTS:-4}
       # Uploads per account and minute (60 to 12000). Each file is at least two uploads, so
-      # 1200 is about 10 small files a second; raise it for a faster first sync of many small
-      # files if the disk keeps up (docs/self-hosting.md, "Configuration").
-      HANGAR_DRIVE_UPLOADS_PER_MINUTE: ${HANGAR_DRIVE_UPLOADS_PER_MINUTE:-1200}
+      # 3000 is about 25 small files a second; raise it for a faster first sync of many small
+      # files if the disk keeps up, lower it if you host accounts of people you do not know
+      # (docs/self-hosting.md, "Configuration").
+      HANGAR_DRIVE_UPLOADS_PER_MINUTE: ${HANGAR_DRIVE_UPLOADS_PER_MINUTE:-3000}
       # Oldest app version served (X.Y.Z); older apps are refused and stop syncing. Off when
       # empty (docs/self-hosting.md, "Minimum app version").
       HANGAR_DRIVE_MIN_CLIENT_VERSION: ${HANGAR_DRIVE_MIN_CLIENT_VERSION:-}

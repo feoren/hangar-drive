@@ -18,8 +18,8 @@
 //! - `HANGAR_DRIVE_BENCH_FOLDERS`: `1` syncs the data as one folder, `4` as four folders, one per
 //!   part (default 1).
 //! - `HANGAR_DRIVE_BENCH_UPLOADS_PER_MINUTE`: the server's upload rate per account (default
-//!   12000, the highest its configuration accepts; the server's own default of 1200 caps a
-//!   first sync of small files at 10 files a second). A higher value is set on the parsed
+//!   12000, the highest its configuration accepts; the server's own default of 3000 caps a
+//!   first sync of small files at 25 files a second). A higher value is set on the parsed
 //!   configuration, to take the limit out of the way and find the client's own ceiling.
 //! - `HANGAR_DRIVE_BENCH_UPLOADS_PER_ACCOUNT`: uploads in flight per account the server allows
 //!   (default the server's 8).

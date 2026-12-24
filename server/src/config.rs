@@ -102,14 +102,17 @@ pub const DEFAULT_HEAVY_REQUESTS: u32 = 4;
 /// for the reads of all other calls.
 pub const MAX_HEAVY_REQUESTS: u32 = crate::db::MAX_CONNECTIONS / 2;
 pub const DEFAULT_UPLOADS_PER_ACCOUNT: u32 = 8;
-/// 20 objects a second: every file is at least a manifest and a chunk, so 10 small files a
-/// second, sustained.
-pub const DEFAULT_UPLOADS_PER_MINUTE: u32 = 1200;
+/// 50 objects a second: every file is at least a manifest and a chunk, so 25 small files a
+/// second, sustained. About half of what a slow disk (40 ms per flush, ext4) settles from the
+/// intake log for the whole server, some 100 objects a second (ADR 0001, amendment of
+/// 2026-12-24).
+pub const DEFAULT_UPLOADS_PER_MINUTE: u32 = 3000;
 /// One upload a second: below that a first sync of a few thousand files takes hours.
 pub const MIN_UPLOADS_PER_MINUTE: u32 = 60;
-/// 200 uploads a second. Each stored upload costs about three flushes to disk (the staged
-/// file, its directory, the database commit), so more than this is beyond what one disk
-/// sustains and would only let one account queue work in front of every other account.
+/// 200 uploads a second. Small uploads share the flushes of the intake log and the database, but
+/// each file is still flushed once later, in the background, and a large one before its answer.
+/// More than this is beyond what one disk sustains and would only let one account queue work in
+/// front of every other account.
 pub const MAX_UPLOADS_PER_MINUTE: u32 = 12_000;
 pub const DEFAULT_CONNECTIONS_PER_IP: u32 = 64;
 /// How long an anomaly pin holds its tree (ADR 0001, section 5).
@@ -566,6 +569,11 @@ impl Config {
         self.data_dir.join(Self::SQLITE_TMP_DIR)
     }
 
+    /// The intake log of the object store (`store::FsStore::start_intake`).
+    pub fn intake_dir(&self) -> PathBuf {
+        self.data_dir.join("intake")
+    }
+
     /// The object store's root.
     pub fn objects_dir(&self) -> PathBuf {
         self.data_dir.join("objects")
@@ -719,8 +727,8 @@ mod tests {
 
     #[test]
     fn the_upload_rate_is_bounded() {
-        assert_eq!(config(&[]).unwrap().uploads_per_minute, 1200);
-        for (given, expected) in [("60", 60), (" 3000 ", 3000), ("12000", 12_000)] {
+        assert_eq!(config(&[]).unwrap().uploads_per_minute, 3000);
+        for (given, expected) in [("60", 60), (" 1200 ", 1200), ("12000", 12_000)] {
             let c = config(&[(UPLOADS_PER_MINUTE_VAR, given)]).unwrap();
             assert_eq!(c.uploads_per_minute, expected, "{given}");
         }
@@ -728,7 +736,7 @@ mod tests {
             config(&[(UPLOADS_PER_MINUTE_VAR, "")])
                 .unwrap()
                 .uploads_per_minute,
-            1200,
+            3000,
             "empty takes the default"
         );
         for bad in ["0", "59", "12001", "-5", "1e3", "fast"] {

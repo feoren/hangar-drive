@@ -184,6 +184,8 @@ pub struct Deps {
     pub store_layer: Option<StoreLayer>,
     /// Points where tests stop a call ([`app::Hooks`]).
     pub hooks: app::Hooks,
+    /// The store's intake log (tests shorten its times and stop its flushes).
+    pub intake: store::IntakeOptions,
 }
 
 /// A wrapper around the object store ([`Deps::store_layer`]).
@@ -199,6 +201,7 @@ impl Default for Deps {
             gc_job: true,
             store_layer: None,
             hooks: app::Hooks::default(),
+            intake: store::IntakeOptions::default(),
         }
     }
 }
@@ -211,18 +214,64 @@ pub struct Server {
     tls: Option<tokio_rustls::TlsAcceptor>,
     header_timeout: Duration,
     grace: Duration,
+    /// The background work of the intake log; ends on shutdown.
+    maintenance: Option<tokio::task::JoinHandle<()>>,
     lock: DataDirLock,
 }
 
-/// Opens the data folder and the database and builds the app (shared by `serve` and the CLI).
+/// Opens the data folder and the database and builds the app for an admin command, which may run
+/// beside the server: the staging area and the intake log stay as they are.
 pub async fn open_app(
     config: &Config,
     deps: Deps,
 ) -> Result<(AppState, watch::Sender<bool>), StartError> {
-    prepare_data_dir(&config.data_dir).map_err(|e| data_dir_error(&config.data_dir, e))?;
+    let store = open_store(config)?;
     let db = db::connect(&config.database_path()).await?;
-    let store = FsStore::open(config.objects_dir(), config.data_dir.join("staging"))
-        .map_err(|e| data_dir_error(&config.data_dir, e))?;
+    assemble(config, deps, db, store).await
+}
+
+fn open_store(config: &Config) -> Result<FsStore, StartError> {
+    prepare_data_dir(&config.data_dir).map_err(|e| data_dir_error(&config.data_dir, e))?;
+    FsStore::open(config.objects_dir(), config.data_dir.join("staging"))
+        .map_err(|e| data_dir_error(&config.data_dir, e))
+}
+
+/// Starts the intake log of a serving process: the objects an earlier process left in it and the
+/// database knows are written again first (`store::FsStore::start_intake`).
+async fn start_intake(
+    config: &Config,
+    options: store::IntakeOptions,
+    db: &db::Db,
+    mut store: FsStore,
+) -> Result<FsStore, StartError> {
+    let dir = config.intake_dir();
+    let failed = |e| data_dir_error(&config.data_dir, e);
+    let joined = |e| failed(std::io::Error::other(e));
+    let read = dir.clone();
+    let left = tokio::task::spawn_blocking(move || FsStore::left_over(&read))
+        .await
+        .map_err(joined)?
+        .map_err(failed)?;
+    let (sizes, oldest) = service::objects::stored(db, &left.keys()).await?;
+    let recent = match left.segments() {
+        0 => Vec::new(),
+        n => service::objects::recent_sizes(db, oldest, n, options.max_records).await?,
+    };
+    tokio::task::spawn_blocking(move || {
+        store.start_intake(&dir, left, &sizes, &recent, options)?;
+        Ok(store)
+    })
+    .await
+    .map_err(joined)?
+    .map_err(failed)
+}
+
+async fn assemble(
+    config: &Config,
+    deps: Deps,
+    db: db::Db,
+    store: FsStore,
+) -> Result<(AppState, watch::Sender<bool>), StartError> {
     let server_id = service::accounts::ensure_server_id(&db).await?;
     let server_secret = app::load_or_create_secret(&config.data_dir.join("server.secret"))
         .map_err(|e| data_dir_error(&config.data_dir, e))?;
@@ -289,7 +338,20 @@ pub async fn build(config: &Config, deps: Deps) -> Result<Server, StartError> {
     for dir in [config.sqlite_tmp_dir(), config.data_dir.join("staging")] {
         clear_dir(&dir).map_err(|e| data_dir_error(&config.data_dir, e))?;
     }
-    let (app, shutdown) = open_app(config, deps).await?;
+    // Before the intake log is touched: a server restarted again and again over a bad certificate
+    // must not write and flush there each time.
+    let tls = match &config.tls {
+        Some(files) => Some(tokio_rustls::TlsAcceptor::from(tls::server_config(
+            &files.cert,
+            &files.key,
+        )?)),
+        None => None,
+    };
+    let store = open_store(config)?;
+    let db = db::connect(&config.database_path()).await?;
+    let store = start_intake(config, deps.intake.clone(), &db, store).await?;
+    let maintained = deps.intake.job.then(|| store.clone());
+    let (app, shutdown) = assemble(config, deps, db, store).await?;
     // Here and not in `open_app`: only the serving process appends to the logs, so no admin
     // command may set the marker while a server without the table still runs.
     service::recovery::backfill(&app.db).await?;
@@ -298,16 +360,15 @@ pub async fn build(config: &Config, deps: Deps) -> Result<Server, StartError> {
             "free disk space is unknown on this platform; the disk reserve is not enforced"
         );
     }
-    let tls = match &config.tls {
-        Some(files) => Some(tokio_rustls::TlsAcceptor::from(tls::server_config(
-            &files.cert,
-            &files.key,
-        )?)),
-        None => None,
-    };
     if gc_job {
         tokio::spawn(service::retention::run_job(app.clone(), config.gc_interval));
     }
+    let maintenance = maintained.map(|store| {
+        let settle = store::run_maintenance(store.clone(), app.shutdown.clone());
+        let clear =
+            service::retention::run_damaged_job(app.db.clone(), store, app.shutdown.clone());
+        tokio::spawn(async { tokio::join!(settle, clear).0 })
+    });
     let router = http::router(app.clone());
     // HSTS only where this server is the TLS end (overall review, info); behind a reverse
     // proxy the proxy decides, since only it knows whether every client reaches it over https.
@@ -323,6 +384,7 @@ pub async fn build(config: &Config, deps: Deps) -> Result<Server, StartError> {
         tls,
         header_timeout: HEADER_READ_TIMEOUT,
         grace: config.shutdown_grace,
+        maintenance,
         lock,
     })
 }
@@ -356,6 +418,7 @@ pub async fn serve(
         tls,
         header_timeout,
         grace,
+        maintenance,
         lock,
     } = server;
     let per_ip = Arc::new(PeerConnections::default());
@@ -438,6 +501,10 @@ pub async fn serve(
     drop(alive);
     if tokio::time::timeout(grace, open.recv()).await.is_err() {
         tracing::warn!("requests still open after the shutdown grace period");
+    }
+    // It stops after the flush it is in; only then may another process have the data folder.
+    if let Some(maintenance) = maintenance {
+        let _ = maintenance.await;
     }
     app.db.close().await;
     drop(lock);

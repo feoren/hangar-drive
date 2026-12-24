@@ -10,8 +10,8 @@
 //! is committed at once, as before, and batches form only while a commit is under way.
 //!
 //! **Durability.** An upload learns its outcome only after the commit of its batch returned, so
-//! a confirmed row is exactly as durable as before. The files of all rows are in place and
-//! flushed before their rows join a batch (`objects::store`).
+//! a confirmed row is exactly as durable as before. The objects of all rows are in place
+//! and durable before their rows join a batch (`objects::store`).
 //!
 //! **Isolation.** A row refused on its merits (quota, budget, disk reserve, retired folder,
 //! raced removal) rolls back its savepoint only: what it wrote (a new folder, the budget

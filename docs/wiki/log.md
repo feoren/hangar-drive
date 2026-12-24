@@ -422,3 +422,9 @@ pages/decisions/0002-version-scheme.md: new amendment on the replaced updater ke
 
 ## [2026-12-22] update | Made again below a renamed directory, and tries of a failing server
 pages/decisions/0001-foundation.md: new amendment on entries made again below a directory renamed since the last scan, answers given before the packages went up, and conflict copies that keep their ID over all tries of a publish, and replaced files no scan could read yet; a power loss while a left-over directory makes way was examined and loses nothing.
+
+## [2026-12-24] ingest | Small uploads share a log
+raw/2026-12-24-intake-log-measurement.md, pages/sources/intake-log-measurement.md, pages/decisions/0001-foundation.md: new amendment "small uploads share a log". Objects up to 256 KiB become durable through one shared flush of a write ahead log in the object store; the files are flushed later in the background and written again from the log after a crash. With 40 ms per flush and 4 uploads at once, ext4 stores 31 objects a second instead of 11, btrfs 16 instead of 9. index.md and overview.md updated.
+
+## [2026-12-24] update | Security review of the intake log
+pages/decisions/0001-foundation.md: amendment "small uploads share a log" extended by the fixes of the security review (segments kept after a failed flush, one new segment at a time, no empty segments left behind, a start on a full disk, the check of the youngest rows, an end for damaged parts, a share per account) and the default upload limit of 3000 a minute. pages/sources/intake-log-measurement.md: the limit named there is the old default.

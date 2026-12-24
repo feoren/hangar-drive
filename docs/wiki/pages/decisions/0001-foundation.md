@@ -2,11 +2,11 @@
 title: "ADR 0001: Foundation: scope, sync model, server and encryption"
 type: decision
 tags: [scope, sync, server, backup, e2e, crypto, architecture, merge, restore, quota, performance, ignore-file]
-sources: ["[[sync-prior-art-research]]", "[[threat-model-and-crypto-design]]", "[[unix-inode-reuse-measurement]]", "[[tauri-nsis-uninstall-code-reading]]", "[[merge-collision-benchmark]]", "[[transfer-responsiveness-measurement]]", "[[sync-throughput-measurement]]", "[[sync-throughput-follow-up-measurement]]", "[[command-latency-measurement]]", "[[upload-group-commit-measurement]]", "[[cfapi-explorer-research]]", "[[shell-verb-appliesto-docs]]", "[[stepwise-planning-measurement]]", "[[stepwise-planning-remeasurement]]", "[[scan-ids-and-job-memory-measurement]]"]
+sources: ["[[sync-prior-art-research]]", "[[threat-model-and-crypto-design]]", "[[unix-inode-reuse-measurement]]", "[[tauri-nsis-uninstall-code-reading]]", "[[merge-collision-benchmark]]", "[[transfer-responsiveness-measurement]]", "[[sync-throughput-measurement]]", "[[sync-throughput-follow-up-measurement]]", "[[command-latency-measurement]]", "[[upload-group-commit-measurement]]", "[[intake-log-measurement]]", "[[cfapi-explorer-research]]", "[[shell-verb-appliesto-docs]]", "[[stepwise-planning-measurement]]", "[[stepwise-planning-remeasurement]]", "[[scan-ids-and-job-memory-measurement]]"]
 status: accepted
 superseded_by:
 created: 2026-11-26
-updated: 2026-12-17
+updated: 2026-12-24
 ---
 
 # ADR 0001: Foundation
@@ -7587,3 +7587,165 @@ The owner's requirement: inviting must be absolutely simple.
   a first account without an invite (whoever reaches a new server first would own it).
 
 Tests: `server/tests/first_invite.rs`.
+
+## Amendment 2026-12-24: small uploads share a log
+
+**Context.** On a NAS with a RAID of spinning disks (about 40 ms per flush) the server stored 5 to
+11 small files' objects a second. After "uploads committed together" (2026-12-02) the rows shared
+a flush, but each object still paid for its own: the staged file, its directory, and up to four
+parents for new directories. This amendment replaces the flushes described in "upload throughput
+of the server" (2026-11-28) for small objects, and the global lock around new directories for all.
+The promise stays: an upload is confirmed only once content and row survive a power failure, and
+a committed row always has its file.
+
+**Options.**
+
+1. `synchronous = NORMAL`, answering before the commit, waiting for a timer: refused before.
+2. `syncfs` for many files at once: flushes unrelated files, reports write errors only since Linux
+   5.8, and a FUSE mount may answer without flushing what lies below [UNVERIFIED].
+3. Small objects in the database: they would share its flush, but grow the WAL and the file that
+   every query and backup reads, and need a migration in both directions.
+4. **A log of incoming objects (chosen)**, a write ahead log beside the object store.
+
+**Decision (done).** `server/src/store/intake.rs` (the log), `server/src/store.rs` (paths, settling,
+replay), `<data>/intake/<number>.log`.
+
+- **Install.** An object of at most 256 KiB is appended to the active segment, waits for the
+  flush, and only then is renamed into place, without another flush. Whoever finds no group under
+  way writes everything waiting and flushes once (no timer; an upload alone goes at once). Then
+  the row joins its batch as before. Larger objects take the direct way: file, missing parents,
+  rename, directory. All flushes now belong to `ObjectStore::install`, so the handler no longer
+  flushes the staged file and a refused upload costs none.
+- **Segments** are filled with zeros 4 MiB ahead. On ext4 a file that grows with every flush needs
+  a journal commit each time, which queued the log and the database behind each other (measured).
+  A segment is replaced after 64 MiB, 4096 records or 60 s, and the next one is made and flushed in
+  the background before it takes records.
+- **A failed write or flush** fails every install of the group and ends the segment; what it
+  confirmed before stays protected. Until the background work made a new one, objects go directly.
+- **Settling.** 45 s after its replacement a segment's files are flushed on four threads (a missing
+  file was deleted: fine), then their directories and every parent not flushed yet, then the
+  segment is deleted and that deletion flushed. A failed flush keeps the segment until the next
+  start (see "Security review" below).
+- **Start.** Only the serving process, under the lock of the data folder, reads what is left before
+  it takes requests. Every record whose object has a row is written again, never trusting the
+  file; records without a row are skipped. No flush per file: the segments are settled later.
+  Admin commands do not touch the log.
+- **Damage.** Each record names how far its segment was flushed. What cannot be read below that
+  point was confirmed once: an `operator warning`, the rest is written, and the segment stays as
+  `<number>.log.damaged`. Above it lies the torn end of a write nobody confirmed. A read error or a
+  newer format stops the start. A damaged last group cannot be told from a torn one by the log
+  alone, as no later record names it; the start checks the files of the youngest rows for that.
+- **Back pressure.** At 256 MiB on the disk (the zeros written ahead included) or 32,768 records in
+  all segments, objects take the direct way. If segments kept after a failed flush use up the limit
+  alone, no further one is made until the next start; records that must go into the log (`Forget`)
+  then stay in the active one.
+  Past half of it, segments are settled without the 45 s wait. One account may hold half of either
+  limit; beyond that only its own objects take the direct way.
+
+**Found while building, beyond the first design.**
+
+- A segment could be settled between a record's flush and its rename: the file not there yet would
+  have counted as deleted. A guard (`Placing`) holds the segment until the file is in place.
+- An object deleted and stored again by the direct way would have been overwritten at the next
+  start by its older record. It now gets a `Forget` record first. For the same reason segments go
+  strictly from the oldest on.
+- Uploaded content could imitate a record when the scan looks for the next one after damage. The
+  header checksum includes a random salt of the segment and the record's own offset.
+
+**Interplay.**
+
+- *Garbage collection, orphan sweep, purge:* rows decide. A record without a row is never written
+  again, and a row is only committed after its record. Admin `gc` and `purge` run without the
+  server and leave the log; the next start skips what they removed. Encrypted content of a deleted
+  object stays in the log until its segment is settled, usually some minutes, and in a `.damaged`
+  file for 30 days, longer only if it may hold the only copy of an object.
+- *Stripe locks:* held across the install as before. The direct way's file flush now lies under
+  them too, so it delays only uploads and removals of the same stripe.
+- *Abandoned requests:* the store task runs on as before; a record without a row is harmless.
+- *Shutdown:* nothing is settled; the next start takes it up. The server waits for the background
+  work before it releases the data folder.
+- *Backup:* `intake/` belongs to the copy (`docs/self-hosting.md`).
+- *Older image:* ignores `intake/`; the files are in place. A later new image reads the old
+  segments again; rows and sizes are checked, and an object ID always names the same content.
+- *Permissions:* `intake/` is private to the server's user (0700, files 0600).
+
+**Security review, same day.** It found two ways to lose a confirmed upload (H1, M1). All findings
+are fixed, each with a test.
+
+- **H1, a failed flush is not repeated.** After a flush of a file failed, Linux reports the next one
+  of the same file as done although the data is not on the disk (source: security review,
+  reproduced on ext4 in WSL: first EIO, then success). Settling tried again after 30 s and then
+  deleted the segment. Now a segment with a failed flush is never deleted by this process, with an
+  `operator warning`; the next start writes its files anew. Other segments are still settled from
+  the oldest on, except those that name an object of a kept one: without them the older record
+  would win at that start. A shutdown in the middle of settling is not a failure.
+- **Directories, beyond the finding:** the same holds for them, so a directory whose flush failed
+  once is not trusted again by this process; one `operator warning` names it. Until a restart,
+  uploads written directly into it are refused (large ones, or all once the log is full); small ones
+  still go through the log. If it is `intake/` itself, no further segment is made, and once the
+  current one is full small uploads take the direct way.
+- **M1, two segments made at once** could become active in the wrong order, and the older record
+  won at the next start. One lock (`rotating`, taken before `state`) now covers the number, the
+  file and the takeover, and the reason for a new segment is asked again under it.
+- **M2, `intake/` grew with every restart.** A start deletes segments that never took a record; a
+  segment that could not be made leaves no file. The certificate is loaded and the port bound
+  before the log is touched. The socket starts to listen only once everything is written again, so
+  nobody connects earlier.
+- **M3, a full disk stopped the start.** Without room for a segment the server now starts and takes
+  the direct way until one can be made. An error while reading or writing again still stops it.
+- **N1, a damaged header of the last confirmed record** looked like a torn end. If segments were
+  left, the start compares size and first byte of the youngest rows' files: from 4096 rows below
+  the oldest row the log names, at most 32,768; without such a row 4096 per segment. A mismatch
+  gives an `operator warning` and keeps the segment as `.damaged`. Reused row numbers do no harm:
+  SQLite takes the highest plus one, so they follow the order of insertion. Rows go before their
+  files, so a pending deletion raises no alarm.
+- **N2, `.damaged` files** are deleted 30 days after they were set aside, checked at the start and daily, unless a row
+  they name has no whole file or part of them cannot be read; then a daily hint stays.
+- **N3, one account could fill the log** for all others: see "Back pressure".
+- **Upload limit:** the default rises from 1200 to 3000 uploads a minute. Settling manages about 100
+  objects a second on ext4 with 40 ms per flush for the whole server, and one account now gets
+  half of that. The limit for all calls of a device follows (4800 instead of 3000). Counting at
+  least 4096 bytes per object against the quota, and a reserve of inodes, are left for later.
+
+**Tests.** `server/tests/intake_log.rs`, the unit tests in `store/intake.rs`, and
+`an_admin_command_leaves_uploads_in_flight_alone` in `server/tests/admin_beside.rs`, extended to the
+log. The code came before the tests, so they were checked by mutation. Each of these made tests
+fail: no log flush, a failed flush reported as success, no `Forget`, unflushed parents skipped by
+the direct way, file flush errors ignored or files skipped while settling, the guard released
+early, admin commands replaying the log. No existing test was weakened: the one that counts
+directory flushes tests the direct way and passes unchanged.
+
+For the review the tests came first and failed on the old code. Three needed more: the directory
+test did not reach the old fault at first and was sharpened, then checked by mutation; the port
+half was checked with the old order put back; the shutdown test guards behavior that was right
+already and fails if a stop counts as a failure. One loop of an older test expected a second try
+after a failed flush, which is the fault H1; the new tests replace it.
+
+**Measured** ([[intake-log-measurement]]), 40 ms per flush, objects a second:
+
+| Uploads at once | ext4 before | ext4 after | btrfs before | btrfs after |
+| --- | --- | --- | --- | --- |
+| 1 | 6 | 12 | 5 | 12 |
+| 4 | 11 | 31 | 9 | 16 |
+| 8 | 12 | 58 | 10 | 31 |
+| 16 | 12 | 91 | 11 | 58 |
+
+The 45 s wait pays on btrfs only (settling 4000 objects: 18.1 s at once, 0.1 s later); on ext4 it
+takes 40.1 s either way. Uploads over 385 s did not slow down while segments were settled. On
+Windows nothing changed at 1 and 4 uploads at once, beyond the spread. After the fixes of the
+security review, ext4 with 40 ms at 4 uploads at once was measured again: 32 objects a second (1200
+objects, p50 123.6 ms, p99 239.8 ms).
+
+**Open.**
+
+- The NAS itself is not measured. dm-delay runs flushes side by side; spinning disks may not, so
+  settling could take more from uploads there. `syncfs` for settling only remains an option.
+- More than 4 uploads at once in the app are the next step.
+- Quota and inodes: many tiny objects take more of the disk than the quota counts.
+- Known limit: if a disk error turns the only record of a segment into zeros, the segment looks like
+  one that never took a record, and the start deletes it without a warning. The check of the
+  youngest rows notices the loss only if other segments are left.
+- Linux may lose a write error of a file whose inode left the cache before the later flush
+  [UNVERIFIED]; the settled file would then be damaged unnoticed until it is read.
+
+**Evidence.** [[intake-log-measurement]].

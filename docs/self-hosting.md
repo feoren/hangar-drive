@@ -378,14 +378,17 @@ address; as with Caddy, put a firewall rule in front of port 443 if you expect a
 spent on it in milliseconds, for example
 `docker compose logs server | grep 'PUT' | grep 'objects/{id}'`. If these `ms` values stay
 small while a device uploads slowly, the time goes elsewhere: request buffering in the proxy,
-the network, or the device. If they are large, the server waits on its disk: every stored
-object is flushed to disk before it is confirmed (the file, its directory and the database
-entry), so a single small upload costs three disk flushes. Uploads that arrive while the
-database writes others are entered together in the next write, so they share its flush; the
-flushes of the file and its directory stay one per upload. An SSD does that in a few
-milliseconds; a spinning disk needs about 10 to 20 ms per flush, so there a single upload takes
-30 ms or more, and uploads in parallel help only partly. Writes to the database take turns in
-the order they arrive, so no upload waits longer than the ones before it.
+the network, or the device. If they are large, the server waits on its disk: every stored object
+is safe on the disk before it is confirmed. Objects up to 256 KiB, so all small files, go through
+a log first (`intake/` in the data folder): uploads that arrive together share one flush of the
+log and one of the database, so an upload waits for about two flushes, a few more when the disk
+is busy. The server flushes the files themselves later in the background. Larger objects are
+flushed one by one (the file, its directory, the database). An SSD flushes in well under a few
+milliseconds; a spinning disk needs about 10 to 20 ms, a RAID of them 40 ms and more. On such a
+disk uploads in parallel help most, because they share the flushes.
+
+If a first sync of many small files stops at a steady 25 files a second, that is not the disk but
+the upload limit: see `HANGAR_DRIVE_UPLOADS_PER_MINUTE` under [Configuration](#configuration).
 
 ### On Unraid
 
@@ -497,7 +500,7 @@ Every setting is an environment variable. Sizes take bytes or a binary suffix (`
 | `HANGAR_DRIVE_RECORD_CAP` | `64MiB` | Bytes of encrypted account records (folder keys, folder list, device names) per account (R) |
 | `HANGAR_DRIVE_HEAVY_REQUESTS` | `4` | Commits and record writes worked on at once, from `1` to `4`; their bodies are held in memory, and a waiting commit holds one of the server's 8 database connections, so at most half of them go to commits |
 | `HANGAR_DRIVE_UPLOADS_PER_ACCOUNT` | `8` | Uploads one account may have in flight at once |
-| `HANGAR_DRIVE_UPLOADS_PER_MINUTE` | `1200` | Uploads one account may start per minute, over all its devices, from `60` to `12000`. Every file is at least two uploads, so the default allows about 10 small files a second; raise it if a first sync of many small files is too slow and the disk keeps up. A device's limit for all its calls grows with it. High values only make sense with few accounts you trust: every upload goes through the one database write path, so one account at a high rate can slow the uploads of all others |
+| `HANGAR_DRIVE_UPLOADS_PER_MINUTE` | `3000` | Uploads one account may start per minute, over all its devices, from `60` to `12000`. Every file is at least two uploads, so the default allows about 25 small files a second; raise it if a first sync of many small files is too slow and the disk keeps up. A device's limit for all its calls grows with it. High values only make sense with few accounts you trust: every upload goes through the one database write path, so one account at a high rate can slow the uploads of all others. If you host accounts of people you do not know, consider a lower value: many tiny objects take more disk space and inodes than the quota counts |
 | `HANGAR_DRIVE_CONNECTIONS_PER_IP` | `64` | Open connections per client address; while the server's connection slots run short, a client network (IPv4 /24, IPv6 /48) gets four times as many, at most 1024; a trusted proxy may hold 2048 (half of the server's 4096 slots) and has no network cap |
 | `HANGAR_DRIVE_TLS_CERT`, `HANGAR_DRIVE_TLS_KEY` | empty | PEM files for TLS in the server |
 | `HANGAR_DRIVE_MIN_CLIENT_VERSION` | empty (off) | The oldest app version the server serves, as `X.Y.Z` (for example `0.2.0`). An older app gets the error `client_outdated` on every call but the health check and stops syncing; from 0.3.0 on it asks the person to update ([Minimum app version](#minimum-app-version)) |
@@ -571,6 +574,10 @@ ends. This is a worst case for an attacker on a
 compromised device; ordinary use stays far below it, since old versions share most of their
 data with the current one. On a disk that several accounts share, lower
 `HANGAR_DRIVE_ACCOUNT_BUDGET` first.
+
+The log of small uploads (`intake/`) takes up to about 270 MiB more, once for the whole server,
+also while a failing disk keeps it from emptying. Otherwise it empties itself a few minutes after
+the last upload. Damaged parts kept after a disk error (`.damaged`, see [Logs](#logs)) come on top.
 
 ## Admin commands
 
@@ -652,6 +659,10 @@ A copy holds the whole data folder, not only the objects:
   server (not proofs or sessions, which need a device's key), so keep the copies as protected
   as the volume and never in a public place.
 - `objects/`: the encrypted objects.
+- `intake/`: the log of the small objects stored last. After a power failure the server writes
+  their files again from it, so it belongs to every copy, above all to a snapshot of the volume
+  taken while the server runs. After a normal stop the files in `objects/` are complete without
+  it.
 
 Leave `invite-link.txt` out, as the command below does: whoever reads it can create an account on
 your server, and the server makes a new one by itself.
@@ -710,7 +721,12 @@ docker buildx build -f server/Dockerfile --platform linux/amd64,linux/arm64 \
 the image by the last commit instead of the build time, so the same commit gives the same image
 metadata.
 
-Database migrations run at the start. Keep a backup from before the update. App and server
+Database migrations run at the start. If the server did not stop normally, or shortly after uploads,
+it first writes the last small uploads again from `intake/` and answers only then. On a slow disk
+this can take minutes; the log says when it begins and ends, and the container shows `starting`
+meanwhile, for up to five minutes. Going back to 0.3.4 or older: stop the server normally
+first. Older versions ignore `intake/`; you may leave it, a newer version takes it up again.
+Keep a backup from before the update. App and server
 are released together; the health endpoint reports the protocol version.
 
 ### Minimum app version
@@ -742,8 +758,20 @@ HANGAR_DRIVE_MIN_CLIENT_VERSION` at most once a minute while such an app tries.
 
 `docker compose logs server` shows one line per request with the route pattern, the status and
 the time in milliseconds (`ms`), never a path with IDs, a token or any content. Lines with
-`operator warning` need your attention: a quota, a budget, a pin, the disk reserve or an
-untrusted proxy. The logging settings in `docker-compose.yml` keep at most five log files of
+`operator warning` need your attention: a quota, a budget, a pin, the disk reserve, an
+untrusted proxy or a damaged log of small uploads. The last one means that the disk lost data it
+had confirmed: check the disk and its cables, and compare with a backup. The server goes on and
+keeps the damaged part as `intake/<number>.log.damaged`; delete that file once you are done.
+It can hold encrypted content of objects deleted since, so the server deletes it by itself 30
+days after it was set aside, unless it may still hold the only copy of an object; then the log says so every day.
+
+Another `operator warning` says that the disk failed to store files of confirmed uploads. Check the
+disk, then restart the server: it keeps that part of `intake/` until the restart and writes the
+files again from it. If the failure hit a directory, the log names it once, and the server does not
+rely on it until the restart. Small uploads go on through `intake/`. Uploads that are written
+directly into such a directory are refused: large ones, and all once `intake/` is full.
+
+The logging settings in `docker-compose.yml` keep at most five log files of
 10 MB each.
 
 An hour after every start, and then once a day, the server removes object files that no

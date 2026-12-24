@@ -489,10 +489,9 @@ pub async fn put_object(
             staged.len += chunk.len();
             claim.wrote(chunk.len() as u64);
         }
+        // Written, not yet on the disk: the store makes the object durable when it installs it
+        // (`store::ObjectStore::install`), before the database's write lock (finding M4).
         file.flush().await?;
-        // On disk before the write transaction starts (finding M4): the flush must not run
-        // while the database's write lock is held.
-        file.get_mut().sync_all().await?;
         Ok::<(), ApiError>(())
     };
     tokio::time::timeout(Duration::from_secs(600), receive)

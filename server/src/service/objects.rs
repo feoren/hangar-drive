@@ -2,7 +2,7 @@
 //! size, quota, budget and disk reserve checks, and the download. Every object is addressed by
 //! the session's account, the folder and its ID.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 use hangar_drive_crypto::object::{blob_len, blob_len_fits, object_header};
@@ -79,6 +79,118 @@ pub async fn missing(
         .filter_map(|i| request.ids.get(i).copied())
         .collect();
     Ok(MissingObjectsResponse { missing })
+}
+
+/// The stored size of each of `keys` that has a row: which objects of the intake log a start
+/// writes again (`store::FsStore::start_intake`).
+pub async fn stored_sizes(
+    db: &crate::db::Db,
+    keys: &[ObjectKey],
+) -> Result<HashMap<ObjectKey, u64>, sqlx::Error> {
+    Ok(stored(db, keys).await?.0)
+}
+
+/// [`stored_sizes`] and the lowest row number among these objects.
+pub async fn stored(
+    db: &crate::db::Db,
+    keys: &[ObjectKey],
+) -> Result<(HashMap<ObjectKey, u64>, Option<i64>), sqlx::Error> {
+    let mut oldest: Option<i64> = None;
+    let mut folders: HashMap<(AccountId, FolderId), Vec<ObjectId>> = HashMap::new();
+    for key in keys {
+        folders
+            .entry((key.account, key.folder))
+            .or_default()
+            .push(key.id);
+    }
+    let mut sizes = HashMap::new();
+    let mut conn = db.acquire().await?;
+    for ((account, folder), ids) in folders {
+        // The IDs travel as a JSON array, as in `missing`; CROSS JOIN keeps them the outer loop,
+        // so each is one lookup in the unique index (folder_pk, object_id).
+        for ids in ids.chunks(4096) {
+            let mut json = String::from("[");
+            for (i, id) in ids.iter().enumerate() {
+                json.push_str(if i > 0 { ",\"" } else { "\"" });
+                push_hex(&mut json, id.as_bytes());
+                json.push('"');
+            }
+            json.push(']');
+            let rows: Vec<(Vec<u8>, i64, i64)> = sqlx::query_as(
+                "SELECT o.object_id, o.size, o.pk FROM json_each(?) j CROSS JOIN objects o \
+                 WHERE o.object_id = unhex(j.value) AND o.folder_pk = \
+                   (SELECT f.pk FROM folders f JOIN accounts a ON a.pk = f.account_pk \
+                    WHERE a.id = ? AND f.id = ?)",
+            )
+            .bind(json.as_str())
+            .bind(account.as_bytes().as_slice())
+            .bind(folder.as_bytes().as_slice())
+            .fetch_all(&mut *conn)
+            .await?;
+            oldest = oldest.into_iter().chain(rows.iter().map(|r| r.2)).min();
+            sizes.extend(rows.into_iter().filter_map(|(id, size, _)| {
+                let id = ObjectId::from_slice(&id)?;
+                Some((
+                    ObjectKey {
+                        account,
+                        folder,
+                        id,
+                    },
+                    u64_of(size),
+                ))
+            }));
+        }
+    }
+    Ok((sizes, oldest))
+}
+
+/// Rows below the oldest one the log names that are checked too: uploads worked on at the same
+/// time reach the log and the database in different orders.
+const RECENT_SLACK: i64 = 4096;
+
+/// The objects stored last and their sizes, for the check of their files after a stop
+/// (`store::FsStore::start_intake`): those about as young as `oldest`, the lowest row number
+/// of the objects in the log ([`stored`]), or without any of them [`RECENT_SLACK`] per segment,
+/// and at most `max`. The row number tells the age also when numbers are used again: SQLite gives
+/// a new row the highest one plus one, so among the rows that exist it always follows the order
+/// of insertion.
+///
+/// An object being removed is never among them, since its row goes before its file.
+pub async fn recent_sizes(
+    db: &crate::db::Db,
+    oldest: Option<i64>,
+    segments: usize,
+    max: usize,
+) -> Result<Vec<(ObjectKey, u64)>, sqlx::Error> {
+    let max = i64::try_from(max).unwrap_or(i64::MAX);
+    let mut conn = db.acquire().await?;
+    let (from, limit) = match oldest {
+        Some(pk) => (pk.saturating_sub(RECENT_SLACK), max),
+        None => {
+            let segments = i64::try_from(segments).unwrap_or(i64::MAX);
+            (0, segments.saturating_mul(RECENT_SLACK).min(max))
+        }
+    };
+    type Row = (Vec<u8>, Vec<u8>, Vec<u8>, i64);
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT a.id, f.id, o.object_id, o.size FROM \
+           (SELECT folder_pk, object_id, size FROM objects WHERE pk >= ? \
+            ORDER BY pk DESC LIMIT ?) o \
+         JOIN folders f ON f.pk = o.folder_pk JOIN accounts a ON a.pk = f.account_pk",
+    )
+    .bind(from)
+    .bind(limit)
+    .fetch_all(&mut *conn)
+    .await?;
+    let rows = rows.into_iter().filter_map(|(account, folder, id, size)| {
+        let key = ObjectKey {
+            account: AccountId::from_slice(&account)?,
+            folder: FolderId::from_slice(&folder)?,
+            id: ObjectId::from_slice(&id)?,
+        };
+        Some((key, u64_of(size)))
+    });
+    Ok(rows.collect())
 }
 
 /// What the upload handler must know before it reads the body.
@@ -284,16 +396,19 @@ enum Refusal {
 /// **Order** (throughput review 2026-11-28): under the object's stripe lock, (1) read-only
 /// checks: the account's count of folder removals, the folder is not retired or being removed,
 /// the object has no row (mandatory: the file of an object with a row is never replaced) and
-/// the quota has room; (2) the file goes in place with its directory flushed, outside the
-/// database's write lock, which before was held across the rename and the directory flush and
-/// so queued every upload of the server behind one disk flush; (3) the row goes into the next
+/// the quota has room; (2) the object goes in place and is made durable
+/// (`store::ObjectStore::install`: small objects through one flush of the intake log they
+/// share, large ones with the flush of their file and directory), outside the database's write
+/// lock, which before was held across it and so queued every upload of the server behind one
+/// disk flush; (3) the row goes into the next
 /// batch ([`batch`]): one write transaction for every upload waiting at that moment, each row in
 /// a savepoint that repeats every check (removals, retired, held, quota, budget, disk reserve)
 /// and inserts it, then one commit and one WAL flush for all. The upload is answered only after
 /// that commit. A refusal in (3) removes the file again, still under the stripe lock.
 ///
-/// **Invariant: a committed row always has its file.** The file is durable before the row
-/// joins a batch. The garbage collection and the orphan sweep remove a single file only under
+/// **Invariant: a committed row always has its file.** The object is durable before the row
+/// joins a batch, in its file or in the intake log, from which the next start writes the file
+/// again. The garbage collection and the orphan sweep remove a single file only under
 /// the same stripe lock and only without a row, so they wait for this upload to commit or give
 /// up. A batch whose commit fails leaves the files of its rows in place (its outcome on disk
 /// is unknown); the orphan sweep removes those without a row.

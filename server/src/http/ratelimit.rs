@@ -57,8 +57,7 @@ use crate::error::ApiError;
 use crate::http::access::Handler;
 
 /// Calls per minute a token or device has beyond its uploads: the `missing` queries, commits,
-/// feed pages and record calls around them. With the default upload limit this gives the
-/// 3000 calls a minute the limits always had.
+/// feed pages and record calls around them.
 const CALLS_BESIDE_UPLOADS: u32 = 1800;
 
 /// A refused hit: the seconds until the window that refused it ends (at least 1).
@@ -191,15 +190,14 @@ impl Scope {
                 limit: 240,
                 window_s: 60,
             },
-            // A first upload of many small files: 20 objects a second, sustained, by default;
+            // A first upload of many small files: 50 objects a second, sustained, by default;
             // the operator may change it ([`RateLimiter::with_uploads_per_minute`]).
             Scope::UploadAccount => Rule {
                 limit: DEFAULT_UPLOADS_PER_MINUTE,
                 window_s: 60,
             },
-            // Above the upload limit with room for the calls around the uploads (missing,
-            // commits, feed, records) of several devices behind one address; it only bounds
-            // how many token lookups a flood of made-up tokens costs.
+            // Only calls whose token is not known count here, so uploads do not: it bounds how
+            // many token lookups a flood of made-up tokens costs.
             Scope::CallIp => Rule {
                 limit: 3000,
                 window_s: 60,
@@ -1005,8 +1003,9 @@ mod tests {
     #[test]
     fn the_upload_limit_is_the_operators_and_the_call_limits_follow_it() {
         let rl = RateLimiter::new();
-        assert_eq!(rl.rule(Scope::UploadAccount).limit, 1200);
-        assert_eq!(rl.rule(Scope::CallDevice).limit, 3000, "unchanged default");
+        assert_eq!(rl.rule(Scope::UploadAccount).limit, 3000);
+        assert_eq!(rl.rule(Scope::CallDevice).limit, 4800);
+        assert_eq!(rl.rule(Scope::CallToken).limit, 4800);
         let rl = RateLimiter::new().with_uploads_per_minute(4000);
         assert_eq!(rl.rule(Scope::UploadAccount).limit, 4000);
         assert_eq!(rl.rule(Scope::CallDevice).limit, 5800);
@@ -1020,7 +1019,7 @@ mod tests {
         assert_eq!(rl.rule(Scope::UploadAccount).limit, 60);
         assert_eq!(
             rl.rule(Scope::CallDevice).limit,
-            3000,
+            4800,
             "a lower upload limit leaves the other calls alone"
         );
         let passed = (0..70)
