@@ -6,7 +6,7 @@ superseded_by:
 tags: [release, version, updater, windows]
 sources: ["[[version-number-wikipedia]]", "[[tauri-version-handling-code-reading]]", "[[tauri-nsis-uninstall-code-reading]]"]
 created: 2026-11-26
-updated: 2026-12-22
+updated: 2026-12-25
 ---
 
 # ADR 0002: Version scheme
@@ -225,6 +225,19 @@ in [[0001-foundation]], [[tauri-nsis-uninstall-code-reading]]):
 
 After a Tauri CLI update, also compare `src-tauri/windows/German.nsh` and `English.nsh` with the
 CLI's built-in language files before running these checks.
+
+## Which part goes up (amendment 2026-12-25)
+
+0.2.1, 0.2.2, 0.3.1 and 0.3.2 brought new features but raised only the revision, although the
+meaning of the parts above asks for a new minor version. The cause: after a release the upcoming
+version was set to the next revision and stayed there when features followed. From now on:
+
+- After a release the next revision is only a placeholder. The first commit with a new feature
+  raises the upcoming version to the next minor version, with the revision back at 0.
+- Before every release the commits since the last public tag decide: a new feature raises Y, bug
+  fixes, speed, docs and upkeep alone raise Z, a fundamental or incompatible change raises X
+  (while X is 0, Y). The build number never goes back.
+- Published versions keep their numbers: installed apps compare against them for updates.
 
 ## Evidence
 - [[version-number-wikipedia]], [[tauri-version-handling-code-reading]], [[tauri-nsis-uninstall-code-reading]].

@@ -431,3 +431,6 @@ pages/decisions/0001-foundation.md: amendment "small uploads share a log" extend
 
 ## [2026-12-25] ingest | More small uploads at once
 raw/2026-12-25-upload-width-measurement.md, pages/sources/upload-width-measurement.md, pages/decisions/0001-foundation.md: new amendment "more small uploads at once" (16 small objects and 4 large ones at once, 32 per account on the server, fall back to 4 when refused). index.md and overview.md updated.
+
+## [2026-12-25] update | Which part of the version goes up
+pages/decisions/0002-version-scheme.md: new amendment "which part goes up". Four published versions brought features but raised only the revision; from now on the first new feature raises the upcoming version to the next minor version, and the commits since the last public tag are checked before every release. index.md updated.
