@@ -544,7 +544,12 @@ mod tests {
         sync.post(input(r"C:\B"));
         sync.post(input(r"C:\C"));
         std::thread::sleep(pause / 3);
-        assert_eq!(lock(&rec.calls).len(), 1, "nothing during the pause");
+        // On a busy machine the sleep can outlast the pause; the count says something only if the
+        // pause, which began after `began`, was still running when it was taken.
+        let calls = lock(&rec.calls).len();
+        if began.elapsed() < pause {
+            assert_eq!(calls, 1, "nothing during the pause");
+        }
         assert_eq!(wait_for(&rec.calls, 2), [input(r"C:\A"), input(r"C:\C")]);
         assert!(began.elapsed() >= pause);
 
