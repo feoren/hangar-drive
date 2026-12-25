@@ -2074,7 +2074,7 @@ dependencies = [
 
 [[package]]
 name = "hangar-drive"
-version = "0.4.0"
+version = "0.4.0+293"
 dependencies = [
  "base64 0.23.1",
  "dirs 7.0.0",
@@ -2108,7 +2108,7 @@ dependencies = [
 
 [[package]]
 name = "hangar-drive-crypto"
-version = "0.4.0"
+version = "0.4.0+293"
 dependencies = [
  "aes-gcm",
  "chacha20poly1305",
@@ -2129,7 +2129,7 @@ dependencies = [
 
 [[package]]
 name = "hangar-drive-dirsec"
-version = "0.4.0"
+version = "0.4.0+293"
 dependencies = [
  "libc",
  "thiserror 2.0.21",
@@ -2138,7 +2138,7 @@ dependencies = [
 
 [[package]]
 name = "hangar-drive-local"
-version = "0.4.0"
+version = "0.4.0+293"
 dependencies = [
  "dirs 7.0.0",
  "getrandom 0.4.3",
@@ -2159,7 +2159,7 @@ dependencies = [
 
 [[package]]
 name = "hangar-drive-protocol"
-version = "0.4.0"
+version = "0.4.0+293"
 dependencies = [
  "data-encoding",
  "proptest",
@@ -2173,7 +2173,7 @@ dependencies = [
 
 [[package]]
 name = "hangar-drive-server"
-version = "0.4.0"
+version = "0.4.0+293"
 dependencies = [
  "anyhow",
  "axum",
@@ -2199,7 +2199,7 @@ dependencies = [
 
 [[package]]
 name = "hangar-drive-sync"
-version = "0.4.0"
+version = "0.4.0+293"
 dependencies = [
  "bytes",
  "dirs 7.0.0",

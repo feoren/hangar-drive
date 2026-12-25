@@ -1,7 +1,7 @@
 [
   {
     "version": "0.4.0",
-    "date": null,
+    "date": "2026-12-25",
     "items": [
       {
         "de": "Viele kleine Dateien laden jetzt bis zu dreimal so schnell hoch, vor allem auf Server mit langsamer Festplatte. Dafür braucht auch der Server Version 0.4.0.",
