@@ -109,7 +109,7 @@ describe("names Windows refuses (UX 7.2)", () => {
     const { mock } = await renderApp("names");
     await click("Ansehen");
     const card = all(".group-card").find((element) =>
-      element.textContent.includes("Verknüpfung oder Systemdatei"),
+      element.textContent.includes("nicht synchronisiert wird oder hier bleiben muss"),
     );
     expect(Array.from(card?.querySelectorAll("button") ?? [], (b) => b.textContent)).toEqual([
       "Ignorieren",

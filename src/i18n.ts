@@ -698,7 +698,7 @@ const de = {
   "names.renameHelp": "Der neue Name gilt auf allen deinen Geräten.",
   "names.renamed": "Umbenannt in „{name}“.",
   "names.cannotCreate":
-    "Das lässt sich hier nicht anlegen, weil an dieser Stelle schon eine Verknüpfung oder Systemdatei liegt.",
+    "Das lässt sich hier nicht anlegen, weil an dieser Stelle schon etwas liegt, das nicht synchronisiert wird oder hier bleiben muss.",
   "names.notSynced.one": "{count} Eintrag wird nicht synchronisiert",
   "names.notSynced.other": "{count} Einträge werden nicht synchronisiert",
   "names.notSynced.link": "Verknüpfungen und Links werden nicht synchronisiert.",
@@ -2047,7 +2047,7 @@ const en: Dictionary = {
   "names.renameHelp": "The new name applies on all your devices.",
   "names.renamed": "Renamed to “{name}”.",
   "names.cannotCreate":
-    "This cannot be created here because a shortcut or system file is already in its place.",
+    "This cannot be created here because something that is not synced or has to stay is already in its place.",
   "names.notSynced.one": "{count} entry is not synced",
   "names.notSynced.other": "{count} entries are not synced",
   "names.notSynced.link": "Shortcuts and links are not synced.",
@@ -3360,7 +3360,7 @@ const el: Dictionary = {
   "names.renameHelp": "Το νέο όνομα ισχύει σε όλες τις συσκευές σου.",
   "names.renamed": "Μετονομάστηκε σε «{name}».",
   "names.cannotCreate":
-    "Δεν μπορεί να δημιουργηθεί εδώ, γιατί στη θέση του υπάρχει ήδη μια συντόμευση ή ένα αρχείο συστήματος.",
+    "Δεν μπορεί να δημιουργηθεί εδώ, γιατί στη θέση του υπάρχει ήδη κάτι που δεν συγχρονίζεται ή πρέπει να μείνει εκεί.",
   "names.notSynced.one": "{count} στοιχείο δεν συγχρονίζεται",
   "names.notSynced.other": "{count} στοιχεία δεν συγχρονίζονται",
   "names.notSynced.link": "Οι συντομεύσεις και οι σύνδεσμοι δεν συγχρονίζονται.",
@@ -4733,7 +4733,7 @@ const es: Dictionary = {
   "names.renameHelp": "El nombre nuevo se aplica en todos tus dispositivos.",
   "names.renamed": "Ahora se llama «{name}».",
   "names.cannotCreate":
-    "No se puede crear aquí porque ya hay un acceso directo o un archivo del sistema en su lugar.",
+    "No se puede crear aquí porque en su lugar ya hay algo que no se sincroniza o que debe quedarse ahí.",
   "names.notSynced.one": "{count} elemento no se sincroniza",
   "names.notSynced.many": "{count} de elementos no se sincronizan",
   "names.notSynced.other": "{count} elementos no se sincronizan",
@@ -6150,7 +6150,7 @@ const fr: Dictionary = {
   "names.renameHelp": "Le nouveau nom s’applique sur tous tes appareils.",
   "names.renamed": "Renommé en « {name} ».",
   "names.cannotCreate":
-    "Impossible de le créer ici, car un raccourci ou un fichier système occupe déjà sa place.",
+    "Impossible de le créer ici, car sa place est déjà prise par un élément qui n’est pas synchronisé ou qui doit y rester.",
   "names.notSynced.one": "{count} élément n’est pas synchronisé",
   "names.notSynced.many": "{count} d’éléments ne sont pas synchronisés",
   "names.notSynced.other": "{count} éléments ne sont pas synchronisés",
@@ -7576,7 +7576,7 @@ const it: Dictionary = {
   "names.renameHelp": "Il nuovo nome vale su tutti i tuoi dispositivi.",
   "names.renamed": "Rinominato in «{name}».",
   "names.cannotCreate":
-    "Non si può creare qui perché al suo posto c’è già un collegamento o un file di sistema.",
+    "Non si può creare qui perché al suo posto c’è già qualcosa che non viene sincronizzato o che deve restare lì.",
   "names.notSynced.one": "{count} elemento non viene sincronizzato",
   "names.notSynced.many": "{count} di elementi non vengono sincronizzati",
   "names.notSynced.other": "{count} elementi non vengono sincronizzati",
@@ -8919,7 +8919,7 @@ const ja: Dictionary = {
   "names.renameHelp": "新しい名前はすべてのデバイスに反映されます。",
   "names.renamed": "「{name}」に名前を変更しました。",
   "names.cannotCreate":
-    "同じ場所にショートカットまたはシステムファイルがあるため、ここに作成できません。",
+    "同期されないもの、またはそのまま残す必要があるものが同じ場所にあるため、ここに作成できません。",
   "names.notSynced.other": "{count} 件の項目は同期されません",
   "names.notSynced.link": "ショートカットとリンクは同期されません。",
   "names.notSynced.system": "システムファイルは同期されません。",
@@ -10265,7 +10265,7 @@ const pl: Dictionary = {
   "names.renameHelp": "Nowa nazwa obowiązuje na wszystkich twoich urządzeniach.",
   "names.renamed": "Zmieniono nazwę na „{name}”.",
   "names.cannotCreate":
-    "Nie można tego tu utworzyć, bo w tym miejscu jest już skrót lub plik systemowy.",
+    "Nie można tego tu utworzyć, bo w tym miejscu jest już coś, co nie jest synchronizowane lub musi tu zostać.",
   "names.notSynced.one": "{count} wpis nie jest synchronizowany",
   "names.notSynced.few": "{count} wpisy nie są synchronizowane",
   "names.notSynced.many": "{count} wpisów nie jest synchronizowanych",
@@ -11744,7 +11744,7 @@ const pt: Dictionary = {
   "names.renameHelp": "O novo nome vale em todos os seus dispositivos.",
   "names.renamed": "Renomeado para “{name}”.",
   "names.cannotCreate":
-    "Não é possível criar isto aqui porque já existe um atalho ou arquivo de sistema no lugar.",
+    "Não é possível criar isto aqui porque no lugar já existe algo que não é sincronizado ou que precisa ficar ali.",
   "names.notSynced.one": "{count} item não é sincronizado",
   "names.notSynced.many": "{count} de itens não são sincronizados",
   "names.notSynced.other": "{count} itens não são sincronizados",
@@ -13204,7 +13204,7 @@ const ru: Dictionary = {
   "names.renameHelp": "Новое название будет действовать на всех твоих устройствах.",
   "names.renamed": "Переименовано в «{name}».",
   "names.cannotCreate":
-    "Здесь это нельзя создать, потому что на этом месте уже есть ярлык или системный файл.",
+    "Здесь это нельзя создать, потому что на этом месте уже есть то, что не синхронизируется или должно здесь остаться.",
   "names.notSynced.one": "{count} элемент не синхронизируется",
   "names.notSynced.few": "{count} элемента не синхронизируются",
   "names.notSynced.many": "{count} элементов не синхронизируются",
@@ -14626,7 +14626,7 @@ const tr: Dictionary = {
   "names.renameHelp": "Yeni ad tüm cihazlarında geçerli olur.",
   "names.renamed": "“{name}” olarak yeniden adlandırıldı.",
   "names.cannotCreate":
-    "Yerinde zaten bir kısayol veya sistem dosyası olduğu için bu burada oluşturulamıyor.",
+    "Yerinde zaten eşitlenmeyen veya orada kalması gereken bir şey olduğu için bu burada oluşturulamıyor.",
   "names.notSynced.one": "{count} öğe eşitlenmiyor",
   "names.notSynced.other": "{count} öğe eşitlenmiyor",
   "names.notSynced.link": "Kısayollar ve bağlantılar eşitlenmez.",
@@ -15842,7 +15842,7 @@ const zh: Dictionary = {
   "names.newName": "新名称",
   "names.renameHelp": "新名称将在所有设备上生效。",
   "names.renamed": "已重命名为“{name}”。",
-  "names.cannotCreate": "无法在这里创建，因为该位置已有快捷方式或系统文件。",
+  "names.cannotCreate": "无法在这里创建，因为该位置已有不会同步或必须保留在此处的内容。",
   "names.notSynced.other": "{count} 个项目未同步",
   "names.notSynced.link": "快捷方式和链接不会同步。",
   "names.notSynced.system": "系统文件不会同步。",
