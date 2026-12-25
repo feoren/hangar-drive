@@ -385,7 +385,8 @@ pub fn identify(request: IdentifyRequest<'_>) -> Identified {
     }
     // The findings of the walk, by the item that holds each.
     let mut notes = Vec::new();
-    for (path, kind, held) in generated {
+    let mut unanswered = ExcludedPaths::default();
+    for (path, kind, mut held) in generated {
         let Some((name, parent_path)) = path.split_last() else {
             continue;
         };
@@ -395,12 +396,24 @@ pub fn identify(request: IdentifyRequest<'_>) -> Identified {
             by_path.get(parent_path).copied()
         };
         if let Some(parent) = parent {
+            // The walk knows a directory without a known file ID only by its path. Where the
+            // item there moved away and this one is new, the answer read for it belongs to the
+            // moved one: the new directory waits for its own.
+            let new = parent != ROOT && !local.contains(&parent) && !synced.contains(&parent);
+            if !held && new && local_index.lookup_exact(parent_path).is_some() {
+                held = true;
+                unanswered.push(path.clone());
+            }
             let place = Place {
                 parent,
                 name: name.clone(),
             };
             notes.push((place, kind, held));
         }
+    }
+    if !unanswered.is_empty() {
+        items.retain(|(_, path, _)| !unanswered.covers(path));
+        by_path.retain(|path, _| !unanswered.covers(path));
     }
 
     // Which files need hashing. An unchanged file whose chunks an upload could not seal

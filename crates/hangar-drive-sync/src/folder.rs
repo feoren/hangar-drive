@@ -5462,13 +5462,26 @@ impl FolderSync {
                 .collect(),
         };
         // Below a finding, an exclusion or a directory the person keeps syncing nothing is
-        // looked for: a `node_modules` holds many more.
+        // looked for: a `node_modules` holds many more. A place whose directory above is
+        // another one on the disk by now (its project renamed, a new one under the old name)
+        // says nothing about what lies there, so that is looked at.
+        let still_there = |place: &&Place| {
+            let Some(recorded) = self.file_ids.get(&place.parent) else {
+                return true;
+            };
+            self.local.path(&place.parent).is_none_or(|path| {
+                let stat = cx.fs.stat(&path).ok().flatten();
+                stat.and_then(|s| s.file_id)
+                    .is_none_or(|now| now == *recorded)
+            })
+        };
         let quiet_paths = Excluded::of(
             self.meta
                 .exclusions
                 .kept
                 .iter()
-                .chain(self.meta.exclusions.open.iter().map(|f| &f.place)),
+                .chain(self.meta.exclusions.open.iter().map(|f| &f.place))
+                .filter(still_there),
         )
         .paths_in(&self.local);
         // The parents of the held findings as the index knows them, with the directories their

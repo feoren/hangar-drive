@@ -5076,6 +5076,12 @@ as content, not as a place to build from.
   here again (after `cargo clean`, or a deleted `target`); the release notes of 0.2.2 say so in
   twelve languages (`src/changelog.json`).
 - Nothing below a finding, an exclusion or a directory the person keeps is looked at.
+  A kept or open place stops counting for this as soon as another directory stands where the one
+  above it was (another file ID).
+- **An answer stays with its project.** A directory without a known file ID is judged by the item
+  at its path. If the identification of that scan finds that item moved away and the directory
+  above the finding is new (a project renamed, a new one under the old name at once), the
+  finding is held for its own answer and leaves the scan before anything is hashed (2026-12-25).
 
 ### The question: once per finding, calm, and never more than is shown
 

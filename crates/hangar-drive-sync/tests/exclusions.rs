@@ -574,6 +574,54 @@ fn packages_kept_but_not_synced_yet_go_up_after_a_rename_without_a_full_scan() {
     assert!(w.folder(0).exclusions().open.is_empty(), "asked again");
 }
 
+/// A project renamed before its kept packages went up, and a new project with packages made
+/// under the old name at once: the answer belongs to the renamed one, so the new packages wait
+/// for their own.
+#[test]
+fn a_new_project_under_the_old_name_takes_no_answer_from_the_renamed_one() {
+    for (seed, synced_before, full) in [
+        (51, false, false),
+        (52, false, true),
+        (53, true, false),
+        (54, true, true),
+    ] {
+        let mut w = if synced_before {
+            let mut w = synced_modules(seed);
+            assert_eq!(w.answer_all(false), 1);
+            w.settle();
+            w
+        } else {
+            let mut w = World::new(seed);
+            write_project(w.fs(0), "web");
+            w.settle();
+            assert_eq!(w.answer_all(false), 1);
+            w
+        };
+        let case = format!("synced before: {synced_before}, full scan: {full}");
+        assert!(w.fs(0).user_rename(&p(&["web"]), &p(&["app"])));
+        write_project(w.fs(0), "web");
+        w.sync(0, full);
+        w.watch();
+        assert!(w.on_server(&["web", "src", "a.js"]), "{case}");
+        assert!(!w.on_server(&["web", "node_modules"]), "{case}");
+        assert!(
+            w.on_server(&["app", "node_modules", "left-pad", "index.js"]),
+            "{case}"
+        );
+        let open = &w.folder(0).exclusions().open;
+        assert_eq!(open.len(), 1, "{case}: {open:?}");
+        assert!(open[0].held, "{case}");
+        assert_eq!(
+            w.folder(0).place_path(&open[0].place),
+            Some(p(&["web", "node_modules"])),
+            "{case}"
+        );
+        w.settle();
+        assert!(!w.on_server(&["web", "node_modules"]), "{case}");
+        assert!(w.folder(0).in_sync(), "{case}");
+    }
+}
+
 /// A file an editor replaced on saving (a new file under the old name) in a directory renamed
 /// before the next scan is still the same file: no conflict copy of it on any device. A new
 /// directory under the old name with a file of the same name takes nothing from it.
