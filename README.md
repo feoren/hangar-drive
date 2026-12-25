@@ -34,7 +34,7 @@ server and the protocol are open source under the MIT license.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-drive-light.png">
-  <img alt="The Hangar Drive window with four synced folders: Documents with 1,234 files and 2.4 GB, up to date; Photos with 18,406 files, uploading 117; Projects with 5,912 files, downloading 3; and Music with 4,870 files, up to date. Each folder is one line with its path, its files and size and its status. Above the list sit the total of 4 folders and 128 GB, the search, Add folder and filters by state with their counts. The header shows the version 0.3.4 with a beta badge, the upload at 4.1 MB/s and the download at 1.5 MB/s as small graphs of the last minute, and the status Syncing 120 files" src="docs/images/hangar-drive-dark.png">
+  <img alt="The Hangar Drive window with four synced folders: Documents with 1,234 files and 2.4 GB, up to date; Photos with 18,406 files, uploading 117; Projects with 5,912 files, downloading 3; and Music with 4,870 files, up to date. Each folder is one line with its path, its files and size and its status. Above the list sit the total of 4 folders and 128 GB, the search, Add folder and filters by state with their counts. The header shows the version 0.4.0 with a beta badge, the upload at 4.1 MB/s and the download at 1.5 MB/s as small graphs of the last minute, and the status Syncing 120 files" src="docs/images/hangar-drive-dark.png">
 </picture>
 
 **Status: beta.** The app ships for Windows 10 and 11 (x64); macOS and Linux are planned. The
@@ -119,7 +119,8 @@ curl http://localhost:8080/api/v1/health
    data folder.
 
 Settings go into `.env` next to `docker-compose.yml`. The defaults work: old versions stay 30
-days, and each account may store 100 GiB of current files.
+days, and each account may store 100 GiB of current files, where even the smallest one counts as at
+least 4 KiB.
 
 ### Or with docker run
 
@@ -138,7 +139,7 @@ docker run -d --name hangar-drive --restart unless-stopped \
 docker logs hangar-drive 2>&1 | grep invite
 ```
 
-Each release is also tagged with its version, for example `:0.3.4`. Use that tag to stay on one
+Each release is also tagged with its version, for example `:0.4.0`. Use that tag to stay on one
 release until you choose to update.
 
 ### On Unraid
@@ -188,7 +189,9 @@ The [self-hosting guide](docs/self-hosting.md) covers everything else:
 - [Backups](docs/self-hosting.md#backups-3-2-1) and [disk sizing](docs/self-hosting.md#disk-sizing)
 - [Updates](docs/self-hosting.md#updates): download the Compose file again, since it names the
   new release's image (if you changed the file, raise the version in its `image:` line
-  instead), then run `docker compose pull` and `docker compose up -d`
+  instead), then run `docker compose pull` and `docker compose up -d`. Back up first: version 0.4.0
+  changes the database, and the only
+  [way back to an older server](docs/self-hosting.md#going-back-to-an-older-version) is that backup
 - [Admin commands](docs/self-hosting.md#admin-commands) and the
   [minimum app version](docs/self-hosting.md#minimum-app-version)
 
@@ -200,6 +203,8 @@ The [self-hosting guide](docs/self-hosting.md) covers everything else:
   The app lives in the tray and shows only when it needs you.
 - **Only changes travel.** Files move as encrypted chunks; what the server already has is not
   sent again. Interrupted uploads resume, even for very large files over slow connections.
+- **Many small files go up fast.** With app and server from version 0.4.0, they upload up to three
+  times as fast as before, above all to a server with a slow disk.
 - **You see the progress.** A large first sync shows _Preparing_ with a percentage, and the
   header shows the time left and the transfer rates.
 - **Skip what you do not need.** An ignore list in the style of `.gitignore` leaves out
@@ -217,6 +222,9 @@ The [self-hosting guide](docs/self-hosting.md) covers everything else:
   which one stays.
 - **Mass deletions ask first.** When many files disappear at once, the deletions wait until you
   say yes.
+- **A link does not delete the original.** If you replace a synced file or folder with a link, the
+  last synced version stays on the server and on your other devices. The app lists the link as not
+  synced; to delete the original everywhere, remove the link.
 - **Ransomware protection.** Files that suddenly look encrypted are held back, and the server
   keeps the last good state for up to 90 days.
 - **See your storage.** _View > Storage_ shows your files, earlier versions, trash and the largest
@@ -352,8 +360,7 @@ Your devices still hold all current files. [Back up](docs/self-hosting.md#backup
 server's data folder to keep earlier versions as well.
 
 **Can I share a folder with other people?**
-Not yet. Version 1 syncs one person's devices. Files on demand are not planned for version 1
-either.
+Not yet. Version 1 syncs one person's devices, and each device keeps whole files on its disk.
 
 **When do macOS and Linux come?**
 They are planned for macOS 13 or later and Linux x64. CI already builds and tests the code on

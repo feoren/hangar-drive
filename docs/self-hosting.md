@@ -41,7 +41,7 @@ backups, updates and the server key number.
 
    ```sh
    curl http://localhost:8080/api/v1/health
-   # {"version":"0.3.4","protocol_version":1,"recovery_find":true}
+   # {"version":"0.4.0","protocol_version":1,"recovery_find":true}
    ```
 
    The port is bound to `127.0.0.1` only. Devices never talk to it directly.
@@ -386,7 +386,8 @@ is busy. The server flushes the files themselves later in the background. Larger
 flushed one by one (the file, its directory, the database). An SSD flushes in well under a few
 milliseconds; a spinning disk needs about 10 to 20 ms, a RAID of them 40 ms and more. On such a
 disk uploads in parallel help most, because they share the flushes. The app sends up to 16 small
-objects at once for that reason; `ms` includes the time the content takes to arrive, so a device on
+objects at once for that reason. Both came with version 0.4.0, so update the server and the apps
+for the full speed. `ms` includes the time the content takes to arrive, so a device on
 a slow line shows up there too.
 
 If a first sync of many small files stops at a steady 25 files a second, that is not the disk but
@@ -734,6 +735,8 @@ it first writes the last small uploads again from `intake/` and answers only the
 this can take minutes; the log says when it begins and ends, and the container shows `starting`
 meanwhile, for up to five minutes. App and server are released together; the health
 endpoint reports the protocol version.
+
+### Going back to an older version
 
 Version 0.4.0 changes the database: 0.3.4 and older do not start with it any more. To go back,
 stop the server, restore the backup from before the update ([Backups](#backups-3-2-1)), set the

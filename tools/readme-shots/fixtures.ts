@@ -1,7 +1,8 @@
 // The mock backend's example data in English, for the README screenshots only: run.mjs serves this
 // module in place of src/backend/mock/fixtures.ts, with the same exports, so the real mock backend
 // (src/backend/mock/mockBackend.ts) runs unchanged on made-up English names. Every name, path and
-// host in it is invented. Times are relative to `now`, as in the original.
+// host in it is invented. Times are relative to `now`, as in the original. What no README scene
+// shows (the notes folder, the comparison of two versions) comes from the original unchanged.
 
 import type {
   ActivityEntry,
@@ -18,6 +19,8 @@ import type {
   TrashItem,
   TreeNode,
 } from "../../src/backend/types";
+
+export * from "../../src/backend/mock/fixtures";
 
 export const MINUTE = 60_000;
 export const HOUR = 60 * MINUTE;
@@ -63,6 +66,9 @@ export function folders(): Folder[] {
       phase: { kind: "idle" },
       freezeDays: null,
       notSyncedCount: 0,
+      heldCount: 0,
+      excludedCount: 0,
+      oldGitBytes: 0,
       bytes: 2_412_000_000,
       fileCount: 1_234,
     },
@@ -74,6 +80,9 @@ export function folders(): Folder[] {
       phase: { kind: "idle" },
       freezeDays: null,
       notSyncedCount: 0,
+      heldCount: 0,
+      excludedCount: 0,
+      oldGitBytes: 0,
       bytes: 86_300_000_000,
       fileCount: 18_406,
     },
@@ -85,6 +94,9 @@ export function folders(): Folder[] {
       phase: { kind: "idle" },
       freezeDays: null,
       notSyncedCount: 0,
+      heldCount: 0,
+      excludedCount: 0,
+      oldGitBytes: 0,
       bytes: 7_840_000_000,
       fileCount: 5_912,
     },
@@ -96,6 +108,9 @@ export function folders(): Folder[] {
       phase: { kind: "idle" },
       freezeDays: null,
       notSyncedCount: 0,
+      heldCount: 0,
+      excludedCount: 0,
+      oldGitBytes: 0,
       bytes: 31_600_000_000,
       fileCount: 4_870,
     },
@@ -324,9 +339,9 @@ export function nameIssues(): NameIssue[] {
 
 export function notSynced(): NotSyncedEntry[] {
   return [
-    { path: "Projects\\Shortcut to server.lnk", reason: "link" },
-    { path: "Projects\\Archive", reason: "link" },
-    { path: "desktop.ini", reason: "system" },
+    { path: "Projects/Shortcut to server.lnk", reason: "link", until: null },
+    { path: "Projects/Archive", reason: "link", until: null },
+    { path: "desktop.ini", reason: "system", until: null },
   ];
 }
 
@@ -588,6 +603,9 @@ export function manyFolders(): Folder[] {
       phase: { kind: "idle" },
       freezeDays: index === 5 ? 14 : null,
       notSyncedCount: index === 5 || index === 11 ? 3 : 0,
+      heldCount: 0,
+      excludedCount: 0,
+      oldGitBytes: 0,
       bytes: index === 38 ? null : 1_000_000 * ((index * 7_919) % 90_000) + 120_000,
       fileCount: index === 38 ? null : 12 + ((index * 3_571) % 24_000),
     };
