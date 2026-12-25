@@ -9,6 +9,11 @@ use hangar_drive_protocol::api::{
     PairingRequest, ProofRequest, RecordPut, RecordResponse, RecoveryFindRequest, RecoveryFound,
     RecoveryTagPut, SessionResponse,
 };
+use hangar_drive_protocol::share::{
+    ShareCreateRequest, ShareCreated, ShareFinishResponse, ShareList, ShareLook, ShareLookRequest,
+    ShareOpenRequest,
+};
+use hangar_drive_protocol::ServerInfo;
 use libfuzzer_sys::fuzz_target;
 
 fn decode<T: serde::de::DeserializeOwned>(data: &[u8]) -> Option<T> {
@@ -34,6 +39,16 @@ fuzz_target!(|data: &[u8]| {
     let _ = decode::<RecoveryFound>(data);
     let _ = decode::<RecoveryTagPut>(data);
     let _ = decode::<ErrorBody>(data);
+    let _ = decode::<ServerInfo>(data);
+    let _ = decode::<ShareCreated>(data);
+    let _ = decode::<ShareFinishResponse>(data);
+    let _ = decode::<ShareList>(data);
+    let _ = decode::<ShareLook>(data);
+    let _ = decode::<ShareLookRequest>(data);
+    let _ = decode::<ShareOpenRequest>(data);
+    if let Some(request) = decode::<ShareCreateRequest>(data) {
+        let _ = request.validate();
+    }
     if let Some(request) = decode::<PairingRequest>(data) {
         let _ = request.validate();
     }

@@ -28,6 +28,7 @@ use crate::object::{padme, ObjectKeys};
 use crate::pairing::{parse_server_url, OfferContent, PairingSecret};
 use crate::record::RecordCipher;
 use crate::recovery::{CodeVersion, RecoveryCode, RecoverySheet, SheetVersion, VersionedSheet};
+use crate::share::{access_hash, ShareHead, ShareLayout, ShareNote, ShareSecret};
 
 fn counting(start: u8, len: usize) -> Vec<u8> {
     (0..len).map(|i| start.wrapping_add(i as u8)).collect()
@@ -46,6 +47,8 @@ fn hex(bytes: &[u8]) -> String {
 const ISSUED_AT: u64 = 1_700_000_000_000;
 const MTIME: i64 = 1_700_000_000_000;
 const G1: Generation = Generation(1);
+/// A file whose padding reaches into a second part: one byte more than a part holds.
+const SHARE_LONG: u64 = (4 << 20) + 1;
 
 /// Names whose case keys differ between the three keys of the name policy.
 const CASE_NAMES: [&str; 6] = [
@@ -532,6 +535,8 @@ fn compute() -> BTreeMap<String, String> {
         hex(&v4("https://drive.example/hd", None).encode()),
     );
 
+    share_vectors(&mut put, &account, &ring);
+
     // Pairing.
     let pairing = PairingSecret::generate(&mut FixedEntropy::counting(0xe0, 16)).unwrap();
     put("pairing.code", pairing.reveal().to_string());
@@ -611,6 +616,76 @@ fn compute() -> BTreeMap<String, String> {
             .join(" "),
     );
     out
+}
+
+/// Sizes at the limits of 32-bit arithmetic and of a share. Only their layout is a vector.
+const SHARE_SIZES: [u64; 5] = [
+    (1 << 32) - 1,
+    (1 << 32) + 1,
+    (5 << 30) + 1,
+    1 << 40,
+    (1 << 40) + 1,
+];
+
+/// The vectors of a share link: the link, what is derived from its secret, the head, a short
+/// file in one part, the second part of a longer one (as a hash) and the owner's note.
+fn share_vectors(put: &mut impl FnMut(&str, String), account: &AccountId, ring: &FolderKeyRing) {
+    let secret = ShareSecret::generate(&mut FixedEntropy::counting(0x05, 32)).unwrap();
+    put(
+        "share.link",
+        secret.link("https://drive.example").unwrap().to_string(),
+    );
+    let keys = secret.keys().unwrap();
+    put("share.id", keys.id().to_hex());
+    put("share.access_token", hex(keys.access_token().expose()));
+    put(
+        "share.access_hash",
+        hex(access_hash(&keys.access_token()).as_bytes()),
+    );
+    let head = ShareHead::new("caf\u{e9}.txt", SHARE_LONG).unwrap();
+    let sealed = keys
+        .seal_head(&head, &mut FixedEntropy::counting(0x15, 12))
+        .unwrap();
+    put("share.head", hex(&sealed));
+    let long = keys.open_head(&sealed).unwrap();
+    // The parts name the head they belong to, so the short file needs its own.
+    let sealed = keys
+        .seal_head(
+            &ShareHead::new("caf\u{e9}.txt", 9).unwrap(),
+            &mut FixedEntropy::counting(0x55, 12),
+        )
+        .unwrap();
+    put("share.short_head", hex(&sealed));
+    let short = keys.open_head(&sealed).unwrap();
+    let part = keys
+        .seal_part(
+            &short,
+            0,
+            b"123456789",
+            &mut FixedEntropy::counting(0x25, 12),
+        )
+        .unwrap();
+    put("share.part", hex(&part));
+    let second = keys
+        .seal_part(&long, 1, b"!", &mut FixedEntropy::counting(0x35, 12))
+        .unwrap();
+    put(
+        "share.second_part_sha256",
+        hex(&crate::encoding::sha256(&second)),
+    );
+    let note = ShareNote::new(secret, "caf\u{e9}.txt", vec!["Docs".into(), "2026".into()])
+        .unwrap()
+        .seal(account, ring, G1, &mut FixedEntropy::counting(0x45, 24))
+        .unwrap();
+    put("share.note", hex(&note));
+    for size in SHARE_SIZES {
+        // Exact size, padded size and number of parts, as a page has to compute them.
+        let layout = match ShareLayout::of(size) {
+            Ok(layout) => format!("{} {}", layout.padded(), layout.parts()),
+            Err(_) => "refused".to_owned(),
+        };
+        put(&format!("share.layout.{size}"), layout);
+    }
 }
 
 #[test]
@@ -720,6 +795,28 @@ fn the_vectors_open_and_verify() {
         let moved = VersionedSheet::from_parts(version, moved).verify(&code);
         assert_eq!(moved.is_ok(), version == SheetVersion::V3, "{name}");
     }
+    // The stored share opens from its link alone, and the note leads back to the link.
+    let (_, fragment) = file["share.link"].split_once('#').unwrap();
+    let share = ShareSecret::from_fragment(fragment)
+        .unwrap()
+        .keys()
+        .unwrap();
+    assert_eq!(share.id().to_hex(), file["share.id"]);
+    let head = share.open_head(&unhex("share.head")).unwrap();
+    assert_eq!(head.head().name(), "caf\u{e9}.txt");
+    assert_eq!(
+        (head.layout().size(), head.layout().parts()),
+        (SHARE_LONG, 2)
+    );
+    let short = share.open_head(&unhex("share.short_head")).unwrap();
+    let part = share.open_part(&short, 0, &unhex("share.part")).unwrap();
+    assert_eq!(*part, b"123456789");
+    let note = ShareNote::open(&account, &ring.ring, share.id(), &unhex("share.note")).unwrap();
+    assert_eq!(note.dir(), ["Docs", "2026"]);
+    assert_eq!(
+        *note.secret().link("https://drive.example").unwrap(),
+        file["share.link"]
+    );
     // The log goes on with the added and the removed device.
     let mut later = state.clone();
     later.apply(&unhex("log.add_entry")).unwrap();

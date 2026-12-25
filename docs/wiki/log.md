@@ -440,3 +440,9 @@ pages/decisions/0001-foundation.md: new amendment. An object counts at least 409
 
 ## [2026-12-25] update | Leftover uploads go early
 pages/decisions/0001-foundation.md: new amendment. A folder in sync tells the server to remove this device's uploads no commit named, in two steps with a round, so nothing a device was told about as held is taken away. Before, they took the device's share of the quota for up to 7 days.
+
+## [2026-12-25] update | Share links, format and protocol
+pages/decisions/0001-foundation.md: new amendment "share links, format and protocol". Crypto format (AES-256-GCM under a secret of its own per link, sealed owner's note), wire types, the dependency aes-gcm, limits (the page comes from the server, external review open, therefore a preview) and what the server, the page and the app must keep to. After the security review: parts bound to the hash of their sealed head, a new kind for every format change, rules for repeats, ended IDs, turning off and restores, and the duties of server, page and app in full. index.md updated.
+
+## [2026-12-25] ingest | WebCrypto in browsers and the share link vectors
+raw/2026-12-25-webcrypto-browser-docs.md and raw/2026-12-25-webcrypto-share-vectors-measurement.md with their pages under pages/sources/. pages/decisions/0001-foundation.md: amendment "share links, format and protocol" now names both as evidence for AES-GCM, the secure context and the check with Node 26. pages/overview.md and index.md updated.

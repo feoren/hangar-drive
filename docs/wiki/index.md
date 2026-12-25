@@ -3,10 +3,10 @@
 Catalog of all wiki pages. Updated on every ingest.
 
 ## Overview
-- [[overview]]: state of knowledge, open risks and questions (sources: 14, updated: 2026-12-25)
+- [[overview]]: state of knowledge, open risks and questions (sources: 16, updated: 2026-12-25)
 
 ## Decisions
-- [[0001-foundation]]: scope, non-goals, sync model (one head per folder, merge commits, conflict rules, change feed), server, end-to-end encryption, backup, restore and quota rules, name policy and synced file types of version 1, performance under load (sources: 17, updated: 2026-12-25)
+- [[0001-foundation]]: scope, non-goals, sync model (one head per folder, merge commits, conflict rules, change feed), server, end-to-end encryption, backup, restore and quota rules, name policy and synced file types of version 1, performance under load, share links (sources: 19, updated: 2026-12-25)
 - [[0002-version-scheme]]: version scheme X.Y.Z-B of the Hangar family, internal X.Y.Z+B, build number from the commit count, the code carries the upcoming version, changelog and version tests, signed updates and their delivery through the public GitHub release, the manual release checklist (sources: 3, updated: 2026-12-25)
 - [[0004-hangar-folder-handover]]: folder handover from Hangar: the `hangar-drive://add-folder` link (strict parsing, same checks as the picker, always a native question, one open proposal and a pause), the public folder list `public/folders.json` (contract `drive-folders 1`, written atomically and only on change, readable by the same user by the owner's decision); Hangar's side read against it, two mismatches (place of the list on Linux, invisible characters) (sources: 0, updated: 2026-11-29)
 
@@ -42,4 +42,6 @@ _None yet._
 - [[unix-inode-reuse-measurement]]: own measurement of inode reuse, birth time and ctime on overlayfs, tmpfs and a 9p bind mount in Docker, and of the replace test with and without the birth time (sources: 0, updated: 2026-11-26)
 - [[upload-width-measurement]]: own measurement of a first sync before and after up to 16 small uploads at once, server data on a disk with 40 ms per flush (btrfs, ext4) (sources: 1, updated: 2026-12-25)
 - [[version-number-wikipedia]]: German Wikipedia "Versionsnummer": major, minor, revision, build number, reset rules, major version 0 (sources: 0, updated: 2026-11-26)
+- [[webcrypto-browser-docs]]: AES-GCM as the only AEAD of the WebCrypto standard, ChaCha20-Poly1305 as a proposal, and the secure context rule, from MDN, W3C and WICG (sources: 0, updated: 2026-12-25)
+- [[webcrypto-share-vectors-measurement]]: own measurement: the share link vectors opened with the WebCrypto of Node 26, on Windows 11 (sources: 0, updated: 2026-12-25)
 - [[windows-system-state-measurement]]: own measurement of network cost, power state and registered shell extensions in an unpackaged process on Windows 11 build 26300 (sources: 0, updated: 2026-11-29)

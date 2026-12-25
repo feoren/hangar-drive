@@ -2,19 +2,22 @@
 library only).
 
 Implements Ed25519 (RFC 8032), X25519 (RFC 7748), ChaCha20-Poly1305 and XChaCha20-Poly1305
-(RFC 8439, draft-irtf-cfrg-xchacha-03), HKDF (RFC 5869) and HPKE base mode with
-DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20Poly1305 (RFC 9180) from their specifications,
+(RFC 8439, draft-irtf-cfrg-xchacha-03), AES-256-GCM (FIPS 197, NIST SP 800-38D), HKDF (RFC 5869)
+and HPKE base mode with DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20Poly1305 (RFC 9180) from
+their specifications,
 checks each against a published test vector, then recomputes every Hangar Drive format from
 its description (field framing, HMAC object IDs, Padme, directory nodes, file manifests, device
 log entries of every kind, epochs, records of every kind, first, re-anchor, side and merge
-commits, recovery and pairing codes, the signed pairing offer, safety numbers, NFC keys, the
+commits, recovery and pairing codes, the signed pairing offer, share links with their head,
+parts and owner's note, safety numbers, NFC keys, the
 three case keys, the format characters and the display name rule of the name policy) and
 compares the result with testdata/vectors.json. The Rust tests (src/vectors.rs) compare the
 crate's own output with the same file, so both implementations must agree. It needs Python 3.14
 (Unicode 16.0 in unicodedata, the version of the name policy's tables).
 
 The primitives section is taken from the sister project's hangar-team-crypto test_vectors.py
-(MIT, same owner) unchanged; everything from "Hangar Drive formats" on is written for Drive.
+(MIT, same owner) unchanged, except AES-256-GCM, which only Drive uses; everything from "Hangar
+Drive formats" on is written for Drive.
 
 Slow on purpose (textbook big-integer arithmetic); the inputs are fixed, nothing here is secret.
 
@@ -245,6 +248,104 @@ def xchacha20poly1305_seal(key, nonce24, plaintext, aad):
 
 
 # ---------------------------------------------------------------------------------------------
+# AES-256-GCM (FIPS 197, NIST SP 800-38D)
+# ---------------------------------------------------------------------------------------------
+
+
+def _xtime(a):
+    a <<= 1
+    return a ^ 0x11B if a & 0x100 else a
+
+
+def _aes_sbox():
+    """The S-box from its definition: the inverse in GF(2^8), then the affine map."""
+    exp, log = [0] * 255, [0] * 256
+    a = 1
+    for i in range(255):
+        exp[i], log[a] = a, i
+        a ^= _xtime(a)  # times 3, a generator
+    box = [0x63]
+    for a in range(1, 256):
+        x = exp[-log[a] % 255]
+        x |= x << 8
+        box.append((x ^ x >> 4 ^ x >> 5 ^ x >> 6 ^ x >> 7) & 0xFF ^ 0x63)
+    return bytes(box)
+
+
+_SBOX = _aes_sbox()
+_TIMES2 = bytes(_xtime(a) for a in range(256))
+# ShiftRows on the column-major state.
+_SHIFT = [0, 5, 10, 15, 4, 9, 14, 3, 8, 13, 2, 7, 12, 1, 6, 11]
+
+
+def aes256_round_keys(key):
+    words = [key[i : i + 4] for i in range(0, 32, 4)]
+    rcon = 1
+    for i in range(8, 60):
+        t = words[-1]
+        if i % 8 == 0:
+            t = (t[1:] + t[:1]).translate(_SBOX)
+            t = bytes([t[0] ^ rcon]) + t[1:]
+            rcon = _xtime(rcon)
+        elif i % 8 == 4:
+            t = t.translate(_SBOX)
+        words.append(bytes(x ^ y for x, y in zip(words[i - 8], t)))
+    return [b"".join(words[i : i + 4]) for i in range(0, 60, 4)]
+
+
+def aes256_block(round_keys, block):
+    s = bytes(x ^ y for x, y in zip(block, round_keys[0]))
+    for number, round_key in enumerate(round_keys[1:], 1):
+        s = s.translate(_SBOX)
+        s = [s[i] for i in _SHIFT]
+        if number < 14:  # MixColumns, not in the last round
+            mixed = []
+            for c in range(0, 16, 4):
+                a, b, d, e = s[c : c + 4]
+                t = a ^ b ^ d ^ e
+                mixed += [
+                    a ^ t ^ _TIMES2[a ^ b],
+                    b ^ t ^ _TIMES2[b ^ d],
+                    d ^ t ^ _TIMES2[d ^ e],
+                    e ^ t ^ _TIMES2[e ^ a],
+                ]
+            s = mixed
+        s = bytes(x ^ y for x, y in zip(s, round_key))
+    return s
+
+
+def _ghash(key, data):
+    """GHASH over whole blocks; the first bit of a block is its highest."""
+    key = int.from_bytes(key, "big")
+    y = 0
+    for at in range(0, len(data), 16):
+        y ^= int.from_bytes(data[at : at + 16], "big")
+        z, v = 0, key
+        for bit in range(127, -1, -1):
+            if y >> bit & 1:
+                z ^= v
+            v = v >> 1 ^ (0xE1 << 120 if v & 1 else 0)
+        y = z
+    return y.to_bytes(16, "big")
+
+
+def aes256gcm_seal(key, nonce, plaintext, aad):
+    assert len(key) == 32 and len(nonce) == 12
+    keys = aes256_round_keys(key)
+    stream = b"".join(
+        aes256_block(keys, nonce + struct.pack(">I", 2 + i))
+        for i in range((len(plaintext) + 15) // 16)
+    )
+    ciphertext = bytes(x ^ y for x, y in zip(plaintext, stream))
+    lengths = struct.pack(">QQ", 8 * len(aad), 8 * len(ciphertext))
+    tag = _ghash(
+        aes256_block(keys, bytes(16)), aad + _pad16(aad) + ciphertext + _pad16(ciphertext) + lengths
+    )
+    mask = aes256_block(keys, nonce + struct.pack(">I", 1))
+    return ciphertext + bytes(x ^ y for x, y in zip(tag, mask))
+
+
+# ---------------------------------------------------------------------------------------------
 # HKDF (RFC 5869) and HPKE base mode (RFC 9180)
 # ---------------------------------------------------------------------------------------------
 
@@ -357,6 +458,22 @@ def check_anchors():
         "ec" + "ff" * 30 + "7f",
     ):
         assert x25519(counting(0x21, 32), h(low)) == b"\x00" * 32, "low order " + low
+    assert aes256_block(aes256_round_keys(counting(0, 32)), h("00112233445566778899aabbccddeeff")) == h(
+        "8ea2b7ca516745bfeafc49904b496089"
+    ), "FIPS 197 C.3"
+    assert aes256gcm_seal(
+        h("feffe9928665731c6d6a8f9467308308" * 2),
+        h("cafebabefacedbaddecaf888"),
+        h(
+            "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a72"
+            "1c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39"
+        ),
+        h("feedfacedeadbeeffeedfacedeadbeefabaddad2"),
+    ) == h(
+        "522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa"
+        "8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f662"
+        "76fc6ece0f4e1768cddf8853bb2d551b"
+    ), "GCM specification (McGrew, Viega), test case 16"
     okm = hkdf_expand(
         hkdf_extract(h("000102030405060708090a0b0c"), h("0b" * 22)),
         h("f0f1f2f3f4f5f6f7f8f9"),
@@ -467,6 +584,13 @@ EXPIRES = ISSUED_AT + 600_000
 FOLDERS_NONCE = counting(0xC8, 24)
 NAMES_NONCE = counting(0xD8, 24)
 PAIRING_NAME_NONCE = counting(0xE8, 24)
+SHARE_SECRET = counting(0x05, 32)
+SHARE_HEAD_NONCE = counting(0x15, 12)
+SHARE_PART_NONCE = counting(0x25, 12)
+SHARE_SECOND_NONCE = counting(0x35, 12)
+SHARE_NOTE_NONCE = counting(0x45, 24)
+SHARE_SHORT_HEAD_NONCE = counting(0x55, 12)
+SHARE_PART_SIZE = 4 << 20
 # Names whose case keys differ between the three keys of the name policy (src/vectors.rs).
 CASE_NAMES = [
     "CAFÉ",
@@ -907,6 +1031,72 @@ def compute():
     offer_sig = ed25519_sign(sign_seed, field(label("pairing-offer")) + offer)
     out["pairing.offer"] = (offer + offer_sig).hex()
 
+    # Share link: everything derived from its secret, the head, a file of 9 bytes in one part, the
+    # second part of a file one byte longer than a part, and the owner's note.
+    def share_key(name, length):
+        return hkdf(SHARE_SECRET, framed(label(name), b"\x01"), length)
+
+    share_id = share_key("share-id", 16)
+    access = share_key("share-access", 32)
+    out["share.link"] = "https://drive.example/s#1" + b64(SHARE_SECRET)
+    out["share.id"] = share_id.hex()
+    out["share.access_token"] = access.hex()
+    out["share.access_hash"] = sha256(access).hex()
+
+    def share_parts(size):
+        return -(-padme(max(size, 1)) // SHARE_PART_SIZE)
+
+    share_name = "café.txt".encode()
+
+    def share_head(size, nonce):
+        head = u64(size) + u32(share_parts(size)) + u16(len(share_name)) + share_name
+        head += b"\x00" * (8 + 4 + 2 + 1024 - len(head))
+        aad = framed(label("share-head"), b"\x01", share_id)
+        return nonce + aes256gcm_seal(share_key("share-head-key", 32), nonce, head, aad)
+
+    def share_part(size, sealed_head, index, piece, nonce):
+        padded = padme(max(size, 1))
+        length = min(SHARE_PART_SIZE, padded - index * SHARE_PART_SIZE)
+        aad = framed(
+            label("share-part"),
+            b"\x01",
+            share_id,
+            u32(index),
+            u32(share_parts(size)),
+            sha256(sealed_head),
+        )
+        content = piece + b"\x00" * (length - len(piece))
+        return nonce + aes256gcm_seal(share_key("share-part-key", 32), nonce, content, aad)
+
+    long_size = SHARE_PART_SIZE + 1
+    long_head = share_head(long_size, SHARE_HEAD_NONCE)
+    short_head = share_head(9, SHARE_SHORT_HEAD_NONCE)
+    out["share.head"] = long_head.hex()
+    out["share.short_head"] = short_head.hex()
+    out["share.part"] = share_part(9, short_head, 0, b"123456789", SHARE_PART_NONCE).hex()
+    out["share.second_part_sha256"] = sha256(
+        share_part(long_size, long_head, 1, b"!", SHARE_SECOND_NONCE)
+    ).hex()
+    # Layouts at the limits of 32-bit arithmetic and of a share (2^18 parts).
+    for size in (2**32 - 1, 2**32 + 1, 5 * 2**30 + 1, 2**40, 2**40 + 1):
+        parts = share_parts(size)
+        fits = parts <= 1 << 18
+        out[f"share.layout.{size}"] = f"{padme(size)} {parts}" if fits else "refused"
+    note = SHARE_SECRET + field(share_name) + u16(2) + field(b"Docs") + field(b"2026")
+    note = u64(len(note)) + note
+    note += b"\x00" * (-len(note) % 1024)
+    out["share.note"] = (
+        b"\x01"
+        + u32(1)
+        + SHARE_NOTE_NONCE
+        + xchacha20poly1305_seal(
+            hkdf(FOLDER_KEY, framed(label("share-note-key"), FOLDER, u32(1)), 32),
+            SHARE_NOTE_NONCE,
+            note,
+            framed(label("share-note"), b"\x01", ACCOUNT, FOLDER, u32(1), share_id),
+        )
+    ).hex()
+
     # Session proof and server key number.
     out["session.proof"] = ed25519_sign(
         sign_seed,
@@ -944,8 +1134,8 @@ def main():
         )
     check_anchors()
     print(
-        "anchors: RFC 8032, RFC 7748, RFC 9180 A.2.1, XChaCha draft A.3.1, RFC 5869, "
-        "X25519 low-order points ok"
+        "anchors: RFC 8032, RFC 7748, RFC 9180 A.2.1, XChaCha draft A.3.1, FIPS 197 C.3, "
+        "GCM test case 16, RFC 5869, X25519 low-order points ok"
     )
     computed = compute()
     if "--write" in sys.argv[1:]:

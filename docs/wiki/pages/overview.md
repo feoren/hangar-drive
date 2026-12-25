@@ -2,7 +2,7 @@
 title: Overview
 type: overview
 tags: []
-sources: ["[[llm-wiki-pattern]]", "[[sync-prior-art-research]]", "[[threat-model-and-crypto-design]]", "[[version-number-wikipedia]]", "[[tauri-version-handling-code-reading]]", "[[tauri-nsis-uninstall-code-reading]]", "[[transfer-responsiveness-measurement]]", "[[sync-throughput-measurement]]", "[[sync-throughput-follow-up-measurement]]", "[[upload-group-commit-measurement]]", "[[intake-log-measurement]]", "[[upload-width-measurement]]", "[[shell-verb-appliesto-docs]]", "[[cfapi-explorer-research]]"]
+sources: ["[[llm-wiki-pattern]]", "[[sync-prior-art-research]]", "[[threat-model-and-crypto-design]]", "[[version-number-wikipedia]]", "[[tauri-version-handling-code-reading]]", "[[tauri-nsis-uninstall-code-reading]]", "[[transfer-responsiveness-measurement]]", "[[sync-throughput-measurement]]", "[[sync-throughput-follow-up-measurement]]", "[[upload-group-commit-measurement]]", "[[intake-log-measurement]]", "[[upload-width-measurement]]", "[[shell-verb-appliesto-docs]]", "[[cfapi-explorer-research]]", "[[webcrypto-browser-docs]]", "[[webcrypto-share-vectors-measurement]]"]
 created: 2026-11-25
 updated: 2026-12-25
 ---
@@ -43,6 +43,10 @@ that only the operator sets, and an account quota that counts only live data.
   Since 2026-12-25 the app sends up to 16 small objects at once (4 large ones): a first sync
   of 600 small files takes 23.6 instead of 72.3 s on btrfs with 40 ms per flush: amendment
   "more small uploads at once", measured in [[upload-width-measurement]].
+- Share links for single files: format and protocol are fixed, server, page and app are not built.
+  The browser's own AES-GCM opens them ([[webcrypto-browser-docs]], checked with Node 26 only in
+  [[webcrypto-share-vectors-measurement]]): amendment "share links, format and protocol" in
+  [[0001-foundation]].
 - Explorer integration on Windows: step 0 is built, classic per-user context menu verbs ("Show
   in Hangar Drive", "Earlier versions") limited to the synced folders by `AppliesTo`, with
   the arguments Explorer passes treated as untrusted ([[windows-explorer-integration]],

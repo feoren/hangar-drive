@@ -24,7 +24,7 @@ cargo-fuzz = true
 # The libFuzzer runtime and the `fuzz_target!` macro. MIT OR Apache-2.0 OR NCSA, rust-fuzz;
 # the standard harness of cargo-fuzz, only in this package.
 libfuzzer-sys = "0.4"
-hangar-drive-crypto = { path = ".." }
+hangar-drive-crypto = { path = "..", features = ["fuzzing"] }
 hangar-drive-protocol = { path = "../../hangar-drive-protocol" }
 # The API JSON target decodes the wire types with the parser server and client use. MIT OR
 # Apache-2.0, the workspace's versions.
@@ -121,6 +121,13 @@ bench = false
 [[bin]]
 name = "open_name"
 path = "fuzz_targets/open_name.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "open_share"
+path = "fuzz_targets/open_share.rs"
 test = false
 doc = false
 bench = false

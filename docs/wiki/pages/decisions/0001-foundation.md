@@ -2,7 +2,7 @@
 title: "ADR 0001: Foundation: scope, sync model, server and encryption"
 type: decision
 tags: [scope, sync, server, backup, e2e, crypto, architecture, merge, restore, quota, performance, ignore-file]
-sources: ["[[sync-prior-art-research]]", "[[threat-model-and-crypto-design]]", "[[unix-inode-reuse-measurement]]", "[[tauri-nsis-uninstall-code-reading]]", "[[merge-collision-benchmark]]", "[[transfer-responsiveness-measurement]]", "[[sync-throughput-measurement]]", "[[sync-throughput-follow-up-measurement]]", "[[command-latency-measurement]]", "[[upload-group-commit-measurement]]", "[[intake-log-measurement]]", "[[upload-width-measurement]]", "[[cfapi-explorer-research]]", "[[shell-verb-appliesto-docs]]", "[[stepwise-planning-measurement]]", "[[stepwise-planning-remeasurement]]", "[[scan-ids-and-job-memory-measurement]]"]
+sources: ["[[sync-prior-art-research]]", "[[threat-model-and-crypto-design]]", "[[unix-inode-reuse-measurement]]", "[[tauri-nsis-uninstall-code-reading]]", "[[merge-collision-benchmark]]", "[[transfer-responsiveness-measurement]]", "[[sync-throughput-measurement]]", "[[sync-throughput-follow-up-measurement]]", "[[command-latency-measurement]]", "[[upload-group-commit-measurement]]", "[[intake-log-measurement]]", "[[upload-width-measurement]]", "[[cfapi-explorer-research]]", "[[shell-verb-appliesto-docs]]", "[[stepwise-planning-measurement]]", "[[stepwise-planning-remeasurement]]", "[[scan-ids-and-job-memory-measurement]]", "[[webcrypto-browser-docs]]", "[[webcrypto-share-vectors-measurement]]"]
 status: accepted
 superseded_by:
 created: 2026-11-26
@@ -7968,3 +7968,145 @@ locked, keep their leftovers for as long as before, and so do shared objects. Th
 folder whose new uploads are refused because the leftovers fill the device's share. Asking about
 every object still needed between the two steps would allow a release there as well; the server
 supports that, the app does not do it yet.
+
+## Amendment 2026-12-25: share links, format and protocol
+
+First two steps of the share links for single files that the amendment of 2026-11-29 allowed: the
+crypto format (`crates/hangar-drive-crypto/src/share.rs`, with the byte layouts) and the wire types
+(`crates/hangar-drive-protocol/src/share.rs`). The server, the page behind the link and the app
+follow; until then nothing uses them. **Preview:** the external crypto review has not
+happened (Consequences), and the app and the docs call share links a preview until it has.
+
+**In short.** Every link has a secret `S` of 32 random bytes that stands behind the `#`. HKDF-SHA-256
+derives from it a public share ID, an access token and one key each for the head and the parts. The
+file is encrypted anew, padded with Padmé and cut into parts of 4 MiB. The server stores ciphertext,
+the SHA-256 of the token, and a note it cannot read, from which the owner's devices show the link
+again.
+
+**Decisions.**
+
+- **AES-256-GCM for head and parts**, against the rule of one cipher (section 4): browsers bring it
+  along (WebCrypto, [[webcrypto-browser-docs]]). ChaCha20-Poly1305 is only a proposal there, and
+  XChaCha20-Poly1305 would need crypto code of our own in the page. The note never reaches a browser
+  and stays with XChaCha20-Poly1305.
+- **Random nonces, not the part number.** A part that is sealed again after its file changed would
+  use a counted nonce twice with one key, which breaks GCM. The keys belong to one link. A share has
+  at most 2^18 parts, and retries seal some of them again; up to 2^20 seals a collision stays below
+  2^-56.
+- **The head decides.** A part opens only at its own place, with the part count of the head and under
+  the SHA-256 of the very head it was sealed for. The count must follow from the exact size. The page
+  takes size and part count from the head and never from the server, so swapped, repeated, left out
+  or cut parts fail. The hash came with the security review: 9 and 10 bytes are padded alike, and a
+  part sealed for the one opened under a head for the other.
+- **Every change gets a new kind.** A change to a derivation, the head or the parts takes a new
+  character for the kind of the link, never a silent change under `1`.
+- **The kind of a link is part of the key derivation.** `1` is a link without a password; `2` is
+  reserved and refused. Without this, `2` changed to `1` could make a page skip the password. A
+  password link needs a slow derivation and a commitment to the key, which GCM does not give; both
+  belong to its own design.
+- **Lengths.** Every head has the same length (names padded to 1024 bytes). The note is padded to
+  blocks of 1 KiB and not with Padmé, which is nearly exact for short texts and would show the server
+  the length of name and path that the head hides. The size of the file shows to its Padmé step.
+- **Opening the note derives the share ID from `S` again**, so a note never leads to another share's
+  link.
+- **Links only for `https`** (or the local machine): browsers offer WebCrypto only in
+  a secure context ([[webcrypto-browser-docs]]).
+- **Protocol.** Five calls below `/api/v1/account/shares` for list, create, part, finish and end,
+  all under `ApiCall::ManageShares`, which a recovery session does not have; two public ones,
+  `look` for the head and `open` for one part, with the token in the body. No new record kind.
+  `ServerInfo.shares` carries the operator's limits (days, size) and is left out while share links
+  are off, so old apps and old servers see nothing new. The number of parts is not sent: it
+  follows from the padded size.
+- **An ended share ID never comes back.** Whoever held the link knows `S` and could create a share
+  with the same ID and another file. The server therefore keeps the IDs of ended shares.
+
+**Dependency `aes-gcm` 0.11 (MIT or Apache-2.0).** RustCrypto, the project of `chacha20poly1305`, on
+the same `aead` 0.6 (checked with `cargo tree`), without a second version of any crypto crate. New in
+the tree: `aes-gcm`, `ctr`, `ghash`, `polyval`; `aes` was there on Linux through `keyring`. The
+feature `zeroize` wipes round keys; its own random numbers are off. Maintained: 0.11.0 is from
+2026-06-28, 0.11.1 from 2026-08-21 (its `CHANGELOG.md`). NCC Group reviewed the crate for MobileCoin
+(report of 2020-02-12, linked in the crate's `README.md`: "no significant findings"). That was in the
+time of version 0.3; version 0.11 with its new `aes`, `polyval` and `aead` has not been reviewed
+as far as we know, so the audit does not replace the external review of this format. Alternative
+`ring`: C and assembly, no wiping. No new license exception.
+
+**Limits, to be said in the app and the docs as well.**
+
+- **The page comes from the server.** A malicious operator, or whoever takes over the server, can
+  change it so that it sends away the secret or the file. The encryption protects a shared file
+  from a stolen disk or database and from a server that only reads, not from one that lies to the
+  recipient's browser. Whoever does not trust the operator must not use share links.
+- **The link is the key.** Whoever gets it (forwarded, from the history of a browser or a chat) can
+  open the file until the share ends. What was downloaded cannot be called back.
+- **No proof of who made it.** Everything is symmetric: a recipient who works together with the
+  operator can put another file behind the same link.
+- **Removed devices.** Every device with the folder key can read the notes, so a removed device may
+  know the links that existed until then. The app has to offer to end them when a device is removed.
+  A removed device that works together with the operator could also slip in notes under an old
+  generation; notes are not signed.
+- **What the server sees:** which folder a share is from, size to the Padmé step, times, addresses
+  and number of the downloads. Folder, padded size and time together often point to the one file that
+  was uploaded there with this size. A very long path shows in the number of blocks of the note.
+
+**Duties of the server.**
+
+- The rules in the module documentation of the protocol's `share.rs`: one answer for unknown,
+  unfinished, expired, ended and wrong token; comparison in constant time; the first upload of a
+  part stays.
+- **Creating again** is a repeat only from the same account, with the same request and while the
+  share has not ended. Everything else for a known ID is `AlreadyExists`.
+- **Ended IDs** stay blocked for the whole server and without end, as the bare ID without a foreign
+  key to account or folder. At its end or expiry everything else of a share is deleted.
+- **Turning share links off ends every share for good.** Otherwise links nobody remembers would
+  work again when the operator turns them on.
+- **After a restore from a backup** shares that ended since then would be back, and their IDs not
+  blocked. An admin command ends all shares; the restore instructions name it. A second command
+  ends one ID, for a report of abuse.
+- Expiry holds at once in every call, not only after the job that cleans up. Shares end with their
+  folder and their account.
+- Uploading a part, finishing and ending exclude each other (row lock or conditional update).
+  Finishing succeeds only once every part is durably stored.
+- On creation: `padded_len_fits`, the operator's limits, a ceiling for the sum of all shares and a
+  rate per account. An unfinished share is removed a fixed time after its last part.
+- Public calls: rate limits, a limit for downloads at the same time and for bandwidth.
+
+**Duties of the page.**
+
+- Strict Content-Security-Policy without foreign sources and with `connect-src 'self'`,
+  `Cross-Origin-Opener-Policy`, no referrer. A host name of its own is recommended.
+- The fragment is taken out of the address bar once read, and `hashchange` is handled, so a second
+  link pasted into the same tab does not show the first file. `S` and the keys are never stored or
+  logged; the keys are imported as not extractable.
+- Every check of the Rust reader: part count from the size, exact lengths, zero padding, UTF-8 with
+  `fatal` and `ignoreBOM`, sizes as `BigInt` and at most 2^40, Padmé without 32-bit operators. The
+  vectors `share.layout.*` are there for this.
+- The name only as text, with direction and control characters made visible, and cleaned for the
+  file name of the download as well. The type is always `application/octet-stream`; nothing is ever
+  shown as a page.
+- The download starts only on a click. Nothing is handed over as complete before the last part is
+  checked. A browser that cannot stream to disk gets a size limit with a clear message.
+
+**Duties of the app.**
+
+- `S` is never stored in the clear on the device, also not for resuming an upload: the kept
+  request holds the sealed note, which gives `S` back.
+- One `S` for one state of the file and one creation. A file that changes ends the share; the next
+  try takes a new `S`. The creation request is kept byte for byte until the share is finished: a
+  repeat must be equal, and the parts belong to exactly this sealed head.
+- **No links for a server with a pinned self-signed certificate.** The recipient has no pin and
+  could only click a browser warning away, and then anyone on the way could change the page.
+- Shares whose note does not open are shown and can be ended. New shares of one device show on the
+  others.
+- The operator's limits are cut by the app itself to 1 to 30 days and the largest share.
+- The link is never logged and goes to the clipboard only when the person asks for it.
+
+**Tests.** Swapped, repeated, cut and foreign parts, a foreign head, a wrong part count, every
+changed byte of a small part and a head, a part under another head with the same count, padding that
+is not zero; sizes 0, 1, 4 MiB minus 1, exactly
+and plus 1; nothing secret in `Debug`; a property test and a fuzz target (`open_share`, checked by
+the compiler, not run), which also seals its bytes itself to reach the readers behind the ciphers.
+Fourteen fixed vectors, five of them for the layout at the limits of 32 bits and of a share, recomputed in `test_vectors.py`, which now has
+AES-256-GCM written from the specification and checked against FIPS 197 C.3 and test case 16 of the
+GCM specification. Link, derivation, head and part of the vectors were also opened once with the
+WebCrypto of Node 26 ([[webcrypto-share-vectors-measurement]]); a permanent test of that comes with
+the page. Not measured in a browser.

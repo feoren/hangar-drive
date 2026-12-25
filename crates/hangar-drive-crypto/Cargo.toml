@@ -9,7 +9,7 @@ publish = false
 
 # Every primitive and crate version below is the one of the sister project's team crypto crate
 # (ADR 0001, section 4), so the review surface stays the same and the lock file has no second
-# copy of a crypto crate.
+# copy of a crypto crate. The one exception is aes-gcm, with its reason below.
 [dependencies]
 # IDs, the field framing, object and record kinds and the plaintext formats. This repository,
 # MIT.
@@ -28,6 +28,14 @@ ed25519-dalek = { version = "3", default-features = false, features = ["fast", "
 # XChaCha20-Poly1305 for objects and records (192-bit random nonces). MIT/Apache-2.0, RustCrypto;
 # hpke already depends on the same version. `zeroize` wipes key and state on drop.
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc", "zeroize"] }
+# AES-256-GCM for share links only: their recipient decrypts in a browser, and it is the AEAD the
+# WebCrypto standard has. ChaCha20-Poly1305 is only a proposal there and XChaCha20-Poly1305 is not
+# even that (ADR 0001, amendment 2026-12-25). MIT/Apache-2.0, RustCrypto, the same
+# project and the same `aead` 0.6 as chacha20poly1305; `aes` is in the app's tree on Linux already
+# through keyring. Without AES instructions it falls back to constant-time bitsliced code. Default
+# features off: no random number generator of its own. `zeroize` wipes the round keys on drop.
+# Alternative `ring`: C and assembly, a second style of API and no zeroize.
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc", "zeroize"] }
 # Key derivation (RFC 5869), keyed object IDs and the pairing MAC (HMAC-SHA-256), hashes
 # (SHA-256). MIT/Apache-2.0, RustCrypto; hkdf already depends on this hmac. The `zeroize`
 # features wipe keyed hash state on drop.
@@ -48,6 +56,10 @@ subtle = { version = "2", default-features = false }
 # Tauri and reqwest, the same version. Hand-made prefix checks miss userinfo and other
 # authority forms.
 url = "2.5"
+
+[features]
+# Seals share plaintexts without checks (`share::fuzzing`). Only the fuzz package turns it on.
+fuzzing = []
 
 [dev-dependencies]
 # The tests read the fixed vectors in testdata/vectors.json. MIT/Apache-2.0, see the workspace

@@ -35,8 +35,11 @@
 //! | `POST /api/v1/folders/{folder}/retire` | | `204` |
 //! | `DELETE /api/v1/folders/{folder}/retire` (brings a retired folder back) | | `204` |
 //!
+//! The calls of share links are in [`crate::share`].
+//!
 //! Every error reply is an [`ErrorBody`] with the HTTP status of [`ErrorCode::http_status`].
-//! Tokens travel only in the `Authorization: Bearer` header, never in a path or query. An app
+//! Session tokens travel only in the `Authorization: Bearer` header; no token of any kind is ever
+//! part of a path or query. An app
 //! whose `User-Agent` names a version below the operator's minimum gets
 //! [`ErrorCode::ClientOutdated`] on every path but `GET /api/v1/health` ([`crate::version`]).
 //!
@@ -531,12 +534,16 @@ pub enum ApiCall {
     /// `POST /api/v1/folders/{folder}/retire`, and `DELETE` on the same path, which brings a
     /// retired folder back: one folder lifecycle call.
     Retire,
+    /// Every call below [`crate::share::SHARES_PATH`]: listing, creating, filling, finishing and
+    /// ending the account's share links.
+    ManageShares,
 }
 
 /// What a session may do (module docs). The server sets it at sign-in from the verified device
 /// log (recovery device or not) and keeps it with the session's token hash. Calls without a
 /// session (creating an account, the challenge and proof, finding an account by its recovery
-/// device, a new device's pairing request) are outside every scope.
+/// device, a new device's pairing request, looking at and opening a share link) are outside
+/// every scope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionScope {
     /// A regular device: every call.
@@ -1691,6 +1698,7 @@ mod tests {
             ApiCall::Commit,
             ApiCall::GetCommits,
             ApiCall::Retire,
+            ApiCall::ManageShares,
         ] {
             assert_eq!(scope.require(call), Err(ScopeError::NotAllowed), "{call:?}");
             assert!(SessionScope::Device.allows(call), "{call:?}");

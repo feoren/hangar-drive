@@ -21,13 +21,16 @@
 //! - [`recovery`]: the 128-bit recovery code and the offline recovery device it derives.
 //! - [`pairing`]: the pairing offer, the request tag (HMAC) and the new device's log check.
 //! - [`session`]: the device sign-in proof the server checks.
+//! - [`share`]: links for single files: a copy under the link's own secret, AES-256-GCM so that a
+//!   browser can open it, and the sealed note with which the owner's devices show the link again.
 //!
 //! Pure: no I/O, no clock, no keychain, no network. Randomness comes in through [`Entropy`]
 //! ([`OsEntropy`] in the app). Secrets are wiped on drop and never shown by `Debug`; secret
 //! comparisons run in constant time. Every label starts with `hangar-drive/v1/`, so no key or
 //! signature of the sister product is valid here.
 //!
-//! The primitives and crate versions are those of the sister project's `hangar-team-crypto`;
+//! The primitives and crate versions are those of the sister project's `hangar-team-crypto`,
+//! except the AES-256-GCM of [`share`];
 //! several modules are built after its code (noted per module). This is a hand-built protocol
 //! from standard parts: an external cryptographic review is a release blocker (ADR 0001,
 //! Consequences). Fixed test vectors are in `testdata/vectors.json`, recomputed independently
@@ -48,6 +51,7 @@ pub mod pairing;
 pub mod record;
 pub mod recovery;
 pub mod session;
+pub mod share;
 
 #[cfg(test)]
 mod vectors;

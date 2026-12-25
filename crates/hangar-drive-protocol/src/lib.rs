@@ -14,6 +14,7 @@
 //! - [`format`](mod@format): the plaintext formats of directory nodes and file manifests.
 //! - [`framing`]: the `field(x)` byte framing all formats, hashes and signatures share.
 //! - [`api`]: the wire types of the server API and the closed list of error codes.
+//! - [`share`]: the wire types of share links for single files and the sizes of their parts.
 //! - [`version`]: the app version a client names in its `User-Agent`, for the operator's
 //!   minimum.
 //!
@@ -28,6 +29,7 @@ pub mod ids;
 pub mod name;
 pub mod object;
 pub mod profile;
+pub mod share;
 pub mod version;
 
 use serde::{Deserialize, Serialize};
@@ -61,6 +63,11 @@ pub struct ServerInfo {
     /// app reads this field to tell the two apart.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub recovery_find: bool,
+    /// The operator's limits for share links ([`share`]); left out while the operator has not
+    /// turned them on, which is the default, and by older servers. An app offers share links
+    /// only when this is there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shares: Option<share::ShareLimits>,
 }
 
 impl ServerInfo {
@@ -72,6 +79,7 @@ impl ServerInfo {
             protocol_version: PROTOCOL_VERSION,
             min_client_version: None,
             recovery_find: false,
+            shares: None,
         }
     }
 
@@ -84,6 +92,12 @@ impl ServerInfo {
     /// The same info for a server that finds an account by its recovery device.
     pub fn with_recovery_find(mut self) -> Self {
         self.recovery_find = true;
+        self
+    }
+
+    /// The same info with the operator's limits for share links (`None`: turned off).
+    pub fn with_shares(mut self, shares: Option<share::ShareLimits>) -> Self {
+        self.shares = shares;
         self
     }
 }
@@ -154,6 +168,40 @@ mod tests {
         let old: ServerInfo =
             serde_json::from_str(r#"{ "version": "0.3.1", "protocol_version": 1 }"#).unwrap();
         assert!(!old.recovery_find);
+    }
+
+    #[test]
+    fn share_limits_are_optional_on_the_wire() {
+        let limits = share::ShareLimits {
+            max_days: 14,
+            max_bytes: 1 << 30,
+        };
+        let with = ServerInfo::new("0.3.5").with_shares(Some(limits));
+        let json = serde_json::to_value(&with).unwrap();
+        assert_eq!(
+            json["shares"],
+            serde_json::json!({ "max_days": 14, "max_bytes": 1_073_741_824u64 })
+        );
+        assert_eq!(serde_json::from_value::<ServerInfo>(json).unwrap(), with);
+        // An old server does not send the field, and a server with share links off writes the
+        // reply old apps know.
+        let old: ServerInfo =
+            serde_json::from_str(r#"{ "version": "0.3.4", "protocol_version": 1 }"#).unwrap();
+        assert_eq!(old.shares, None);
+        let off = serde_json::to_value(ServerInfo::new("0.3.5").with_shares(None)).unwrap();
+        assert!(off.get("shares").is_none());
+        // An old app, whose type has no such field, reads the reply of a server that sends it.
+        #[derive(Deserialize)]
+        struct OldServerInfo {
+            version: String,
+            protocol_version: u16,
+        }
+        let old_app: OldServerInfo =
+            serde_json::from_value(serde_json::to_value(&with).unwrap()).unwrap();
+        assert_eq!(
+            (old_app.version.as_str(), old_app.protocol_version),
+            ("0.3.5", PROTOCOL_VERSION)
+        );
     }
 
     #[test]

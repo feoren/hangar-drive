@@ -20,6 +20,7 @@ use hangar_drive_crypto::object::ObjectKeys;
 use hangar_drive_crypto::pairing::{parse_server_url, OfferContent, PairingOffer, PairingSecret};
 use hangar_drive_crypto::record::{record_header, RecordCipher};
 use hangar_drive_crypto::recovery::{CodeVersion, RecoveryCode};
+use hangar_drive_crypto::share::{ShareHead, ShareNote, ShareSecret};
 use hangar_drive_crypto::{Entropy, EntropyError, OsEntropy};
 use hangar_drive_protocol::api::{RecordKey, RecordKind};
 use hangar_drive_protocol::ids::{
@@ -409,6 +410,45 @@ proptest! {
         if keys.open(&sealed.id, ObjectType::Chunk, &bytes).is_ok() {
             prop_assert_eq!(bytes, sealed.blob);
         }
+    }
+
+    #[test]
+    fn shares_open_only_as_sealed(
+        file in prop::collection::vec(any::<u8>(), 0..300),
+        name in "[a-z]{1,40}",
+        seed in prop::collection::vec(any::<u8>(), 1..32),
+        m in mutations(),
+    ) {
+        let mut entropy = Seeded(seed, 0);
+        let secret = ShareSecret::generate(&mut entropy).unwrap();
+        let link = secret.link("https://drive.example").unwrap();
+        let (_, fragment) = link.split_once('#').unwrap();
+        let keys = ShareSecret::from_fragment(fragment).unwrap().keys().unwrap();
+        let head = ShareHead::new(name.clone(), file.len() as u64).unwrap();
+
+        let sealed = keys.seal_head(&head, &mut entropy).unwrap();
+        let opened = keys.open_head(&sealed).unwrap();
+        prop_assert_eq!(opened.head(), &head);
+        let bytes = mutate(&sealed, &m);
+        prop_assert!(bytes == sealed || keys.open_head(&bytes).is_err());
+
+        let sealed = keys.seal_part(&opened, 0, &file, &mut entropy).unwrap();
+        prop_assert_eq!(keys.open_part(&opened, 0, &sealed).unwrap().to_vec(), file);
+        let bytes = mutate(&sealed, &m);
+        prop_assert!(bytes == sealed || keys.open_part(&opened, 0, &bytes).is_err());
+
+        let ring = FolderKeyRing::new(FOLDER, 1, &mut entropy).unwrap();
+        let sealed = ShareNote::new(secret, name.clone(), vec![name.clone()])
+            .unwrap()
+            .seal(&ACCOUNT, &ring, Generation(1), &mut entropy)
+            .unwrap();
+        let note = ShareNote::open(&ACCOUNT, &ring, keys.id(), &sealed).unwrap();
+        prop_assert_eq!(note.name(), &name);
+        prop_assert_eq!(note.dir(), std::slice::from_ref(&name));
+        let bytes = mutate(&sealed, &m);
+        prop_assert!(
+            bytes == sealed || ShareNote::open(&ACCOUNT, &ring, keys.id(), &bytes).is_err()
+        );
     }
 
     #[test]

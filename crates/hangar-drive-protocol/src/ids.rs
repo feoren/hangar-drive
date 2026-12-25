@@ -6,6 +6,7 @@
 //! | [`ItemId`] | 16 | the device that first adds a file or directory, at random | lowercase hex |
 //! | [`ServerId`] | 16 | the server at its first start | lowercase hex |
 //! | [`PairingId`] | 16 | derived from the pairing secret | lowercase hex |
+//! | [`ShareId`] | 16 | derived from the secret of a share link | lowercase hex |
 //! | [`ObjectId`] | 32 | keyed hash of the object's plaintext | lowercase hex |
 //! | [`CommitId`], [`LogHash`] | 32 | SHA-256 of the signed body or log entry | lowercase hex |
 //! | [`PublicKey`], [`Challenge`] | 32 | | base64url without padding |
@@ -13,6 +14,8 @@
 //! | [`RecoveryTag`] | 16 | keyed hash under the recovery code | base64url without padding |
 //! | [`SessionToken`] | 32 | the server | base64url without padding |
 //! | [`InviteToken`] | 16 | the server CLI | base64url without padding |
+//! | [`ShareAccessToken`] | 32 | derived from the secret of a share link | base64url without padding |
+//! | [`ShareAccessHash`] | 32 | SHA-256 of the access token | base64url without padding |
 //!
 //! Every text form has exactly one spelling: hex is lowercase only, base64url has no padding
 //! and no set unused bits, so a value can be compared by its text.
@@ -164,6 +167,13 @@ hex_id!(
     "pairing id"
 );
 hex_id!(
+    /// A share link's file on the server, derived from the link's secret. Public: it stands in
+    /// paths and opens nothing without the [`ShareAccessToken`].
+    ShareId,
+    16,
+    "share id"
+);
+hex_id!(
     /// An encrypted object (chunk, file manifest, directory node): the keyed hash of its
     /// plaintext, so equal content in one folder and key generation has one ID.
     ObjectId,
@@ -268,6 +278,12 @@ b64_value!(
     16,
     "recovery tag"
 );
+b64_value!(
+    /// SHA-256 of a [`ShareAccessToken`], all the server keeps of it.
+    ShareAccessHash,
+    32,
+    "share access hash"
+);
 
 macro_rules! secret_token {
     ($(#[$meta:meta])* $name:ident, $len:expr, $what:expr) => {
@@ -348,6 +364,13 @@ secret_token!(
     InviteToken,
     16,
     "invite token"
+);
+secret_token!(
+    /// Proof that a caller holds a share link (256 bits, derived from the link's secret, which
+    /// it does not reveal). Sent only in the body of the public share calls.
+    ShareAccessToken,
+    32,
+    "share access token"
 );
 
 /// An account key epoch, counted from 1 without gaps.
