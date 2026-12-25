@@ -43,6 +43,12 @@ pub struct BuildRequest<'a> {
     pub hashed_ids: BTreeMap<ItemId, u128>,
     /// Directories that could not be read: what the old tree knew below them stays.
     pub unreadable: Vec<Vec<String>>,
+    /// Places where an entry that never syncs (a link, a cloud placeholder, a system file) is
+    /// now: a synced item at such a place is held there with everything below it.
+    pub occupied: Vec<Occupied>,
+    /// The items the last scan held so: below a directory that cannot be read now they still
+    /// are.
+    pub held_before: BTreeSet<ItemId>,
     /// Files of the old tree that may never have landed on the disk: their row went to the
     /// index right before the write, and a crash came in between. Below an unreadable directory
     /// they count as the merge base has them, or not at all.
@@ -57,6 +63,17 @@ pub struct BuildRequest<'a> {
     pub held_back: BTreeSet<ItemId>,
 }
 
+/// A place where the scan found an entry that never syncs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Occupied {
+    /// Its path.
+    pub path: Vec<String>,
+    /// Other spellings of its name under which this disk finds the same entry, as far as an
+    /// item has them: a link `D` stands where the directory `d` was on a disk that does not
+    /// tell case apart.
+    pub spellings: Vec<String>,
+}
+
 /// The new local tree.
 #[derive(Debug, Clone)]
 pub struct Built {
@@ -69,6 +86,8 @@ pub struct Built {
     /// New items that may be stored before the tree is taken, parents first, with their file
     /// IDs (module docs).
     pub ahead: Vec<(ItemId, Node, Option<u128>)>,
+    /// The items of the tree held at an occupied place, with everything below them.
+    pub occupied: BTreeSet<ItemId>,
 }
 
 /// Builds the new local tree of `request`.
@@ -82,6 +101,8 @@ pub fn build(request: BuildRequest<'_>) -> Built {
         versions,
         hashed_ids,
         unreadable,
+        occupied,
+        held_before,
         unlanded,
         ahead,
         held_back,
@@ -143,11 +164,18 @@ pub fn build(request: BuildRequest<'_>) -> Built {
             file_ids.insert(*item, f);
         }
     }
+    let mut still_held = BTreeSet::new();
     // A directory that could not be read keeps what the index knew below it, as it is.
     if !unreadable.is_empty() {
         let local_index = NameIndex::new(&local);
         for dir in &unreadable {
-            if let Some(dir_id) = local_index.lookup(dir) {
+            // By the item the scan found there first: the directory above it may have been
+            // renamed, so the old tree knows it at another path.
+            if let Some(dir_id) = by_path
+                .get(dir)
+                .copied()
+                .or_else(|| local_index.lookup(dir))
+            {
                 for id in local.subtree(&dir_id) {
                     if id == dir_id || present.contains(&id) {
                         continue;
@@ -162,6 +190,9 @@ pub fn build(request: BuildRequest<'_>) -> Built {
                             changed.push((id, node));
                         }
                         present.insert(id);
+                        if held_before.contains(&id) {
+                            still_held.insert(id);
+                        }
                         if let Some(f) = old_ids.get(&id) {
                             file_ids.insert(id, *f);
                         }
@@ -170,6 +201,19 @@ pub fn build(request: BuildRequest<'_>) -> Built {
             }
         }
     }
+    let tops = if occupied.is_empty() {
+        Vec::new()
+    } else {
+        Keeper {
+            local: &local,
+            synced: &synced,
+            old_ids: &old_ids,
+            present: &mut present,
+            changed: &mut changed,
+            file_ids: &mut file_ids,
+        }
+        .keep(&by_path, &occupied)
+    };
     // Only a tree with nothing unsaved is the stored one the rows ahead are added to.
     let ahead = if ahead && !local.has_unsaved() {
         stored_ahead(&local, &changed, &file_ids, &held_back)
@@ -209,11 +253,168 @@ pub fn build(request: BuildRequest<'_>) -> Built {
             file_ids_changed.push((*id, None));
         }
     }
+    let occupied = tops
+        .iter()
+        .flat_map(|top| local.subtree(top))
+        .chain(still_held)
+        .collect();
     Built {
         local,
         file_ids,
         file_ids_changed,
         ahead,
+        occupied,
+    }
+}
+
+/// Adds to the new tree what the merge base knows at the occupied places: the entry there is not
+/// gone, it cannot be synced for now.
+struct Keeper<'a> {
+    local: &'a Tree,
+    synced: &'a Tree,
+    old_ids: &'a BTreeMap<ItemId, u128>,
+    present: &'a mut HashSet<ItemId>,
+    changed: &'a mut Vec<(ItemId, Node)>,
+    file_ids: &'a mut BTreeMap<ItemId, u128>,
+}
+
+impl Keeper<'_> {
+    /// Keeps the items at the `occupied` places and returns the topmost of each.
+    fn keep(
+        &mut self,
+        by_path: &BTreeMap<Vec<String>, ItemId>,
+        occupied: &[Occupied],
+    ) -> Vec<ItemId> {
+        let (local, synced) = (self.local, self.synced);
+        let local_index = NameIndex::new(local);
+        let synced_index = NameIndex::new(synced);
+        let mut tops = Vec::new();
+        for place in occupied {
+            let Some((name, parent_path)) = place.path.split_last() else {
+                continue;
+            };
+            // By the item of the directory above, which may have been renamed in this very scan.
+            let parent = if parent_path.is_empty() {
+                Some(ROOT)
+            } else {
+                by_path.get(parent_path).copied()
+            };
+            let Some(parent) = parent else {
+                continue;
+            };
+            let names: Vec<&String> = std::iter::once(name).chain(&place.spellings).collect();
+            // A directory this scan did not list was taken from the index with what an earlier
+            // scan kept in it.
+            let mut path = place.path.clone();
+            let carried = names.iter().find_map(|name| {
+                path.pop();
+                path.push((*name).clone());
+                by_path.get(&path).copied()
+            });
+            if let Some(top) = carried {
+                tops.push(top);
+                continue;
+            }
+            // What the scan found elsewhere moved there, and what is missing below it was
+            // deleted: only an item found nowhere is held. The old tree goes first; it may hold
+            // a directory the base does not know yet with items of the base moved into it.
+            let kept = names
+                .iter()
+                .filter_map(|name| local_index.child_exact(&parent, name))
+                .find(|top| self.keep_known(top))
+                .or_else(|| {
+                    // One the old tree lost already, whose delete still waits, comes back.
+                    names
+                        .iter()
+                        .filter_map(|name| synced_index.child_exact(&parent, name))
+                        .find(|top| self.keep_lost(top))
+                });
+            tops.extend(kept);
+        }
+        tops
+    }
+
+    /// Keeps what the old tree holds of the base at and below `top`, with the directories on
+    /// the way there; returns whether there is anything. New items nobody else has stay out:
+    /// nothing tells what became of them.
+    fn keep_known(&mut self, top: &ItemId) -> bool {
+        let local = self.local;
+        let mut below = Vec::new();
+        let mut open = vec![*top];
+        while let Some(id) = open.pop() {
+            if !self.present.contains(&id) {
+                below.push(id);
+                open.extend(local.children(&id));
+            }
+        }
+        // Children come after their directory, so from the end each one is settled first.
+        let mut needed: HashSet<ItemId> = HashSet::new();
+        for id in below.iter().rev() {
+            if self.synced.contains(id) || needed.contains(id) {
+                needed.insert(*id);
+                if id != top {
+                    needed.extend(local.get(id).map(|n| n.parent));
+                }
+            }
+        }
+        below.retain(|id| needed.contains(id));
+        for id in &below {
+            self.take(id);
+        }
+        for id in &below {
+            self.keep_lost_below(id);
+        }
+        !below.is_empty()
+    }
+
+    /// Keeps `top` of the base, which the old tree lost, with what it lost below it.
+    fn keep_lost(&mut self, top: &ItemId) -> bool {
+        if self.present.contains(top) || self.local.contains(top) {
+            return false;
+        }
+        let Some(node) = self.synced.get(top) else {
+            return false;
+        };
+        self.changed.push((*top, node.clone()));
+        self.take(top);
+        self.keep_lost_below(top);
+        true
+    }
+
+    /// Keeps what the base holds below `dir`, a kept item, and the old tree lost: a program that
+    /// takes a directory over may remove its files one by one before the link is there.
+    fn keep_lost_below(&mut self, dir: &ItemId) {
+        let (local, synced) = (self.local, self.synced);
+        let mut open = vec![*dir];
+        while let Some(parent) = open.pop() {
+            let mut names: HashSet<&str> = local
+                .children(&parent)
+                .filter(|id| self.present.contains(*id))
+                .filter_map(|id| local.get(id))
+                .map(|n| n.name.as_str())
+                .collect();
+            for id in synced.children(&parent) {
+                let Some(node) = synced.get(id) else {
+                    continue;
+                };
+                if self.present.contains(id)
+                    || local.contains(id)
+                    || !names.insert(node.name.as_str())
+                {
+                    continue;
+                }
+                self.changed.push((*id, node.clone()));
+                self.take(id);
+                open.push(*id);
+            }
+        }
+    }
+
+    fn take(&mut self, id: &ItemId) {
+        self.present.insert(*id);
+        if let Some(f) = self.old_ids.get(id) {
+            self.file_ids.insert(*id, *f);
+        }
     }
 }
 
@@ -320,6 +521,8 @@ mod tests {
             versions,
             hashed_ids: BTreeMap::new(),
             unreadable: Vec::new(),
+            occupied: Vec::new(),
+            held_before: BTreeSet::new(),
             unlanded: BTreeSet::new(),
             ahead: true,
             held_back: BTreeSet::new(),
@@ -362,6 +565,8 @@ mod tests {
             versions,
             hashed_ids: BTreeMap::new(),
             unreadable: Vec::new(),
+            occupied: Vec::new(),
+            held_before: BTreeSet::new(),
             unlanded: BTreeSet::new(),
             ahead: true,
             held_back: [id(5)].into_iter().collect(),

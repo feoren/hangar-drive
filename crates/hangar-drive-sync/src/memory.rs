@@ -247,6 +247,9 @@ struct MemEntry {
     mtime_ms: i64,
     file_id: u128,
     executable: bool,
+    /// What the entry is when it is neither a file nor a directory
+    /// ([`MemFs::user_replace_with`]).
+    special: Option<EntryType>,
 }
 
 #[derive(Debug, Default)]
@@ -658,7 +661,7 @@ impl MemFs {
         let tick = user_now();
         let key = self.key(path);
         match s.entries.get_mut(&key) {
-            Some(e) if e.dir => false,
+            Some(e) if e.dir || e.special.is_some() => false,
             Some(e) => {
                 e.data = data.to_vec();
                 e.mtime_ms = tick;
@@ -676,6 +679,7 @@ impl MemFs {
                         mtime_ms: tick,
                         file_id,
                         executable: false,
+                        special: None,
                     },
                 );
                 true
@@ -709,6 +713,36 @@ impl MemFs {
             return false;
         }
         s.entries.retain(|k, _| !k.starts_with(&key));
+        s.events.push(path.to_vec());
+        drop(s);
+        self.ring();
+        true
+    }
+
+    /// Puts an entry that never syncs (a link, a cloud placeholder) where a file or a
+    /// directory is, with nothing below it that the file system shows, like another program
+    /// taking the entry over.
+    pub fn user_replace_with(&self, path: &[String], kind: EntryType) -> bool {
+        let mut s = self.lock();
+        let key = self.key(path);
+        if !self.parent_ok(&s, path) {
+            return false;
+        }
+        s.entries.retain(|k, _| !k.starts_with(&key));
+        s.next_id += 1;
+        let file_id = s.next_id;
+        s.entries.insert(
+            key,
+            MemEntry {
+                name: path.last().cloned().unwrap_or_default(),
+                dir: false,
+                data: Vec::new(),
+                mtime_ms: user_now(),
+                file_id,
+                executable: false,
+                special: Some(kind),
+            },
+        );
         s.events.push(path.to_vec());
         drop(s);
         self.ring();
@@ -802,6 +836,7 @@ impl MemFs {
                 mtime_ms: tick,
                 file_id,
                 executable: false,
+                special: None,
             },
         );
         s.events.push(path.to_vec());
@@ -849,6 +884,7 @@ impl MemFs {
             mtime_ms,
             file_id,
             executable,
+            special: None,
         };
         let stat = s.stat_of(&entry);
         let written = entry.data.len() as u64;
@@ -902,11 +938,11 @@ impl MemFs {
 
     fn stat_of(e: &MemEntry) -> Stat {
         Stat {
-            kind: if e.dir {
+            kind: e.special.unwrap_or(if e.dir {
                 EntryType::Directory
             } else {
                 EntryType::File
-            },
+            }),
             size: if e.dir { 0 } else { e.data.len() as u64 },
             mtime_ms: e.mtime_ms,
             file_id: Some(e.file_id),
@@ -915,7 +951,10 @@ impl MemFs {
     }
 
     fn matches(e: &MemEntry, expect: Expect) -> bool {
-        !e.dir && e.data.len() as u64 == expect.size && e.mtime_ms == expect.mtime_ms
+        !e.dir
+            && e.special.is_none()
+            && e.data.len() as u64 == expect.size
+            && e.mtime_ms == expect.mtime_ms
     }
 
     /// What a status change time tracks: any change of the content or the metadata.

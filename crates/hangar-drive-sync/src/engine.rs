@@ -2020,6 +2020,8 @@ impl EngineCore {
         // changes") wait a day without a transfer either way; counted, the folder would show
         // an upload that never moves.
         let held = &f.sync.meta().suspicious;
+        // What a link or the like on this disk keeps as it is waits for nothing either.
+        let left_alone = f.sync.left_alone();
         let files = |t: &Tree, other: &Tree| {
             let ignored = crate::ignored::ignored_items(t, &rule);
             t.iter()
@@ -2028,10 +2030,16 @@ impl EngineCore {
                         && other.get(id) != Some(*n)
                         && !ignored.contains(id)
                         && !held.contains_key(id)
+                        && !left_alone.contains(id)
                 })
                 .count() as u64
         };
-        let skip = f.sync.cannot_sync().len() as u64;
+        let skip = f
+            .sync
+            .cannot_sync()
+            .keys()
+            .filter(|id| !left_alone.contains(id))
+            .count() as u64;
         // Large files held back for the device's conditions wait; they count as waiting
         // ([`SyncSummary::waiting_metered`]), not as work under way.
         let (waiting, _) = f.sync.deferred();
@@ -2039,7 +2047,10 @@ impl EngineCore {
         let held_down = remote
             .iter()
             .filter(|(id, n)| {
-                !n.is_dir() && synced.get(id) != Some(*n) && f.sync.holds_download(id)
+                !n.is_dir()
+                    && synced.get(id) != Some(*n)
+                    && !left_alone.contains(id)
+                    && f.sync.holds_download(id)
             })
             .count() as u64;
         (
@@ -2064,11 +2075,13 @@ impl EngineCore {
         // Large files held back for the device's conditions wait and move no bytes now, and so
         // do files held back for looking encrypted.
         let rule = f.sync.excluded();
+        let left_alone = f.sync.left_alone();
         let new_content = |t: &Tree, other: &Tree| -> u64 {
             let ignored = crate::ignored::ignored_items(t, &rule);
             t.iter()
                 .filter(|(id, _)| {
                     !skip.contains_key(id)
+                        && !left_alone.contains(id)
                         && !ignored.contains(id)
                         && !held.contains_key(id)
                         && !f.sync.holds_download(id)

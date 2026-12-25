@@ -60,6 +60,12 @@ pub struct IdentifyRequest<'a> {
     pub hold: Option<HoldReason>,
     /// Where the IDs of new items come from ([`ScanIds`]).
     pub seed: [u8; 32],
+    /// The items the last scan held at the place of an entry that never syncs
+    /// ([`crate::rebuild::Built::occupied`]).
+    pub held: BTreeSet<ItemId>,
+    /// Per found path the names of held items under which this disk finds the same entry: on a
+    /// disk that does not tell case apart, a held `d` may come back as `D`.
+    pub spellings: BTreeMap<Vec<String>, Vec<String>>,
 }
 
 /// What the identification found.
@@ -208,6 +214,8 @@ pub fn identify(request: IdentifyRequest<'_>) -> Identified {
         newest,
         hold,
         seed,
+        held,
+        spellings,
     } = request;
     let (local, synced, remote) = (local.as_ref(), synced.as_ref(), remote.as_ref());
     let mut ids = ScanIds::new(seed);
@@ -295,8 +303,8 @@ pub fn identify(request: IdentifyRequest<'_>) -> Identified {
     // it became a conflict copy. `relocated` are those directories by their new path; a
     // directory comes before what it holds.
     let mut relocated: BTreeMap<&[String], ItemId> = BTreeMap::new();
-    // Per found entry: the item at its path, whether that is below a moved directory, the item
-    // of its ID.
+    // Per found entry: the item at its path, whether that is below a moved directory or a held
+    // item back under another spelling, the item of its ID.
     type Candidates = (Option<ItemId>, bool, Option<ItemId>);
     let mut candidates: Vec<Candidates> = Vec::with_capacity(found.len());
     for ((path, stat), (pick, (_, by_id))) in found.iter().zip(chosen.iter().zip(&by_ids)) {
@@ -307,13 +315,36 @@ pub fn identify(request: IdentifyRequest<'_>) -> Identified {
             .and_then(|(name, parent)| local_index.child(relocated.get(parent)?, name))
             .filter(same_kind)
             .filter(|id| !claimed.contains(id));
+        let at_path = below_moved.or_else(|| local_index.lookup_exact(path).filter(same_kind));
+        // A held item back under another spelling of its name is that item, renamed. Taken as
+        // a new one, it left the held one behind as deleted on every device.
+        let back = spellings
+            .get(path)
+            .filter(|_| at_path.is_none())
+            .zip(path.split_last())
+            .and_then(|(names, (_, dir))| {
+                let parent = if dir.is_empty() {
+                    ROOT
+                } else {
+                    (relocated.get(dir).copied()).or_else(|| local_index.lookup_exact(dir))?
+                };
+                names.iter().find_map(|name| {
+                    let mut other = dir.to_vec();
+                    other.push(name.clone());
+                    local_index
+                        .child_exact(&parent, name)
+                        .filter(|_| !found_ids.contains_key(other.as_slice()))
+                })
+            })
+            .filter(|id| held.contains(id) && same_kind(id) && !claimed.contains(id));
+        // What lies below it is known at its old path, as below a moved directory.
+        let elsewhere = below_moved.or(back);
         if is_dir {
-            if let Some(item) = pick.or(below_moved) {
+            if let Some(item) = pick.or(elsewhere) {
                 relocated.insert(path, item);
             }
         }
-        let at_path = below_moved.or_else(|| local_index.lookup_exact(path).filter(same_kind));
-        candidates.push((at_path, below_moved.is_some(), *by_id));
+        candidates.push((at_path.or(back), elsewhere.is_some(), *by_id));
     }
     drop(relocated);
     // Then an entry that its path and its file ID both name: the path lookup falls back to the
@@ -573,6 +604,8 @@ mod tests {
             newest: Generation(1),
             hold: None,
             seed: [7; 32],
+            held: BTreeSet::new(),
+            spellings: BTreeMap::new(),
         }
     }
 

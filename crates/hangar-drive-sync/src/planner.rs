@@ -511,7 +511,7 @@ pub fn plan(input: PlanInput<'_>, labels: &MergeLabels<'_>, ids: &mut dyn ItemId
     let leaving = leaving_for_ignored(&merged, &disk, &rule);
     let mut skip = delayed;
     skip.extend(input.suspended.iter().copied());
-    skip.extend(suspended_parents);
+    skip.extend(suspended_parents.iter().copied());
     // A directory the target drops that holds a held change on the disk stays as well: its
     // delete could never finish, and it would be tried again in every round.
     skip.extend(held_ancestors(&disk, &merged, input.suspended));
@@ -520,6 +520,25 @@ pub fn plan(input: PlanInput<'_>, labels: &MergeLabels<'_>, ids: &mut dyn ItemId
             .into_iter()
             .filter(|id| !leaving.contains(id)),
     );
+    // A directory deleted here that the target keeps for a held item comes back once something
+    // else is to be written into it: left out, what another device adds there never arrived and
+    // was tried again in every round.
+    let mut back: BTreeSet<ItemId> = BTreeSet::new();
+    if !suspended_parents.is_empty() {
+        for (id, node) in merged.iter() {
+            if skip.contains(id) || disk.contains(id) {
+                continue;
+            }
+            let mut at = node.parent;
+            while suspended_parents.contains(&at) && !input.suspended.contains(&at) {
+                if !back.insert(at) {
+                    break;
+                }
+                at = merged.get(&at).map_or(ROOT, |n| n.parent);
+            }
+        }
+    }
+    skip.retain(|id| !back.contains(id));
     Plan {
         // A local version of an index file the merge replaced without a copy goes out in the
         // side commit, even when the merged tree is the server's (ADR 0003, section 6).

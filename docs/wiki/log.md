@@ -449,3 +449,6 @@ raw/2026-12-25-webcrypto-browser-docs.md and raw/2026-12-25-webcrypto-share-vect
 
 ## [2026-12-25] ingest | Command waits during a staged upload
 raw/2026-12-25-staged-upload-latency-measurement.md, pages/sources/staged-upload-latency-measurement.md, pages/decisions/0001-foundation.md: new amendment "an intermediate commit goes on across passes" (longest wait 4.4 s to 454 ms at 40,000 files). index.md and overview.md updated.
+
+## [2026-12-25] update | Entries that stop being syncable
+pages/decisions/0001-foundation.md: new amendment. A synced file or directory that turns into a link, a cloud placeholder or another entry that never syncs is held, not deleted, also after a move that never went out and under another spelling of its name.

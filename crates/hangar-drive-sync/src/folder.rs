@@ -20,7 +20,7 @@
 //! so a restart resumes from the last step and never takes a missing file for a delete.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use hangar_drive_crypto::commit::{
     ChainEntry, Commit, CommitContent, DeltaDigest, FolderView, RemovedHead, SignedCommit,
@@ -68,7 +68,7 @@ use crate::ports::{
     random_item_id, ChunkList, Clock, EntryType, Expect, FileSystem, FsError, Keychain, NetError,
     PartialFile, SaveBatch, ServerApi, Stat, Store,
 };
-use crate::rebuild::{build as build_local, BuildRequest, Built};
+use crate::rebuild::{build as build_local, BuildRequest, Built, Occupied};
 use crate::shape::{self, Sample};
 use crate::tree::{ContentKey, FileVersion, NameIndex, Node, NodeKind, Tree, TreeDelta, ROOT};
 use crate::upload::{
@@ -106,6 +106,14 @@ pub const FRESH_FILES_CAP: usize = 20_000;
 /// How long the cache of the local index keeps the nodes of the history
 /// ([`FolderSync::prune_cache`]): the server's default retention of 30 days.
 pub const HISTORY_CACHE_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+/// The reasons of [`FolderMeta::not_synced`] for an entry that is there and never syncs: a link
+/// or cloud placeholder, and a system file, FIFO or the like.
+const NOT_SYNCED_LINK: &str = "link";
+const NOT_SYNCED_SYSTEM: &str = "system";
+/// The reason in [`FolderMeta::cannot_sync`] of an item another device put where this disk has
+/// such an entry, or an item that stays where it is because of one.
+const CANNOT_SYNC_OCCUPIED: &str = "an entry this device leaves as it is holds the name";
+
 /// How soon a folder stopped as too large tries again after a change in it.
 const TOO_LARGE_RETRY_MS: i64 = 60 * 1000;
 /// Bytes an upload sends before it commits the files that are complete so far (an intermediate
@@ -1122,6 +1130,13 @@ pub struct FolderSync {
     /// ([`crate::planner::Plan::profile_held`]): they keep the folder from no "in sync". Not
     /// stored; every plan finds them again.
     profile_held: BTreeSet<ItemId>,
+    /// The items of the local tree held at a place where the last scan found an entry that
+    /// never syncs, with everything below them (ADR 0001, amendment "entries that stop being
+    /// syncable"): nothing of them goes out, and nothing is written or deleted there. By item,
+    /// so they stay known while their directory moves. Not stored; every scan finds them again.
+    occupied: BTreeSet<ItemId>,
+    /// Counts the changes of [`Self::occupied`], for what is kept while nothing changed.
+    occupied_edition: u64,
     /// Whether the running scan's walk was to list every directory and could.
     walked_all: bool,
     /// What the running scan's walk found moved ([`WalkState::moved_along`]), until its end.
@@ -1520,6 +1535,9 @@ struct PendingKey {
     trees: (u64, u64, u64),
     /// The rules of the ignore file it was planned under (`IgnoreState::epoch`).
     rules: u64,
+    /// The items held at occupied places (`FolderSync::occupied_edition`): a link can take the
+    /// place of an entry without a change of the local tree.
+    occupied: u64,
     frontier: Option<CommitId>,
     remote_root: Option<ObjectId>,
     generation: Option<u32>,
@@ -1747,6 +1765,7 @@ pub struct SummaryKey {
     deferred: (u64, u64),
     upload_left: Option<u64>,
     cannot_sync: Vec<ItemId>,
+    occupied: u64,
 }
 
 /// The work budget of one round, in [`Clock`] time.
@@ -3248,6 +3267,32 @@ impl From<NetError> for PublishFailure {
     }
 }
 
+fn strs(path: &[String]) -> Vec<&str> {
+    path.iter().map(String::as_str).collect()
+}
+
+/// `tops` with everything `tree` holds below them.
+fn subtrees(tree: &Tree, tops: &BTreeSet<ItemId>) -> BTreeSet<ItemId> {
+    let mut out = tops.clone();
+    let mut open: Vec<ItemId> = tops.iter().copied().collect();
+    while let Some(id) = open.pop() {
+        open.extend(tree.children(&id).filter(|c| out.insert(**c)));
+    }
+    out
+}
+
+/// The keys of a name by which two spellings may be one entry on a disk that does not tell
+/// them apart; ask the disk ([`never_syncs_at`]).
+fn folded(name: &str) -> [String; 3] {
+    let keys = case_keys(name);
+    [keys.lower, keys.fold, keys.upper]
+}
+
+/// Whether the disk finds an entry that never syncs at `path`.
+fn never_syncs_at(fs: &dyn FileSystem, path: &[String]) -> bool {
+    matches!(fs.stat(path), Ok(Some(s)) if !matches!(s.kind, EntryType::File | EntryType::Directory))
+}
+
 impl FolderSync {
     // -- Life cycle -------------------------------------------------------------------------
 
@@ -3322,6 +3367,8 @@ impl FolderSync {
             ignore: ignore::IgnoreState::default(),
             profile: account.folder_profile(&folder),
             profile_held: BTreeSet::new(),
+            occupied: BTreeSet::new(),
+            occupied_edition: 0,
             walked_all: false,
             moved_along: Vec::new(),
             mac_key: None,
@@ -3375,7 +3422,7 @@ impl FolderSync {
             }
         }
         let saved_meta = Some(stored.meta.clone());
-        Ok(Some(Self {
+        let mut loaded = Self {
             folder,
             remote: Tree::from_nodes(stored.remote),
             synced: Tree::from_nodes(stored.synced),
@@ -3439,13 +3486,18 @@ impl FolderSync {
             ignore,
             profile,
             profile_held: BTreeSet::new(),
+            occupied: BTreeSet::new(),
+            occupied_edition: 0,
             walked_all: false,
             moved_along: Vec::new(),
             mac_key: None,
             pending_macs: BTreeMap::new(),
             mac_fill_due: None,
             mac_tried: BTreeSet::new(),
-        }))
+        };
+        // What the window shows until the first scan of the disk finds them again.
+        loaded.occupied = loaded.occupied_by_path();
+        Ok(Some(loaded))
     }
 
     fn save(&mut self, store: &mut dyn Store) -> Result<(), SyncError> {
@@ -3964,8 +4016,10 @@ impl FolderSync {
 
     /// [`Self::in_sync`] with the items `held` left out.
     fn in_sync_without(&self, held: &BTreeSet<ItemId>) -> bool {
+        let left_alone = self.left_alone();
         let skip = |id: &ItemId| {
             self.meta.cannot_sync.contains_key(id)
+                || left_alone.contains(id)
                 || held.contains(id)
                 || self.profile_held.contains(id)
         };
@@ -3982,6 +4036,34 @@ impl FolderSync {
                 .collect()
         };
         strip(&self.remote) == strip(&self.synced) && strip(&self.synced) == strip(&self.local)
+    }
+
+    /// The items a link, a cloud placeholder, a system file or the like on this disk keeps as
+    /// they are: those held at its place, what the server has below them or at that place, and
+    /// the directories one side keeps only for them. They wait for nothing, so they count
+    /// neither against "in sync" nor as work left.
+    pub fn left_alone(&self) -> BTreeSet<ItemId> {
+        let mut out = subtrees(&self.remote, &self.occupied);
+        out.extend(subtrees(&self.synced, &self.occupied));
+        if !self.occupied.is_empty() {
+            for (from, to) in [
+                (&self.local, &self.remote),
+                (&self.remote, &self.local),
+                (&self.synced, &self.local),
+            ] {
+                let above = crate::planner::held_ancestors(from, to, &self.occupied);
+                out.extend(above);
+            }
+        }
+        let blocked: BTreeSet<ItemId> = self
+            .meta
+            .cannot_sync
+            .iter()
+            .filter(|(_, reason)| *reason == CANNOT_SYNC_OCCUPIED)
+            .map(|(id, _)| *id)
+            .collect();
+        out.extend(subtrees(&self.remote, &blocked));
+        out
     }
 
     // -- The round --------------------------------------------------------------------------
@@ -4098,6 +4180,7 @@ impl FolderSync {
             deferred: self.deferred(),
             upload_left: self.upload_left,
             cannot_sync: self.meta.cannot_sync.keys().copied().collect(),
+            occupied: self.occupied_edition,
         }
     }
 
@@ -4883,6 +4966,231 @@ impl FolderSync {
         Ok(n)
     }
 
+    /// The places where the last scan found a link, a cloud placeholder, a system file or
+    /// another entry that never syncs.
+    fn occupied_places(&self) -> Vec<Vec<String>> {
+        self.meta
+            .not_synced
+            .iter()
+            .filter(|(_, reason)| reason == NOT_SYNCED_LINK || reason == NOT_SYNCED_SYSTEM)
+            .map(|(path, _)| path.split('/').map(str::to_owned).collect())
+            .collect()
+    }
+
+    /// The items of the local tree at an occupied place by its path, with what lies below. An
+    /// item under another spelling of the name counts where none has it exactly: whether this
+    /// disk tells the two apart shows at the next scan.
+    fn occupied_by_path(&self) -> BTreeSet<ItemId> {
+        let places = self.occupied_places();
+        if places.is_empty() {
+            return BTreeSet::new();
+        }
+        let index = NameIndex::new(&self.local);
+        places
+            .iter()
+            .filter_map(|path| {
+                let (name, dir) = path.split_last()?;
+                let parent = if dir.is_empty() {
+                    ROOT
+                } else {
+                    index.lookup_exact(dir)?
+                };
+                index.child_exact(&parent, name).or_else(|| {
+                    let keys = case_keys(name);
+                    let mut there = self.local.children(&parent);
+                    there
+                        .find(|id| {
+                            let node = self.local.get(id);
+                            node.is_some_and(|n| case_keys(&n.name).collides(&keys))
+                        })
+                        .copied()
+                })
+            })
+            .flat_map(|top| self.local.subtree(&top))
+            .collect()
+    }
+
+    /// The occupied places for the new local tree, each with the other spellings under which
+    /// this disk finds the entry. Only a spelling some item uses that the scan did not find
+    /// (`items`), or that is held already, is looked up on the disk.
+    fn occupied_spellings(
+        &self,
+        fs: &dyn FileSystem,
+        items: &[(ItemId, Vec<String>, Stat)],
+    ) -> Vec<Occupied> {
+        let places = self.occupied_places();
+        if places.is_empty() {
+            return Vec::new();
+        }
+        let found: HashSet<&ItemId> = items.iter().map(|(id, _, _)| id).collect();
+        let mut names: HashMap<String, BTreeSet<&str>> = HashMap::new();
+        for (id, node) in self.local.iter().chain(self.synced.iter()) {
+            if !found.contains(id) || self.occupied.contains(id) {
+                for key in folded(&node.name) {
+                    names.entry(key).or_default().insert(&node.name);
+                }
+            }
+        }
+        let taken: HashSet<&Vec<String>> = places.iter().collect();
+        places
+            .iter()
+            .map(|path| {
+                let mut spellings: BTreeSet<&str> = BTreeSet::new();
+                if let Some(name) = path.last() {
+                    for key in folded(name) {
+                        spellings.extend(names.get(&key).into_iter().flatten());
+                    }
+                    spellings.remove(name.as_str());
+                }
+                let spellings = spellings
+                    .into_iter()
+                    .filter(|other| {
+                        let mut path = path.clone();
+                        path.pop();
+                        path.push((*other).to_owned());
+                        !taken.contains(&path) && never_syncs_at(fs, &path)
+                    })
+                    .map(str::to_owned)
+                    .collect();
+                Occupied {
+                    path: path.clone(),
+                    spellings,
+                }
+            })
+            .collect()
+    }
+
+    /// Per path the scan found: the names of held items, spelled otherwise, under which this
+    /// disk finds the same entry ([`IdentifyRequest::spellings`]).
+    fn held_spellings(
+        &self,
+        fs: &dyn FileSystem,
+        found: &[(Vec<String>, Stat)],
+    ) -> BTreeMap<Vec<String>, Vec<String>> {
+        let mut out = BTreeMap::new();
+        if self.occupied.is_empty() {
+            return out;
+        }
+        let mut names: HashMap<String, BTreeSet<&str>> = HashMap::new();
+        for node in self.occupied.iter().filter_map(|id| self.local.get(id)) {
+            for key in folded(&node.name) {
+                names.entry(key).or_default().insert(&node.name);
+            }
+        }
+        for (path, stat) in found {
+            let Some((name, dir)) = path.split_last() else {
+                continue;
+            };
+            let others: BTreeSet<&str> = folded(name)
+                .iter()
+                .filter_map(|key| names.get(key))
+                .flatten()
+                .copied()
+                .filter(|other| other != name)
+                .collect();
+            let same: Vec<String> = others
+                .into_iter()
+                .filter(|other| {
+                    let mut path = dir.to_vec();
+                    path.push((*other).to_owned());
+                    matches!(fs.stat(&path), Ok(Some(s)) if s.kind == stat.kind && s.file_id == stat.file_id)
+                })
+                .map(str::to_owned)
+                .collect();
+            if !same.is_empty() {
+                out.insert(path.clone(), same);
+            }
+        }
+        out
+    }
+
+    /// The items of the target `merged` that have no room on this disk because of an occupied
+    /// place: another device gave the name of a held item, or of one that has to stay where it
+    /// is, to something else. `disk` is the disk under the target's
+    /// item IDs.
+    fn without_room(&self, fs: &dyn FileSystem, disk: &Tree, merged: &Tree) -> BTreeSet<ItemId> {
+        let mut by_dir: BTreeMap<Vec<String>, BTreeSet<String>> = BTreeMap::new();
+        for mut path in self.occupied_places() {
+            if let Some(name) = path.pop() {
+                by_dir.entry(path).or_default().insert(name);
+            }
+        }
+        if by_dir.is_empty() {
+            return BTreeSet::new();
+        }
+        let index = NameIndex::new(disk);
+        let mut out = BTreeSet::new();
+        for (dir, names) in by_dir {
+            let parent = if dir.is_empty() {
+                Some(ROOT)
+            } else {
+                index
+                    .lookup_exact(&dir)
+                    .filter(|id| disk.path(id).as_ref() == Some(&dir))
+            };
+            let Some(parent) = parent else {
+                continue;
+            };
+            let keys: HashSet<String> = names.iter().flat_map(|n| folded(n)).collect();
+            for id in merged.children(&parent) {
+                let Some(node) = merged.get(id) else {
+                    continue;
+                };
+                if self.occupied.contains(id) {
+                    continue;
+                }
+                let there = names.contains(&node.name)
+                    || (folded(&node.name).iter().any(|k| keys.contains(k)) && {
+                        let mut path = dir.clone();
+                        path.push(node.name.clone());
+                        never_syncs_at(fs, &path)
+                    });
+                if there {
+                    out.insert(*id);
+                }
+            }
+        }
+        // An item another device moved below an occupied place stays where it is on this disk,
+        // and so does one without room at its new place: neither gives its old name free.
+        let mut staying: Vec<ItemId> = subtrees(merged, &self.occupied)
+            .into_iter()
+            .chain(out.iter().flat_map(|top| merged.subtree(top)))
+            .filter(|id| !self.occupied.contains(id))
+            // A directory another device deleted stays for the held item below it.
+            .chain(crate::planner::held_ancestors(disk, merged, &self.occupied))
+            .collect();
+        while let Some(id) = staying.pop() {
+            let Some(here) = disk.get(&id) else {
+                continue;
+            };
+            let keys = case_keys(&here.name);
+            for other in merged.children(&here.parent) {
+                let Some(node) = merged.get(other) else {
+                    continue;
+                };
+                let in_place = disk
+                    .get(other)
+                    .is_some_and(|d| d.parent == node.parent && d.name == node.name);
+                if *other == id
+                    || in_place
+                    || self.occupied.contains(other)
+                    || !(node.name == here.name || case_keys(&node.name).collides(&keys))
+                {
+                    continue;
+                }
+                let same_name = node.name == here.name
+                    || disk.path(&here.parent).is_some_and(|mut path| {
+                        path.push(node.name.clone());
+                        matches!(fs.stat(&path), Ok(Some(_)))
+                    });
+                if same_name && out.insert(*other) {
+                    staying.extend(merged.subtree(other));
+                }
+            }
+        }
+        out
+    }
+
     /// What a file operation expects to find of a local item.
     fn expect_of(&self, id: &ItemId, v: &FileVersion) -> Expect {
         Expect {
@@ -4919,12 +5227,13 @@ impl FolderSync {
         // Changes that look encrypted are held on their own (ADR 0001, amendment "suspicious
         // local changes"), and so are the deletes of the originals their new copies were made
         // from.
-        let suspended: BTreeSet<ItemId> = self.meta.suspicious.keys().copied().collect();
+        let mut suspended: BTreeSet<ItemId> = self.meta.suspicious.keys().copied().collect();
         let originals = if suspended.is_empty() {
             BTreeSet::new()
         } else {
             self.suspicious_originals()
         };
+        suspended.extend(self.occupied.iter().copied());
         let delayed: BTreeSet<ItemId> = self
             .meta
             .deleted_seen
@@ -5701,11 +6010,11 @@ impl FolderSync {
                             w.dirs.push(path);
                         }
                         EntryType::Symlink | EntryType::Reparse => {
-                            w.not_synced.push((path.join("/"), "link".into()))
+                            w.not_synced.push((path.join("/"), NOT_SYNCED_LINK.into()))
                         }
-                        EntryType::System | EntryType::Other => {
-                            w.not_synced.push((path.join("/"), "system".into()))
-                        }
+                        EntryType::System | EntryType::Other => w
+                            .not_synced
+                            .push((path.join("/"), NOT_SYNCED_SYSTEM.into())),
                     }
                 }
             }
@@ -5813,6 +6122,12 @@ impl FolderSync {
                 }
                 Err(e) => return Err(e.into()),
             };
+            // The notes carried over from the last scan give way to this listing, also where
+            // the directory is new under the name of one that was renamed away.
+            if w.relist.is_some() {
+                w.not_synced
+                    .retain(|(path, _)| path.rsplit_once('/').map_or("", |p| p.0) != dir.join("/"));
+            }
             {
                 let holds_file = |name: &str| {
                     entries
@@ -5936,6 +6251,30 @@ impl FolderSync {
                 .map(|(_, e)| e)
                 .collect();
         }
+        // What the last scan noted below a directory this one could not read still holds, and a
+        // note whose directory is gone goes with it: kept, it would hold a file another device
+        // puts there later.
+        let in_unreadable =
+            |path: &[&str]| unreadable.iter().any(|dir| path.starts_with(&strs(dir)));
+        if !unreadable.is_empty() {
+            let kept = self.meta.not_synced.iter();
+            not_synced.extend(
+                kept.filter(|(path, _)| in_unreadable(&path.split('/').collect::<Vec<_>>()))
+                    .cloned(),
+            );
+        }
+        if !not_synced.is_empty() {
+            let dirs: HashSet<Vec<&str>> = found
+                .iter()
+                .filter(|(_, stat)| stat.kind == EntryType::Directory)
+                .map(|(path, _)| strs(path))
+                .collect();
+            not_synced.retain(|(path, _)| {
+                let mut path: Vec<&str> = path.split('/').collect();
+                path.pop();
+                path.is_empty() || dirs.contains(&path) || in_unreadable(&path)
+            });
+        }
         not_synced.sort();
         not_synced.dedup();
         self.meta.not_synced = not_synced;
@@ -5964,6 +6303,7 @@ impl FolderSync {
         let mut seed = [0u8; 32];
         cx.entropy.fill(&mut seed)?;
         let hold = cx.settings.transfers.current();
+        let spellings = self.held_spellings(cx.fs, &found);
         let request = IdentifyRequest {
             local: Cow::Borrowed(&self.local),
             synced: Cow::Borrowed(&self.synced),
@@ -5981,6 +6321,8 @@ impl FolderSync {
             newest,
             hold,
             seed,
+            held: self.occupied.clone(),
+            spellings,
         };
         let size = request.found.len().max(self.local.len());
         let (job, found) = if self.on_thread(cx, size) {
@@ -6355,6 +6697,7 @@ impl FolderSync {
             .chain(self.meta.suspicious.keys().copied())
             .collect();
         let unlanded = self.unlanded(&unreadable);
+        let occupied = self.occupied_spellings(cx.fs, &items);
         let (job, built) = if self.on_thread(cx, items.len().max(self.local.len())) {
             let request = BuildRequest {
                 local: self.local.clone(),
@@ -6365,6 +6708,8 @@ impl FolderSync {
                 versions,
                 hashed_ids,
                 unreadable,
+                occupied,
+                held_before: self.occupied.clone(),
                 unlanded,
                 ahead: true,
                 held_back,
@@ -6388,6 +6733,8 @@ impl FolderSync {
                 versions,
                 hashed_ids,
                 unreadable,
+                occupied,
+                held_before: self.occupied.clone(),
                 unlanded,
                 ahead: false,
                 held_back,
@@ -6574,9 +6921,14 @@ impl FolderSync {
             local,
             file_ids,
             file_ids_changed,
+            occupied,
             ..
         } = *built;
         self.local = local;
+        if self.occupied != occupied {
+            self.occupied = occupied;
+            self.occupied_edition = self.occupied_edition.wrapping_add(1);
+        }
         self.file_ids = file_ids;
         self.file_ids_dirty.extend(file_ids_changed);
         // A question whose directory above is gone from every tree went with it; an exclusion
@@ -7127,6 +7479,7 @@ impl FolderSync {
                 self.remote.edition(),
             ),
             rules: self.ignore.epoch(),
+            occupied: self.occupied_edition,
             frontier: self.view.frontier().map(|f| f.commit),
             remote_root: self.meta.remote_root,
             generation: cx.account.newest_generation(&self.folder).map(|g| g.0),
@@ -8957,6 +9310,21 @@ impl FolderSync {
                 );
             }
         }
+        // Nothing another device put below an occupied place is written: the way there leads
+        // through the entry that holds it. An item it put at the place itself has no room on
+        // this disk; it is named as such, anew in every apply. Tried instead, it failed in
+        // every round and the folder was never in sync, without a reason shown.
+        skip.extend(subtrees(&p.merged, &self.occupied));
+        self.meta
+            .cannot_sync
+            .retain(|_, reason| reason != CANNOT_SYNC_OCCUPIED);
+        let no_room = self.without_room(cx.fs, &p.disk, &p.merged);
+        skip.extend(subtrees(&p.merged, &no_room));
+        for id in no_room {
+            self.meta
+                .cannot_sync
+                .insert(id, CANNOT_SYNC_OCCUPIED.into());
+        }
         self.retry_freed_names(cx, &p.merged);
         // An item this device now carries for an excluded directory is no "cannot sync".
         let carried = crate::exclusions::excluded_items(&p.merged, &rule);
@@ -9887,6 +10255,8 @@ impl FolderSync {
         self.meta.fresh_files.clear();
         self.meta.backoff.clear();
         self.meta.not_synced.clear();
+        self.occupied.clear();
+        self.occupied_edition = self.occupied_edition.wrapping_add(1);
         // Rekeys of a publish in flight name items of the disk it forgets.
         self.meta.in_flight.clear();
         if self.meta.state == FolderState::Stopped(StopReason::MarkerMissing) {
@@ -10016,6 +10386,7 @@ impl FolderSync {
             &base_tree,
             &self.excluded(),
         ));
+        suspended.extend(self.occupied.iter().copied());
         let mut present: BTreeSet<ItemId> = self
             .meta
             .deleted_seen

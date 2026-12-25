@@ -8148,3 +8148,60 @@ never made again from the start in the next pass.
 A side commit still reads its base's objects and replaces the kept head set.
 
 **Evidence.** [[staged-upload-latency-measurement]].
+
+## Amendment 2026-12-25: entries that stop being syncable
+
+A synced file or directory can turn into something that never syncs: a symbolic link or junction,
+a cloud placeholder (another sync program takes the folder over), a system file, a FIFO or a
+socket. The scan named such an entry in the list of entries never synced but did not count it as
+found, so it read as deleted, and the delete went to the server and every other device. Only the
+mass delete threshold stopped large numbers.
+
+**Rule.** An item the merge base holds, at whose place such an entry now is, is held, not
+deleted, and so is everything the base holds below it.
+
+- The place is the path as the last scan knew it, also for a move that never went out. A synced
+  file moved into a new directory which then becomes a link is held with that directory: the
+  server keeps the file at its old place, and the new directory does not go out. New files in it
+  that no other device has are not held; nothing tells what became of them.
+- On a disk that takes two spellings for one name (case, normalization), a link `D` stands at the
+  place of `d`. The disk is asked, by a look at the other spelling, so where both can exist side
+  by side one says nothing about the other.
+- An item the scan found elsewhere moved. It is not held, and what is missing below it was
+  deleted: a directory renamed with a link left at its old name is a move with all that follows.
+- The item stays in the index at its place, also when the directory above it is renamed or cannot
+  be read. A delete still waiting for its delay is taken back when the entry turns up.
+- Nothing of it is published. Changes and deletes from other devices, and files they add below
+  it, stay on the server and are not applied here: no write or delete goes through or over the
+  entry. A directory another device removed stays as long as it holds such an item. A directory
+  removed here that the server keeps only for a held item stays away until another device puts
+  something else into it.
+- An item another device puts at the place itself (it renamed the held directory and gave its
+  name to a new one) has no room on this disk. It is listed among the entries this device cannot
+  hold and arrives once the entry is gone. The same goes for a new item under the old name of a
+  file another device moved below the held directory: that file cannot follow here and keeps its
+  name. It also goes for a new directory under the name of a deleted one that stays here for a
+  held item.
+- None of these items counts against "in sync" or as work left.
+- The person sees the path in the list of entries never synced, as before. Nothing below a held
+  directory is listed.
+- A link a person makes on purpose in place of a synced entry counts the same: the other devices
+  keep the last synced version. To delete it everywhere, remove the link.
+- Back as a normal file or directory, it is the same item again, and the other devices' changes
+  and the local ones merge as usual. Back as `D` on a disk that takes `d` and `D` for one name,
+  it is that item renamed.
+
+The scan names the held items once, by item ID, when it builds the new local tree
+(`rebuild::Built::occupied`). The plan, the apply, the re-anchor and the "in sync" check all read
+that one set.
+
+**Limits.** Renaming such an entry itself leaves nothing at the old path, so the item there is
+deleted. A file or directory moved and replaced by a link before any scan saw the move cannot be
+told from a delete: the file system shows neither the old entry nor where it went.
+A folder taken back to an older server state that lacks a held item ends the hold: the server no
+longer has the item, so there is nothing to keep. A device that still has it as a file publishes
+it again.
+
+The same scan also keeps what it knew below a directory that cannot be read when the directory
+above it was renamed; it looked for the old contents at the new path before. A note of a link goes
+once its directory is gone, so it no longer holds what another device puts there later.
