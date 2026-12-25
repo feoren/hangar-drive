@@ -1347,6 +1347,26 @@ impl ServerApi for HttpServer {
         Ok(response.missing)
     }
 
+    fn release_uploads(
+        &mut self,
+        folder: &FolderId,
+        round: Option<u64>,
+    ) -> Result<Option<api::ReleaseUploadsResponse>, NetError> {
+        // One attempt only, as for `usage`: the folder is in sync and tries again later.
+        let retry = self.config.retry;
+        self.config.retry.attempts = 1;
+        let path = api::release_uploads_path(folder);
+        let result = json(&api::ReleaseUploadsRequest { round })
+            .and_then(|body| self.call(Method::POST, &path, None, body, true));
+        self.config.retry = retry;
+        match result {
+            Ok(released) => Ok(Some(released)),
+            // A server older than the route answers its fallback `not_found`.
+            Err(e) if e.code() == Some(api::ErrorCode::NotFound) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
     fn put_object(
         &mut self,
         folder: &FolderId,

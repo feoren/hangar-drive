@@ -798,6 +798,17 @@ pub trait ServerApi {
         folder: &FolderId,
         ids: &[ObjectId],
     ) -> Result<Vec<ObjectId>, NetError>;
+    /// `POST /folders/{folder}/uploads/release`: gives up this device's uploads in the folder that
+    /// no commit named, in two steps ([`hangar_drive_protocol::api::ReleaseUploadsRequest`]).
+    /// `None` from a server without the call and from implementations that release nothing (the
+    /// default).
+    fn release_uploads(
+        &mut self,
+        _folder: &FolderId,
+        _round: Option<u64>,
+    ) -> Result<Option<hangar_drive_protocol::api::ReleaseUploadsResponse>, NetError> {
+        Ok(None)
+    }
     /// `PUT /folders/{folder}/objects/{id}`.
     fn put_object(
         &mut self,

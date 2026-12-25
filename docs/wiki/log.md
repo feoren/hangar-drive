@@ -437,3 +437,6 @@ pages/decisions/0002-version-scheme.md: new amendment "which part goes up". Four
 
 ## [2026-12-25] update | What a tiny object counts for
 pages/decisions/0001-foundation.md: new amendment. An object counts at least 4096 bytes for quota and budgets, stored with its row so charge and release are the same; objects from before keep counting their size. The disk reserve also covers inodes. index.md updated.
+
+## [2026-12-25] update | Leftover uploads go early
+pages/decisions/0001-foundation.md: new amendment. A folder in sync tells the server to remove this device's uploads no commit named, in two steps with a round, so nothing a device was told about as held is taken away. Before, they took the device's share of the quota for up to 7 days.

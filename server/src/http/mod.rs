@@ -46,6 +46,7 @@ fn method_router(handler: Handler, filter: MethodFilter) -> MethodRouter<AppStat
         Handler::GetPairing => on(filter, h::get_pairing),
         Handler::ClosePairing => on(filter, h::close_pairing),
         Handler::Missing => on(filter, h::missing),
+        Handler::ReleaseUploads => on(filter, h::release_uploads),
         Handler::PutObject => on(filter, h::put_object),
         Handler::GetObject => on(filter, h::get_object),
         Handler::Commit => on(filter, h::commit),

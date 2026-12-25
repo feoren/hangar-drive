@@ -23,7 +23,10 @@ use crate::service::sessions::Session;
 use crate::service::usage::{self, BudgetHit, Bytes};
 use crate::store::ObjectKey;
 
+use leftovers::Holding;
+
 pub mod batch;
+pub mod leftovers;
 
 /// The largest blob any object type may have: a file manifest or directory node with the
 /// largest plaintext (about 34 MiB).
@@ -50,34 +53,11 @@ pub async fn missing(
     if row.retired_ms.is_some() {
         return Err(ErrorCode::FolderRetired.into());
     }
-    // One statement for the whole list (at most `MAX_MISSING_QUERY` IDs) instead of one per ID:
-    // the IDs travel as a JSON array of hex strings, as in the commit call, and come back as
-    // their positions in the request, so the answer keeps the request's order.
-    let mut json = String::with_capacity(request.ids.len() * (ObjectId::LEN * 2 + 3) + 2);
-    json.push('[');
-    for (i, id) in request.ids.iter().enumerate() {
-        if i > 0 {
-            json.push(',');
-        }
-        json.push('"');
-        push_hex(&mut json, id.as_bytes());
-        json.push('"');
-    }
-    json.push(']');
-    let positions: Vec<i64> = sqlx::query_scalar(
-        "SELECT j.key FROM json_each(?) j WHERE NOT EXISTS \
-           (SELECT 1 FROM objects o WHERE o.folder_pk = ? AND o.object_id = unhex(j.value)) \
-         ORDER BY j.key",
-    )
-    .bind(json.as_str())
-    .bind(row.pk)
-    .fetch_all(&mut *conn)
-    .await?;
-    let missing = positions
-        .into_iter()
-        .filter_map(|i| usize::try_from(i).ok())
-        .filter_map(|i| request.ids.get(i).copied())
-        .collect();
+    drop(conn);
+    // One statement for the whole list (at most `MAX_MISSING_QUERY` IDs) instead of one per ID; the
+    // answer keeps the request's order. What is not missing is claimed, so no early release takes
+    // it away again (`leftovers`).
+    let missing = leftovers::missing_or_claim(app, row.pk, &session.device, &request.ids).await?;
     Ok(MissingObjectsResponse { missing })
 }
 
@@ -216,14 +196,17 @@ pub async fn precheck(
         if row.retired_ms.is_some() {
             return Err(ErrorCode::FolderRetired.into());
         }
-        let held: Option<i64> =
-            sqlx::query_scalar("SELECT 1 FROM objects WHERE folder_pk = ? AND object_id = ?")
-                .bind(row.pk)
-                .bind(id.as_bytes().as_slice())
-                .fetch_optional(&mut *conn)
-                .await?;
-        if held.is_some() {
-            return Ok(Precheck::Held);
+        match leftovers::holding(&mut conn, row.pk, &session.device, id).await? {
+            Holding::No => {}
+            Holding::Yes => return Ok(Precheck::Held),
+            Holding::Unclaimed => {
+                drop(conn);
+                if leftovers::claim(&app.db, row.pk, &session.device, id).await? {
+                    return Ok(Precheck::Held);
+                }
+                // Released in between. The upload checks everything else again in `observe`.
+                return Ok(Precheck::Receive);
+            }
         }
     }
     drop(conn);
@@ -312,6 +295,9 @@ struct FolderIdentity {
 enum Observed {
     /// The object has a row: its file must not be touched.
     Held,
+    /// It has a row in the folder with this key, but it must be claimed before the device is told
+    /// so (`leftovers`).
+    Unclaimed(i64),
     /// Put the file in place.
     Install(Seen),
 }
@@ -487,9 +473,17 @@ async fn store_locked(
     let _guard = app.object_locks.lock(&lock_key).await;
 
     let charge = Bytes::of(kind, usage::charge_of(size));
-    let seen = match observe(app, session, &folder, &id, charge).await? {
-        Observed::Held => return Ok(UploadResponse { stored: false }),
-        Observed::Install(seen) => seen,
+    let seen = loop {
+        match observe(app, session, &folder, &id, charge).await? {
+            Observed::Held => return Ok(UploadResponse { stored: false }),
+            Observed::Unclaimed(folder_pk) => {
+                if leftovers::claim(&app.db, folder_pk, &session.device, &id).await? {
+                    return Ok(UploadResponse { stored: false });
+                }
+                // Released in between; no new row appears while this holds the stripe.
+            }
+            Observed::Install(seen) => break seen,
+        }
     };
     if usage::below_disk_reserve(app) {
         return Err(disk_reserve_hit(app, session).await);
@@ -633,14 +627,10 @@ async fn observe(
     let seen = match folder_identity(&mut conn, session.account_pk, folder).await? {
         Some(row) if row.retired_ms.is_some() => return Err(ErrorCode::FolderRetired.into()),
         Some(row) => {
-            let held: Option<i64> =
-                sqlx::query_scalar("SELECT 1 FROM objects WHERE folder_pk = ? AND object_id = ?")
-                    .bind(row.pk)
-                    .bind(id.as_bytes().as_slice())
-                    .fetch_optional(&mut *conn)
-                    .await?;
-            if held.is_some() {
-                return Ok(Observed::Held);
+            match leftovers::holding(&mut conn, row.pk, &session.device, id).await? {
+                Holding::No => {}
+                Holding::Yes => return Ok(Observed::Held),
+                Holding::Unclaimed => return Ok(Observed::Unclaimed(row.pk)),
             }
             Some(SeenFolder {
                 pk: row.pk,
@@ -692,13 +682,8 @@ async fn record_in(
     if row.retired_ms.is_some() {
         return Err(RowError::Refused(ErrorCode::FolderRetired.into()));
     }
-    let held: Option<i64> =
-        sqlx::query_scalar("SELECT 1 FROM objects WHERE folder_pk = ? AND object_id = ?")
-            .bind(row.pk)
-            .bind(id.as_bytes().as_slice())
-            .fetch_optional(&mut *conn)
-            .await?;
-    if held.is_some() {
+    if leftovers::holding(conn, row.pk, &new.device, id).await? != Holding::No {
+        leftovers::claim_in(conn, row.pk, &new.device, id).await?;
         return Ok(Recorded::Held);
     }
     let charge = usage::charge_of(new.size);
@@ -718,8 +703,10 @@ async fn record_in(
     if usage::below_disk_reserve(app) {
         return Ok(Recorded::DiskReserve);
     }
+    let round = leftovers::round_of(conn, row.pk, &new.device).await?;
     sqlx::query(
-        "INSERT INTO objects (folder_pk, object_id, kind, size, min_charge, uploaded_ms, uploader) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO objects (folder_pk, object_id, kind, size, min_charge, uploaded_ms, uploader, \
+                              upload_round, shared) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)",
     )
     .bind(row.pk)
     .bind(id.as_bytes().as_slice())
@@ -728,6 +715,7 @@ async fn record_in(
     .bind(i64_of(usage::MIN_OBJECT_CHARGE))
     .bind(i64_of(now))
     .bind(new.device.as_bytes().as_slice())
+    .bind(round)
     .execute(&mut *conn)
     .await?;
     usage::shift_pending(conn, account_pk, bytes, 1).await?;
@@ -783,6 +771,15 @@ pub async fn drop_uploads_of(
     .bind(account_pk)
     .bind(device.as_bytes().as_slice())
     .fetch_all(&mut *conn)
+    .await?;
+    // Its upload rounds go with it (`leftovers`): the device never signs in again.
+    sqlx::query(
+        "DELETE FROM upload_rounds WHERE device = ? \
+         AND folder_pk IN (SELECT pk FROM folders WHERE account_pk = ?)",
+    )
+    .bind(device.as_bytes().as_slice())
+    .bind(account_pk)
+    .execute(&mut *conn)
     .await?;
     if rows.is_empty() {
         return Ok(Vec::new());

@@ -57,6 +57,7 @@ use crate::ignored::{
     synced_by_older_versions, with_ignored_of, without_ignored, without_items,
 };
 use crate::interrupt::Interrupt;
+use crate::leftovers::Leftovers;
 use crate::merge::{ConflictCopy, ItemIds, KnownIds, MergeLabels};
 use crate::names::{
     case_keys, conflict_label, date_label, first_free_within, LabelWords, NameLimit,
@@ -1027,6 +1028,8 @@ pub struct FolderSync {
     /// changed while the last one ran) asks only for the others, and asks for every candidate
     /// again before its commit. Cleared with every finished publish. Not stored.
     known_present: BTreeSet<ObjectId>,
+    /// Whether uploads no commit named may wait on the server ([`FolderSync::release_leftovers`]).
+    leftovers: Leftovers,
     /// A publish the budget cut, continued by the next round while nothing it was planned from
     /// changed ([`PendingPublish`]). Not stored: a restart plans and asks again.
     pending: Option<PendingPublish>,
@@ -3257,6 +3260,7 @@ impl FolderSync {
             locked_scopes: crate::scope_lock::LockedScopes::default(),
             order_failing: BTreeMap::new(),
             known_present: BTreeSet::new(),
+            leftovers: Leftovers::new(),
             pending: None,
             pending_scan: None,
             stray_rows: BTreeSet::new(),
@@ -3371,6 +3375,7 @@ impl FolderSync {
             locked_scopes: crate::scope_lock::LockedScopes::default(),
             order_failing: BTreeMap::new(),
             known_present: BTreeSet::new(),
+            leftovers: Leftovers::new(),
             pending: None,
             pending_scan: None,
             stray_rows: BTreeSet::new(),
@@ -4027,6 +4032,7 @@ impl FolderSync {
                 // In sync: the background pass fills the MACs older entries lack, a few at a
                 // time ([`Self::fill_content_macs`]).
                 if report.in_sync {
+                    self.release_leftovers(cx);
                     self.fill_content_macs(cx);
                 }
                 Ok(report)
@@ -7218,6 +7224,39 @@ impl FolderSync {
         }
     }
 
+    /// Lets the server release this device's uploads that no commit named ([`crate::leftovers`]),
+    /// after a round that ended in sync. Not while anything may still go up from what is there:
+    /// a commit whose answer was lost, files held back, locked, changed or not hashed yet. That
+    /// spares sending parts twice. What keeps a needed part is the server's rule, together with
+    /// forgetting here what it holds: from now on this folder asks about every object it needs.
+    fn release_leftovers(&mut self, cx: &mut Ctx<'_>) {
+        let now = cx.clock.now_ms();
+        let waiting = self.meta.state != FolderState::Active
+            || !self.meta.in_flight.is_empty()
+            || !self.held_up.is_empty()
+            || !self.recheck.is_empty()
+            || !self.rehash.is_empty()
+            || !self.partial_hashes.is_empty()
+            || self.pending.is_some()
+            || self.pending_scan.is_some()
+            || self.planning.is_some()
+            || self.hold_until.is_some()
+            || self.locked_scopes.failing().next().is_some();
+        if waiting || !self.leftovers.is_due(now) {
+            return;
+        }
+        let sending = self
+            .jobs
+            .iter()
+            .any(|j| j.flight.as_ref().is_some_and(|l| l.in_flight() > 0));
+        self.jobs.clear();
+        self.job_build = None;
+        self.remembered.clear();
+        self.known_present.clear();
+        self.leftovers
+            .release(cx.server, &self.folder, now, sending);
+    }
+
     /// Ends the transfer threads of a folder that does not run a round now (paused, stopped,
     /// nothing to do): upload lanes take nothing new and their workers end once their request
     /// is answered, while the answers stay for the next round to book. Nothing is lost.
@@ -7950,6 +7989,7 @@ impl FolderSync {
         }
         job.sent.push(id);
         self.known_present.insert(id);
+        self.leftovers.uploaded();
         self.upload_left = Some(job.left);
     }
 

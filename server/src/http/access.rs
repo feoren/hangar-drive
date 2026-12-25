@@ -43,6 +43,7 @@ pub enum Handler {
     GetPairing,
     ClosePairing,
     Missing,
+    ReleaseUploads,
     PutObject,
     GetObject,
     Commit,
@@ -199,6 +200,12 @@ pub fn routes() -> Vec<Route> {
             Handler::Missing,
         ),
         route(
+            Method::POST,
+            "/api/v1/folders/{folder}/uploads/release",
+            Call(ApiCall::ReleaseUploads),
+            Handler::ReleaseUploads,
+        ),
+        route(
             Method::PUT,
             "/api/v1/folders/{folder}/objects/{id}",
             Call(ApiCall::PutObject),
@@ -288,6 +295,10 @@ mod tests {
             (
                 missing_objects_path(&f),
                 "/api/v1/folders/{folder}/objects/missing",
+            ),
+            (
+                release_uploads_path(&f),
+                "/api/v1/folders/{folder}/uploads/release",
             ),
         ] {
             assert!(patterns.contains(&pattern), "{path}");

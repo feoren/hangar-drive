@@ -27,8 +27,8 @@ use hangar_drive_protocol::api::{
     ChallengeResponse, CommitRequest, CommitResponse, CommitRole, CreateAccountRequest,
     CreateAccountResponse, DeltaCommit, DeltaPage, ErrorBody, ErrorCode, FeedChange, FeedEntry,
     FeedPage, LogAppendRequest, LogAppendResponse, LogPage, PairingRequest, RecordKey, RecordPut,
-    RecordResponse, RecoveryFindRequest, RecoveryFound, RecoveryTagPut, SessionResponse,
-    UploadResponse, WrappedKeyResponse,
+    RecordResponse, RecoveryFindRequest, RecoveryFound, RecoveryTagPut, ReleaseUploadsResponse,
+    SessionResponse, UploadResponse, WrappedKeyResponse,
 };
 use hangar_drive_protocol::ids::{
     AccountId, Blob, Challenge, CommitId, DeviceId, Epoch, FolderId, ItemId, LogHash, ObjectId,
@@ -1629,6 +1629,26 @@ struct MemFolder {
     /// The live set after each head, so a side commit's diff is checked against its base as the
     /// real server does.
     live_at: BTreeMap<CommitId, BTreeSet<ObjectId>>,
+    /// Uploads no commit named yet that may be released early, as the real server keeps them:
+    /// the uploader and its round when it was last told that the object is held. One another
+    /// device was told about leaves the map, and so do those of the workers, which name none.
+    parts: BTreeMap<ObjectId, (DeviceId, u64)>,
+    /// The upload round of each device ([`ServerApi::release_uploads`]).
+    rounds: BTreeMap<DeviceId, u64>,
+}
+
+impl MemFolder {
+    /// `device` is told that the server holds `id`.
+    fn claim(&mut self, id: &ObjectId, device: DeviceId) {
+        let round = self.rounds.get(&device).copied().unwrap_or(0);
+        match self.parts.get_mut(id) {
+            Some(part) if part.0 == device => part.1 = round,
+            Some(_) => {
+                self.parts.remove(id);
+            }
+            None => {}
+        }
+    }
 }
 
 /// The state of the in-memory server, shared by every device's [`MemServer`].
@@ -1714,6 +1734,15 @@ pub struct ServerState {
     pub usage_calls: u64,
     /// `GET /account/usage` answers `rate_limited`, as a busy server does, for the tests.
     pub usage_busy: bool,
+    /// While false the server does not know `POST /folders/{folder}/uploads/release`.
+    pub release_route: bool,
+    /// Refuses the next release call with `rate_limited`: a first (`false`) or second step.
+    pub limit_release_step: Option<bool>,
+    /// The next second step of a release is carried out but its reply is lost.
+    pub lose_next_release_reply: bool,
+    /// The release calls that reached the server and their rounds, for the tests. They are not
+    /// part of [`Self::calls`].
+    pub release_calls: Vec<(FolderId, Option<u64>)>,
     /// While false the server knows neither `POST /recovery/find` nor
     /// `PUT /account/recovery-tag`, as a server older than them.
     pub recovery_find: bool,
@@ -1971,6 +2000,10 @@ impl ServerState {
             usage: None,
             usage_calls: 0,
             usage_busy: false,
+            release_route: true,
+            limit_release_step: None,
+            lose_next_release_reply: false,
+            release_calls: Vec::new(),
             recovery_find: true,
             recovery_tags: BTreeMap::new(),
             forged_genesis: None,
@@ -2628,6 +2661,11 @@ impl ServerApi for MemServer {
         if s.claim_all_present {
             return Ok(Vec::new());
         }
+        if let Some(f) = s.folders.get_mut(folder) {
+            for id in ids {
+                f.claim(id, self.device);
+            }
+        }
         let f = s.folders.get(folder);
         Ok(ids
             .iter()
@@ -2658,7 +2696,71 @@ impl ServerApi for MemServer {
         let f = s.folders.entry(*folder).or_default();
         let stored = !f.objects.contains_key(id);
         f.objects.entry(*id).or_insert_with(|| blob.to_vec());
+        if stored {
+            f.parts.insert(*id, (self.device, 0));
+        }
+        f.claim(id, self.device);
         Ok(UploadResponse { stored })
+    }
+
+    fn release_uploads(
+        &mut self,
+        folder: &FolderId,
+        round: Option<u64>,
+    ) -> Result<Option<ReleaseUploadsResponse>, NetError> {
+        let mut s = self.shared.borrow_mut();
+        s.settle_uploads();
+        if s.interrupted {
+            return Err(NetError::Interrupted);
+        }
+        if !s.online || s.refuse_all.is_some() || s.refuse_removed || self.other_key(&s).is_some() {
+            return Err(NetError::Unreachable);
+        }
+        if !s.release_route {
+            return Ok(None);
+        }
+        s.release_calls.push((*folder, round));
+        if s.limit_release_step == Some(round.is_some()) {
+            s.limit_release_step = None;
+            return Err(NetError::Server(ErrorBody::new(ErrorCode::RateLimited)));
+        }
+        let Some(f) = s.folders.get_mut(folder).filter(|f| !f.retired) else {
+            return Ok(Some(ReleaseUploadsResponse::default()));
+        };
+        let current = f.rounds.entry(self.device).or_default();
+        if round.is_none() && f.parts.values().any(|(d, _)| *d == self.device) {
+            *current += 1;
+        }
+        let current = *current;
+        let before = match round {
+            None => u64::MAX,
+            Some(round) if round == current => round,
+            Some(_) => 0,
+        };
+        let chosen: Vec<ObjectId> = f
+            .parts
+            .iter()
+            .filter(|(_, (d, r))| *d == self.device && *r < before)
+            .map(|(id, _)| *id)
+            .collect();
+        let bytes = chosen
+            .iter()
+            .filter_map(|id| f.objects.get(id))
+            .fold(0u64, |sum, o| sum.saturating_add(o.len() as u64));
+        if round.is_some() {
+            for id in &chosen {
+                f.parts.remove(id);
+                f.objects.remove(id);
+            }
+            if std::mem::take(&mut s.lose_next_release_reply) {
+                return Err(NetError::Unreachable);
+            }
+        }
+        Ok(Some(ReleaseUploadsResponse {
+            round: current,
+            objects: chosen.len() as u64,
+            bytes,
+        }))
     }
 
     fn uploader(&mut self) -> Result<Option<Arc<dyn ObjectUploader>>, NetError> {
@@ -2860,6 +2962,10 @@ impl ServerApi for MemServer {
         };
         f.live_at.insert(head.id, live.clone());
         f.live = live;
+        let side_added = side.iter().flat_map(|(_, upload)| &upload.delta.added);
+        for id in delta.added.iter().chain(side_added) {
+            f.parts.remove(id);
+        }
         f.sequence += 1;
         let sequence = f.sequence;
         if let Some((side, _)) = &side {

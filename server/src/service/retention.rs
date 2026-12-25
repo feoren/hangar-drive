@@ -13,7 +13,7 @@
 //!    retained.
 //!    **Uploads without a commit** stay while their device makes progress: an upload younger
 //!    than a day ([`PENDING_MS`]), and an older one while its device stored an upload, named or
-//!    not, within the last [`IDLE_MS`] (25 hours), up to the age limit M
+//!    not or released since, within the last [`IDLE_MS`] (25 hours), up to the age limit M
 //!    (`Limits::pending_max_ms`) after its own upload (security check 2026-12-04: a file whose
 //!    upload took longer than a day lost its first chunks before its commit could name them and
 //!    started over, so on a slow line it never finished). A device that stores nothing for 25
@@ -66,6 +66,10 @@ pub const PENDING_MS: u64 = 86_400_000;
 /// exactly a day, a collection step between the budget's end and the device's next upload took
 /// every part. The hour covers the device's retry after `Retry-After` and that step.
 pub const IDLE_MS: u64 = BUDGET_WINDOW_MS + 3_600_000;
+/// How far ahead of now a release's record of progress (`upload_rounds.active_ms`) may lie and
+/// still count: a clock set back by a little must not cost a device its unfinished uploads, while
+/// a time further ahead comes from a clock that was wrong.
+const ACTIVE_AHEAD_MS: u64 = 3_600_000;
 /// A file without a database row is removed by the sweep once it is this old.
 const ORPHAN_FILE_AGE: Duration = Duration::from_secs(3600);
 /// The first file sweep after a start waits this long (throughput review 2026-11-28): the
@@ -156,6 +160,7 @@ pub async fn account_step(app: &App, account_pk: i64, mode: Mode) -> ApiResult<O
     let window_start = now.saturating_sub(limits.retention_ms);
     let young_since = now.saturating_sub(PENDING_MS);
     let idle_since = now.saturating_sub(IDLE_MS);
+    let active_until = now.saturating_add(ACTIVE_AHEAD_MS);
     let mut outcome = Outcome::default();
     let mut pushed: Vec<Pushed> = Vec::new();
     let mut tx = begin_write(&app.db).await?;
@@ -177,8 +182,10 @@ pub async fn account_step(app: &App, account_pk: i64, mode: Mode) -> ApiResult<O
         .await?;
 
     // Retired folders past their window (all of them in a purge) that no standing pin holds,
-    // and folders that never got a commit and hold nothing a day after they were made. A pin
-    // that lapsed holds nothing beyond the normal rules and goes with its folder.
+    // and folders that never got a commit and hold nothing a day after they were made, unless a
+    // release there still counts as its device's progress (`upload_rounds` goes with the folder,
+    // and the keep rule for uploads below reads it). A pin that lapsed holds nothing beyond the
+    // normal rules and goes with its folder.
     let retire_limit = if mode == Mode::PurgeRetained {
         now + 1
     } else {
@@ -188,11 +195,15 @@ pub async fn account_step(app: &App, account_pk: i64, mode: Mode) -> ApiResult<O
         "SELECT pk, id FROM folders WHERE account_pk = ? AND \
          ((retired_ms IS NOT NULL AND retired_ms <= ? \
            AND NOT EXISTS (SELECT 1 FROM pins p WHERE p.folder_pk = folders.pk AND p.lapsed_ms IS NULL)) OR \
-          (head_pk IS NULL AND created_ms <= ? AND NOT EXISTS (SELECT 1 FROM objects o WHERE o.folder_pk = folders.pk)))",
+          (head_pk IS NULL AND created_ms <= ? AND NOT EXISTS (SELECT 1 FROM objects o WHERE o.folder_pk = folders.pk) \
+           AND NOT EXISTS (SELECT 1 FROM upload_rounds u WHERE u.folder_pk = folders.pk \
+             AND u.active_ms > ? AND u.active_ms <= ?)))",
     )
     .bind(account_pk)
     .bind(i64_of(retire_limit))
     .bind(i64_of(now.saturating_sub(PENDING_MS)))
+    .bind(i64_of(idle_since))
+    .bind(i64_of(active_until))
     .fetch_all(&mut *tx)
     .await?;
     for (pk, id) in gone {
@@ -276,18 +287,26 @@ pub async fn account_step(app: &App, account_pk: i64, mode: Mode) -> ApiResult<O
     }
     // Uploads without a commit: younger than a day, or of a device that made progress within
     // `IDLE_MS` and younger than the age limit (module docs). `declared IN (0, 1)` lets the
-    // activity lookup use `objects_pending` (folder, declared, uploaded_ms) as a range.
+    // activity lookup use `objects_pending` (folder, declared, uploaded_ms) as a range. Uploads
+    // the device released since count as progress as well (`leftovers`), unless their time lies
+    // far ahead: it is only a record of the past, and after a clock that was wrong it would keep the
+    // device's uploads until that time comes.
     sqlx::query(
         "INSERT OR IGNORE INTO gc_keep (object_pk) SELECT o.pk FROM objects o JOIN folders f ON f.pk = o.folder_pk \
          WHERE f.account_pk = ? AND o.declared = 0 AND (o.uploaded_ms > ? OR (o.uploaded_ms > ? AND o.uploader IN \
            (SELECT a.uploader FROM objects a JOIN folders af ON af.pk = a.folder_pk \
-            WHERE af.account_pk = ? AND a.declared IN (0, 1) AND a.uploaded_ms > ? AND a.uploader IS NOT NULL)))",
+            WHERE af.account_pk = ? AND a.declared IN (0, 1) AND a.uploaded_ms > ? AND a.uploader IS NOT NULL \
+            UNION ALL SELECT u.device FROM upload_rounds u JOIN folders uf ON uf.pk = u.folder_pk \
+            WHERE uf.account_pk = ? AND u.active_ms > ? AND u.active_ms <= ?)))",
     )
     .bind(account_pk)
     .bind(i64_of(young_since))
     .bind(i64_of(now.saturating_sub(limits.pending_max_ms)))
     .bind(account_pk)
     .bind(i64_of(idle_since))
+    .bind(account_pk)
+    .bind(i64_of(idle_since))
+    .bind(i64_of(active_until))
     .execute(&mut *tx)
     .await?;
 

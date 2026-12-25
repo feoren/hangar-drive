@@ -509,6 +509,14 @@ impl ServerApi for Recorded {
         let result = self.inner.missing_objects(folder, ids);
         self.note("missing_objects", result)
     }
+    fn release_uploads(
+        &mut self,
+        folder: &FolderId,
+        round: Option<u64>,
+    ) -> Result<Option<api::ReleaseUploadsResponse>, NetError> {
+        let result = self.inner.release_uploads(folder, round);
+        self.note("release_uploads", result)
+    }
     fn put_object(
         &mut self,
         folder: &FolderId,
@@ -2107,6 +2115,65 @@ fn the_device_list_shows_when_the_real_server_last_saw_the_other_device() {
         "its own clock"
     );
     assert!(list.not_seen_for_long.is_empty());
+}
+
+/// An object this device sent and no commit named, as an upload given up leaves it, goes from the
+/// real server once the folder is in sync again; the files stay whole.
+#[test]
+fn a_left_over_upload_goes_from_the_real_server_once_in_sync() {
+    let scratch = scratch_dir("leftover");
+    let clock = TestClock::default();
+    let server = TestServer::start(scratch.join("server"));
+    let mut a = Peer::open(&scratch, "a", &clock);
+    let code = create_account(&mut a, &server, "Laptop A");
+    let folder = a.core.add_folder(&a.root_text(), "Docs").expect("a folder");
+    a.write("plan.txt", MARKER.as_bytes());
+    wait_for(&mut [&mut a], &clock, "the first file", |p| {
+        p[0].head_paths(&folder)?.contains("plan.txt").then_some(())
+    });
+    // A second session of the same device sends an object nothing will ever name.
+    let identity = a.keychain.0.borrow().get("device-identity").cloned();
+    let identity = DeviceIdentity::import(&identity.expect("the identity")).expect("identity");
+    let account: String = code.sheet.account_id.split_whitespace().collect();
+    let mut session = HttpServer::new(
+        ServerConfig::new(&server.url(), None).expect("config"),
+        Some(SessionIdentity {
+            account: AccountId::from_hex(&account).expect("account id"),
+            device: DeviceId::from_hex(&a.device_id("Laptop A")).expect("device id"),
+            prover: prover(identity),
+        }),
+    )
+    .expect("client");
+    let folder_id = FolderId::from_hex(&folder).expect("folder id");
+    let id = ObjectId::from_bytes([0x42; 32]);
+    let mut blob = vec![7u8; hangar_drive_crypto::object::blob_len(100).expect("a length")];
+    blob[0] = 1;
+    blob[1..5].copy_from_slice(&1u32.to_be_bytes());
+    blob[5] = hangar_drive_protocol::object::ObjectType::Chunk.to_byte();
+    assert!(
+        session
+            .put_object(&folder_id, &id, &blob)
+            .expect("upload")
+            .stored
+    );
+    assert_eq!(session.get_object(&folder_id, &id).expect("held"), blob);
+    a.write("more.txt", b"more");
+    wait_for(&mut [&mut a], &clock, "the left-over object gone", |p| {
+        // A folder asks at most every ten minutes.
+        clock.skip(60_000);
+        assert!(p[0].errors.borrow().iter().all(|e| !e.contains("release")));
+        let gone = session.get_object(&folder_id, &id).err()?;
+        assert_eq!(gone.code(), Some(ErrorCode::NotFound));
+        Some(())
+    });
+    assert!(a
+        .head_paths(&folder)
+        .expect("the head")
+        .contains("more.txt"));
+    a.write("last.txt", b"last");
+    wait_for(&mut [&mut a], &clock, "a later file", |p| {
+        p[0].head_paths(&folder)?.contains("last.txt").then_some(())
+    });
 }
 
 /// The storage overview reads `GET /account/usage` of the real server: a replaced file's old

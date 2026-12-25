@@ -16,7 +16,7 @@ use hangar_drive_crypto::object::OBJECT_HEADER_LEN;
 use hangar_drive_protocol::api::{
     ChallengeRequest, CommitRequest, CreateAccountRequest, ErrorCode, LogAppendRequest,
     MissingObjectsRequest, PairingRequest, ProofRequest, RecordKey, RecordKind, RecordPut,
-    RecoveryFindRequest, RecoveryTagPut, SequenceEvent, UploadResponse,
+    RecoveryFindRequest, RecoveryTagPut, ReleaseUploadsRequest, SequenceEvent, UploadResponse,
 };
 use hangar_drive_protocol::ids::{FolderId, ObjectId, PairingId};
 use hangar_drive_protocol::ServerInfo;
@@ -407,6 +407,17 @@ pub async fn missing(
 ) -> ApiResult<Response> {
     let folder = folder_of(&params)?;
     Ok(Json(objects::missing(&app, &s, folder, request).await?).into_response())
+}
+
+pub async fn release_uploads(
+    State(app): State<AppState>,
+    Authed(s): Authed,
+    params: PathParams,
+    JsonBody(request): JsonBody<ReleaseUploadsRequest, SMALL_JSON>,
+) -> ApiResult<Response> {
+    let folder = folder_of(&params)?;
+    let released = objects::leftovers::release(&app, &s, folder, request).await?;
+    Ok(Json(released).into_response())
 }
 
 /// `PUT /folders/{folder}/objects/{id}`: checks what needs no body first, then streams the body

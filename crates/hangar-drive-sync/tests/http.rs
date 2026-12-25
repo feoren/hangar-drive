@@ -787,6 +787,42 @@ fn a_busy_storage_report_is_not_retried_and_other_calls_still_are() {
     assert_eq!(requests.len(), 5);
 }
 
+/// `POST .../uploads/release` (ADR 0001, amendment "leftover uploads go early"): the first step
+/// names no round, a busy server is not asked again at once, and the `not_found` of an older
+/// server without the route reads as "not supported".
+#[test]
+fn a_release_of_uploads_is_asked_once_and_an_older_server_has_none() {
+    let challenge = r#"{"server":"5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e","challenge":"BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc","expires_in_secs":60}"#;
+    let session =
+        r#"{"token":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE","expires_in_secs":3600}"#;
+    let (port, seen) = script_server(vec![
+        ("200 OK", challenge),
+        ("200 OK", session),
+        ("200 OK", r#"{"round":3,"objects":2,"bytes":8192}"#),
+        ("200 OK", r#"{"round":3,"objects":2,"bytes":8192}"#),
+        ("429 Too Many Requests", r#"{"code":"rate_limited"}"#),
+        ("404 Not Found", r#"{"code":"not_found"}"#),
+    ]);
+    let config = ServerConfig::new(&format!("http://127.0.0.1:{port}"), None).unwrap();
+    let identity = SessionIdentity {
+        account: AccountId::from_bytes([1; 16]),
+        device: DeviceId::from_bytes([2; 16]),
+        prover: Box::new(|_, _, _, _, _| Signature::from_bytes([3; 64])),
+    };
+    let mut server = HttpServer::new(config, Some(identity)).unwrap();
+    let folder = FolderId::from_bytes([4; 16]);
+    let open = server.release_uploads(&folder, None).unwrap().unwrap();
+    assert_eq!((open.round, open.objects, open.bytes), (3, 2, 8192));
+    assert!(server.release_uploads(&folder, Some(3)).unwrap().is_some());
+    let busy = server.release_uploads(&folder, None).unwrap_err();
+    assert_eq!(busy.code(), Some(ErrorCode::RateLimited));
+    assert_eq!(server.release_uploads(&folder, None).unwrap(), None);
+    let requests = seen.lock().unwrap();
+    assert_eq!(requests.len(), 6, "each step is sent once");
+    let path = format!("POST /api/v1/folders/{folder}/uploads/release HTTP/1.1");
+    assert!(requests[2..].iter().all(|r| r.starts_with(&path)));
+}
+
 /// `GET /api/v1/account/devices` (ADR 0001, amendment "last seen per device"): with the bearer
 /// token like the feed, a 401 signs in again, and the `not_found` of an older server without
 /// the route reads as "no times", not as a failure.

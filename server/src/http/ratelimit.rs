@@ -153,6 +153,9 @@ pub enum Scope {
     LogRotateAccount,
     /// Storage reports per account: each one reads every retained object of the account.
     UsageAccount,
+    /// Release calls per account (`service::objects::leftovers`): each one reads the device's
+    /// uploads without a commit in the folder, the second step under the write lock.
+    ReleaseAccount,
 }
 
 impl Scope {
@@ -264,6 +267,16 @@ impl Scope {
             // can make the server do over every retained object of the account.
             Scope::UsageAccount => Rule {
                 limit: 12,
+                window_s: 60,
+            },
+            // A folder asks once when the app starts (a second time if something was left) and
+            // later at most every ten minutes, and only after uploads: 60 folders in sync at
+            // once on one device, or 20 on three. A refused folder stays in sync and asks again
+            // after its ten minutes, so more folders only take longer: about 30 per try, so the
+            // most an account can have (1024) take six hours on one device, where the objects
+            // would otherwise stay for days.
+            Scope::ReleaseAccount => Rule {
+                limit: 60,
                 window_s: 60,
             },
         }
@@ -659,6 +672,7 @@ fn session_limits(
         }
         Handler::PutObject => limiter.check(Scope::UploadAccount, account, None, now_s),
         Handler::Usage => limiter.check(Scope::UsageAccount, account, None, now_s),
+        Handler::ReleaseUploads => limiter.check(Scope::ReleaseAccount, account, None, now_s),
         // A device, or an account, whose commits keep failing waits before it may send the
         // next large body.
         Handler::Commit => {
@@ -920,6 +934,26 @@ mod tests {
             check_session(&rl, Handler::Feed, b"acct", b"dev", 0).is_ok(),
             "the other calls stay open"
         );
+    }
+
+    #[test]
+    fn release_calls_are_limited_per_account() {
+        let rl = RateLimiter::new();
+        let limit = Scope::ReleaseAccount.rule().limit;
+        let release = |account: &[u8], device: &[u8], now_s| {
+            check_session(&rl, Handler::ReleaseUploads, account, device, now_s).is_ok()
+        };
+        let passed = (0..limit + 3)
+            .filter(|i| release(b"acct", &[*i as u8], 0))
+            .count();
+        assert_eq!(passed, limit as usize, "across all devices of the account");
+        assert!(release(b"other", b"dev", 0));
+        assert!(
+            check_session(&rl, Handler::PutObject, b"acct", b"dev", 0).is_ok(),
+            "the other calls stay open"
+        );
+        let window = Scope::ReleaseAccount.rule().window_s;
+        assert!(release(b"acct", b"dev", window), "after the window");
     }
 
     #[test]

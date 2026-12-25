@@ -27,6 +27,7 @@
 //! | `GET /api/v1/pairing/{pairing id}` | | [`PairingRequest`] |
 //! | `DELETE /api/v1/pairing/{pairing id}` | | `204` |
 //! | `POST /api/v1/folders/{folder}/objects/missing` | [`MissingObjectsRequest`] | [`MissingObjectsResponse`] |
+//! | `POST /api/v1/folders/{folder}/uploads/release` | [`ReleaseUploadsRequest`] | [`ReleaseUploadsResponse`] |
 //! | `PUT /api/v1/folders/{folder}/objects/{id}` | object bytes | [`UploadResponse`] |
 //! | `GET /api/v1/folders/{folder}/objects/{id}` | | object bytes |
 //! | `POST /api/v1/folders/{folder}/commit` | [`CommitRequest`] | [`CommitResponse`] |
@@ -111,6 +112,11 @@ pub fn pairing_path(pairing: &PairingId) -> String {
 /// Path of `objects/missing` of a folder.
 pub fn missing_objects_path(folder: &FolderId) -> String {
     format!("{API_PREFIX}/folders/{folder}/objects/missing")
+}
+
+/// Path of the release of a device's uploads that no commit named.
+pub fn release_uploads_path(folder: &FolderId) -> String {
+    format!("{API_PREFIX}/folders/{folder}/uploads/release")
 }
 
 /// Path of one object of a folder.
@@ -512,6 +518,8 @@ pub enum ApiCall {
     ClosePairing,
     /// `POST /api/v1/folders/{folder}/objects/missing`.
     MissingObjects,
+    /// `POST /api/v1/folders/{folder}/uploads/release`: the session device's own uploads only.
+    ReleaseUploads,
     /// `PUT /api/v1/folders/{folder}/objects/{id}`.
     PutObject,
     /// `GET /api/v1/folders/{folder}/objects/{id}`.
@@ -814,6 +822,32 @@ impl MissingObjectsRequest {
 pub struct MissingObjectsResponse {
     /// The missing IDs.
     pub missing: Vec<ObjectId>,
+}
+
+/// A device whose folder is in sync gives up its own uploads there that no commit named (ADR
+/// 0001, amendment 2026-12-25 "leftover uploads go early"). Two calls: the first without a round
+/// opens a new upload round and returns it, the second names that round and deletes what the
+/// device was last told is stored in an earlier one. Before the first call the device forgets
+/// which objects it takes for stored, so it asks about or uploads what it needs from then on, and
+/// the server counts that to the new round. A server older than the call answers `not_found`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseUploadsRequest {
+    /// Absent: open a new round. Otherwise the round of the first call's reply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub round: Option<u64>,
+}
+
+/// The reply to [`ReleaseUploadsRequest`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ReleaseUploadsResponse {
+    /// The round of this call.
+    pub round: u64,
+    /// First call: the device's uploads without a commit that a second call may delete; with 0
+    /// it is not needed. Second call: how many were deleted.
+    pub objects: u64,
+    /// What they count against the quota.
+    pub bytes: u64,
 }
 
 /// The reply to an upload. The upload is idempotent.
@@ -1242,6 +1276,10 @@ mod tests {
             format!("/api/v1/folders/{F}/objects/missing")
         );
         assert_eq!(
+            release_uploads_path(&folder()),
+            format!("/api/v1/folders/{F}/uploads/release")
+        );
+        assert_eq!(
             commit_path(&folder()),
             format!("/api/v1/folders/{F}/commit")
         );
@@ -1508,6 +1546,33 @@ mod tests {
     }
 
     #[test]
+    fn the_release_of_uploads_names_a_round_only_in_its_second_step() {
+        let first = ReleaseUploadsRequest { round: None };
+        assert_eq!(serde_json::to_value(first).unwrap(), json!({}));
+        let second = ReleaseUploadsRequest { round: Some(7) };
+        assert_eq!(serde_json::to_value(second).unwrap(), json!({"round": 7}));
+        for request in [first, second] {
+            let text = serde_json::to_string(&request).unwrap();
+            assert_eq!(
+                serde_json::from_str::<ReleaseUploadsRequest>(&text).unwrap(),
+                request
+            );
+        }
+        assert!(serde_json::from_value::<ReleaseUploadsRequest>(json!({"device": "x"})).is_err());
+        assert_eq!(
+            serde_json::from_value::<ReleaseUploadsResponse>(
+                json!({"round": 7, "objects": 2, "bytes": 8192, "later": true})
+            )
+            .unwrap(),
+            ReleaseUploadsResponse {
+                round: 7,
+                objects: 2,
+                bytes: 8192
+            }
+        );
+    }
+
+    #[test]
     fn missing_objects_validation() {
         let id = |b| ObjectId::from_bytes([b; 32]);
         assert_eq!(
@@ -1620,6 +1685,7 @@ mod tests {
             ApiCall::GetPairing,
             ApiCall::ClosePairing,
             ApiCall::MissingObjects,
+            ApiCall::ReleaseUploads,
             ApiCall::PutObject,
             ApiCall::GetObject,
             ApiCall::Commit,

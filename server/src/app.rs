@@ -94,6 +94,9 @@ pub struct Hooks {
     /// Awaited by a batch of upload rows right before its commit, with the number of rows it
     /// keeps; `false` fails the commit as a failed disk write would.
     pub upload_batch: Option<BatchHook>,
+    /// Awaited by `objects/missing` after each part of the objects it claims
+    /// (`service::objects::leftovers`).
+    pub claimed_part: Option<Hook>,
     /// Awaited by a storage report once it holds its slots and before it reads
     /// (`service::usage::report`).
     pub usage_report: Option<Hook>,

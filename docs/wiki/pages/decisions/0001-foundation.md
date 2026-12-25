@@ -7895,3 +7895,70 @@ from before, the migration on a filled database, the inode reserve) and unit tes
 
 **Open.** The disk bound of the self-hosting page counts charges; what an object above one block
 wastes in its last block, and the file system's own data, come on top.
+
+## Amendment 2026-12-25: leftover uploads go early
+
+**Problem.** Objects no commit named stay until their device paused for 25 hours or they are
+`HANGAR_DRIVE_PENDING_UPLOAD_DAYS` old (default 7). A device that gave up a large upload and goes on
+with other files never pauses, so the leftovers take its share of the quota for a week, and new
+uploads can be refused though the account has room.
+
+**Decision.** The device says when it needs none of them, and the server removes them.
+
+- **The call.** `POST /folders/{folder}/uploads/release`, in two steps. Without a round the server
+  raises the device's round in this folder and returns it with what is open. With that round it
+  deletes the device's own objects in this folder that no commit named and that were last
+  confirmed in an earlier round. Any round but the current one does nothing, so a late or repeated
+  second step is harmless.
+- **Invariant: what the server confirmed as held is not taken away.** Each such answer (an upload,
+  a repeated upload, `objects/missing`) claims the object first: for its uploader it moves to the
+  current round, for any other device it becomes shared, which exempts it for good. Claim and
+  release are both write transactions, so one is first: a claim after a release finds nothing and
+  the device uploads the object.
+- **Commits.** A commit checks under the write lock that all its objects are held and declares them
+  in the same transaction. A release before that makes it answer `missing_objects` as a whole; a
+  release after it finds nothing to delete.
+- **The app** asks once a folder is in sync after uploads and once per run, at most every ten
+  minutes. It does not ask while a commit is unanswered or files are waiting, locked or not read
+  yet. Before the call it forgets which objects it takes for stored. A failed call never fails the
+  round; it is tried again later. The index may still list a released object as uploaded: the
+  commit then names it as missing and it goes up again.
+- **Progress stays on record.** An upload that takes longer than a day lives on its device having
+  stored something in the last 25 hours. The released objects may be the only sign of that for an
+  upload in another folder, so the release notes when the newest of them arrived
+  (`upload_rounds.active_ms`), and the garbage collection counts it; an empty folder
+  without a commit stays until that record is too old to count.
+  A time more than an hour ahead does not count: it comes from a clock that was wrong, and the next
+  release replaces it.
+- **The budget stays paid.** Otherwise a device could upload and release without end.
+- **Bounded work (security review).** At most 60 calls per account and minute
+  (`Scope::ReleaseAccount`). A refused folder stays in sync and asks again after its ten minutes; with
+  1024 folders on one device that takes about six hours. The partial index `objects_leftover` lets the
+  second step, which holds the write lock, read only the rows it deletes. A claim looks its objects up
+  by ID; the first form of the query read every upload without a commit in the folder, also under
+  the write lock. `objects/missing` claims at most 256 objects per transaction, since a full list held
+  up the uploads of all accounts. Its answer comes from one look at the whole list after the last
+  part: what was released in between, or is there without a claim, is reported as missing.
+- **Compatibility.** An older app never asks and keeps the old rules. An older server answers
+  `not_found`; the app asks it again after a day.
+- **Database.** Migration `0010_upload_rounds.sql` adds the table `upload_rounds` and the columns
+  `upload_round` and `shared`. Rows from before count as shared, since nobody recorded who was told
+  about them; they go by the old rules. An older server does not start with it (see the amendment
+  above).
+
+**Not chosen.** One step that deletes everything open: an upload or answer on its way at the same
+moment would lose its object. A list of objects to delete: long, and the server would still have to
+know who else counts on them. A shorter age limit: it hits devices that are only slow.
+
+**Tests.** `server/tests/leftover_uploads.rs` (permissions, shared objects, a late second step, a
+release beside answers and commits, one between the two checks of a commit, a long upload in
+another folder, rows from before),
+`crates/hangar-drive-sync/tests/leftover_uploads.rs` (an upload given up, files that come back, also
+after a restart, other folders and devices, lost answers, an old server) and one run against the
+real server in `tests/e2e_server.rs`.
+
+**Open.** Folders that are paused or never get in sync, for example because of a file that stays
+locked, keep their leftovers for as long as before, and so do shared objects. That includes a
+folder whose new uploads are refused because the leftovers fill the device's share. Asking about
+every object still needed between the two steps would allow a release there as well; the server
+supports that, the app does not do it yet.
