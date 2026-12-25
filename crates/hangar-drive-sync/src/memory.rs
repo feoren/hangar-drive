@@ -1792,7 +1792,10 @@ pub struct MemUploadState {
     pub refused: u64,
     /// The most uploads in flight at once.
     pub max_in_flight: usize,
+    /// The most of them larger than [`crate::upload::SMALL_UPLOAD_BYTES`].
+    pub max_large_in_flight: usize,
     in_flight: usize,
+    large_in_flight: usize,
     landed: Vec<(FolderId, ObjectId, Vec<u8>)>,
 }
 
@@ -1876,10 +1879,13 @@ impl ObjectUploader for MemUploader {
         id: &ObjectId,
         blob: bytes::Bytes,
     ) -> Result<UploadResponse, NetError> {
+        let large = usize::from(blob.len() as u64 > crate::upload::SMALL_UPLOAD_BYTES);
         let (verdict, delay) = {
             let mut s = self.uploads.lock();
             s.in_flight += 1;
             s.max_in_flight = s.max_in_flight.max(s.in_flight);
+            s.large_in_flight += large;
+            s.max_large_in_flight = s.max_large_in_flight.max(s.large_in_flight);
             let verdict = if s.unauthorized > 0 {
                 s.unauthorized -= 1;
                 Err(refuse(ErrorCode::Unauthorized))
@@ -1905,6 +1911,7 @@ impl ObjectUploader for MemUploader {
         }
         let mut s = self.uploads.lock();
         s.in_flight -= 1;
+        s.large_in_flight -= large;
         verdict?;
         s.landed.push((*folder, *id, blob.to_vec()));
         Ok(UploadResponse { stored: true })

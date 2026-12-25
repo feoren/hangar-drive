@@ -174,6 +174,14 @@ fn compose_rotates_its_logs_and_names_the_upload_rate() {
     assert!(repo_file(".env.example").contains("# HANGAR_DRIVE_UPLOADS_PER_MINUTE=3000"));
     assert!(repo_file("docs/self-hosting.md")
         .contains("| `HANGAR_DRIVE_UPLOADS_PER_MINUTE` | `3000` |"));
+    // The uploads at once depend on the memory limit of this file, so they are named here too.
+    assert!(active.iter().any(|l| l
+        .trim()
+        .starts_with("HANGAR_DRIVE_UPLOADS_PER_ACCOUNT: ${HANGAR_DRIVE_UPLOADS_PER_ACCOUNT:-32}")));
+    assert!(repo_file(".env.example").contains("# HANGAR_DRIVE_UPLOADS_PER_ACCOUNT=32"));
+    assert!(
+        repo_file("docs/self-hosting.md").contains("| `HANGAR_DRIVE_UPLOADS_PER_ACCOUNT` | `32` |")
+    );
 }
 
 #[test]

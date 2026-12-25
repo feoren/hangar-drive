@@ -414,9 +414,10 @@ pub async fn missing(
 /// Bytes of an upload kept for the header check: header, tag and the length prefix.
 const HEAD_KEEP: usize = OBJECT_HEADER_LEN + 16 + 8;
 /// Write buffer of an upload's staging file. Body frames arrive in pieces of a few KiB; one
-/// write per frame meant one blocking-pool round trip each. 256 KiB per upload in flight
-/// (at most `HANGAR_DRIVE_UPLOADS_PER_ACCOUNT` per account) keeps the memory small beside the
-/// container's limit while cutting the writes by one to two orders of magnitude.
+/// write per frame meant one blocking-pool round trip each. At most 256 KiB per upload in flight
+/// (`HANGAR_DRIVE_UPLOADS_PER_ACCOUNT` per account), and no more than the upload's size, keeps the
+/// memory small beside the container's limit while cutting the writes by one to two orders of
+/// magnitude.
 const STAGING_BUFFER: usize = 256 * 1024;
 
 pub async fn put_object(
@@ -461,7 +462,7 @@ pub async fn put_object(
     let mut staged = Staged::new(path.clone(), 0, Vec::new());
     let receive = async {
         let mut file = tokio::io::BufWriter::with_capacity(
-            STAGING_BUFFER,
+            usize::try_from(expected).map_or(STAGING_BUFFER, |n| n.min(STAGING_BUFFER)),
             tokio::fs::File::create(&path).await?,
         );
         let mut stream = body.into_data_stream();

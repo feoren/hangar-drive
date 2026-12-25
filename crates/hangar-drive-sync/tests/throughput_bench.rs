@@ -22,7 +22,10 @@
 //!   first sync of small files at 25 files a second). A higher value is set on the parsed
 //!   configuration, to take the limit out of the way and find the client's own ceiling.
 //! - `HANGAR_DRIVE_BENCH_UPLOADS_PER_ACCOUNT`: uploads in flight per account the server allows
-//!   (default the server's 8).
+//!   (default the server's 32).
+//! - `HANGAR_DRIVE_BENCH_SERVER_DIR`: an existing directory for the server's data of
+//!   `first_sync`, for example on a slow disk, while the client stays on this one (default: in
+//!   the run's own directory).
 //! - `HANGAR_DRIVE_BENCH_LIMIT_S`: the longest a first sync may take before the test fails
 //!   (default 3600).
 //! - `HANGAR_DRIVE_BENCH_STOP_AFTER_HASH=1` ends `first_sync` once every file is hashed and
@@ -578,7 +581,11 @@ fn first_sync() {
     let run_dir = run.dir.clone();
     let _ = std::fs::remove_dir_all(&run_dir);
     std::fs::create_dir_all(run_dir.join("index")).expect("index directory");
-    let server = BenchServer::start(&run_dir.join("server"), rate);
+    let server_dir = std::env::var_os("HANGAR_DRIVE_BENCH_SERVER_DIR").map_or_else(
+        || run_dir.join("server"),
+        |dir| PathBuf::from(dir).join(format!("server-{}", std::process::id())),
+    );
+    let server = BenchServer::start(&server_dir, rate);
     let store = SqliteStore::open(&run_dir.join("index").join("index.sqlite3")).expect("index");
     let ports = EnginePorts {
         store: Box::new(store),
@@ -712,6 +719,9 @@ fn first_sync() {
     drop(core);
     drop(server);
     drop(run);
+    if !keep() {
+        let _ = std::fs::remove_dir_all(&server_dir);
+    }
 }
 
 // ------------------------------------------------------------------------------------------

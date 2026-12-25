@@ -428,3 +428,6 @@ raw/2026-12-24-intake-log-measurement.md, pages/sources/intake-log-measurement.m
 
 ## [2026-12-24] update | Security review of the intake log
 pages/decisions/0001-foundation.md: amendment "small uploads share a log" extended by the fixes of the security review (segments kept after a failed flush, one new segment at a time, no empty segments left behind, a start on a full disk, the check of the youngest rows, an end for damaged parts, a share per account) and the default upload limit of 3000 a minute. pages/sources/intake-log-measurement.md: the limit named there is the old default.
+
+## [2026-12-25] ingest | More small uploads at once
+raw/2026-12-25-upload-width-measurement.md, pages/sources/upload-width-measurement.md, pages/decisions/0001-foundation.md: new amendment "more small uploads at once" (16 small objects and 4 large ones at once, 32 per account on the server, fall back to 4 when refused). index.md and overview.md updated.

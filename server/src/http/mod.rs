@@ -199,7 +199,7 @@ async fn authorize_inner(
             });
             let allowed = match &token {
                 Some(token) if live => {
-                    ratelimit::check_issued_token(&app.limiter, token.expose(), now_s)
+                    ratelimit::check_issued_token(&app.limiter, handler, token.expose(), now_s)
                 }
                 _ => ratelimit::check_address(&app.limiter, handler, &keys, true, now_s),
             };

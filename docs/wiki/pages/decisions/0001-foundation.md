@@ -2,11 +2,11 @@
 title: "ADR 0001: Foundation: scope, sync model, server and encryption"
 type: decision
 tags: [scope, sync, server, backup, e2e, crypto, architecture, merge, restore, quota, performance, ignore-file]
-sources: ["[[sync-prior-art-research]]", "[[threat-model-and-crypto-design]]", "[[unix-inode-reuse-measurement]]", "[[tauri-nsis-uninstall-code-reading]]", "[[merge-collision-benchmark]]", "[[transfer-responsiveness-measurement]]", "[[sync-throughput-measurement]]", "[[sync-throughput-follow-up-measurement]]", "[[command-latency-measurement]]", "[[upload-group-commit-measurement]]", "[[intake-log-measurement]]", "[[cfapi-explorer-research]]", "[[shell-verb-appliesto-docs]]", "[[stepwise-planning-measurement]]", "[[stepwise-planning-remeasurement]]", "[[scan-ids-and-job-memory-measurement]]"]
+sources: ["[[sync-prior-art-research]]", "[[threat-model-and-crypto-design]]", "[[unix-inode-reuse-measurement]]", "[[tauri-nsis-uninstall-code-reading]]", "[[merge-collision-benchmark]]", "[[transfer-responsiveness-measurement]]", "[[sync-throughput-measurement]]", "[[sync-throughput-follow-up-measurement]]", "[[command-latency-measurement]]", "[[upload-group-commit-measurement]]", "[[intake-log-measurement]]", "[[upload-width-measurement]]", "[[cfapi-explorer-research]]", "[[shell-verb-appliesto-docs]]", "[[stepwise-planning-measurement]]", "[[stepwise-planning-remeasurement]]", "[[scan-ids-and-job-memory-measurement]]"]
 status: accepted
 superseded_by:
 created: 2026-11-26
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 # ADR 0001: Foundation
@@ -7740,7 +7740,7 @@ objects, p50 123.6 ms, p99 239.8 ms).
 
 - The NAS itself is not measured. dm-delay runs flushes side by side; spinning disks may not, so
   settling could take more from uploads there. `syncfs` for settling only remains an option.
-- More than 4 uploads at once in the app are the next step.
+- More than 4 uploads at once in the app are the next step (done 2026-12-25, see below).
 - Quota and inodes: many tiny objects take more of the disk than the quota counts.
 - Known limit: if a disk error turns the only record of a segment into zeros, the segment looks like
   one that never took a record, and the start deletes it without a warning. The check of the
@@ -7749,3 +7749,103 @@ objects, p50 123.6 ms, p99 239.8 ms).
   [UNVERIFIED]; the settled file would then be damaged unnoticed until it is read.
 
 **Evidence.** [[intake-log-measurement]].
+
+## Amendment 2026-12-25: more small uploads at once
+
+**Context.** Small uploads share a flush since 2026-12-24, so the number in flight sets their rate
+on a slow disk: at 40 ms per flush the server stored 30, 96 and 140 objects a second at 4, 16 and
+32 at once on ext4. The app sent 4, and the server took 8 per account.
+
+**Options.**
+
+1. A higher width for every object: 16 chunks of 4 MiB are 64 MiB in the app's memory and fill the
+   line, and large uploads gain nothing.
+2. A budget in bytes: exact, but two numbers to tune and nothing the server's limit can count.
+3. A new field in the server's answers that names its limit: a protocol change, and the servers
+   that need it are the ones that do not send it.
+4. **Two caps by size, and adapting to refusals (chosen).**
+
+**Decision (done).** `crates/hangar-drive-sync/src/upload.rs` (`UploadGate`, `Lane`),
+`crates/hangar-drive-sync/src/http.rs`.
+
+- **Widths.** 16 objects at once, of them at most 4 larger than 256 KiB (the server's limit for
+  its shared log). One gate per account connection holds both caps over all folders; a lane holds
+  the second one as well, so large chunks are not sealed ahead. The queue keeps its order: small
+  objects behind a fifth large one wait.
+- **All slots taken** (`Retry-After` of at most 2 s or none): the gate goes to 4 at once, so an
+  older server with 8 slots keeps room for a second device. It tries the full width again after 1
+  minute, then 2, 4 and so on up to an hour while it is refused again soon.
+- **Upload rate used up** (a longer `Retry-After`): the gate sends nothing until then, at most 60
+  s, instead of one refusal after another. So that the two cannot be confused, the server tells
+  an upload its limit refuses at least 3 s (`MIN_UPLOAD_RETRY_AFTER_S` in
+  `server/src/http/ratelimit.rs`), also when the window ends sooner. Before, a window used up in
+  its last 2 s looked like taken slots: at 51 uploads a second against the limit of 3000 a
+  minute, the review measured the app alternating between about 50 and 13 a second, 33 on
+  average. The shortest fallback stays a minute, the length of a window: a limit no longer
+  causes one.
+- **Server.** 32 uploads per account by default (two devices at full width; half of the threads
+  for file work) and 128 connections per address. The staging buffer is no larger than the
+  upload, and a connection reads at most 64 KiB ahead.
+
+**Other devices and older versions.** An older app sends 4 and finds room on either server. A new
+app on an older server is refused once per burst and goes on with 4 (measured: 75.8 s for 600
+files, the old app 72.3 s).
+
+**Memory** (measured, [[upload-width-measurement]]). Heap the server holds for 32 uploads in
+flight (`server/tests/upload_memory.rs`): 0.80 MiB each at 4 MiB and 0.38 MiB at 250 KiB, so up
+to about 26 MiB for an account. Before the read buffer was bounded it was 1.16 and 0.71 MiB (the
+review measured 1.41 and 0.51 on the same code): hyper read up to about 400 KiB ahead and
+tokio's file kept a buffer as large as the largest piece it was given. Of the 1 GiB of
+`docker-compose.yml`, four commits of the largest size take about 0.7 GiB and the database's page
+caches 128 MiB at most; about 180 MiB are left, so about four accounts can upload large files at
+full width with room to spare, and not more than six. `docs/self-hosting.md` says to lower the
+limit per account or raise the memory beyond that. The process's resident memory in the container
+is not measured. With the smaller read buffer the server alone took uploads of 4 MiB up to about 8%
+slower in the quiet runs of our own measurement; the review could not confirm it, and both samples
+are small.
+
+**Upload limit.** The default stays 3000 a minute. At full width a first sync of small files
+reaches it on a slow disk already and is then bound by it.
+
+**Tests.** Unit tests of the gate in `upload.rs`,
+`small_files_go_wide_while_large_chunks_keep_their_cap` in
+`crates/hangar-drive-sync/tests/parallel_uploads.rs`, and
+`crates/hangar-drive-sync/tests/upload_width.rs` against a stand-in server (two devices at full
+width, an older server, a second device beside it, a used up rate, also shortly before its
+window ends), and on the server
+`a_refused_upload_is_never_told_to_wait_as_briefly_as_for_a_slot` in `ratelimit.rs`.
+
+**Measured** ([[upload-width-measurement]]), first sync, server data on a disk with 40 ms per
+flush, seconds:
+
+| Data set | Before | After |
+| --- | --- | --- |
+| 600 small files, btrfs | 72.3 | 23.6 |
+| 600 small files, ext4 | 40.8 | 14.1 |
+| 4500 small files, ext4 | 396.5 | 182.1 |
+| 512 MiB in one file, btrfs, means of three runs each | 17.9 | 17.9 |
+
+**Commands during an upload** (test `engine_budget`, debug build). Without load a pause is taken
+as fast as before. **Under load it is slower** in the debug build: the review measured it slower
+in 7 of 8 pairs with 12 or 32 busy processes, mostly about twice, once 1126 ms (the old code
+failed the same test under that load too, with 625 ms; in release builds no clear difference).
+One run on Windows beside other builds took 718 ms. On one core, six runs each, alternating, a
+pause took 9 to 54 ms before and 93 to 226 ms after. The cause is the queue before the sealing
+threads, as long as the width: a round ends only when everything in it is sealed, now up to 16
+objects. Handing an object over only once a sealer is free brought the pause to 57 to 76 ms, but
+large uploads then lost intermediate commits in
+`a_budget_cut_with_parallel_workers_goes_on_where_it_stopped` (every run on Linux), and so did a
+queue of 4; neither is in. The test's bound of 500 ms is unchanged.
+
+**Known limits.**
+
+- The server names no reason in a refusal. A server older than 0.4.0 tells a used up rate 1 or
+  2 s at the end of its window, which looks like taken slots: with more than 8 uploads allowed per
+  account the app then sends 4 at once for a while.
+- A worker that waits for the end of a rate window still sends its object after its folder was
+  paused: at most 60 s later, longer if it is refused again (up to four tries). A pause is taken
+  at once all the same.
+
+**Open.** The NAS itself, spinning disks, a real network, and the server's resident memory.
+
+**Evidence.** [[upload-width-measurement]].

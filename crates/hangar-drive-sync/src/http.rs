@@ -33,9 +33,10 @@
 //!   own (ADR 0001, section 6, "Pin rotation").
 //! - **Parallel uploads:** [`ServerApi::uploader`] hands out an [`HttpUploader`] that shares
 //!   this client's connection pool, session token and traffic counter, so worker threads can
-//!   send objects beside the engine thread. Every uploader of one client takes one of its
-//!   [`UploadSlots`] per request ([`crate::upload::UPLOAD_WORKERS`] by default), so uploads of
-//!   several folders together stay within the cap. An uploader never signs in: a `401` comes
+//!   send objects beside the engine thread. Every uploader of one client passes its one
+//!   [`UploadGate`] ([`crate::upload::UPLOAD_WORKERS`] by default) for each request, so uploads of
+//!   several folders together stay within the cap; a refused one leaves the gate while it waits,
+//!   and the gate adapts to the refusal. An uploader never signs in: a `401` comes
 //!   back as `unauthorized`, and the engine thread sends that object again through
 //!   [`ServerApi::put_object`], which signs in and renews the shared token.
 //! - **Traffic:** the payload bytes of every request body that was sent and of every response
@@ -72,7 +73,7 @@ use bytes::Bytes;
 use crate::interrupt::Interrupt;
 use crate::ports::{NetError, ObjectFetcher, ObjectUploader, RecoveryLookup, ServerApi};
 use crate::traffic::{CountingReader, TrafficCounter};
-use crate::upload::{UploadSlots, UPLOAD_WORKERS};
+use crate::upload::{TransferSlots, UploadGate, UPLOAD_WORKERS};
 
 /// The `User-Agent` of every call: `hangar-drive/X.Y.Z`, the form every app since 0.1.0 sends,
 /// which the server compares with the operator's minimum app version
@@ -344,10 +345,10 @@ pub struct HttpServer {
     /// The session token, shared with the uploaders this client handed out.
     token: Arc<SharedToken>,
     /// Uploads in flight across every uploader of this client (module docs).
-    slots: Arc<UploadSlots>,
+    gate: Arc<UploadGate>,
     /// Downloads in flight across every fetcher of this client
     /// ([`crate::download::DOWNLOAD_WORKERS`]).
-    fetch_slots: Arc<UploadSlots>,
+    fetch_slots: Arc<TransferSlots>,
     /// The device log length this device verified, sent with the proof (security review H2).
     log_length: Option<u64>,
     /// Payload bytes sent and received (module docs, "Traffic").
@@ -439,12 +440,12 @@ impl HttpServer {
         Ok(Self {
             client: build(Some(config.timeout))?,
             events: build(Some(config.event_read_timeout))?,
-            slots: Arc::new(UploadSlots::new(
+            gate: Arc::new(UploadGate::new(
                 config
                     .upload_slots
                     .clamp(1, crate::upload::MAX_UPLOAD_WORKERS),
             )),
-            fetch_slots: Arc::new(UploadSlots::new(crate::download::DOWNLOAD_WORKERS)),
+            fetch_slots: Arc::new(TransferSlots::new(crate::download::DOWNLOAD_WORKERS)),
             config,
             mismatch,
             identity,
@@ -493,6 +494,7 @@ impl HttpServer {
             token: &self.token,
             retry: self.config.retry,
             interrupt: self.interrupt.as_ref(),
+            yield_busy: false,
         }
     }
 
@@ -511,7 +513,7 @@ impl HttpServer {
         let url = endpoint(&self.config.url, path, after);
         match self.wire().send(&method, &url, path, &body, auth, true) {
             Ok(resp) => Ok(resp),
-            Err(Failure::Net(e)) => Err(e),
+            Err(Failure::Net(e) | Failure::Busy(e, _)) => Err(e),
             Err(Failure::Unauthorized(_)) => {
                 // The token ran out: one new proof, then the same request again. A waiting
                 // command goes first; the next pass signs in. The token goes in either case:
@@ -689,6 +691,9 @@ impl HttpServer {
 enum Failure {
     /// `401` on an authenticated request whose caller renews the session itself.
     Unauthorized(Box<Response>),
+    /// The server takes nothing now, for a caller that waits itself ([`Wire::yield_busy`]):
+    /// the wait it asked for.
+    Busy(NetError, Option<Duration>),
     /// Any other failure, after the retries.
     Net(NetError),
 }
@@ -697,7 +702,7 @@ impl Failure {
     /// The error for the caller; the body of a `401` is read and counted like any other.
     fn into_net(self, traffic: &TrafficCounter) -> NetError {
         match self {
-            Failure::Net(e) => e,
+            Failure::Net(e) | Failure::Busy(e, _) => e,
             Failure::Unauthorized(resp) => {
                 let _ = read_limited(*resp, MAX_ERROR_BODY, traffic);
                 NetError::Server(ErrorBody::new(api::ErrorCode::Unauthorized))
@@ -715,6 +720,8 @@ struct Wire<'a> {
     retry: RetryPolicy,
     /// The engine thread's waiting commands, for a call on that thread; `None` for a worker.
     interrupt: Option<&'a Interrupt>,
+    /// Ends with [`Failure::Busy`] when the server refuses for now instead of waiting here.
+    yield_busy: bool,
 }
 
 /// How long one slice of a wait between attempts is: a waiting command ends the wait within
@@ -817,6 +824,17 @@ impl Wire<'_> {
                 Ok(resp) if resp.status() == StatusCode::UNAUTHORIZED && auth && renew => {
                     return Err(Failure::Unauthorized(Box::new(resp)));
                 }
+                // 503 as well: a reverse proxy may answer it for too many connections.
+                Ok(resp)
+                    if self.yield_busy
+                        && matches!(
+                            resp.status(),
+                            StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE
+                        ) =>
+                {
+                    let wait = retry_after(&resp);
+                    return Err(Failure::Busy(error_of(resp, self.traffic), wait));
+                }
                 Ok(resp) => {
                     let wait = retry_after(&resp);
                     let error = removed_only_on_proof(path, error_of(resp, self.traffic));
@@ -867,14 +885,14 @@ fn send_error(mismatch: &Mismatch, e: &reqwest::Error) -> NetError {
 
 /// Object uploads from worker threads beside an [`HttpServer`] (module docs, "Parallel
 /// uploads"): the same connection pool, TLS verifier, session token, traffic counter and upload
-/// slots.
+/// gate.
 pub struct HttpUploader {
     client: Client,
     base: Url,
     mismatch: Arc<Mismatch>,
     traffic: Arc<TrafficCounter>,
     token: Arc<SharedToken>,
-    slots: Arc<UploadSlots>,
+    gate: Arc<UploadGate>,
     retry: RetryPolicy,
 }
 
@@ -893,8 +911,6 @@ impl ObjectUploader for HttpUploader {
         id: &ObjectId,
         blob: Bytes,
     ) -> Result<UploadResponse, NetError> {
-        // Held until the answer is read, so the slots count uploads the server still works on.
-        let _slot = self.slots.acquire();
         let path = api::object_path(folder, id);
         let url = endpoint(&self.base, &path, None);
         let wire = Wire {
@@ -904,12 +920,38 @@ impl ObjectUploader for HttpUploader {
             token: &self.token,
             retry: self.retry,
             interrupt: None,
+            yield_busy: true,
         };
-        let resp = wire
-            .send(&Method::PUT, &url, &path, &Body::Bytes(blob), true, true)
-            .map_err(|f| f.into_net(&self.traffic))?;
-        let bytes = read_limited(resp, MAX_JSON, &self.traffic)?;
-        serde_json::from_slice(&bytes).map_err(|e| NetError::Protocol(e.to_string()))
+        let body = Body::Bytes(blob);
+        let mut attempt = 1;
+        loop {
+            // Held until the answer is read, so the gate counts uploads the server still works
+            // on, but not while a refused one waits: others may go meanwhile.
+            let place = self.gate.enter(body.len());
+            let (error, retry_after) = match wire.send(&Method::PUT, &url, &path, &body, true, true)
+            {
+                Ok(resp) => {
+                    let bytes = read_limited(resp, MAX_JSON, &self.traffic)?;
+                    return serde_json::from_slice(&bytes)
+                        .map_err(|e| NetError::Protocol(e.to_string()));
+                }
+                Err(Failure::Busy(error, retry_after)) => (error, retry_after),
+                Err(failure) => return Err(failure.into_net(&self.traffic)),
+            };
+            self.gate.refused(retry_after);
+            drop(place);
+            if attempt >= self.retry.attempts.max(1) {
+                return Err(error);
+            }
+            // A longer wait than the retry allows is the end of a rate limit's window, which
+            // the gate waits for.
+            std::thread::sleep(
+                retry_after
+                    .unwrap_or_else(|| self.retry.delay(attempt))
+                    .min(self.retry.max),
+            );
+            attempt += 1;
+        }
     }
 }
 
@@ -922,7 +964,7 @@ pub struct HttpFetcher {
     mismatch: Arc<Mismatch>,
     traffic: Arc<TrafficCounter>,
     token: Arc<SharedToken>,
-    slots: Arc<UploadSlots>,
+    slots: Arc<TransferSlots>,
     retry: RetryPolicy,
 }
 
@@ -947,6 +989,7 @@ impl ObjectFetcher for HttpFetcher {
             token: &self.token,
             retry: self.retry,
             interrupt: None,
+            yield_busy: false,
         };
         let resp = wire
             .send(&Method::GET, &url, &path, &Body::None, true, true)
@@ -1401,7 +1444,7 @@ impl ServerApi for HttpServer {
             mismatch: Arc::clone(&self.mismatch),
             traffic: Arc::clone(&self.traffic),
             token: Arc::clone(&self.token),
-            slots: Arc::clone(&self.slots),
+            gate: Arc::clone(&self.gate),
             retry: self.config.retry,
         })))
     }

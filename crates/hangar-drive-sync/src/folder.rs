@@ -192,7 +192,8 @@ pub struct FolderSettings {
     /// an error, and every hour; direct callers of [`FolderSync::round`] pull in every round.
     pub pull_on_demand: bool,
     /// Objects one upload sends at once ([`UPLOAD_WORKERS`]; at most
-    /// [`crate::upload::MAX_UPLOAD_WORKERS`], 1 sends one at a time on the round's thread).
+    /// [`crate::upload::MAX_UPLOAD_WORKERS`], of them fewer large ones,
+    /// [`crate::upload::LARGE_UPLOADS`]; 1 sends one at a time on the round's thread).
     pub upload_workers: usize,
     /// Commands waiting for the engine thread ([`Interrupt`]): a round with a work budget stops
     /// at its next clean point once one waits, as at the end of its budget. A round without a
@@ -7777,7 +7778,14 @@ impl FolderSync {
             if *dispatched > 0 && Self::spent(cx, until) {
                 return Some(Stop::Yield);
             }
-            let id = job.queue.pop_front()?;
+            let id = *job.queue.front()?;
+            // An unknown size counts as large.
+            let bytes = job.sizes.get(&id).copied().unwrap_or(u64::MAX);
+            // Kept in the queue's order: small objects behind it wait until a large one is done.
+            if !lane.has_room(bytes) {
+                return None;
+            }
+            job.queue.pop_front();
             let payload = if let Some(blob) = encoded.sealed.get(&id) {
                 Payload::Sealed(Bytes::copy_from_slice(blob))
             } else {
@@ -7808,7 +7816,7 @@ impl FolderSync {
                 }
             };
             lane.submit(
-                Work { id, payload },
+                Work { id, bytes, payload },
                 sealers,
                 cx.fs,
                 crypto.writable().ok(),

@@ -19,7 +19,7 @@ use hangar_drive_sync::memory::{
     MemFs, MemKeychain, MemServer, MemStore, MemUploads, SeededRandom, ServerState, SharedClock,
 };
 use hangar_drive_sync::ports::Clock;
-use hangar_drive_sync::upload::UPLOAD_WORKERS;
+use hangar_drive_sync::upload::{LARGE_UPLOADS, UPLOAD_WORKERS};
 
 const ACCOUNT: AccountId = AccountId::from_bytes([0xac; 16]);
 const DOCS: FolderId = FolderId::from_bytes([0xf0; 16]);
@@ -225,6 +225,34 @@ fn uploads_overlap_and_never_exceed_the_cap() {
         server.borrow().object_puts.values().max(),
         Some(&1),
         "an object went up twice"
+    );
+    check_arrived(&clock, &d0, &mut d1);
+}
+
+/// Large chunks are read, sealed and held in memory before they go out, so the upload itself
+/// keeps to their cap, not only the HTTP client; small files in the same upload go wide. An
+/// upload takes far longer here than sealing its object, or fewer would meet in flight.
+#[test]
+fn small_files_go_wide_while_large_chunks_keep_their_cap() {
+    let clock = SharedClock::at(START_MS);
+    let (server, mut d0, mut d1) = setup(&clock);
+    let uploads = parallel(&server, Duration::from_millis(200));
+    let fs = &d0.folders[0].1;
+    for i in 0..10u8 {
+        let large = vec![i; hangar_drive_sync::upload::SMALL_UPLOAD_BYTES as usize + 1];
+        assert!(fs.user_write(&[format!("a-{i}.bin")], &large));
+    }
+    write_files(fs, 40, "doc");
+    round(&mut d0, 0, &clock, &whole(UPLOAD_WORKERS));
+    assert!(d0.folders[0].0.in_sync());
+    let (most, large) = {
+        let s = uploads.lock();
+        (s.max_in_flight, s.max_large_in_flight)
+    };
+    assert_eq!(large, LARGE_UPLOADS, "large objects at once");
+    assert!(
+        most > LARGE_UPLOADS && most <= UPLOAD_WORKERS,
+        "small ones go wide: {most}"
     );
     check_arrived(&clock, &d0, &mut d1);
 }

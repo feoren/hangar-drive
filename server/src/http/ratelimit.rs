@@ -44,7 +44,8 @@
 //! them, so one device can use the configured upload rate and still make its other calls.
 //!
 //! **Retry-After:** a refusal carries the seconds until the window that refused it ends
-//! ([`Denied`]), so a client waits exactly as long as needed instead of a flat minute.
+//! ([`Denied`]), so a client waits as long as needed instead of a flat minute. Uploads are the
+//! exception: they are told at least [`MIN_UPLOAD_RETRY_AFTER_S`].
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
@@ -59,6 +60,13 @@ use crate::http::access::Handler;
 /// Calls per minute a token or device has beyond its uploads: the `missing` queries, commits,
 /// feed pages and record calls around them.
 const CALLS_BESIDE_UPLOADS: u32 = 1800;
+
+/// The shortest wait an upload refused by a limit is told. A shorter `Retry-After` is how the
+/// server says that every upload slot of the account is taken (1 s, `handlers::put_object`),
+/// and the app tells the two apart by it (`BUSY_WAIT`, 2 s, in
+/// `crates/hangar-drive-sync/src/upload.rs`): it sends fewer at once for a taken slot, which a
+/// limit's window ending in a second or two must not cause.
+pub const MIN_UPLOAD_RETRY_AFTER_S: u64 = 3;
 
 /// A refused hit: the seconds until the window that refused it ends (at least 1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -572,8 +580,23 @@ pub fn check_address(
 
 /// The limit of one issued token before it is looked up: it bounds the database reads an
 /// expired or revoked token can still cause, without touching anyone else's limits.
-pub fn check_issued_token(limiter: &RateLimiter, token: &[u8], now_s: u64) -> Verdict {
-    limiter.check(Scope::CallToken, token, None, now_s)
+pub fn check_issued_token(
+    limiter: &RateLimiter,
+    handler: Handler,
+    token: &[u8],
+    now_s: u64,
+) -> Verdict {
+    told_to_wait(handler, limiter.check(Scope::CallToken, token, None, now_s))
+}
+
+/// The verdict as the client of `handler` hears it ([`MIN_UPLOAD_RETRY_AFTER_S`]).
+fn told_to_wait(handler: Handler, verdict: Verdict) -> Verdict {
+    match handler {
+        Handler::PutObject => verdict.map_err(|denied| Denied {
+            retry_after_s: denied.retry_after_s.max(MIN_UPLOAD_RETRY_AFTER_S),
+        }),
+        _ => verdict,
+    }
 }
 
 /// Whether an issued `token` was already refused by its lookup ([`token_refused`]): its calls
@@ -608,6 +631,19 @@ fn device_key(account: &[u8], device: &[u8]) -> Vec<u8> {
 /// one device can use up only its own share, while the account as a whole still cannot keep the
 /// global write lock busy.
 pub fn check_session(
+    limiter: &RateLimiter,
+    handler: Handler,
+    account: &[u8],
+    device: &[u8],
+    now_s: u64,
+) -> Verdict {
+    told_to_wait(
+        handler,
+        session_limits(limiter, handler, account, device, now_s),
+    )
+}
+
+fn session_limits(
     limiter: &RateLimiter,
     handler: Handler,
     account: &[u8],
@@ -947,7 +983,7 @@ mod tests {
             !call(&rl, b"home", b"n-home", 0),
             "unknown tokens are limited"
         );
-        assert!(check_issued_token(&rl, b"token-of-the-honest-device", 0).is_ok());
+        assert!(check_issued_token(&rl, Handler::Feed, b"token-of-the-honest-device", 0).is_ok());
         assert!(check_session(&rl, Handler::Feed, b"acct", b"honest", 0).is_ok());
         // A flooding device with a valid session uses up only its own limits.
         let device_limit = Scope::CallDevice.rule().limit;
@@ -998,6 +1034,25 @@ mod tests {
             check_session(&rl, Handler::PutObject, b"acct", b"dev2", 25),
             Err(Denied { retry_after_s: 45 })
         );
+    }
+
+    #[test]
+    fn a_refused_upload_is_never_told_to_wait_as_briefly_as_for_a_slot() {
+        let rl = RateLimiter::scaled(u32::MAX);
+        let upload = |now| check_session(&rl, Handler::PutObject, b"acct", b"dev", now);
+        assert!(upload(0).is_ok());
+        // One second before the window ends.
+        assert_eq!(upload(59), Err(Denied { retry_after_s: 3 }), "the device");
+        let other = check_session(&rl, Handler::PutObject, b"acct", b"dev2", 59);
+        assert_eq!(other, Err(Denied { retry_after_s: 3 }), "the account");
+        let token = |handler, now| check_issued_token(&rl, handler, b"token", now);
+        assert!(token(Handler::PutObject, 0).is_ok());
+        assert_eq!(
+            token(Handler::PutObject, 59),
+            Err(Denied { retry_after_s: 3 })
+        );
+        // Every other call keeps the exact time.
+        assert_eq!(token(Handler::Feed, 59), Err(Denied { retry_after_s: 1 }));
     }
 
     #[test]

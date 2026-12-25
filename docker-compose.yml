@@ -48,6 +48,9 @@ services:
       # files if the disk keeps up, lower it if you host accounts of people you do not know
       # (docs/self-hosting.md, "Configuration").
       HANGAR_DRIVE_UPLOADS_PER_MINUTE: ${HANGAR_DRIVE_UPLOADS_PER_MINUTE:-3000}
+      # Uploads one account may have in flight at once, over all its devices; each holds up to
+      # 0.8 MiB of memory while it arrives, so this and mem_limit below go together.
+      HANGAR_DRIVE_UPLOADS_PER_ACCOUNT: ${HANGAR_DRIVE_UPLOADS_PER_ACCOUNT:-32}
       # Oldest app version served (X.Y.Z); older apps are refused and stop syncing. Off when
       # empty (docs/self-hosting.md, "Minimum app version").
       HANGAR_DRIVE_MIN_CLIENT_VERSION: ${HANGAR_DRIVE_MIN_CLIENT_VERSION:-}
@@ -73,8 +76,9 @@ services:
     # A ceiling for memory and processes, so a flood of large requests ends in refused
     # requests or a restart of this container, never in a host that swaps or runs out of PIDs.
     # 1 GiB covers HANGAR_DRIVE_HEAVY_REQUESTS (4) commits of the largest size, the database
-    # page cache (16 MiB per connection, 8 connections: 128 MiB at most), a 256 KiB write
-    # buffer per upload in flight and the rest. Raise it together with the heavy requests.
+    # page cache (16 MiB per connection, 8 connections: 128 MiB at most), up to 26 MiB of
+    # buffers for each of about four accounts that upload large files at the same time, and the
+    # rest. Raise it together with the heavy requests, the uploads per account or the accounts.
     # The server runs about a dozen threads plus one per CPU and at most 64 for file work.
     mem_limit: 1g
     pids_limit: 256

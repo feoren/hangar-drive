@@ -101,7 +101,11 @@ pub const DEFAULT_HEAVY_REQUESTS: u32 = 4;
 /// with more heavy calls than that, waiting commits could take every connection and leave none
 /// for the reads of all other calls.
 pub const MAX_HEAVY_REQUESTS: u32 = crate::db::MAX_CONNECTIONS / 2;
-pub const DEFAULT_UPLOADS_PER_ACCOUNT: u32 = 8;
+/// Two devices of an account at the app's full width (16 small objects each, `UPLOAD_WORKERS` in
+/// `crates/hangar-drive-sync/src/upload.rs`). They mostly wait for a flush they share, so more at
+/// once store more a second (ADR 0001, amendment "more small uploads at once"). Half of
+/// [`crate::MAX_BLOCKING_THREADS`], so one account never holds every thread for file work.
+pub const DEFAULT_UPLOADS_PER_ACCOUNT: u32 = 32;
 /// 50 objects a second: every file is at least a manifest and a chunk, so 25 small files a
 /// second, sustained. About half of what a slow disk (40 ms per flush, ext4) settles from the
 /// intake log for the whole server, some 100 objects a second (ADR 0001, amendment of
@@ -114,7 +118,9 @@ pub const MIN_UPLOADS_PER_MINUTE: u32 = 60;
 /// More than this is beyond what one disk sustains and would only let one account queue work in
 /// front of every other account.
 pub const MAX_UPLOADS_PER_MINUTE: u32 = 12_000;
-pub const DEFAULT_CONNECTIONS_PER_IP: u32 = 64;
+/// About five devices behind one address at full load: 16 uploads, 4 downloads, the engine and
+/// the event stream each.
+pub const DEFAULT_CONNECTIONS_PER_IP: u32 = 128;
 /// How long an anomaly pin holds its tree (ADR 0001, section 5).
 pub const PIN_DAYS: u64 = 90;
 const DAY_MS: u64 = 86_400_000;
@@ -698,6 +704,8 @@ mod tests {
         let c = config(&[]).unwrap().concurrency;
         assert_eq!(c, Concurrency::default());
         assert_eq!(c.heavy_requests, 4);
+        assert_eq!(c.uploads_per_account, 32);
+        const { assert!(DEFAULT_UPLOADS_PER_ACCOUNT as usize <= crate::MAX_BLOCKING_THREADS / 2) };
         let c = config(&[(HEAVY_REQUESTS_VAR, "2"), (UPLOADS_PER_ACCOUNT_VAR, "3")])
             .unwrap()
             .concurrency;
@@ -961,7 +969,7 @@ mod tests {
     #[test]
     fn a_network_gets_four_times_the_connections_of_an_address() {
         let c = Concurrency::default();
-        assert_eq!(c.connections_per_net(), 256);
+        assert_eq!(c.connections_per_net(), 512);
         let wide = Concurrency {
             connections_per_ip: 2000,
             ..c

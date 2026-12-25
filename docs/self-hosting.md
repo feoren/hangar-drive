@@ -196,8 +196,8 @@ server {
     # Slow clients: headers within 10 s, no pause longer than 30 s in a body.
     client_header_timeout 10s;
     client_body_timeout 30s;
-    # Connections per client address (an event stream and a few requests per device).
-    limit_conn drive_conn 64;
+    # Connections per client address (an event stream and up to 21 requests per device).
+    limit_conn drive_conn 128;
     access_log off;
 
     location / {
@@ -385,7 +385,9 @@ log and one of the database, so an upload waits for about two flushes, a few mor
 is busy. The server flushes the files themselves later in the background. Larger objects are
 flushed one by one (the file, its directory, the database). An SSD flushes in well under a few
 milliseconds; a spinning disk needs about 10 to 20 ms, a RAID of them 40 ms and more. On such a
-disk uploads in parallel help most, because they share the flushes.
+disk uploads in parallel help most, because they share the flushes. The app sends up to 16 small
+objects at once for that reason; `ms` includes the time the content takes to arrive, so a device on
+a slow line shows up there too.
 
 If a first sync of many small files stops at a steady 25 files a second, that is not the disk but
 the upload limit: see `HANGAR_DRIVE_UPLOADS_PER_MINUTE` under [Configuration](#configuration).
@@ -499,9 +501,9 @@ Every setting is an environment variable. Sizes take bytes or a binary suffix (`
 | `HANGAR_DRIVE_TRUSTED_PROXIES` | empty | Comma-separated addresses of reverse proxies (CIDR ranges are accepted; prefer the exact address); must be empty with TLS in the server |
 | `HANGAR_DRIVE_RECORD_CAP` | `64MiB` | Bytes of encrypted account records (folder keys, folder list, device names) per account (R) |
 | `HANGAR_DRIVE_HEAVY_REQUESTS` | `4` | Commits and record writes worked on at once, from `1` to `4`; their bodies are held in memory, and a waiting commit holds one of the server's 8 database connections, so at most half of them go to commits |
-| `HANGAR_DRIVE_UPLOADS_PER_ACCOUNT` | `8` | Uploads one account may have in flight at once |
+| `HANGAR_DRIVE_UPLOADS_PER_ACCOUNT` | `32` | Uploads one account may have in flight at once, over all its devices. A device sends at most 16, of them at most 4 larger than 256 KiB; if the server refuses one because all are taken, it goes on with 4 and tries more again later. Each takes up to 0.8 MiB of memory while it arrives, so an account up to about 26 MiB: with the memory limit of `docker-compose.yml` and more than about four accounts that upload large files at the same time, lower it (`8` was the default up to 0.3.4) or raise the memory limit |
 | `HANGAR_DRIVE_UPLOADS_PER_MINUTE` | `3000` | Uploads one account may start per minute, over all its devices, from `60` to `12000`. Every file is at least two uploads, so the default allows about 25 small files a second; raise it if a first sync of many small files is too slow and the disk keeps up. A device's limit for all its calls grows with it. High values only make sense with few accounts you trust: every upload goes through the one database write path, so one account at a high rate can slow the uploads of all others. If you host accounts of people you do not know, consider a lower value: many tiny objects take more disk space and inodes than the quota counts |
-| `HANGAR_DRIVE_CONNECTIONS_PER_IP` | `64` | Open connections per client address; while the server's connection slots run short, a client network (IPv4 /24, IPv6 /48) gets four times as many, at most 1024; a trusted proxy may hold 2048 (half of the server's 4096 slots) and has no network cap |
+| `HANGAR_DRIVE_CONNECTIONS_PER_IP` | `128` | Open connections per client address (a device needs up to 22 under full load); while the server's connection slots run short, a client network (IPv4 /24, IPv6 /48) gets four times as many, at most 1024; a trusted proxy may hold 2048 (half of the server's 4096 slots) and has no network cap |
 | `HANGAR_DRIVE_TLS_CERT`, `HANGAR_DRIVE_TLS_KEY` | empty | PEM files for TLS in the server |
 | `HANGAR_DRIVE_MIN_CLIENT_VERSION` | empty (off) | The oldest app version the server serves, as `X.Y.Z` (for example `0.2.0`). An older app gets the error `client_outdated` on every call but the health check and stops syncing; from 0.3.0 on it asks the person to update ([Minimum app version](#minimum-app-version)) |
 | `HANGAR_DRIVE_GC_INTERVAL_MINUTES` | `60` | Minutes between two garbage collection steps |
@@ -552,7 +554,8 @@ is refused at once, and a report that finds the server's two in use waits up to 
 before it is refused.
 
 A refused call answers `429` with `Retry-After` set to the seconds until the limit that refused
-it has room again, so devices wait exactly as long as needed.
+it has room again, so devices wait as long as needed; an upload is told at least 3 s, because
+1 s means that every upload slot of the account is taken.
 
 ## Disk sizing
 

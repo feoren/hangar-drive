@@ -18,17 +18,21 @@
 //!   ([`Lane::next`]) and ends at its budget or as soon as a command waits, leaving what is in
 //!   flight in the lane, which the folder keeps for its next round. A paused folder dispatches
 //!   nothing new; the objects in flight finish or time out in the background.
-//! - **Caps:** [`UPLOAD_WORKERS`] workers per upload by default, never more than
-//!   [`MAX_UPLOAD_WORKERS`] (the server's default of uploads per account). The HTTP client adds
-//!   [`UploadSlots`] per account connection, so uploads of several folders together never go
-//!   beyond the cap either.
+//! - **Caps:** [`UPLOAD_WORKERS`] objects at once, of them at most [`LARGE_UPLOADS`] larger than
+//!   [`SMALL_UPLOAD_BYTES`] (ADR 0001, amendment "more small uploads at once"). Small objects
+//!   mostly wait for the server's flushes, which they share, so more of them at once are
+//!   faster; large ones fill the line and the memory, where more at once gain nothing. The HTTP
+//!   client holds the same two caps in one [`UploadGate`] per account connection, so uploads of
+//!   several folders together never go beyond them either.
+//! - **A busy server:** older servers take 8 uploads of an account at once. The gate falls back to
+//!   [`FALLBACK_UPLOADS`] at the first refusal and tries the full width again later.
 
 use std::collections::VecDeque;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use hangar_drive_crypto::object::{ObjectKeys, NONCE_LEN};
@@ -38,24 +42,181 @@ use hangar_drive_protocol::ids::{FolderId, ObjectId};
 use crate::chunker::seal_chunk;
 use crate::ports::{FileSystem, NetError, ObjectUploader, ServerApi};
 
-/// Objects one upload sends at once by default: enough to keep a line busy across the round
-/// trip and the server's flushes, and half of the server's default of uploads per account
-/// (`HANGAR_DRIVE_UPLOADS_PER_ACCOUNT`, 8), so another device of the account still finds slots.
-pub const UPLOAD_WORKERS: usize = 4;
-/// The most objects one upload sends at once, whatever the settings say: the server's default
-/// of uploads per account. More would only collect `rate_limited` answers.
-pub const MAX_UPLOAD_WORKERS: usize = 8;
+/// Objects one upload sends at once by default: half of the server's default of uploads per
+/// account (`HANGAR_DRIVE_UPLOADS_PER_ACCOUNT`, 32), so another device of the account still finds
+/// slots. On a disk with 40 ms per flush it reaches the server's default upload rate (50 a
+/// second), beyond which more at once gain nothing.
+pub const UPLOAD_WORKERS: usize = 16;
+/// The most objects one upload sends at once, whatever the settings say.
+pub const MAX_UPLOAD_WORKERS: usize = UPLOAD_WORKERS;
+/// The largest object that counts as small: what the server stores through its shared log
+/// (`server/src/store/intake.rs`, `IntakeOptions::max_object`).
+pub const SMALL_UPLOAD_BYTES: u64 = 256 << 10;
+/// Objects larger than [`SMALL_UPLOAD_BYTES`] that are sent at once: each is up to 4 MiB (a
+/// chunk; a manifest of a huge file is larger) in memory and on the line.
+pub const LARGE_UPLOADS: usize = 4;
+/// Objects sent at once after the server refused one: half of the 8 that servers before 0.4.0
+/// allow an account, so another device still finds slots there too.
+pub const FALLBACK_UPLOADS: usize = 4;
+/// The longest `Retry-After` that means "every slot is taken" (the server says 1 s, 2 s for a
+/// folder being removed). A longer one names the end of a rate limit's window: for an upload the
+/// server says at least 3 s there (`MIN_UPLOAD_RETRY_AFTER_S` in
+/// `server/src/http/ratelimit.rs`), also when the window ends sooner. Both sides change together.
+const BUSY_WAIT: Duration = Duration::from_secs(2);
+/// The longest pause a refusal causes: the window of the server's upload rate.
+const MAX_PAUSE: Duration = Duration::from_secs(60);
+/// How long the gate stays at [`FALLBACK_UPLOADS`] before it tries the full width again; it
+/// doubles up to [`MAX_FALLBACK`] each time that is refused again soon.
+const MIN_FALLBACK: Duration = Duration::from_secs(60);
+const MAX_FALLBACK: Duration = Duration::from_secs(3600);
 
-/// A counting semaphore for uploads in flight, shared by every uploader of one account
+/// Whether an object of `bytes` counts as large ([`LARGE_UPLOADS`]).
+fn is_large(bytes: u64) -> bool {
+    bytes > SMALL_UPLOAD_BYTES
+}
+
+/// How many objects one account connection sends at once, shared by all its uploaders: the
+/// width for small objects, a smaller cap for large ones, and what the server's refusals say.
+///
+/// - **Every slot taken** (`Retry-After` of at most [`BUSY_WAIT`], or none): the gate falls back
+///   to [`FALLBACK_UPLOADS`] at once instead of one less at a time. Just below an older server's
+///   8 it would see no refusal any more and keep every slot from the other devices.
+/// - **The rate is used up** (a longer `Retry-After`): nothing is sent until the window ends.
+///   Otherwise every object in flight would be refused again and again meanwhile.
+#[derive(Debug)]
+pub struct UploadGate {
+    width: usize,
+    state: Mutex<GateState>,
+    changed: Condvar,
+}
+
+#[derive(Debug)]
+struct GateState {
+    in_flight: usize,
+    large: usize,
+    /// Nothing is sent before this moment.
+    paused_until: Option<Instant>,
+    /// At most [`FALLBACK_UPLOADS`] at once before this moment.
+    narrow_until: Option<Instant>,
+    /// How long the last fallback lasted.
+    fallback: Duration,
+}
+
+impl GateState {
+    fn width(&self, full: usize, now: Instant) -> usize {
+        match self.narrow_until {
+            Some(until) if now < until => full.min(FALLBACK_UPLOADS),
+            _ => full,
+        }
+    }
+
+    fn refused(&mut self, retry_after: Option<Duration>, now: Instant) {
+        if let Some(wait) = retry_after.filter(|wait| *wait > BUSY_WAIT) {
+            let until = now + wait.min(MAX_PAUSE);
+            self.paused_until = Some(self.paused_until.map_or(until, |p| p.max(until)));
+            return;
+        }
+        self.fallback = match self.narrow_until {
+            // One burst brings several refusals; the first one decided.
+            Some(until) if now < until => return,
+            // The full width was refused again soon after it was tried.
+            Some(until) if now.duration_since(until) < MIN_FALLBACK => {
+                self.fallback.saturating_mul(2).min(MAX_FALLBACK)
+            }
+            _ => MIN_FALLBACK,
+        };
+        self.narrow_until = Some(now + self.fallback);
+    }
+}
+
+impl UploadGate {
+    /// A gate for `width` uploads at once (at least one).
+    pub fn new(width: usize) -> Self {
+        Self {
+            width: width.max(1),
+            state: Mutex::new(GateState {
+                in_flight: 0,
+                large: 0,
+                paused_until: None,
+                narrow_until: None,
+                fallback: MIN_FALLBACK,
+            }),
+            changed: Condvar::new(),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, GateState> {
+        // Plain numbers and times; what a thread that panicked wrote is still whole.
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Waits until an object of `bytes` may be sent; its place is given back when the guard
+    /// drops.
+    pub fn enter(&self, bytes: u64) -> GateGuard<'_> {
+        let large = is_large(bytes);
+        let mut state = self.lock();
+        loop {
+            let now = Instant::now();
+            let pause = state
+                .paused_until
+                .map_or(Duration::ZERO, |until| until.saturating_duration_since(now));
+            if !pause.is_zero() {
+                state = self
+                    .changed
+                    .wait_timeout(state, pause)
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .0;
+                continue;
+            }
+            // Without room something is in flight, and its guard wakes this thread.
+            if state.in_flight < state.width(self.width, now)
+                && !(large && state.large >= LARGE_UPLOADS)
+            {
+                break;
+            }
+            state = self
+                .changed
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        state.in_flight += 1;
+        state.large += usize::from(large);
+        GateGuard { gate: self, large }
+    }
+
+    /// The server refused an upload for now; `retry_after` is the wait it asked for.
+    pub fn refused(&self, retry_after: Option<Duration>) {
+        self.lock().refused(retry_after, Instant::now());
+    }
+}
+
+/// One object's place in an [`UploadGate`].
+#[derive(Debug)]
+pub struct GateGuard<'a> {
+    gate: &'a UploadGate,
+    large: bool,
+}
+
+impl Drop for GateGuard<'_> {
+    fn drop(&mut self) {
+        let mut state = self.gate.lock();
+        state.in_flight -= 1;
+        state.large -= usize::from(self.large);
+        // All of them: one that waits with a large object may have to let a small one pass.
+        self.gate.changed.notify_all();
+    }
+}
+
+/// A counting semaphore for transfers in flight, shared by every fetcher of one account
 /// connection.
 #[derive(Debug)]
-pub struct UploadSlots {
+pub struct TransferSlots {
     free: Mutex<usize>,
     freed: Condvar,
 }
 
-impl UploadSlots {
-    /// `slots` uploads at once (at least one).
+impl TransferSlots {
+    /// `slots` transfers at once (at least one).
     pub fn new(slots: usize) -> Self {
         Self {
             free: Mutex::new(slots.max(1)),
@@ -78,9 +239,9 @@ impl UploadSlots {
     }
 }
 
-/// One taken slot of [`UploadSlots`].
+/// One taken slot of [`TransferSlots`].
 #[derive(Debug)]
-pub struct SlotGuard<'a>(&'a UploadSlots);
+pub struct SlotGuard<'a>(&'a TransferSlots);
 
 impl Drop for SlotGuard<'_> {
     fn drop(&mut self) {
@@ -130,6 +291,8 @@ pub(crate) enum Payload {
 /// One object for the lane.
 pub(crate) struct Work {
     pub id: ObjectId,
+    /// Its size, for the cap of large objects.
+    pub bytes: u64,
     pub payload: Payload,
 }
 
@@ -217,6 +380,8 @@ pub(crate) struct Lane {
     width: usize,
     /// Objects submitted whose result was not taken yet.
     in_flight: Vec<ObjectId>,
+    /// Those of them that are large ([`LARGE_UPLOADS`]).
+    large: Vec<ObjectId>,
     /// Results known without a worker: inline uploads and chunks that did not seal.
     ready: VecDeque<Done>,
     /// `None`: every upload goes through the [`ServerApi`] on the controlling thread.
@@ -248,6 +413,7 @@ impl Lane {
             folder,
             width: 1,
             in_flight: Vec::new(),
+            large: Vec::new(),
             ready: VecDeque::new(),
             workers: None,
         }
@@ -323,6 +489,7 @@ impl Lane {
             folder,
             width: started,
             in_flight: Vec::new(),
+            large: Vec::new(),
             ready: VecDeque::new(),
             workers: Some(Workers {
                 tx: Some(job_tx),
@@ -361,18 +528,25 @@ impl Lane {
         &self.in_flight
     }
 
-    /// Sends one object less at once (the server is busy); false when it sends one only.
+    /// Whether an object of `bytes` may be submitted now: large ones are sealed and held in
+    /// memory before they are sent, so the lane caps them as well.
+    pub fn has_room(&self, bytes: u64) -> bool {
+        self.in_flight.len() < self.width && !(is_large(bytes) && self.large.len() >= LARGE_UPLOADS)
+    }
+
+    /// Sends fewer objects at once (the server is busy): first [`FALLBACK_UPLOADS`], then one
+    /// less each time; false when it sends one only.
     pub fn narrow(&mut self) -> bool {
         if self.width <= 1 {
             return false;
         }
-        self.width -= 1;
+        self.width = (self.width - 1).min(FALLBACK_UPLOADS);
         true
     }
 
-    /// Sealing threads for one round of a lane with workers, one per worker, in `scope`;
-    /// `None` for an inline lane or when no thread starts (then [`Self::submit`] seals on the
-    /// calling thread).
+    /// Sealing threads for one round of a lane with workers, at most [`LARGE_UPLOADS`] (they
+    /// read the disk, which small objects do not need more of), in `scope`; `None` for an inline
+    /// lane or when no thread starts (then [`Self::submit`] seals on the calling thread).
     pub fn sealers<'scope, 'env>(
         &self,
         scope: &'scope std::thread::Scope<'scope, 'env>,
@@ -385,7 +559,7 @@ impl Lane {
         let (tx, rx) = sync_channel::<Work>(self.width);
         let rx = Arc::new(Mutex::new(rx));
         let mut started = 0;
-        for _ in 0..self.width {
+        for _ in 0..self.width.min(LARGE_UPLOADS) {
             let rx = Arc::clone(&rx);
             let put_tx = put_tx.clone();
             let spawned = std::thread::Builder::new()
@@ -427,6 +601,9 @@ impl Lane {
     ) {
         let id = work.id;
         self.in_flight.push(id);
+        if is_large(work.bytes) {
+            self.large.push(id);
+        }
         let work = match sealers {
             Some(sealers) if self.workers.is_some() => match sealers.tx.send(work) {
                 Ok(()) => return,
@@ -497,6 +674,7 @@ impl Lane {
         if let Some(at) = self.in_flight.iter().position(|id| *id == done.id) {
             self.in_flight.swap_remove(at);
         }
+        self.large.retain(|id| *id != done.id);
         Next::Done(done)
     }
 }
@@ -512,7 +690,7 @@ mod tests {
 
     #[test]
     fn slots_never_let_more_uploads_through_than_they_hold() {
-        let slots = UploadSlots::new(3);
+        let slots = TransferSlots::new(3);
         let now = AtomicUsize::new(0);
         let most = AtomicUsize::new(0);
         std::thread::scope(|scope| {
@@ -531,6 +709,113 @@ mod tests {
         let most = most.load(Ordering::SeqCst);
         assert!((2..=3).contains(&most), "{most}");
         assert_eq!(*slots.free.lock().unwrap(), 3, "every slot came back");
+    }
+
+    /// The most objects at once, all and large ones, while `sizes` go through `gate`.
+    fn most_at_once(gate: &UploadGate, sizes: &[u64]) -> (usize, usize) {
+        let now = Mutex::new((0usize, 0usize));
+        let most = Mutex::new((0usize, 0usize));
+        std::thread::scope(|scope| {
+            for bytes in sizes {
+                let (now, most) = (&now, &most);
+                scope.spawn(move || {
+                    let _place = gate.enter(*bytes);
+                    let large = usize::from(is_large(*bytes));
+                    let seen = {
+                        let mut now = now.lock().unwrap();
+                        now.0 += 1;
+                        now.1 += large;
+                        *now
+                    };
+                    {
+                        let mut most = most.lock().unwrap();
+                        *most = (most.0.max(seen.0), most.1.max(seen.1));
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                    let mut now = now.lock().unwrap();
+                    now.0 -= 1;
+                    now.1 -= large;
+                });
+            }
+        });
+        let state = gate.lock();
+        assert_eq!(
+            (state.in_flight, state.large),
+            (0, 0),
+            "every place is back"
+        );
+        let most = *most.lock().unwrap();
+        most
+    }
+
+    #[test]
+    fn small_objects_go_wide_and_large_ones_do_not() {
+        let small = vec![SMALL_UPLOAD_BYTES; 40];
+        let (all, _) = most_at_once(&UploadGate::new(UPLOAD_WORKERS), &small);
+        assert!(all > LARGE_UPLOADS && all <= UPLOAD_WORKERS, "{all}");
+        let large = vec![4 << 20; 20];
+        let (all, _) = most_at_once(&UploadGate::new(UPLOAD_WORKERS), &large);
+        assert!(all <= LARGE_UPLOADS, "{all}");
+        let mixed: Vec<u64> = (0..60)
+            .map(|i| if i % 2 == 0 { 4 << 20 } else { 100 })
+            .collect();
+        let (all, large) = most_at_once(&UploadGate::new(UPLOAD_WORKERS), &mixed);
+        assert!(large <= LARGE_UPLOADS, "{large}");
+        assert!(
+            all > LARGE_UPLOADS,
+            "small ones pass waiting large ones: {all}"
+        );
+    }
+
+    #[test]
+    fn a_refusal_narrows_the_gate_to_what_older_servers_leave_room_for() {
+        let gate = UploadGate::new(UPLOAD_WORKERS);
+        for _ in 0..8 {
+            gate.refused(Some(Duration::from_secs(1)));
+        }
+        let (all, _) = most_at_once(&gate, &[100; 20]);
+        assert!((2..=FALLBACK_UPLOADS).contains(&all), "{all}");
+    }
+
+    #[test]
+    fn the_full_width_is_tried_again_less_and_less_often() {
+        let start = Instant::now();
+        let second = Duration::from_secs(1);
+        let gate = UploadGate::new(UPLOAD_WORKERS);
+        let mut state = gate.lock();
+        let width = |state: &GateState, now| state.width(UPLOAD_WORKERS, now);
+        // A server that always refuses the full width: 1, 2, 4 ... minutes, at most an hour.
+        let mut now = start;
+        let mut waits = Vec::new();
+        for _ in 0..8 {
+            state.refused(Some(second), now);
+            // The rest of the burst changes nothing.
+            state.refused(None, now + second);
+            assert_eq!(width(&state, now + second), FALLBACK_UPLOADS);
+            waits.push(state.fallback.as_secs() / 60);
+            let until = now + state.fallback;
+            assert_eq!(width(&state, until - second), FALLBACK_UPLOADS);
+            assert_eq!(width(&state, until), UPLOAD_WORKERS);
+            now = until + second;
+        }
+        assert_eq!(waits, [1, 2, 4, 8, 16, 32, 60, 60]);
+        // The full width held for a while: another device came, it starts over.
+        state.refused(Some(second), now + MIN_FALLBACK);
+        assert_eq!(state.fallback, MIN_FALLBACK);
+    }
+
+    #[test]
+    fn a_used_up_rate_pauses_every_upload_and_keeps_the_width() {
+        let gate = UploadGate::new(UPLOAD_WORKERS);
+        let start = Instant::now();
+        gate.refused(Some(Duration::from_millis(2_300)));
+        gate.refused(Some(Duration::from_millis(2_100)));
+        let (all, _) = most_at_once(&gate, &[100; 20]);
+        assert!(start.elapsed() >= Duration::from_millis(2_300));
+        assert!(all > FALLBACK_UPLOADS, "{all}");
+        gate.refused(Some(Duration::from_secs(86_400)));
+        let until = gate.lock().paused_until.unwrap();
+        assert!(until <= Instant::now() + MAX_PAUSE, "at most one window");
     }
 
     #[test]

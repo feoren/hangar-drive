@@ -48,6 +48,10 @@ pub const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a TLS handshake may take: a handshake of TLS 1.3 is one round trip, and a slow one
 /// holds a connection slot before any limit sees a request (server security review, LOW 1).
 pub const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+/// The most of a connection's bytes hyper reads ahead. Its default of about 400 KiB was held
+/// once per upload in flight, and tokio's file kept a buffer as large as the largest piece it was
+/// given. Also the most a request's headers may take, which is far above what a client sends.
+const READ_BUFFER_MAX: usize = 64 * 1024;
 /// Connections served at once; beyond it the server stops accepting until one closes.
 pub const MAX_CONNECTIONS: usize = 4096;
 /// Threads tokio keeps for blocking work at most: file reads and writes of uploads and
@@ -474,7 +478,8 @@ pub async fn serve(
             let mut builder = hyper::server::conn::http1::Builder::new();
             builder
                 .timer(TokioTimer::new())
-                .header_read_timeout(header_timeout);
+                .header_read_timeout(header_timeout)
+                .max_buf_size(READ_BUFFER_MAX);
             match tls {
                 None => {
                     let connection = builder.serve_connection(TokioIo::new(stream), service);
@@ -667,7 +672,7 @@ mod tests {
 
     #[test]
     fn one_network_cannot_take_every_connection_slot() {
-        // LOW 1: 64 connections from each of many addresses of one network.
+        // LOW 1: every connection an address may have, from each of many addresses of one network.
         let peers = Arc::new(PeerConnections::default());
         let concurrency = config::Concurrency::default();
         let (per_ip, per_net) = (

@@ -2,9 +2,9 @@
 title: Overview
 type: overview
 tags: []
-sources: ["[[llm-wiki-pattern]]", "[[sync-prior-art-research]]", "[[threat-model-and-crypto-design]]", "[[version-number-wikipedia]]", "[[tauri-version-handling-code-reading]]", "[[tauri-nsis-uninstall-code-reading]]", "[[transfer-responsiveness-measurement]]", "[[sync-throughput-measurement]]", "[[sync-throughput-follow-up-measurement]]", "[[upload-group-commit-measurement]]", "[[intake-log-measurement]]", "[[shell-verb-appliesto-docs]]", "[[cfapi-explorer-research]]"]
+sources: ["[[llm-wiki-pattern]]", "[[sync-prior-art-research]]", "[[threat-model-and-crypto-design]]", "[[version-number-wikipedia]]", "[[tauri-version-handling-code-reading]]", "[[tauri-nsis-uninstall-code-reading]]", "[[transfer-responsiveness-measurement]]", "[[sync-throughput-measurement]]", "[[sync-throughput-follow-up-measurement]]", "[[upload-group-commit-measurement]]", "[[intake-log-measurement]]", "[[upload-width-measurement]]", "[[shell-verb-appliesto-docs]]", "[[cfapi-explorer-research]]"]
 created: 2026-11-25
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 # Overview
@@ -40,6 +40,9 @@ that only the operator sets, and an account quota that counts only live data.
   with 40 ms per flush, 4 uploads at once store 31 objects a second instead of 11 on ext4 and 16
   instead of 9 on btrfs: amendment "small uploads share a log", measured in
   [[intake-log-measurement]].
+  Since 2026-12-25 the app sends up to 16 small objects at once (4 large ones): a first sync
+  of 600 small files takes 23.6 instead of 72.3 s on btrfs with 40 ms per flush: amendment
+  "more small uploads at once", measured in [[upload-width-measurement]].
 - Explorer integration on Windows: step 0 is built, classic per-user context menu verbs ("Show
   in Hangar Drive", "Earlier versions") limited to the synced folders by `AppliesTo`, with
   the arguments Explorer passes treated as untrusted ([[windows-explorer-integration]],
