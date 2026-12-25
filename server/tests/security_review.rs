@@ -57,10 +57,10 @@ const W_DAYS: u64 = 30;
 
 #[tokio::test]
 async fn h1_declaring_garbage_again_in_a_side_commit_costs_budget() {
-    // One chunk of budget per day.
+    // One chunk of budget per day, and the first commit's root (4096).
     let mut limits = small(1 << 30, 1 << 20);
-    limits.account_budget = 5_000;
-    limits.device_budget = 5_000;
+    limits.account_budget = 8_250;
+    limits.device_budget = 8_250;
     let mut server = TestServer::with(
         "h1-side-revival",
         Options {
@@ -274,7 +274,7 @@ async fn m3_bringing_back_a_pinned_retired_folder_uses_the_pin_restore_allowance
     // Retiring it sets off a pin; bringing it back makes the pinned tree live again, which the
     // pin restore allowance covers like any restore of a pinned tree (ADR 0001, section 5).
     let files: Vec<Obj> = (0..26).map(|_| tiny()).collect();
-    let half: u64 = files[..13].iter().map(|o| o.blob.len() as u64).sum();
+    let half: u64 = files[..13].iter().map(Obj::charge).sum();
     let mut limits = small(1 << 30, 1 << 20);
     limits.account_budget = half + half / 2;
     limits.device_budget = half + half / 2;
@@ -479,8 +479,8 @@ async fn m4_uncommitted_bytes_are_a_running_counter() {
     assert_eq!(
         pending().await,
         (
-            i64::try_from(c.size() + left.size()).unwrap(),
-            i64::try_from(d.size()).unwrap()
+            i64::try_from(c.charge() + left.charge()).unwrap(),
+            i64::try_from(d.charge()).unwrap()
         )
     );
     assert_eq!(
@@ -490,7 +490,7 @@ async fn m4_uncommitted_bytes_are_a_running_counter() {
             .status,
         200
     );
-    assert_eq!(pending().await, (i64::try_from(left.size()).unwrap(), 0));
+    assert_eq!(pending().await, (i64::try_from(left.charge()).unwrap(), 0));
     // The upload without a commit goes once its device stored nothing for `IDLE_MS`.
     server
         .clock

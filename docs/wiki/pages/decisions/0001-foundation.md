@@ -7741,7 +7741,8 @@ objects, p50 123.6 ms, p99 239.8 ms).
 - The NAS itself is not measured. dm-delay runs flushes side by side; spinning disks may not, so
   settling could take more from uploads there. `syncfs` for settling only remains an option.
 - More than 4 uploads at once in the app are the next step (done 2026-12-25, see below).
-- Quota and inodes: many tiny objects take more of the disk than the quota counts.
+- Quota and inodes: many tiny objects take more of the disk than the quota counts (settled by the
+  amendment "what a tiny object counts for").
 - Known limit: if a disk error turns the only record of a segment into zeros, the segment looks like
   one that never took a record, and the start deletes it without a warning. The check of the
   youngest rows notices the loss only if other segments are left.
@@ -7849,3 +7850,48 @@ queue of 4; neither is in. The test's bound of 500 ms is unchanged.
 **Open.** The NAS itself, spinning disks, a real network, and the server's resident memory.
 
 **Evidence.** [[upload-width-measurement]].
+
+## Amendment 2026-12-25: what a tiny object counts for
+
+**Problem.** Quota and budget counted an object's bytes only. On the disk a file takes at least
+one block, mostly 4 KiB, and an inode. An account full of objects of a few hundred bytes took many
+times its quota, and the disk reserve looked at bytes only, so a file system could run out of
+inodes with bytes still free. The amendment of 2026-12-24 left both open.
+
+**Decision.**
+
+- **The charge.** An object counts its padded size, but at least 4096 bytes
+  (`usage::MIN_OBJECT_CHARGE`): for the quota, the headroom, a device's share, the budgets, the
+  allowance, the retention caps, the storage overview and `status`. The length itself (`size`)
+  stays what integrity checks and logs use.
+- **Charge and release cannot differ.** The least charge is stored in the object's row
+  (`min_charge`), and the generated column `charged` (`MAX(size, min_charge)`) is the only thing
+  sums and triggers read. A later change of the constant leaves stored objects as they were charged.
+- **Existing accounts.** Migration `0009_object_charge.sql` adds the two columns; rows from before
+  it have `min_charge` 0 and go on counting their size. No counter changes and no row is
+  rewritten, so nobody is over the quota because of the update. The new charge arrives with new
+  uploads: an account near its limit with many small files reaches it earlier as they change.
+- **Inodes.** Below 1% of all inodes, at most 10,000, uploads are refused like below
+  `HANGAR_DRIVE_DISK_RESERVE`, with an `operator warning` of its own, also at the start. File
+  systems that report no total (btrfs says 0) and Windows have no such number and are never held
+  back. A `HANGAR_DRIVE_DISK_RESERVE` of 0 switches this off as well.
+- **Deleting at a full quota costs more.** A deletion uploads one new directory object per level of
+  the path, each now at least 4096 bytes. The headroom (1% of the quota, at least 64 MiB) pays for
+  them: at the least about 16,000 such objects at a time. That matters only for small quotas with
+  very many folders; the operator can raise `HANGAR_DRIVE_HEADROOM`, and the self-hosting page says so.
+- **No way back without a backup.** sqlx refuses a database with a migration it does not know, so
+  from migration 0009 on (version 0.4.0) an older server no longer starts with it. The self-hosting page
+  asks for a backup before every update and names it as the only way back.
+  This replaces the way back to an older image that the amendment of 2026-12-24 describes.
+
+**Not chosen.** Recounting existing objects: it could put an account over its quota overnight and
+stop its devices. Rounding every size up to whole blocks: closer to the disk, but the block size is
+the operator's, and above one block the difference is at most a block per object. An own
+setting for the inode reserve: one more number nobody would set.
+
+**Tests.** `server/tests/object_charge.rs` (upload, commit, drop, collection, device removal, rows
+from before, the migration on a filled database, the inode reserve) and unit tests in
+`server/src/disk.rs`. Limits and expected sums in older tests follow the new charge.
+
+**Open.** The disk bound of the self-hosting page counts charges; what an object above one block
+wastes in its last block, and the file system's own data, come on top.

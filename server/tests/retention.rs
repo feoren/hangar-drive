@@ -47,7 +47,8 @@ async fn the_quota_counts_live_bytes_at_upload_and_at_commit_and_never_blocks_de
     let mut server = TestServer::with(
         "quota",
         Options {
-            limits: small(10_000, 2_000),
+            // Two chunks and a directory node (which counts 4096) fit, three chunks do not.
+            limits: small(12_400, 6_000),
             ..Options::default()
         },
     )
@@ -118,8 +119,9 @@ async fn the_quota_counts_live_bytes_at_upload_and_at_commit_and_never_blocks_de
 #[tokio::test]
 async fn device_and_account_budgets_limit_bytes_made_live_per_day() {
     let mut limits = small(1 << 30, 1 << 20);
-    limits.device_budget = 5_000;
-    limits.account_budget = 9_000;
+    // One chunk (4142) and a new root (4096) per device, one more chunk for the account.
+    limits.device_budget = 8_260;
+    limits.account_budget = 13_000;
     let mut server = TestServer::with(
         "budget",
         Options {
@@ -763,8 +765,8 @@ async fn a_burst_pins_the_commit_before_it_and_its_restore_costs_no_budget() {
     let mut limits = small(100_000, 10_000);
     limits.anomaly_min_objects = 2;
     limits.anomaly_percent = 50;
-    limits.device_budget = 12_000;
-    limits.account_budget = 12_000;
+    limits.device_budget = 18_000;
+    limits.account_budget = 18_000;
     let mut server = TestServer::with(
         "pin",
         Options {
@@ -810,7 +812,8 @@ async fn a_burst_pins_the_commit_before_it_and_its_restore_costs_no_budget() {
         })
         .expect("a pin notice");
     assert_eq!(until, server.clock.now() + 90 * DAY_MS);
-    // The upload budget is almost used up (8284 of 12000); reviving the pinned tree is free.
+    // The upload budget is almost used up (12380 of 18000: two chunks and the burst's root);
+    // reviving the pinned tree is free.
     assert_eq!(
         folder
             .commit(&ca, &account, &mut a, &[&x1, &x2], &[])
@@ -843,8 +846,9 @@ async fn a_burst_pins_the_commit_before_it_and_its_restore_costs_no_budget() {
 
 #[tokio::test]
 async fn pins_beyond_the_lasting_pin_cap_lapse_in_creation_order() {
-    // P = Q + H = 10100: one pinned tree of two chunks (8284) fits, a second does not.
-    let mut limits = small(10_000, 100);
+    // P = Q + H = 16500: one pinned tree of two chunks (8284) fits, a second does not. The live
+    // roots (4096 each) and the second folder's chunks fit.
+    let mut limits = small(12_400, 4_100);
     limits.anomaly_min_objects = 2;
     limits.anomaly_percent = 50;
     let mut server = TestServer::with(

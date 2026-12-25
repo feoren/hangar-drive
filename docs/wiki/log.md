@@ -434,3 +434,6 @@ raw/2026-12-25-upload-width-measurement.md, pages/sources/upload-width-measureme
 
 ## [2026-12-25] update | Which part of the version goes up
 pages/decisions/0002-version-scheme.md: new amendment "which part goes up". Four published versions brought features but raised only the revision; from now on the first new feature raises the upcoming version to the next minor version, and the commits since the last public tag are checked before every release. index.md updated.
+
+## [2026-12-25] update | What a tiny object counts for
+pages/decisions/0001-foundation.md: new amendment. An object counts at least 4096 bytes for quota and budgets, stored with its row so charge and release are the same; objects from before keep counting their size. The disk reserve also covers inodes. index.md updated.

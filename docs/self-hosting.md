@@ -491,18 +491,18 @@ Every setting is an environment variable. Sizes take bytes or a binary suffix (`
 | `HANGAR_DRIVE_DATA_DIR` | `/data` in the image | Database and objects |
 | `HANGAR_DRIVE_RETENTION_DAYS` | `30` | How long a version stays restorable after it was replaced (W) |
 | `HANGAR_DRIVE_RETENTION_MIN_COMMITS` | `10` | Newest versions per folder kept regardless of age, within the minimum count cap |
-| `HANGAR_DRIVE_QUOTA` | `100GiB` | Live bytes per account (Q); old versions do not count |
-| `HANGAR_DRIVE_HEADROOM` | 1% of Q, at least 64 MiB | Extra room for directory listings, so deleting works at a full quota (H) |
+| `HANGAR_DRIVE_QUOTA` | `100GiB` | Live bytes per account (Q); old versions do not count. A stored object counts at least 4 KiB, since it takes a block on the disk however small it is; objects uploaded before version 0.4.0 keep counting their size |
+| `HANGAR_DRIVE_HEADROOM` | 1% of Q, at least 64 MiB | Extra room for directory listings, so deleting works at a full quota (H). Deleting a file uploads one new listing for each folder level above it, and each counts at least 4 KiB; with a small quota and very many folders, set this higher |
 | `HANGAR_DRIVE_MIN_COUNT_CAP` | Q | Bytes that only the minimum count keeps, per account (C) |
 | `HANGAR_DRIVE_ACCOUNT_BUDGET` | Q | Bytes an account may make live per 24 hours (B) |
 | `HANGAR_DRIVE_DEVICE_BUDGET` | half the account budget | Bytes one device may make live per 24 hours; at most the account budget |
-| `HANGAR_DRIVE_DISK_RESERVE` | `1GiB` | Below this much free disk space, uploads are refused |
+| `HANGAR_DRIVE_DISK_RESERVE` | `1GiB` | Below this much free disk space, uploads are refused, and also below 1% of the file system's inodes (at most 10,000), where it has a fixed number of them (ext4 does, btrfs does not); `0` switches both off |
 | `HANGAR_DRIVE_PENDING_UPLOAD_DAYS` | `7` | Uploads not yet part of a version stay while their device keeps uploading, up to this many days after each upload, from `1` to `365` (M); a device that uploads nothing for 25 hours (the device budget's day plus an hour, so a device the budget holds back keeps them) loses them. The largest single file a device can upload is about `min(Q, M × device budget)`; the server warns at start when that is below the quota. Uploads that were cancelled or left behind also take the device's share of the quota for up to M days. Raise it if single files take longer than this to upload; `1` keeps every such upload a day at most |
 | `HANGAR_DRIVE_TRUSTED_PROXIES` | empty | Comma-separated addresses of reverse proxies (CIDR ranges are accepted; prefer the exact address); must be empty with TLS in the server |
 | `HANGAR_DRIVE_RECORD_CAP` | `64MiB` | Bytes of encrypted account records (folder keys, folder list, device names) per account (R) |
 | `HANGAR_DRIVE_HEAVY_REQUESTS` | `4` | Commits and record writes worked on at once, from `1` to `4`; their bodies are held in memory, and a waiting commit holds one of the server's 8 database connections, so at most half of them go to commits |
 | `HANGAR_DRIVE_UPLOADS_PER_ACCOUNT` | `32` | Uploads one account may have in flight at once, over all its devices. A device sends at most 16, of them at most 4 larger than 256 KiB; if the server refuses one because all are taken, it goes on with 4 and tries more again later. Each takes up to 0.8 MiB of memory while it arrives, so an account up to about 26 MiB: with the memory limit of `docker-compose.yml` and more than about four accounts that upload large files at the same time, lower it (`8` was the default up to 0.3.4) or raise the memory limit |
-| `HANGAR_DRIVE_UPLOADS_PER_MINUTE` | `3000` | Uploads one account may start per minute, over all its devices, from `60` to `12000`. Every file is at least two uploads, so the default allows about 25 small files a second; raise it if a first sync of many small files is too slow and the disk keeps up. A device's limit for all its calls grows with it. High values only make sense with few accounts you trust: every upload goes through the one database write path, so one account at a high rate can slow the uploads of all others. If you host accounts of people you do not know, consider a lower value: many tiny objects take more disk space and inodes than the quota counts |
+| `HANGAR_DRIVE_UPLOADS_PER_MINUTE` | `3000` | Uploads one account may start per minute, over all its devices, from `60` to `12000`. Every file is at least two uploads, so the default allows about 25 small files a second; raise it if a first sync of many small files is too slow and the disk keeps up. A device's limit for all its calls grows with it. High values only make sense with few accounts you trust: every upload goes through the one database write path, so one account at a high rate can slow the uploads of all others. If you host accounts of people you do not know, consider a lower value: every object takes an inode, which the quota does not count |
 | `HANGAR_DRIVE_CONNECTIONS_PER_IP` | `128` | Open connections per client address (a device needs up to 22 under full load); while the server's connection slots run short, a client network (IPv4 /24, IPv6 /48) gets four times as many, at most 1024; a trusted proxy may hold 2048 (half of the server's 4096 slots) and has no network cap |
 | `HANGAR_DRIVE_TLS_CERT`, `HANGAR_DRIVE_TLS_KEY` | empty | PEM files for TLS in the server |
 | `HANGAR_DRIVE_MIN_CLIENT_VERSION` | empty (off) | The oldest app version the server serves, as `X.Y.Z` (for example `0.2.0`). An older app gets the error `client_outdated` on every call but the health check and stops syncing; from 0.3.0 on it asks the person to update ([Minimum app version](#minimum-app-version)) |
@@ -567,7 +567,8 @@ keep at most
 3 × (Q + H) + B × (W + M) + C + R
 ```
 
-bytes stored, plus a few hundred bytes per version for the version history. With the defaults
+bytes stored, counting each object as at least 4 KiB, plus a few hundred bytes per version for
+the version history. With the defaults
 (B = Q, W = 30, M = 7, C = Q, R = 64 MiB) that is about `41 × Q`; each day of M adds one
 account budget, so `HANGAR_DRIVE_PENDING_UPLOAD_DAYS=1` brings it back to about `35 × Q` at the
 price that a single file must finish its upload within a day. Every byte a device makes
@@ -704,6 +705,10 @@ restore and remove every device that you removed since the copy was taken.
 
 ## Updates
 
+**Back up before every update** ([Backups](#backups-3-2-1)). An update may change
+the database, and an older server does not start with a changed one: the only way back is the
+backup from before the update.
+
 ```sh
 git pull                 # the Compose file names the new release's image
 docker compose pull
@@ -727,10 +732,16 @@ metadata.
 Database migrations run at the start. If the server did not stop normally, or shortly after uploads,
 it first writes the last small uploads again from `intake/` and answers only then. On a slow disk
 this can take minutes; the log says when it begins and ends, and the container shows `starting`
-meanwhile, for up to five minutes. Going back to 0.3.4 or older: stop the server normally
-first. Older versions ignore `intake/`; you may leave it, a newer version takes it up again.
-Keep a backup from before the update. App and server
-are released together; the health endpoint reports the protocol version.
+meanwhile, for up to five minutes. App and server are released together; the health
+endpoint reports the protocol version.
+
+Version 0.4.0 changes the database: 0.3.4 and older do not start with it any more. To go back,
+stop the server, restore the backup from before the update ([Backups](#backups-3-2-1)), set the
+`image` line in `docker-compose.yml` back to the old version and only then start it with
+`docker compose up -d`; the new version would change the restored database again at once. If you
+build from the source, check out the old version's tag instead and add `--build`. Each device
+then asks its user to confirm the older state; changes made since the backup survive on the devices
+that had them.
 
 ### Minimum app version
 

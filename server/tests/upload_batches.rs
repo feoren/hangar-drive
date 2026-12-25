@@ -273,7 +273,7 @@ async fn a_refused_row_takes_nothing_of_the_others_with_it() {
     ]);
     let ids: Vec<ObjectId> = uploads.iter().map(|(_, o)| o.id).collect();
     let bad = ids[1];
-    let stored_bytes: u64 = [0, 2, 3].iter().map(|&i| uploads[i].1.size()).sum();
+    let stored_bytes: u64 = [0, 2, 3].iter().map(|&i| uploads[i].1.charge()).sum();
     let row: RowHook = Arc::new(move |id| fault_for(id, &bad, RowFault::Refuse));
     let mut server = gated(name, &gate, Some(row), limits()).await;
     let (account, client) = signed_in(&server).await;
@@ -327,7 +327,7 @@ async fn a_row_fault_ends_its_batch(name: &str, fault: RowFault) {
     let mut uploads = on_own_stripes(&[(folder, 1000); 5]);
     let later = uploads.pop().unwrap().1;
     let ids: Vec<ObjectId> = uploads.iter().map(|(_, o)| o.id).collect();
-    let first_size = uploads[0].1.size() as i64;
+    let first_size = uploads[0].1.charge() as i64;
     let bad = ids[2];
     let row: RowHook = Arc::new(move |id| fault_for(id, &bad, fault));
     let mut server = gated(name, &gate, Some(row), limits()).await;
@@ -363,7 +363,7 @@ async fn a_row_fault_ends_its_batch(name: &str, fault: RowFault) {
     assert_eq!(rows_of(&server, &later.id).await, 1);
     assert_eq!(
         pending_data(&server, &account).await,
-        first_size + later.size() as i64
+        first_size + later.charge() as i64
     );
     server.stop().await.unwrap();
 }
@@ -559,7 +559,7 @@ async fn a_failed_commit_answers_every_upload_with_an_error_and_keeps_the_files(
     let folder = FolderId::from_bytes(random());
     let uploads = on_own_stripes(&[(folder, 1000); 4]);
     let ids: Vec<ObjectId> = uploads.iter().map(|(_, o)| o.id).collect();
-    let first_size = uploads[0].1.size() as i64;
+    let first_size = uploads[0].1.charge() as i64;
     let again = Obj {
         id: uploads[1].1.id,
         blob: uploads[1].1.blob.clone(),

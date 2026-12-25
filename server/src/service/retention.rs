@@ -481,7 +481,7 @@ pub async fn account_step(app: &App, account_pk: i64, mode: Mode) -> ApiResult<O
     // Warnings that ended, and retained bytes above the quota.
     let live = usage::live(&mut tx, account_pk).await?;
     let stored: i64 = sqlx::query_scalar(
-        "SELECT COALESCE(SUM(o.size), 0) FROM objects o JOIN folders f ON f.pk = o.folder_pk WHERE f.account_pk = ?",
+        "SELECT COALESCE(SUM(o.charged), 0) FROM objects o JOIN folders f ON f.pk = o.folder_pk WHERE f.account_pk = ?",
     )
     .bind(account_pk)
     .fetch_one(&mut *tx)
@@ -576,7 +576,7 @@ async fn reset_temp_tables(tx: &mut Tx) -> ApiResult<()> {
 /// Bytes of the tree at `seq` that nothing kept so far retains.
 async fn tree_extra_bytes(tx: &mut Tx, folder_pk: i64, seq: u64) -> ApiResult<u64> {
     let bytes: i64 = sqlx::query_scalar(
-        "SELECT COALESCE(SUM(o.size), 0) FROM objects o WHERE o.pk IN \
+        "SELECT COALESCE(SUM(o.charged), 0) FROM objects o WHERE o.pk IN \
            (SELECT r.object_pk FROM refs r WHERE r.folder_pk = ? AND r.added_seq <= ? AND (r.dropped_seq IS NULL OR r.dropped_seq > ?)) \
          AND o.pk NOT IN (SELECT object_pk FROM gc_keep)",
     )

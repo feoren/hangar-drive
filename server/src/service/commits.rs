@@ -245,8 +245,8 @@ async fn part_bytes(
     part: Part,
 ) -> ApiResult<(Bytes, u64)> {
     let (data, dir, files): (i64, i64, i64) = sqlx::query_as(
-        "SELECT COALESCE(SUM(CASE WHEN o.kind <> 3 THEN o.size ELSE 0 END), 0), \
-                COALESCE(SUM(CASE WHEN o.kind = 3 THEN o.size ELSE 0 END), 0), \
+        "SELECT COALESCE(SUM(CASE WHEN o.kind <> 3 THEN o.charged ELSE 0 END), 0), \
+                COALESCE(SUM(CASE WHEN o.kind = 3 THEN o.charged ELSE 0 END), 0), \
                 COALESCE(SUM(o.kind <> 3), 0) \
          FROM commit_ids c JOIN objects o ON o.folder_pk = ? AND o.object_id = c.id WHERE c.part = ?",
     )
@@ -391,7 +391,7 @@ async fn revived(
     state: &AccountState,
 ) -> ApiResult<(u64, u64)> {
     sqlx::query(
-        "INSERT OR IGNORE INTO commit_revived (object_pk, size) SELECT o.pk, o.size FROM commit_ids c \
+        "INSERT OR IGNORE INTO commit_revived (object_pk, size) SELECT o.pk, o.charged FROM commit_ids c \
          JOIN objects o ON o.folder_pk = ? AND o.object_id = c.id WHERE c.part = ? AND o.declared = 1",
     )
     .bind(folder_pk)
@@ -403,7 +403,7 @@ async fn revived(
     // could keep garbage stored for ever by declaring it in a side commit shortly before each
     // window ends, paying the budget only at the first upload.
     sqlx::query(
-        "INSERT OR IGNORE INTO commit_revived (object_pk, size) SELECT o.pk, o.size FROM commit_ids c \
+        "INSERT OR IGNORE INTO commit_revived (object_pk, size) SELECT o.pk, o.charged FROM commit_ids c \
          JOIN objects o ON o.folder_pk = ? AND o.object_id = c.id WHERE c.part = ? AND o.declared = 1 \
          AND NOT EXISTS (SELECT 1 FROM refs r WHERE r.object_pk = o.pk AND r.added_seq <= ? \
                          AND r.dropped_seq IS NULL)",
@@ -453,8 +453,8 @@ async fn declare_added(
     folder_pk: i64,
 ) -> ApiResult<()> {
     let (data, dir): (i64, i64) = sqlx::query_as(
-        "SELECT COALESCE(SUM(CASE WHEN o.kind <> 3 THEN o.size ELSE 0 END), 0), \
-                COALESCE(SUM(CASE WHEN o.kind = 3 THEN o.size ELSE 0 END), 0) FROM objects o \
+        "SELECT COALESCE(SUM(CASE WHEN o.kind <> 3 THEN o.charged ELSE 0 END), 0), \
+                COALESCE(SUM(CASE WHEN o.kind = 3 THEN o.charged ELSE 0 END), 0) FROM objects o \
          WHERE o.declared = 0 AND o.pk IN (SELECT o2.pk FROM commit_ids c JOIN objects o2 \
                ON o2.folder_pk = ? AND o2.object_id = c.id WHERE c.part IN (?, ?))",
     )

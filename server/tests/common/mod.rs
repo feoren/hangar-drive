@@ -782,6 +782,11 @@ impl Obj {
     pub fn size(&self) -> u64 {
         self.blob.len() as u64
     }
+
+    /// What the object counts for in quota and budget: at least one block of the disk.
+    pub fn charge(&self) -> u64 {
+        self.size().max(4096)
+    }
 }
 
 pub async fn upload(client: &Client, folder: &FolderId, obj: &Obj) -> Reply {

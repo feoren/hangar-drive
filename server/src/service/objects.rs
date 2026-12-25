@@ -237,7 +237,16 @@ async fn disk_reserve_hit(app: &App, session: &Session) -> ApiError {
     // Once a minute at most (token review): each refused upload logging a line flooded the log
     // exactly when the disk had the least room for it.
     if app.disk_warning.due(app.now_ms()) {
-        tracing::warn!("operator warning: the disk is below its free reserve; uploads are refused");
+        if usage::entries_short(app) {
+            tracing::warn!(
+                "operator warning: the file system is almost out of file entries (inodes); \
+                 uploads are refused"
+            );
+        } else {
+            tracing::warn!(
+                "operator warning: the disk is below its free reserve; uploads are refused"
+            );
+        }
     }
     match notices::raise(app, session.account_pk, WARN_DISK, Notice::DiskReserve).await {
         Ok(()) => ApiError::new(ErrorCode::DiskReserve),
@@ -477,7 +486,8 @@ async fn store_locked(
     let lock_key = [folder.as_bytes().as_slice(), id.as_bytes().as_slice()].concat();
     let _guard = app.object_locks.lock(&lock_key).await;
 
-    let seen = match observe(app, session, &folder, &id, Bytes::of(kind, size)).await? {
+    let charge = Bytes::of(kind, usage::charge_of(size));
+    let seen = match observe(app, session, &folder, &id, charge).await? {
         Observed::Held => return Ok(UploadResponse { stored: false }),
         Observed::Install(seen) => seen,
     };
@@ -691,14 +701,15 @@ async fn record_in(
     if held.is_some() {
         return Ok(Recorded::Held);
     }
-    let bytes = Bytes::of(new.kind, new.size);
+    let charge = usage::charge_of(new.size);
+    let bytes = Bytes::of(new.kind, charge);
     let live = usage::live(conn, account_pk).await?;
     let pending = usage::device_pending(conn, account_pk, &new.device).await?;
     if !usage::upload_fits(&app.limits, live, pending, bytes) {
         return Err(RowError::Refused(ErrorCode::QuotaExceeded.into()));
     }
     if let Err(hit) =
-        usage::charge_budget(conn, &app.limits, account_pk, &new.device, new.size, now).await?
+        usage::charge_budget(conn, &app.limits, account_pk, &new.device, charge, now).await?
     {
         return Ok(Recorded::Budget(hit));
     }
@@ -708,12 +719,13 @@ async fn record_in(
         return Ok(Recorded::DiskReserve);
     }
     sqlx::query(
-        "INSERT INTO objects (folder_pk, object_id, kind, size, uploaded_ms, uploader) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO objects (folder_pk, object_id, kind, size, min_charge, uploaded_ms, uploader) VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(row.pk)
     .bind(id.as_bytes().as_slice())
     .bind(i64::from(new.kind.to_byte()))
     .bind(i64_of(new.size))
+    .bind(i64_of(usage::MIN_OBJECT_CHARGE))
     .bind(i64_of(now))
     .bind(new.device.as_bytes().as_slice())
     .execute(&mut *conn)
@@ -765,7 +777,7 @@ pub async fn drop_uploads_of(
     now_ms: u64,
 ) -> ApiResult<Vec<ObjectKey>> {
     let rows: Vec<(Vec<u8>, Vec<u8>, i64, i64)> = sqlx::query_as(
-        "SELECT f.id, o.object_id, o.size, o.uploaded_ms FROM objects o JOIN folders f ON f.pk = o.folder_pk \
+        "SELECT f.id, o.object_id, o.charged, o.uploaded_ms FROM objects o JOIN folders f ON f.pk = o.folder_pk \
          WHERE f.account_pk = ? AND o.declared = 0 AND o.uploader = ?",
     )
     .bind(account_pk)
@@ -778,12 +790,12 @@ pub async fn drop_uploads_of(
     let since = now_ms.saturating_sub(usage::BUDGET_WINDOW_MS);
     let mut paid: BTreeMap<u64, u64> = BTreeMap::new();
     let mut keys = Vec::with_capacity(rows.len());
-    for (folder, id, size, uploaded_ms) in rows {
+    for (folder, id, charged, uploaded_ms) in rows {
         let uploaded_ms = u64_of(uploaded_ms);
         if uploaded_ms > since {
             let minute = uploaded_ms - uploaded_ms % usage::MINUTE_MS;
             let entry = paid.entry(minute).or_default();
-            *entry = entry.saturating_add(u64_of(size));
+            *entry = entry.saturating_add(u64_of(charged));
         }
         if let (Some(folder), Some(id)) = (FolderId::from_slice(&folder), ObjectId::from_slice(&id))
         {

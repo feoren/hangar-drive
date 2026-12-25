@@ -68,7 +68,7 @@ pub async fn status(app: &App) -> ApiResult<Status> {
         .fetch_one(&mut *conn)
         .await?;
         let stored: i64 = sqlx::query_scalar(
-            "SELECT COALESCE(SUM(o.size), 0) FROM objects o JOIN folders f ON f.pk = o.folder_pk WHERE f.account_pk = ?",
+            "SELECT COALESCE(SUM(o.charged), 0) FROM objects o JOIN folders f ON f.pk = o.folder_pk WHERE f.account_pk = ?",
         )
         .bind(pk)
         .fetch_one(&mut *conn)

@@ -84,7 +84,7 @@ async fn a_replaced_file_is_retained_until_its_window_ends() {
         .await;
     assert_eq!(commit.status, 200);
     let first = report(&ca).await;
-    let live = root.size() + old.size();
+    let live = root.charge() + old.charge();
     assert_eq!(first.live_bytes, live);
     assert_eq!(
         first.folders,
@@ -108,14 +108,14 @@ async fn a_replaced_file_is_retained_until_its_window_ends() {
     assert_eq!(commit.status, 200);
     let second = report(&ca).await;
     let usage = &second.folders[0];
-    assert_eq!(usage.live_bytes, root.size() + new.size());
-    assert_eq!(second.live_bytes, root.size() + new.size());
-    assert_eq!(usage.retained_bytes, old.size());
+    assert_eq!(usage.live_bytes, root.charge() + new.charge());
+    assert_eq!(second.live_bytes, root.charge() + new.charge());
+    assert_eq!(usage.retained_bytes, old.charge());
     assert_eq!(
         usage.frees,
         [FreeStep {
             by_ms: day_end(replaced_at + 30 * DAY_MS),
-            bytes: old.size(),
+            bytes: old.charge(),
         }]
     );
     assert_eq!(usage.kept_bytes, 0);
@@ -123,7 +123,7 @@ async fn a_replaced_file_is_retained_until_its_window_ends() {
     server.clock.advance_ms(29 * DAY_MS);
     assert_eq!(server.gc().await.deleted_objects, 0);
     let ca = account.sign_in(&server, &a).await;
-    assert_eq!(report(&ca).await.folders[0].retained_bytes, old.size());
+    assert_eq!(report(&ca).await.folders[0].retained_bytes, old.charge());
     server.clock.advance_ms(DAY_MS);
     assert_eq!(server.gc().await.deleted_objects, 1);
     let ca = account.sign_in(&server, &a).await;
@@ -158,14 +158,14 @@ async fn the_newest_heads_keep_their_bytes_without_a_date() {
     let second = folder.commit(&ca, &account, &mut a, &[&new], &[&old]).await;
     assert_eq!(second.status, 200);
     let usage = report(&ca).await;
-    assert_eq!(usage.folders[0].retained_bytes, old.size());
-    assert_eq!(usage.folders[0].kept_bytes, old.size());
+    assert_eq!(usage.folders[0].retained_bytes, old.charge());
+    assert_eq!(usage.folders[0].kept_bytes, old.charge());
     assert!(usage.folders[0].frees.is_empty());
     // Past the window the minimum count still holds the first head, and the report says so.
     server.clock.advance_ms(31 * DAY_MS);
     assert_eq!(server.gc().await.deleted_objects, 0);
     let ca = account.sign_in(&server, &a).await;
-    assert_eq!(report(&ca).await.folders[0].kept_bytes, old.size());
+    assert_eq!(report(&ca).await.folders[0].kept_bytes, old.charge());
     server.stop().await.unwrap();
 }
 
@@ -202,7 +202,7 @@ async fn a_retired_folder_is_retained_whole_until_its_window_ends() {
     );
     let usage = report(&ca).await;
     assert_eq!(usage.live_bytes, 0);
-    let size = root.size() + file.size();
+    let size = root.charge() + file.charge();
     assert_eq!(
         usage.folders,
         [FolderUsage {
@@ -258,8 +258,8 @@ async fn a_pinned_tree_is_kept_without_a_date() {
     );
     let usage = report(&ca).await;
     let pinned = &usage.folders[0];
-    assert_eq!(pinned.retained_bytes, x1.size() + x2.size());
-    assert_eq!(pinned.kept_bytes, x1.size() + x2.size());
+    assert_eq!(pinned.retained_bytes, x1.charge() + x2.charge());
+    assert_eq!(pinned.kept_bytes, x1.charge() + x2.charge());
     assert!(pinned.frees.is_empty());
     server.stop().await.unwrap();
 }

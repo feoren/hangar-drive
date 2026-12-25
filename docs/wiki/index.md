@@ -3,7 +3,7 @@
 Catalog of all wiki pages. Updated on every ingest.
 
 ## Overview
-- [[overview]]: state of knowledge, open risks and questions (sources: 11, updated: 2026-12-25)
+- [[overview]]: state of knowledge, open risks and questions (sources: 14, updated: 2026-12-25)
 
 ## Decisions
 - [[0001-foundation]]: scope, non-goals, sync model (one head per folder, merge commits, conflict rules, change feed), server, end-to-end encryption, backup, restore and quota rules, name policy and synced file types of version 1, performance under load (sources: 17, updated: 2026-12-25)

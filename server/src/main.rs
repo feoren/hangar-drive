@@ -200,6 +200,12 @@ async fn serve(config: Config) -> Result<()> {
              uploads are refused until space is freed"
         );
     }
+    if hangar_drive_server::service::usage::entries_short(&server.app) {
+        tracing::warn!(
+            "operator warning: the file system is almost out of file entries (inodes); uploads \
+             are refused until files are removed or the data folder moves"
+        );
+    }
     tokio::spawn(invites::run_job(
         server.app.clone(),
         config.data_dir.clone(),

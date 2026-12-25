@@ -172,7 +172,7 @@ async fn n1_the_allowance_brings_a_pinned_folder_back_only_once() {
     // A folder of two days' uploads, a budget of one and a half days: only the allowance lets
     // its whole tree come back at once.
     let files: Vec<Obj> = (0..26).map(|_| tiny()).collect();
-    let half: u64 = files[..13].iter().map(|o| o.blob.len() as u64).sum();
+    let half: u64 = files[..13].iter().map(Obj::charge).sum();
     let mut limits = small(1 << 30, 1 << 20);
     limits.account_budget = half + half / 2;
     limits.device_budget = half + half / 2;

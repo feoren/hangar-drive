@@ -16,6 +16,11 @@
 //!   the quota. Removing a device deletes its uncommitted uploads at once
 //!   ([`crate::service::objects::drop_uploads_of`]).
 //! - **Commit check:** refused only if it raises data above Q or all live bytes above Q + H.
+//! - **The charge:** an object counts its padded size, but at least [`MIN_OBJECT_CHARGE`] bytes,
+//!   since on the disk it takes a block and an inode however small it is (ADR 0001, amendment
+//!   2026-12-25). All of the above and below count the charge. It is a property of the object's
+//!   row (`objects.charged`, migration `0009_object_charge.sql`), read for every charge and every
+//!   release, so both are always the same; rows from before that migration count their size.
 //! - **Budgets:** bytes made live per rolling 24 hours, per device and per account: uploads at
 //!   upload, retained objects a commit revives at the commit. The device budget defaults to half
 //!   the account budget ([`crate::config::Limits::for_quota`]), so one device never uses up the
@@ -49,6 +54,15 @@ use crate::error::{ApiError, ApiResult, RETRY_SOON_S};
 use crate::service::sessions::Session;
 
 pub const BUDGET_WINDOW_MS: u64 = 86_400_000;
+/// The least an object uploaded from now on counts for: one block of the usual file systems.
+/// Stored with each row, so a later change of this number leaves stored objects as charged.
+pub const MIN_OBJECT_CHARGE: u64 = 4096;
+
+/// What an upload of `size` bytes counts for; the row's `charged` column gives the same.
+pub fn charge_of(size: u64) -> u64 {
+    size.max(MIN_OBJECT_CHARGE)
+}
+
 /// Width of one budget and allowance counter.
 pub const MINUTE_MS: u64 = 60_000;
 
@@ -164,8 +178,8 @@ pub async fn recount_pending(conn: &mut sqlx::SqliteConnection, account_pk: i64)
     sqlx::query(
         "INSERT INTO device_pending (account_pk, device, data_bytes, dir_bytes) \
          SELECT f.account_pk, o.uploader, \
-                COALESCE(SUM(CASE WHEN o.kind <> 3 THEN o.size ELSE 0 END), 0), \
-                COALESCE(SUM(CASE WHEN o.kind = 3 THEN o.size ELSE 0 END), 0) \
+                COALESCE(SUM(CASE WHEN o.kind <> 3 THEN o.charged ELSE 0 END), 0), \
+                COALESCE(SUM(CASE WHEN o.kind = 3 THEN o.charged ELSE 0 END), 0) \
          FROM objects o JOIN folders f ON f.pk = o.folder_pk \
          WHERE f.account_pk = ? AND o.declared = 0 AND o.uploader IS NOT NULL \
          GROUP BY f.account_pk, o.uploader",
@@ -175,9 +189,9 @@ pub async fn recount_pending(conn: &mut sqlx::SqliteConnection, account_pk: i64)
     .await?;
     sqlx::query(
         "UPDATE accounts SET \
-           pending_data_bytes = (SELECT COALESCE(SUM(o.size), 0) FROM objects o JOIN folders f ON f.pk = o.folder_pk \
+           pending_data_bytes = (SELECT COALESCE(SUM(o.charged), 0) FROM objects o JOIN folders f ON f.pk = o.folder_pk \
                                  WHERE f.account_pk = accounts.pk AND o.declared = 0 AND o.kind <> 3), \
-           pending_dir_bytes = (SELECT COALESCE(SUM(o.size), 0) FROM objects o JOIN folders f ON f.pk = o.folder_pk \
+           pending_dir_bytes = (SELECT COALESCE(SUM(o.charged), 0) FROM objects o JOIN folders f ON f.pk = o.folder_pk \
                                 WHERE f.account_pk = accounts.pk AND o.declared = 0 AND o.kind = 3) \
          WHERE pk = ?",
     )
@@ -313,13 +327,21 @@ pub fn below_disk_reserve(app: &App) -> bool {
 }
 
 /// Whether `extra` more bytes keep the disk above its reserve, counting the bytes uploads in
-/// flight still write.
+/// flight still write, and enough file entries are free ([`entries_short`]).
 pub fn disk_has_room(app: &App, extra: u64) -> bool {
-    app.disk.available().is_none_or(|free| {
+    let bytes = app.disk.available().is_none_or(|free| {
         free.saturating_sub(app.staging.outstanding())
             .saturating_sub(extra)
             >= app.limits.disk_reserve
-    })
+    });
+    bytes && !entries_short(app)
+}
+
+/// Whether the file system is below its reserve of file entries (inodes). Without them the
+/// database cannot make its files either, however many bytes are free. An operator who switched
+/// the disk reserve off (0) has switched this off as well.
+pub fn entries_short(app: &App) -> bool {
+    app.limits.disk_reserve > 0 && app.disk.entries().is_some_and(|e| e.below_reserve())
 }
 
 /// Moves a folder's live bytes into or out of the account's (retire, bring back, purge).
@@ -554,7 +576,7 @@ async fn make_report(app: &App, account_pk: i64) -> ApiResult<AccountUsage> {
     type GroupRow = (i64, Option<i64>, Option<i64>, i64, i64);
     let rows: Vec<GroupRow> = sqlx::query_as(concat!(
         "SELECT d.folder_pk, d.last_drop, d.side_ms, d.pinned, SUM(d.size) FROM ( \
-           SELECT o.folder_pk AS folder_pk, o.size AS size, \
+           SELECT o.folder_pk AS folder_pk, o.charged AS size, \
              (SELECT MAX(r.dropped_seq) FROM refs r WHERE r.object_pk = o.pk) AS last_drop, \
              (SELECT MAX(c.superseded_ms) FROM side_refs s JOIN commits c ON c.pk = s.commit_pk \
                 WHERE s.object_pk = o.pk) AS side_ms, ",
@@ -583,7 +605,7 @@ async fn make_report(app: &App, account_pk: i64) -> ApiResult<AccountUsage> {
     // A retired folder's whole tree is retained until the window after its retirement ends.
     let retired_rows: Vec<(i64, i64, i64)> = sqlx::query_as(concat!(
         "SELECT d.folder_pk, d.pinned, SUM(d.size) FROM ( \
-           SELECT o.folder_pk AS folder_pk, o.size AS size, ",
+           SELECT o.folder_pk AS folder_pk, o.charged AS size, ",
         pinned_sql!(),
         " AS pinned \
            FROM objects o JOIN folders f ON f.pk = o.folder_pk \
