@@ -3288,6 +3288,49 @@ fn folded(name: &str) -> [String; 3] {
     [keys.lower, keys.fold, keys.upper]
 }
 
+/// The items of `tree` at `places`, by the exact name, else under another spelling of it.
+fn items_at(tree: &Tree, places: &[Vec<String>]) -> BTreeSet<ItemId> {
+    if places.is_empty() {
+        return BTreeSet::new();
+    }
+    let index = NameIndex::new(tree);
+    // The other spellings once per directory: each link comparing with every entry beside it
+    // took seconds with thousands of both.
+    let mut spellings: HashMap<ItemId, [HashMap<String, ItemId>; 3]> = HashMap::new();
+    let find = |path: &Vec<String>| {
+        let (name, dir) = path.split_last()?;
+        let parent = if dir.is_empty() {
+            ROOT
+        } else {
+            index.lookup_exact(dir)?
+        };
+        index.child_exact(&parent, name).or_else(|| {
+            let there = spellings
+                .entry(parent)
+                .or_insert_with(|| children_by_spelling(tree, &parent));
+            let keys = folded(name);
+            let same = keys.iter().zip(there.iter());
+            same.filter_map(|(key, ids)| ids.get(key)).min().copied()
+        })
+    };
+    places.iter().filter_map(find).collect()
+}
+
+/// The children of `parent` by each of their case keys, in the order of [`folded`]; of several
+/// with the same key the one with the smallest ID.
+fn children_by_spelling(tree: &Tree, parent: &ItemId) -> [HashMap<String, ItemId>; 3] {
+    let mut out: [HashMap<String, ItemId>; 3] = Default::default();
+    for id in tree.children(parent) {
+        let Some(node) = tree.get(id) else {
+            continue;
+        };
+        for (ids, key) in out.iter_mut().zip(folded(&node.name)) {
+            ids.entry(key).or_insert(*id);
+        }
+    }
+    out
+}
+
 /// Whether the disk finds an entry that never syncs at `path`.
 fn never_syncs_at(fs: &dyn FileSystem, path: &[String]) -> bool {
     matches!(fs.stat(path), Ok(Some(s)) if !matches!(s.kind, EntryType::File | EntryType::Directory))
@@ -4981,32 +5024,9 @@ impl FolderSync {
     /// item under another spelling of the name counts where none has it exactly: whether this
     /// disk tells the two apart shows at the next scan.
     fn occupied_by_path(&self) -> BTreeSet<ItemId> {
-        let places = self.occupied_places();
-        if places.is_empty() {
-            return BTreeSet::new();
-        }
-        let index = NameIndex::new(&self.local);
-        places
+        items_at(&self.local, &self.occupied_places())
             .iter()
-            .filter_map(|path| {
-                let (name, dir) = path.split_last()?;
-                let parent = if dir.is_empty() {
-                    ROOT
-                } else {
-                    index.lookup_exact(dir)?
-                };
-                index.child_exact(&parent, name).or_else(|| {
-                    let keys = case_keys(name);
-                    let mut there = self.local.children(&parent);
-                    there
-                        .find(|id| {
-                            let node = self.local.get(id);
-                            node.is_some_and(|n| case_keys(&n.name).collides(&keys))
-                        })
-                        .copied()
-                })
-            })
-            .flat_map(|top| self.local.subtree(&top))
+            .flat_map(|top| self.local.subtree(top))
             .collect()
     }
 
@@ -12191,6 +12211,52 @@ mod tests {
     }
 
     use super::*;
+
+    /// Links find the item they stand for under every spelling, as a comparison with each entry
+    /// beside them does, and the work grows with the entries, not with links times entries.
+    #[test]
+    fn many_links_beside_many_files_cost_one_pass() {
+        let id = |n: u32| {
+            let mut b = [0u8; 16];
+            b[..4].copy_from_slice(&n.to_be_bytes());
+            b[15] = 7;
+            ItemId::from_bytes(b)
+        };
+        let mut tree = Tree::new();
+        tree.insert(id(900_000), Node::dir(ROOT, "m".to_owned()));
+        // One item per name; the IDs run against the order of the names.
+        let odd = [
+            "Straße", "STRASSE", "ſ", "K", "É", "e\u{301}", "a.txt", "A.TXT", "İ",
+        ];
+        let names = odd.iter().map(|n| (*n).to_owned());
+        let names: Vec<String> = names.chain((0..500).map(|n| format!("f{n}"))).collect();
+        for (n, name) in names.iter().enumerate() {
+            let at = id(800_000 - n as u32);
+            tree.insert(at, Node::dir(id(900_000), name.clone()));
+        }
+        let asked = [
+            "strasse", "S", "k", "\u{212a}", "é", "E\u{301}", "a.TXT", "i", "nothing",
+        ];
+        let asked = asked.iter().map(|n| (*n).to_owned());
+        let asked = asked.chain((0..250).map(|n| format!("F{n}")));
+        let asked = asked.chain((0..250).map(|n| format!("link{n}")));
+        let places: Vec<Vec<String>> = asked.map(|n| vec!["m".to_owned(), n]).collect();
+
+        let before = crate::names::tests::keys_computed();
+        let found = items_at(&tree, &places);
+        let work = crate::names::tests::keys_computed() - before;
+        assert_eq!(work, (names.len() + places.len()) as u64);
+
+        let slow = places.iter().filter_map(|path| {
+            let keys = case_keys(&path[1]);
+            let mut there = tree.children(&id(900_000));
+            there
+                .find(|id| case_keys(&tree.get(id).unwrap().name).collides(&keys))
+                .copied()
+        });
+        assert_eq!(found, slow.collect::<BTreeSet<_>>());
+        assert!(found.len() > 250);
+    }
 
     /// The queue of a new upload made in steps, stopped at every point it may stop at, is the
     /// queue made at once, and equals the order of the queue before it was made in steps:
