@@ -1283,6 +1283,7 @@ struct MemStoreInner {
     content_macs: BTreeMap<(FolderId, ContentKey), [u8; 32]>,
     account: BTreeMap<String, Vec<u8>>,
     saves: u64,
+    plaintext_reads: u64,
     /// Folder saves still to refuse ([`MemStore::fail_folder_saves`]).
     refused_saves: u64,
 }
@@ -1358,6 +1359,11 @@ impl MemStore {
     /// Number of folder saves so far.
     pub fn saves(&self) -> u64 {
         self.0.borrow().saves
+    }
+
+    /// Number of cached plaintexts asked for so far.
+    pub fn plaintext_reads(&self) -> u64 {
+        self.0.borrow().plaintext_reads
     }
 
     /// The object IDs the index knows as on the server for `folder` ([`Store::object_for`]).
@@ -1499,7 +1505,9 @@ impl Store for MemStore {
     }
 
     fn plaintext(&self, folder: &FolderId, id: &ObjectId) -> Result<Option<Vec<u8>>, StoreError> {
-        Ok(self.0.borrow().plaintexts.get(&(*folder, *id)).cloned())
+        let mut inner = self.0.borrow_mut();
+        inner.plaintext_reads += 1;
+        Ok(inner.plaintexts.get(&(*folder, *id)).cloned())
     }
 
     fn put_plaintext(

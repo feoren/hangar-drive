@@ -3,10 +3,10 @@
 Catalog of all wiki pages. Updated on every ingest.
 
 ## Overview
-- [[overview]]: state of knowledge, open risks and questions (sources: 16, updated: 2026-12-25)
+- [[overview]]: state of knowledge, open risks and questions (sources: 17, updated: 2026-12-25)
 
 ## Decisions
-- [[0001-foundation]]: scope, non-goals, sync model (one head per folder, merge commits, conflict rules, change feed), server, end-to-end encryption, backup, restore and quota rules, name policy and synced file types of version 1, performance under load, share links (sources: 19, updated: 2026-12-25)
+- [[0001-foundation]]: scope, non-goals, sync model (one head per folder, merge commits, conflict rules, change feed), server, end-to-end encryption, backup, restore and quota rules, name policy and synced file types of version 1, performance under load, share links (sources: 20, updated: 2026-12-25)
 - [[0002-version-scheme]]: version scheme X.Y.Z-B of the Hangar family, internal X.Y.Z+B, build number from the commit count, the code carries the upcoming version, changelog and version tests, signed updates and their delivery through the public GitHub release, the manual release checklist (sources: 3, updated: 2026-12-25)
 - [[0004-hangar-folder-handover]]: folder handover from Hangar: the `hangar-drive://add-folder` link (strict parsing, same checks as the picker, always a native question, one open proposal and a pause), the public folder list `public/folders.json` (contract `drive-folders 1`, written atomically and only on change, readable by the same user by the owner's decision); Hangar's side read against it, two mismatches (place of the list on Linux, invisible characters) (sources: 0, updated: 2026-11-29)
 
@@ -26,6 +26,7 @@ _None yet._
 - [[command-latency-measurement]]: own measurement of command waits on the engine thread while 184,000 files are prepared, before and after the resumable scan, on Windows 11 (sources: 0, updated: 2026-12-01)
 - [[stepwise-planning-measurement]]: own measurement of command waits while 184,000 files are prepared, before and after the plan, identification and new local tree made in steps, and of the index's batch writes, on Windows 11 (sources: 3, updated: 2026-12-04)
 - [[stepwise-planning-remeasurement]]: second run of the command latency measurement with the plan made in steps by the acceptance review (184,000 files, longest wait 386 ms), on Windows 11 (sources: 1, updated: 2026-12-04)
+- [[staged-upload-latency-measurement]]: own measurement of command waits while a first upload of 40,000 files commits in stages, before and after the stage and the head's reachable set were kept across passes, on Windows 11 (sources: 0, updated: 2026-12-25)
 - [[scan-ids-and-job-memory-measurement]]: own measurement of the stored tree's pieces by item ID layout and of the memory a job's tree copies take at 1,000,000 files, on Windows 11 (sources: 1, updated: 2026-12-04)
 - [[llm-wiki-pattern]]: Karpathy's LLM Wiki idea file, the pattern this wiki follows (sources: 0, updated: 2026-11-26)
 - [[merge-collision-benchmark]]: own measurement of the merge's and the executor's collision handling before and after the linear time fix (unchanged folders, case variants, joins, new files, up to 262,144 entries) on Windows 11 (sources: 0, updated: 2026-11-26)

@@ -2,7 +2,7 @@
 title: "ADR 0001: Foundation: scope, sync model, server and encryption"
 type: decision
 tags: [scope, sync, server, backup, e2e, crypto, architecture, merge, restore, quota, performance, ignore-file]
-sources: ["[[sync-prior-art-research]]", "[[threat-model-and-crypto-design]]", "[[unix-inode-reuse-measurement]]", "[[tauri-nsis-uninstall-code-reading]]", "[[merge-collision-benchmark]]", "[[transfer-responsiveness-measurement]]", "[[sync-throughput-measurement]]", "[[sync-throughput-follow-up-measurement]]", "[[command-latency-measurement]]", "[[upload-group-commit-measurement]]", "[[intake-log-measurement]]", "[[upload-width-measurement]]", "[[cfapi-explorer-research]]", "[[shell-verb-appliesto-docs]]", "[[stepwise-planning-measurement]]", "[[stepwise-planning-remeasurement]]", "[[scan-ids-and-job-memory-measurement]]", "[[webcrypto-browser-docs]]", "[[webcrypto-share-vectors-measurement]]"]
+sources: ["[[sync-prior-art-research]]", "[[threat-model-and-crypto-design]]", "[[unix-inode-reuse-measurement]]", "[[tauri-nsis-uninstall-code-reading]]", "[[merge-collision-benchmark]]", "[[transfer-responsiveness-measurement]]", "[[sync-throughput-measurement]]", "[[sync-throughput-follow-up-measurement]]", "[[command-latency-measurement]]", "[[upload-group-commit-measurement]]", "[[intake-log-measurement]]", "[[upload-width-measurement]]", "[[cfapi-explorer-research]]", "[[shell-verb-appliesto-docs]]", "[[stepwise-planning-measurement]]", "[[stepwise-planning-remeasurement]]", "[[scan-ids-and-job-memory-measurement]]", "[[webcrypto-browser-docs]]", "[[webcrypto-share-vectors-measurement]]", "[[staged-upload-latency-measurement]]"]
 status: accepted
 superseded_by:
 created: 2026-11-26
@@ -8110,3 +8110,41 @@ AES-256-GCM written from the specification and checked against FIPS 197 C.3 and 
 GCM specification. Link, derivation, head and part of the vectors were also opened once with the
 WebCrypto of Node 26 ([[webcrypto-share-vectors-measurement]]); a permanent test of that comes with
 the page. Not measured in a browser.
+
+## Amendment 2026-12-25: an intermediate commit goes on across passes
+
+**Problem.** During a first upload a command waited up to 4.4 s at 40,000 files
+([[staged-upload-latency-measurement]]). `publish_stage` encoded the whole tree of the stage in
+one piece, and the upload of its new directory nodes gives way to a waiting command after one
+object. The next pass then built and encoded the stage again, sealed the nodes not yet
+uploaded a second time and got a few nodes further. After a stage the committed head's
+reachable set was read from the index again, object by object.
+
+**Decision (done).**
+
+- The stage (tree and encoding) is kept until it is committed (`PendingStage`), valid for the
+  same key as a pending publish plus the root of that publish's encoding, and dropped where a
+  pending plan is dropped. The next pass goes on with it before anything else of that publish.
+- Its encoding runs in steps (`codec::Encoding::step`) and stops for a waiting command or the
+  pass's budget, like the encoding of a plan.
+- The reachable set of the last head asked about, or just committed, is kept while a publish is
+  under way (`FolderSync::reached`). A root's ID names its content, so the set cannot change.
+- The order of upload, commit and local bookkeeping is unchanged, and nothing is stored: a
+  restart makes the stage afresh.
+- Both are freed once nothing needs them: with the publish that succeeds, with a plan that has
+  nothing to publish (a lost commit reply, everything deleted), and with a folder that does not
+  run.
+
+**Memory.** Between passes a folder with an unfinished publish now also holds the stage's tree
+and encoding and the head's reachable set, on top of the kept plan. Estimate, not measured:
+about 0.5 to 0.8 KiB per file, 20 to 30 MiB at 40,000 and 100 to 160 MiB at 200,000 files.
+> [!question] Unverified
+> The memory figures are an estimate from the sizes of the types.
+
+**Rule.** Work on a whole tree that a waiting command can cut must be kept and gone on with,
+never made again from the start in the next pass.
+
+**Open.** `stage_ready` still picks a stage's files in one piece (up to 1.3 s under load once).
+A side commit still reads its base's objects and replaces the kept head set.
+
+**Evidence.** [[staged-upload-latency-measurement]].

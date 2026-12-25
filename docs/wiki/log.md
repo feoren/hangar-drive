@@ -446,3 +446,6 @@ pages/decisions/0001-foundation.md: new amendment "share links, format and proto
 
 ## [2026-12-25] ingest | WebCrypto in browsers and the share link vectors
 raw/2026-12-25-webcrypto-browser-docs.md and raw/2026-12-25-webcrypto-share-vectors-measurement.md with their pages under pages/sources/. pages/decisions/0001-foundation.md: amendment "share links, format and protocol" now names both as evidence for AES-GCM, the secure context and the check with Node 26. pages/overview.md and index.md updated.
+
+## [2026-12-25] ingest | Command waits during a staged upload
+raw/2026-12-25-staged-upload-latency-measurement.md, pages/sources/staged-upload-latency-measurement.md, pages/decisions/0001-foundation.md: new amendment "an intermediate commit goes on across passes" (longest wait 4.4 s to 454 ms at 40,000 files). index.md and overview.md updated.

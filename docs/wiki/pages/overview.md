@@ -2,7 +2,7 @@
 title: Overview
 type: overview
 tags: []
-sources: ["[[llm-wiki-pattern]]", "[[sync-prior-art-research]]", "[[threat-model-and-crypto-design]]", "[[version-number-wikipedia]]", "[[tauri-version-handling-code-reading]]", "[[tauri-nsis-uninstall-code-reading]]", "[[transfer-responsiveness-measurement]]", "[[sync-throughput-measurement]]", "[[sync-throughput-follow-up-measurement]]", "[[upload-group-commit-measurement]]", "[[intake-log-measurement]]", "[[upload-width-measurement]]", "[[shell-verb-appliesto-docs]]", "[[cfapi-explorer-research]]", "[[webcrypto-browser-docs]]", "[[webcrypto-share-vectors-measurement]]"]
+sources: ["[[llm-wiki-pattern]]", "[[sync-prior-art-research]]", "[[threat-model-and-crypto-design]]", "[[version-number-wikipedia]]", "[[tauri-version-handling-code-reading]]", "[[tauri-nsis-uninstall-code-reading]]", "[[transfer-responsiveness-measurement]]", "[[sync-throughput-measurement]]", "[[sync-throughput-follow-up-measurement]]", "[[upload-group-commit-measurement]]", "[[intake-log-measurement]]", "[[upload-width-measurement]]", "[[shell-verb-appliesto-docs]]", "[[cfapi-explorer-research]]", "[[webcrypto-browser-docs]]", "[[webcrypto-share-vectors-measurement]]", "[[staged-upload-latency-measurement]]"]
 created: 2026-11-25
 updated: 2026-12-25
 ---
@@ -27,7 +27,9 @@ that only the operator sets, and an account quota that counts only live data.
 - Responsiveness under load: transfers on detached lanes, commands that interrupt a pass,
   parallel downloads in parts with a check before they land, live progress, the HTTP client's
   limits and the server's writer queue: amendment "transfers that never hold the engine thread"
-  in [[0001-foundation]], measured in [[transfer-responsiveness-measurement]].
+  in [[0001-foundation]], measured in [[transfer-responsiveness-measurement]]. An intermediate
+  commit of a first upload that a command cuts is kept and gone on with (2026-12-25, longest
+  wait 4.4 s to 454 ms at 40,000 files, [[staged-upload-latency-measurement]]).
 - Throughput of a first sync: hashing through one open file on up to eight workers, waiting
   files carried over between passes, hashing time in proportion to the walk; the server's
   upload rate limit and its flush per stored object decide a whole first sync, not the number

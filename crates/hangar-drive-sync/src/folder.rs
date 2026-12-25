@@ -1033,6 +1033,13 @@ pub struct FolderSync {
     /// A publish the budget cut, continued by the next round while nothing it was planned from
     /// changed ([`PendingPublish`]). Not stored: a restart plans and asks again.
     pending: Option<PendingPublish>,
+    /// An intermediate commit the budget or a waiting command cut ([`PendingStage`]).
+    stage: Option<Box<PendingStage>>,
+    /// The reachable set of the last head asked about or committed by a publish under way. A
+    /// root's ID names its content, so the set never changes; reading it again took the engine
+    /// thread up to 1.5 s at 40,000 files, after every intermediate commit and in every round
+    /// that went on with a publish. Dropped once a publish is done.
+    reached: Option<(ObjectId, BTreeSet<ObjectId>)>,
     /// A scan the budget or a waiting command stopped part way, continued by the next round
     /// while nothing it was made from changed ([`PendingScan`]). Not stored.
     pending_scan: Option<PendingScan>,
@@ -1433,6 +1440,27 @@ struct PendingPublish {
     key: PendingKey,
     plan: Plan,
     encoded: Option<Encoded>,
+}
+
+/// An intermediate commit a round could not finish (a command waits, or the round's budget
+/// ended in its encoding or in the upload of its nodes): the next round goes on with the same
+/// tree and encoding. Made afresh each time, the whole tree was encoded again in one piece per
+/// round (up to 2.9 s at 40,000 files) while only a few more nodes went up, and each new encoding
+/// sealed the nodes not yet uploaded again. Valid while the publish it belongs to is (`key`,
+/// and `root`, the root of that publish's encoding); dropped like a [`PendingPlan`].
+#[derive(Debug)]
+struct PendingStage {
+    key: PendingKey,
+    root: ObjectId,
+    tree: Tree,
+    encoding: StageEncoding,
+}
+
+/// How far the encoding of a [`PendingStage`]'s tree is.
+#[derive(Debug)]
+enum StageEncoding {
+    Steps(Box<codec::Encoding>),
+    Done(Box<Encoded>),
 }
 
 /// A plan made in steps across rounds ([`FolderSync::plan_in_steps`]): the merge on a planning
@@ -3262,6 +3290,8 @@ impl FolderSync {
             known_present: BTreeSet::new(),
             leftovers: Leftovers::new(),
             pending: None,
+            stage: None,
+            reached: None,
             pending_scan: None,
             stray_rows: BTreeSet::new(),
             planning: None,
@@ -3377,6 +3407,8 @@ impl FolderSync {
             known_present: BTreeSet::new(),
             leftovers: Leftovers::new(),
             pending: None,
+            stage: None,
+            reached: None,
             pending_scan: None,
             stray_rows: BTreeSet::new(),
             planning: None,
@@ -3489,6 +3521,7 @@ impl FolderSync {
         if !self.in_round {
             self.quiet = false;
             self.pending = None;
+            self.stage = None;
         }
         Ok(())
     }
@@ -4285,6 +4318,9 @@ impl FolderSync {
                 },
             };
             if !p.publish {
+                // Nothing is left to commit, so nothing a publish kept for later is needed.
+                self.stage = None;
+                self.reached = None;
                 planned = Some(p);
                 break;
             }
@@ -6767,6 +6803,8 @@ impl FolderSync {
     fn drop_pending_work(&mut self) {
         self.drop_pending_scan();
         self.planning = None;
+        self.stage = None;
+        self.reached = None;
     }
 
     /// Drops a kept scan: the paths it took from [`Self::scan_scope`] are reported again, so
@@ -7015,7 +7053,7 @@ impl FolderSync {
     // -- Publish ----------------------------------------------------------------------------
 
     fn reachable_of(
-        &self,
+        &mut self,
         root: Option<ObjectId>,
         crypto: &FolderCrypto,
         cx: &mut Ctx<'_>,
@@ -7025,7 +7063,14 @@ impl FolderSync {
         };
         // The objects themselves, not a decoded tree (security review M3): the parent may be a
         // head beyond the limits of a folder that a restore replaces.
-        Ok(codec::reachable(&root, crypto, cx.store, cx.server)?)
+        if let Some((known, set)) = &self.reached {
+            if *known == root {
+                return Ok(set.clone());
+            }
+        }
+        let set = codec::reachable(&root, crypto, cx.store, cx.server)?;
+        self.reached = Some((root, set.clone()));
+        Ok(set)
     }
 
     /// When a gated round may commit its publish, if not now: the folder's bucket of
@@ -7092,6 +7137,50 @@ impl FolderSync {
     fn take_pending(&mut self, cx: &Ctx<'_>) -> Option<PendingPublish> {
         let pending = self.pending.take()?;
         (pending.key == self.pending_key(cx)).then_some(pending)
+    }
+
+    /// The intermediate commit a former round left unfinished, when it still belongs to the
+    /// publish of `root` and nothing it was made from changed since.
+    fn take_stage(&mut self, cx: &Ctx<'_>, root: ObjectId) -> Option<Box<PendingStage>> {
+        let stage = self.stage.take()?;
+        (stage.root == root && stage.key == self.pending_key(cx)).then_some(stage)
+    }
+
+    /// Keeps an unfinished intermediate commit for the next round ([`PendingStage`]).
+    fn keep_stage(&mut self, cx: &Ctx<'_>, root: ObjectId, tree: Tree, encoding: StageEncoding) {
+        self.stage = Some(Box::new(PendingStage {
+            key: self.pending_key(cx),
+            root,
+            tree,
+            encoding,
+        }));
+    }
+
+    /// The intermediate commit of `tree` within the publish of `root`, not yet encoded.
+    fn new_stage(&self, cx: &Ctx<'_>, root: ObjectId, tree: Tree) -> Box<PendingStage> {
+        Box::new(PendingStage {
+            key: self.pending_key(cx),
+            root,
+            encoding: StageEncoding::Steps(Box::new(codec::Encoding::new(&tree, false))),
+            tree,
+        })
+    }
+
+    /// The directories encoded so far and all of them, of an unfinished intermediate commit
+    /// whose encoding is under way; for tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn stage_progress(&self) -> Option<(usize, usize)> {
+        match &self.stage.as_ref()?.encoding {
+            StageEncoding::Steps(encoding) => Some(encoding.progress()),
+            StageEncoding::Done(_) => None,
+        }
+    }
+
+    /// Whether an unfinished intermediate commit, and the reachable set of a head, are held
+    /// in memory; for tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn publish_memory(&self) -> (bool, bool) {
+        (self.stage.is_some(), self.reached.is_some())
     }
 
     /// Keeps a publish the budget cut for the next round, keyed by the state after this round
@@ -7266,6 +7355,10 @@ impl FolderSync {
         self.job_build = None;
         self.remembered.clear();
         self.known_present.clear();
+        // What a publish kept counts on those objects too. A round in sync has freed it already,
+        // so neither holds the release back.
+        self.stage = None;
+        self.reached = None;
         self.leftovers
             .release(cx.server, &self.folder, now, sending);
     }
@@ -8076,20 +8169,34 @@ impl FolderSync {
     ) -> Result<(), PublishFailure> {
         let limit = delta_limit(cx.settings.max_delta_ids);
         loop {
-            let added: BTreeSet<ObjectId> = encoded.reachable.difference(parent).copied().collect();
-            let queued = match self.upload_part(cx, crypto, encoded, &added, &p.disk, true)? {
-                UploadStep::Done => return Ok(()),
-                UploadStep::StageDue(queued) => queued,
+            // An unfinished stage goes first; it keeps the last of the commit allowance free.
+            let kept = match self.commits_left {
+                Some(n) if n < 2 => None,
+                _ => self.take_stage(cx, encoded.root),
             };
-            let ready = |content: &ContentKey| {
-                encoded
-                    .chunks
-                    .get(content)
-                    .is_some_and(|chunks| chunks.iter().all(|c| !queued.contains(c)))
+            let stage = match kept {
+                Some(stage) => Some(stage),
+                None => {
+                    let added: BTreeSet<ObjectId> =
+                        encoded.reachable.difference(parent).copied().collect();
+                    let queued =
+                        match self.upload_part(cx, crypto, encoded, &added, &p.disk, true)? {
+                            UploadStep::Done => return Ok(()),
+                            UploadStep::StageDue(queued) => queued,
+                        };
+                    let ready = |content: &ContentKey| {
+                        encoded
+                            .chunks
+                            .get(content)
+                            .is_some_and(|chunks| chunks.iter().all(|c| !queued.contains(c)))
+                    };
+                    stage_ready(&self.remote, &p.merged, encoded, limit / 2, &ready)
+                        .map(|tree| self.new_stage(cx, encoded.root, tree))
+                }
             };
             let before = self.view.frontier().map(|f| f.commit);
-            if let Some(stage) = stage_ready(&self.remote, &p.merged, encoded, limit / 2, &ready) {
-                self.publish_stage(cx, crypto, &stage, p)?;
+            if let Some(stage) = stage {
+                self.publish_stage(cx, crypto, stage, p)?;
                 self.last_stage_ms = Some(cx.clock.now_ms());
                 // The disk held the head before fully, and the stage adds whole files from the
                 // disk: the disk holds the stage as well, so the final commit needs no side
@@ -8242,18 +8349,50 @@ impl FolderSync {
     }
 
     /// Publishes `tree` as a normal commit on the frontier, without a side commit: one stage of
-    /// a publish that is too large for one commit (open point B).
+    /// a publish that is too large for one commit (open point B). The encoding stops for a
+    /// waiting command or the round's budget like a plan's ([`Self::plan_in_steps`]); a stage
+    /// that ends unfinished is kept ([`PendingStage`]) and ends the publish as yielded.
     fn publish_stage(
         &mut self,
         cx: &mut Ctx<'_>,
         crypto: &FolderCrypto,
-        tree: &Tree,
+        stage: Box<PendingStage>,
         p: &Plan,
     ) -> Result<(), PublishFailure> {
-        let encoded = codec::encode(tree, crypto, cx.store, cx.entropy)?;
+        let PendingStage {
+            root: publish_root,
+            tree,
+            encoding,
+            ..
+        } = *stage;
+        let encoded = match encoding {
+            StageEncoding::Done(encoded) => encoded,
+            StageEncoding::Steps(mut encoding) => {
+                let until = self.budget.map(|b| b.phase_until(cx.clock.now_ms()));
+                let began = std::time::Instant::now();
+                let (clock, settings) = (cx.clock, cx.settings);
+                let mut stop = || {
+                    until.is_some_and(|u| {
+                        clock.now_ms() >= u
+                            || (settings.interrupt.pending()
+                                && began.elapsed()
+                                    >= std::time::Duration::from_millis(settings.scan_yield_ms))
+                    })
+                };
+                match encoding.step(&tree, crypto, cx.store, cx.entropy, &mut stop)? {
+                    Some(encoded) => Box::new(encoded),
+                    None => {
+                        self.cut = true;
+                        let encoding = StageEncoding::Steps(encoding);
+                        self.keep_stage(cx, publish_root, tree, encoding);
+                        return Err(PublishFailure::Yielded);
+                    }
+                }
+            }
+        };
         let parent = self.reachable_of(self.meta.remote_root, crypto, cx)?;
         let frontier = self.view.frontier().copied();
-        let staged = self.staged_items(tree, p);
+        let staged = self.staged_items(&tree, p);
         let rekeys = staged_rekeys(rekey_recs(p), &staged, &p.disk);
         if !staged.is_empty() {
             self.begin_in_flight(InFlightRec {
@@ -8263,13 +8402,32 @@ impl FolderSync {
                 staged: staged.clone(),
             });
         }
-        let sent =
-            self.commit_encoded(cx, crypto, tree, &encoded, &parent, frontier, None, &p.disk);
-        let root = self.end_in_flight(sent)?;
+        let sent = self.commit_encoded(
+            cx, crypto, &tree, &encoded, &parent, frontier, None, &p.disk,
+        );
+        let root = match self.end_in_flight(sent) {
+            Ok(root) => root,
+            Err(failure) => {
+                let gave_way = match &failure {
+                    PublishFailure::Yielded => true,
+                    PublishFailure::Error(e) => e.is_interrupted(),
+                    _ => false,
+                };
+                if gave_way {
+                    let encoding = StageEncoding::Done(encoded);
+                    self.keep_stage(cx, publish_root, tree, encoding);
+                }
+                return Err(failure);
+            }
+        };
         self.take_rekeys(&rekeys);
         self.take_staged(cx.clock.now_ms(), &staged);
-        self.set_remote(tree.clone());
+        self.set_remote(tree);
         self.meta.remote_root = Some(root);
+        // What the commit holds is what was encoded, unless it had to be sealed afresh.
+        if root == encoded.root {
+            self.reached = Some((root, encoded.reachable));
+        }
         self.save(cx.store)?;
         Ok(())
     }
@@ -8406,6 +8564,8 @@ impl FolderSync {
             self.job_build = None;
             self.remembered.clear();
             self.known_present.clear();
+            self.stage = None;
+            self.reached = None;
         }
         result
     }
@@ -8424,10 +8584,16 @@ impl FolderSync {
         // directories (open point B). Half the limit for the new objects leaves room for the
         // old versions a stage drops.
         while !fits_one_commit(&parent, &encoded.reachable, limit) {
-            let Some(stage) = stage_tree(&self.remote, &p.merged, encoded, limit / 2) else {
-                return Err(SyncError::Invalid("too many changes for one commit").into());
+            let stage = match self.take_stage(cx, encoded.root) {
+                Some(stage) => stage,
+                None => {
+                    let Some(tree) = stage_tree(&self.remote, &p.merged, encoded, limit / 2) else {
+                        return Err(SyncError::Invalid("too many changes for one commit").into());
+                    };
+                    self.new_stage(cx, encoded.root, tree)
+                }
             };
-            self.publish_stage(cx, crypto, &stage, p)?;
+            self.publish_stage(cx, crypto, stage, p)?;
             *encoded = codec::encode(&p.merged, crypto, cx.store, cx.entropy)?;
             parent = self.reachable_of(self.meta.remote_root, crypto, cx)?;
         }

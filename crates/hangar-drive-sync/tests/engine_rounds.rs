@@ -422,6 +422,8 @@ mod rounds {
 
     use hangar_drive_crypto::devicelog::LogDevice;
     use hangar_drive_crypto::identity::DeviceIdentity;
+    use hangar_drive_crypto::object::NONCE_LEN;
+    use hangar_drive_crypto::{Entropy, EntropyError};
     use hangar_drive_protocol::api::ErrorCode;
     use hangar_drive_protocol::ids::{AccountId, DeviceId, FolderId, InviteToken, ObjectId};
     use hangar_drive_sync::account::Account;
@@ -619,6 +621,327 @@ mod rounds {
         assert_eq!(files(&d0.fs), files(&d1.fs));
         assert_eq!(files(&d1.fs).len(), FILES);
         assert_eq!(server.borrow().object_puts.values().max(), Some(&1));
+    }
+
+    /// Counts the nonces drawn: one per object sealed.
+    struct CountingNonces<'a> {
+        inner: &'a mut SeededRandom,
+        nonces: usize,
+    }
+
+    impl Entropy for CountingNonces<'_> {
+        fn fill(&mut self, dest: &mut [u8]) -> Result<(), EntropyError> {
+            self.nonces += usize::from(dest.len() == NONCE_LEN);
+            self.inner.fill(dest)
+        }
+    }
+
+    /// [`FILES`] files in eight directories, so a stage encodes several directory nodes.
+    fn write_directories(fs: &MemFs) {
+        for dir in 0..8 {
+            assert!(fs.user_mkdir(&path(&format!("d{dir}"))));
+        }
+        for i in 0..FILES {
+            let body = format!("{i:04}").repeat(250);
+            let file = path(&format!("d{}/f{i:02}.txt", i % 8));
+            assert!(fs.user_write(&file, body.as_bytes()));
+        }
+    }
+
+    /// Rounds of `d0` until it is in sync, without moving the clock past the settings' pace.
+    fn until_in_sync(d: &mut Dev, clock: &SharedClock, settings: &FolderSettings) {
+        for _ in 0..2_000 {
+            let report = round(d, clock, settings);
+            clock.advance(1_000);
+            if !report.more && d.folder.in_sync() {
+                return;
+            }
+        }
+        panic!("the folder did not get in sync");
+    }
+
+    /// Settings of [`staged`] with a command that waits for every round.
+    fn interrupted() -> (FolderSettings, hangar_drive_sync::interrupt::Waiting) {
+        let settings = FolderSettings {
+            scan_yield_ms: 0,
+            ..staged()
+        };
+        let waiting = settings.interrupt.raise();
+        (settings, waiting)
+    }
+
+    /// Rounds of `d0` until `done` says so.
+    fn rounds_until(
+        d: &mut Dev,
+        clock: &SharedClock,
+        settings: &FolderSettings,
+        done: impl Fn(&Dev) -> bool,
+    ) {
+        for _ in 0..2_000 {
+            round(d, clock, settings);
+            clock.advance(1_000);
+            if done(d) {
+                return;
+            }
+        }
+        panic!("the expected state never came");
+    }
+
+    /// Another device publishes a change while a stage is kept, after `position` rounds that
+    /// left one: a new file, or with `synced` a change of a file it already received. Its
+    /// change must hold after every further round of the first device. `false` when the upload
+    /// ends before that position, or there is no received file to change.
+    fn change_during_a_kept_stage(position: usize, synced: bool) -> bool {
+        let clock = SharedClock::at(1_795_651_200_000);
+        let (server, mut d0, mut d1) = setup(&clock);
+        write_directories(&d0.fs);
+        server.borrow_mut().put_cost = Some(clock.cost(100, Duration::ZERO));
+        let (settings, _waiting) = interrupted();
+        let mut held = 0;
+        for _ in 0..2_000 {
+            let report = round(&mut d0, &clock, &settings);
+            clock.advance(1_000);
+            if d0.folder.publish_memory().0 {
+                if held == position {
+                    break;
+                }
+                held += 1;
+            }
+            if !report.more && d0.folder.in_sync() {
+                return false;
+            }
+        }
+        until_in_sync(&mut d1, &clock, &whole());
+        let file = if synced {
+            match names(&d1.fs).first() {
+                Some(name) => path(name),
+                None => return false,
+            }
+        } else {
+            path("other.txt")
+        };
+        assert!(d1.fs.user_write(&file, b"theirs"));
+        until_in_sync(&mut d1, &clock, &whole());
+        let theirs = (file.join("/"), b"theirs".to_vec());
+        for after in 0.. {
+            d0.folder.request_pull();
+            let report = round(&mut d0, &clock, &settings);
+            clock.advance(1_000);
+            round(&mut d1, &clock, &whole());
+            assert!(
+                files(&d1.fs).contains(&theirs),
+                "position {position}, synced {synced}: lost {after} rounds after the change"
+            );
+            if !report.more && d0.folder.in_sync() {
+                break;
+            }
+            assert!(after < 2_000, "the upload did not finish");
+        }
+        assert!(files(&d0.fs).contains(&theirs));
+        true
+    }
+
+    // C: a kept stage belongs to the head it was made on: after another device's commit it is
+    // dropped, never committed over that device's change.
+    #[test]
+    fn a_kept_stage_never_undoes_what_another_device_published_meanwhile() {
+        for synced in [false, true] {
+            // Spread over the whole upload, before and after its intermediate commits.
+            let checked = [0, 23, 46, 69, 92, 115, 138]
+                .into_iter()
+                .filter(|&position| change_during_a_kept_stage(position, synced))
+                .count();
+            assert!(checked >= 5, "synced {synced}: {checked} positions");
+        }
+    }
+
+    // C: the release of leftover uploads takes the parts of a given up intermediate commit; the
+    // same files put back go up again and arrive whole.
+    #[test]
+    fn a_released_stage_goes_up_again_when_the_files_come_back() {
+        let clock = SharedClock::at(1_795_651_200_000);
+        let (server, mut d0, mut d1) = setup(&clock);
+        write_directories(&d0.fs);
+        let written = files(&d0.fs);
+        server.borrow_mut().put_cost = Some(clock.cost(100, Duration::ZERO));
+        let (settings, _waiting) = interrupted();
+        rounds_until(&mut d0, &clock, &settings, |d| d.folder.publish_memory().0);
+        assert_eq!(server.borrow().folder_sequence(&FOLDER), 0);
+        assert!(server.borrow().object_count(&FOLDER) > 0);
+        for (name, _) in &written {
+            assert!(d0.fs.user_delete(&path(name)));
+        }
+        until_in_sync(&mut d0, &clock, &settings);
+        assert!(!server.borrow().release_calls.is_empty());
+        {
+            // Only what the commit of the emptied directories names is left.
+            let s = server.borrow();
+            assert_eq!(
+                s.object_count(&FOLDER),
+                s.live_set(&FOLDER).len(),
+                "released"
+            );
+        }
+        assert_eq!(d0.folder.publish_memory(), (false, false));
+        for (name, data) in &written {
+            assert!(d0.fs.user_write(&path(name), data));
+        }
+        until_in_sync(&mut d0, &clock, &settings);
+        until_in_sync(&mut d1, &clock, &whole());
+        assert_eq!(files(&d0.fs), written);
+        assert_eq!(files(&d1.fs), written);
+    }
+
+    // C: what a publish keeps for its next round is freed once nothing needs it: after a final
+    // commit that overtook a stage, when nothing is left to commit, when the folder stops
+    // running, and after a commit whose reply was lost.
+    #[test]
+    fn a_publish_that_ends_frees_what_it_kept() {
+        let kept_stage = |clock: &SharedClock| {
+            let (server, mut d0, d1) = setup(clock);
+            write_directories(&d0.fs);
+            server.borrow_mut().put_cost = Some(clock.cost(100, Duration::ZERO));
+            let (settings, waiting) = interrupted();
+            rounds_until(&mut d0, clock, &settings, |d| d.folder.publish_memory().0);
+            (server, d0, d1, settings, waiting)
+        };
+
+        // Only one commit left in the allowance: the final commit passes the stage by.
+        let clock = SharedClock::at(1_795_651_200_000);
+        let (_server, mut d0, _d1, settings, _waiting) = kept_stage(&clock);
+        let last = FolderSettings {
+            commit_allowance: Some(1),
+            ..settings
+        };
+        until_in_sync(&mut d0, &clock, &last);
+        assert_eq!(d0.folder.publish_memory(), (false, false), "allowance");
+
+        // Every file deleted before the first commit: nothing to publish.
+        let clock = SharedClock::at(1_795_651_200_000);
+        let (server, mut d0, _d1, settings, _waiting) = kept_stage(&clock);
+        assert_eq!(server.borrow().folder_sequence(&FOLDER), 0);
+        for name in names(&d0.fs) {
+            assert!(d0.fs.user_delete(&path(&name)));
+        }
+        for dir in 0..8 {
+            assert!(d0.fs.user_delete(&path(&format!("d{dir}"))));
+        }
+        until_in_sync(&mut d0, &clock, &settings);
+        assert_eq!(d0.folder.publish_memory(), (false, false), "deleted");
+
+        // Paused, and its transfers released as the engine does for a folder that does not run.
+        let clock = SharedClock::at(1_795_651_200_000);
+        let (_server, mut d0, _d1, settings, _waiting) = kept_stage(&clock);
+        rounds_until(&mut d0, &clock, &settings, |d| d.folder.publish_memory().1);
+        d0.folder.set_paused(true, &mut d0.store).unwrap();
+        d0.folder.release_transfers();
+        assert_eq!(d0.folder.publish_memory(), (false, false), "paused");
+
+        // The reply of a commit is lost: the pull finds it, and nothing is left to publish.
+        let clock = SharedClock::at(1_795_651_200_000);
+        let (server, mut d0, _d1) = setup(&clock);
+        write_files(&d0.fs);
+        until_in_sync(&mut d0, &clock, &whole());
+        d0.fs.user_write(&path("f00.txt"), b"changed");
+        server.borrow_mut().lose_next_commit_reply = true;
+        let _ = try_round(&mut d0, &clock, &whole());
+        assert!(!server.borrow().lose_next_commit_reply);
+        assert!(d0.folder.publish_memory().1, "nothing was kept to free");
+        until_in_sync(&mut d0, &clock, &whole());
+        assert_eq!(d0.folder.publish_memory(), (false, false), "lost reply");
+    }
+
+    /// What a whole first upload with intermediate commits cost.
+    struct Staged {
+        nonces: usize,
+        part_encoded: usize,
+        commits: u64,
+        plaintext_reads: u64,
+    }
+
+    /// Uploads files of eight directories in rounds; with `command_waits` every round meets a
+    /// waiting command, which lets it encode one directory or send one object at a time.
+    fn upload_in_directories(command_waits: bool) -> Staged {
+        let clock = SharedClock::at(1_795_651_200_000);
+        let (server, mut d0, mut d1) = setup(&clock);
+        write_directories(&d0.fs);
+        server.borrow_mut().put_cost = Some(clock.cost(100, Duration::ZERO));
+        let settings = FolderSettings {
+            scan_yield_ms: 0,
+            ..staged()
+        };
+        let _waiting = command_waits.then(|| settings.interrupt.raise());
+        let (mut rounds, mut nonces, mut part_encoded) = (0, 0, 0);
+        loop {
+            d0.account
+                .refresh(&mut d0.server, &mut d0.keychain, &mut d0.store)
+                .unwrap();
+            let mut entropy = CountingNonces {
+                inner: &mut d0.rng,
+                nonces: 0,
+            };
+            let mut cx = Ctx {
+                account: &mut d0.account,
+                server: &mut d0.server,
+                keychain: &mut d0.keychain,
+                fs: &d0.fs,
+                store: &mut d0.store,
+                clock: &clock,
+                entropy: &mut entropy,
+                settings: &settings,
+            };
+            let report = d0.folder.round(&mut cx).unwrap();
+            nonces += entropy.nonces;
+            part_encoded += usize::from(
+                d0.folder
+                    .stage_progress()
+                    .is_some_and(|(done, all)| done > 0 && done < all),
+            );
+            clock.advance(1_000);
+            rounds += 1;
+            if !report.more && d0.folder.in_sync() {
+                break;
+            }
+            assert!(rounds < 2_000, "the upload did not finish");
+        }
+        let plaintext_reads = d0.store.plaintext_reads();
+        round(&mut d1, &clock, &whole());
+        assert_eq!(files(&d0.fs), files(&d1.fs));
+        assert_eq!(files(&d1.fs).len(), FILES);
+        assert_eq!(server.borrow().object_puts.values().max(), Some(&1));
+        let commits = server.borrow().folder_sequence(&FOLDER);
+        Staged {
+            nonces,
+            part_encoded,
+            commits,
+            plaintext_reads,
+        }
+    }
+
+    // C: an intermediate commit that gives way to a waiting command, in its encoding or in the
+    // upload of its nodes, is gone on with and not made again: the encoding spans rounds, and
+    // no more objects are sealed than without a command.
+    #[test]
+    fn a_stage_that_gives_way_to_a_command_is_gone_on_with() {
+        let calm = upload_in_directories(false);
+        let waited = upload_in_directories(true);
+        assert!(waited.commits >= 3, "{} commits", waited.commits);
+        assert!(
+            waited.part_encoded > 0,
+            "no stage encoding spanned two rounds"
+        );
+        assert!(
+            waited.nonces <= calm.nonces,
+            "{} objects sealed with a command waiting, {} without",
+            waited.nonces,
+            calm.nonces
+        );
+        // The heads this device commits itself are not read back from the index.
+        assert!(
+            waited.plaintext_reads < FILES as u64,
+            "{} objects read back",
+            waited.plaintext_reads
+        );
     }
 
     // C: an app that ends after an intermediate commit goes on from the stored state: no
