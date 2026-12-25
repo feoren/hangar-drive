@@ -2,7 +2,92 @@
   {
     "version": "0.4.0",
     "date": null,
-    "items": []
+    "items": [
+      {
+        "de": "Viele kleine Dateien laden jetzt bis zu dreimal so schnell hoch, vor allem auf Server mit langsamer Festplatte. Dafür braucht auch der Server Version 0.4.0.",
+        "en": "Many small files now upload up to three times as fast, above all to servers with a slow disk. The server needs version 0.4.0 for this too.",
+        "el": "Τα πολλά μικρά αρχεία ανεβαίνουν πλέον έως και τρεις φορές πιο γρήγορα, κυρίως σε διακομιστές με αργό δίσκο. Γι’ αυτό χρειάζεται και ο διακομιστής την έκδοση 0.4.0.",
+        "es": "Muchos archivos pequeños se suben ahora hasta tres veces más rápido, sobre todo a servidores con un disco lento. Para ello, el servidor también necesita la versión 0.4.0.",
+        "fr": "L’envoi de nombreux petits fichiers est maintenant jusqu’à trois fois plus rapide, surtout vers des serveurs au disque lent. Le serveur a lui aussi besoin de la version 0.4.0 pour cela.",
+        "it": "Tanti file piccoli ora vengono caricati fino a tre volte più velocemente, soprattutto su server con un disco lento. Per questo anche il server deve avere la versione 0.4.0.",
+        "ja": "小さなファイルをたくさんアップロードするときの速度が最大 3 倍になりました。特にディスクの遅いサーバーで効果があります。サーバーもバージョン 0.4.0 にする必要があります。",
+        "pl": "Wiele małych plików wysyła się teraz nawet trzy razy szybciej, zwłaszcza na serwery z wolnym dyskiem. Serwer też musi mieć do tego wersję 0.4.0.",
+        "pt": "Muitos arquivos pequenos agora são enviados até três vezes mais rápido, principalmente para servidores com disco lento. Para isso, o servidor também precisa da versão 0.4.0.",
+        "ru": "Множество мелких файлов теперь загружается на сервер до трёх раз быстрее, особенно если у сервера медленный диск. Для этого серверу тоже нужна версия 0.4.0.",
+        "tr": "Çok sayıda küçük dosya artık üç kata kadar daha hızlı yükleniyor, özellikle diski yavaş olan sunuculara. Bunun için sunucunun da 0.4.0 sürümünde olması gerekiyor.",
+        "zh": "大量小文件的上传速度现在最多可提升到原来的三倍，在磁盘较慢的服务器上尤其明显。为此，服务器也需要更新到 0.4.0 版本。"
+      },
+      {
+        "de": "Ersetzt du eine synchronisierte Datei oder einen Ordner durch eine Verknüpfung, wird das Original nicht mehr auf dem Server und deinen anderen Geräten gelöscht. Es bleibt dort erhalten, bis du die Verknüpfung wieder entfernst.",
+        "en": "If you replace a synced file or folder with a link, the original is no longer deleted on the server and your other devices. It stays there until you remove the link.",
+        "el": "Αν αντικαταστήσεις ένα συγχρονισμένο αρχείο ή έναν φάκελο με σύνδεσμο, το πρωτότυπο δεν διαγράφεται πλέον από τον διακομιστή και τις άλλες συσκευές σου. Μένει εκεί μέχρι να αφαιρέσεις τον σύνδεσμο.",
+        "es": "Si sustituyes un archivo o una carpeta sincronizados por un enlace, el original ya no se borra del servidor ni de tus otros dispositivos. Se conserva allí hasta que quites el enlace.",
+        "fr": "Si tu remplaces un fichier ou un dossier synchronisé par un lien, l’original n’est plus supprimé du serveur ni de tes autres appareils. Il y reste jusqu’à ce que tu retires le lien.",
+        "it": "Se sostituisci un file o una cartella sincronizzati con un collegamento, l’originale non viene più eliminato dal server e dagli altri tuoi dispositivi. Resta lì finché non rimuovi il collegamento.",
+        "ja": "同期済みのファイルやフォルダーをリンクに置き換えても、サーバーやほかのデバイスにある元のデータは削除されなくなりました。リンクを取り除くまで、そこに残ります。",
+        "pl": "Jeśli zastąpisz zsynchronizowany plik lub folder dowiązaniem, oryginał nie jest już usuwany z serwera i innych urządzeń. Pozostaje tam, dopóki nie usuniesz dowiązania.",
+        "pt": "Se você substitui um arquivo ou uma pasta sincronizada por um link, o original não é mais excluído do servidor nem dos seus outros dispositivos. Ele fica lá até você remover o link.",
+        "ru": "Если заменить синхронизированный файл или папку ссылкой, оригинал больше не удаляется с сервера и других твоих устройств. Он остаётся там, пока ты не уберёшь ссылку.",
+        "tr": "Eşitlenen bir dosyayı veya klasörü bir bağlantıyla değiştirdiğinde asıl öğe artık sunucudan ve diğer cihazlarından silinmiyor. Bağlantıyı kaldırana kadar orada kalıyor.",
+        "zh": "用链接替换已同步的文件或文件夹时，服务器和其他设备上的原件不再被删除。在你移除链接之前，原件会一直保留在那里。"
+      },
+      {
+        "de": "Pausierst du das erste Hochladen eines großen Ordners, reagiert die App jetzt deutlich schneller. Bisher konnte das bei sehr vielen Dateien mehrere Sekunden dauern.",
+        "en": "When you pause the first upload of a large folder, the app now responds much faster. Before, this could take several seconds with a great many files.",
+        "el": "Όταν κάνεις παύση στο πρώτο ανέβασμα ενός μεγάλου φακέλου, η εφαρμογή ανταποκρίνεται πλέον πολύ πιο γρήγορα. Πριν, με πάρα πολλά αρχεία, αυτό μπορούσε να πάρει αρκετά δευτερόλεπτα.",
+        "es": "Si pausas la primera subida de una carpeta grande, la aplicación responde ahora mucho más rápido. Antes podía tardar varios segundos con muchísimos archivos.",
+        "fr": "Quand tu mets en pause le premier envoi d’un gros dossier, l’application réagit maintenant beaucoup plus vite. Avant, cela pouvait prendre plusieurs secondes avec un très grand nombre de fichiers.",
+        "it": "Se metti in pausa il primo caricamento di una cartella grande, l’app ora risponde molto più in fretta. Prima, con moltissimi file, potevano volerci diversi secondi.",
+        "ja": "大きなフォルダーの最初のアップロードを一時停止したときの反応が、ずっと速くなりました。これまでは、ファイルが非常に多いと数秒かかることがありました。",
+        "pl": "Gdy wstrzymasz pierwsze wysyłanie dużego folderu, aplikacja reaguje teraz znacznie szybciej. Wcześniej przy bardzo wielu plikach mogło to trwać kilka sekund.",
+        "pt": "Quando você pausa o primeiro envio de uma pasta grande, o aplicativo agora responde bem mais rápido. Antes, com muitos arquivos, isso podia levar vários segundos.",
+        "ru": "Если приостановить первую загрузку большой папки на сервер, приложение теперь реагирует намного быстрее. Раньше при очень большом числе файлов это могло занять несколько секунд.",
+        "tr": "Büyük bir klasörün ilk yüklemesini duraklattığında uygulama artık çok daha hızlı tepki veriyor. Önceden çok fazla dosya olduğunda bu birkaç saniye sürebiliyordu.",
+        "zh": "暂停大文件夹的首次上传时，应用现在响应快得多。以前文件非常多时，可能需要等待好几秒。"
+      },
+      {
+        "de": "Abgebrochene Uploads geben ihren Speicherplatz auf dem Server jetzt frei, sobald der Ordner wieder synchron ist. Bisher konnten sie ihn bis zu einer Woche belegen. Auch dafür braucht der Server Version 0.4.0.",
+        "en": "Uploads that were broken off now free their space on the server as soon as the folder is in sync again. Before, they could take it up for as long as a week. The server needs version 0.4.0 for this too.",
+        "el": "Τα ανεβάσματα που διακόπηκαν απελευθερώνουν πλέον τον χώρο τους στον διακομιστή μόλις ο φάκελος συγχρονιστεί ξανά. Πριν, μπορούσαν να τον δεσμεύουν έως και μία εβδομάδα. Και γι’ αυτό ο διακομιστής χρειάζεται την έκδοση 0.4.0.",
+        "es": "Las subidas interrumpidas liberan ahora su espacio en el servidor en cuanto la carpeta vuelve a estar sincronizada. Antes podían ocuparlo hasta una semana. Para ello, el servidor también necesita la versión 0.4.0.",
+        "fr": "Les envois interrompus libèrent maintenant leur espace sur le serveur dès que le dossier est de nouveau synchronisé. Avant, ils pouvaient l’occuper jusqu’à une semaine. Pour cela aussi, le serveur a besoin de la version 0.4.0.",
+        "it": "I caricamenti interrotti ora liberano il loro spazio sul server appena la cartella è di nuovo sincronizzata. Prima potevano occuparlo fino a una settimana. Anche per questo il server deve avere la versione 0.4.0.",
+        "ja": "中断されたアップロードが使っていたサーバーの容量は、フォルダーが再び同期済みになるとすぐに解放されるようになりました。これまでは最大 1 週間残ることがありました。これにもサーバーのバージョン 0.4.0 が必要です。",
+        "pl": "Przerwane wysyłanie zwalnia teraz miejsce na serwerze, gdy tylko folder znów jest zsynchronizowany. Wcześniej mogło je zajmować nawet przez tydzień. Do tego serwer też musi mieć wersję 0.4.0.",
+        "pt": "Envios interrompidos agora liberam o espaço no servidor assim que a pasta volta a ficar sincronizada. Antes, eles podiam ocupá-lo por até uma semana. Para isso, o servidor também precisa da versão 0.4.0.",
+        "ru": "Прерванные загрузки теперь освобождают место на сервере, как только папка снова синхронизирована. Раньше они могли занимать его до недели. Для этого серверу тоже нужна версия 0.4.0.",
+        "tr": "Yarıda kalan yüklemeler artık klasör yeniden eşitlenir eşitlenmez sunucudaki yerlerini boşaltıyor. Önceden bu yeri bir haftaya kadar kaplayabiliyorlardı. Bunun için de sunucunun 0.4.0 sürümünde olması gerekiyor.",
+        "zh": "中断的上传现在会在文件夹重新同步后立即释放服务器上的空间。以前它们最多可能占用一周。这同样需要服务器更新到 0.4.0 版本。"
+      },
+      {
+        "de": "Legst du unter dem alten Namen eines umbenannten Projekts ein neues an, fragt die App jetzt auch dort nach, ob Pakete mitsynchronisiert werden sollen. Bisher galt die Antwort des alten Projekts ungefragt auch für das neue.",
+        "en": "If you create a new project under the old name of a renamed one, the app now asks there too whether to sync packages. Before, the old project's answer applied to the new one without asking.",
+        "el": "Αν δημιουργήσεις ένα νέο έργο με το παλιό όνομα ενός έργου που μετονόμασες, η εφαρμογή ρωτά πλέον και εκεί αν θα συγχρονίζονται τα πακέτα. Πριν, η απάντηση του παλιού έργου ίσχυε και για το νέο χωρίς ερώτηση.",
+        "es": "Si creas un proyecto nuevo con el nombre anterior de uno renombrado, la aplicación también pregunta ahora si debe sincronizar los paquetes. Antes, la respuesta del proyecto antiguo se aplicaba al nuevo sin preguntar.",
+        "fr": "Si tu crées un nouveau projet sous l’ancien nom d’un projet renommé, l’application demande maintenant là aussi s’il faut synchroniser les paquets. Avant, la réponse de l’ancien projet s’appliquait au nouveau sans rien demander.",
+        "it": "Se crei un nuovo progetto con il vecchio nome di uno rinominato, ora l’app chiede anche lì se sincronizzare i pacchetti. Prima la risposta del vecchio progetto valeva anche per il nuovo, senza chiedere.",
+        "ja": "名前を変えたプロジェクトの元の名前で新しいプロジェクトを作ると、そこでもパッケージを同期するかどうかを確認するようになりました。これまでは、元のプロジェクトの回答が確認なしで新しいプロジェクトにも使われていました。",
+        "pl": "Jeśli utworzysz nowy projekt pod dawną nazwą projektu, którego nazwę zmieniono, aplikacja teraz także tam zapyta, czy synchronizować pakiety. Wcześniej odpowiedź dla starego projektu obowiązywała w nowym bez pytania.",
+        "pt": "Se você cria um projeto novo com o nome antigo de um projeto renomeado, o aplicativo agora também pergunta ali se deve sincronizar os pacotes. Antes, a resposta do projeto antigo valia para o novo sem perguntar.",
+        "ru": "Если создать новый проект под прежним именем переименованного, приложение теперь и там спросит, синхронизировать ли пакеты. Раньше ответ для старого проекта без вопроса применялся и к новому.",
+        "tr": "Yeniden adlandırılmış bir projenin eski adıyla yeni bir proje oluşturursan uygulama artık orada da paketlerin eşitlenip eşitlenmeyeceğini soruyor. Önceden eski projenin yanıtı sorulmadan yenisi için de geçerli oluyordu.",
+        "zh": "如果用已重命名项目的旧名称新建项目，应用现在也会询问是否同步其中的软件包。以前会不经询问就把旧项目的回答用于新项目。"
+      },
+      {
+        "de": "Sehr kleine Dateien zählen auf einem Server mit Version 0.4.0 mit mindestens 4 KB, so viel, wie sie auf der Festplatte belegen. Was schon hochgeladen ist, zählt wie bisher.",
+        "en": "On a server with version 0.4.0, very small files count as at least 4 KB, which is what they take up on the disk. What is already uploaded counts as before.",
+        "el": "Σε διακομιστή με έκδοση 0.4.0, τα πολύ μικρά αρχεία μετρούν για τουλάχιστον 4 KB, όσο δηλαδή καταλαμβάνουν στον δίσκο. Ό,τι έχει ήδη ανέβει μετρά όπως πριν.",
+        "es": "En un servidor con la versión 0.4.0, los archivos muy pequeños cuentan como mínimo 4 KB, que es lo que ocupan en el disco. Lo que ya está subido cuenta como antes.",
+        "fr": "Sur un serveur en version 0.4.0, les très petits fichiers comptent pour au moins 4 Ko, soit la place qu’ils prennent sur le disque. Ce qui est déjà envoyé compte comme avant.",
+        "it": "Su un server con la versione 0.4.0, i file molto piccoli contano almeno 4 KB, cioè quanto occupano sul disco. Ciò che è già caricato conta come prima.",
+        "ja": "バージョン 0.4.0 のサーバーでは、とても小さなファイルも、ディスク上で使う分に合わせて最低 4 KB として数えられます。すでにアップロード済みのものは、これまでどおりに数えられます。",
+        "pl": "Na serwerze w wersji 0.4.0 bardzo małe pliki liczą się jako co najmniej 4 KB, czyli tyle, ile zajmują na dysku. To, co już wysłano, liczy się jak dotąd.",
+        "pt": "Em um servidor com a versão 0.4.0, arquivos muito pequenos contam como pelo menos 4 KB, que é o que ocupam no disco. O que já foi enviado conta como antes.",
+        "ru": "На сервере версии 0.4.0 очень маленькие файлы учитываются как минимум за 4 КБ: столько они занимают на диске. То, что уже загружено, учитывается как раньше.",
+        "tr": "0.4.0 sürümündeki bir sunucuda çok küçük dosyalar en az 4 KB sayılıyor; diskte de bu kadar yer kaplıyorlar. Önceden yüklenmiş olanlar eskisi gibi sayılıyor.",
+        "zh": "在 0.4.0 版本的服务器上，非常小的文件至少按 4 KB 计算，这也是它们在磁盘上实际占用的空间。已上传的内容仍按以前的方式计算。"
+      }
+    ]
   },
   {
     "version": "0.3.4",
